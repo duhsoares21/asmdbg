@@ -54,6 +54,9 @@ class StackAnalysis:
         self.queue: deque[Context] = deque()
         self.acc = _Acc()
         self.causes: dict[tuple[int, int], str] = {}
+        # profundidade (d) antes de cada instrucao, por (unidade, statement); None = varia/desconhecida
+        self.depth: dict[tuple[int, int], int | None] = {}
+        self.align: dict[tuple[int, int], set[int]] = {}  # RSP mod 16 observados por contexto
 
     def _inconclusive(self, ctx: Context, unit: int, i: int, s: State, msg: str) -> None:
         related = []
@@ -139,6 +142,13 @@ class StackAnalysis:
                                   f"caminhos chegam aqui com profundidades de pilha diferentes ({old.d} e {s.d} bytes)", ctx)
                 continue
             seen[i] = s
+            k = (unit, i)
+            if k in self.depth and self.depth[k] != s.d:
+                self.depth[k] = None
+            else:
+                self.depth.setdefault(k, s.d)
+            if s.a is not None:
+                self.align.setdefault(k, set()).add(s.a)
             ins = view.instr(i)
             for nxt, ns in self._step(ctx, unit, i, ins, s):
                 if nxt is not None:
@@ -325,6 +335,13 @@ def _sub(s: State, n: int) -> State:
     a = None if s.a is None else (s.a - n) % 16
     top = max(0, (s.sh[-1] if s.sh else 0) + n)
     return State(d, a, s.fp, (s.sh[:-1] if s.sh else ()) + (top,), s.cause)
+
+
+def stack_model(prog: Program) -> StackAnalysis:
+    """Roda a analise e devolve o objeto (achados em .acc, profundidades em .depth)."""
+    sa = StackAnalysis(prog)
+    sa.run()
+    return sa
 
 
 def check_stack(prog: Program) -> list[Finding]:

@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.8 (2026-11-21)
+Versão do documento: 1.9 (2026-11-21)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -355,7 +355,7 @@ Nada foi alterado no Brick Smash.
 | F2 | CFG por função, rastreio do deslocamento de RSP (push/pop/sub/add/and/leave/mov rsp,rbp), propagação interprocedural a partir dos entry points; STK001–STK005 | Detecta a cadeia do crash do Brick Smash em uma cópia do estado antigo do código (corpus) | Concluída (2026-11-21) |
 | F3 | Protótipos C via libclang; modelos SysV/Win64; regras por símbolo; PRT001–PRT004, ABI001–ABI002 | Casos PRT do corpus detectados; sem falsos positivos no Brick Smash atual além dos conhecidos | Concluída (2026-11-21) |
 | F4 | MEM001–MEM004, HYG001–HYG003; CLI `asmdbg check`; relatórios texto/JSON/SARIF; asmdbg.toml; supressões | Rodar no Brick Smash e em um segundo projeto; SARIF abre no CLion/VS Code | Concluída (2026-11-21; segundo projeto = `examples/crashdemo`; abrir o SARIF no CLion/VS Code fica para o usuário conferir, ver Dúvidas) |
-| F5 | Backend gdb MI: sessão, breakpoints, step, leitura de registradores/memória/bt; "explicar crash" (instrução que falhou, movaps desalinhado, origem do ponteiro); mapa de DLLs carregadas e de onde vieram | `asmdbg run` reproduz e explica o crash antigo do harfbuzz | Pendente |
+| F5 | Backend gdb MI: sessão, breakpoints, step, leitura de registradores/memória/bt; "explicar crash" (instrução que falhou, movaps desalinhado, origem do ponteiro); mapa de DLLs carregadas e de onde vieram | `asmdbg run` reproduz e explica o crash antigo do harfbuzz | Concluída (2026-11-21) com o `examples/crashdemo` (mesma classe de crash); o build do Brick Smash antigo fica pendente (ver Dúvidas) |
 | F6 | Verificador de alinhamento em runtime (breakpoints silenciosos na entrada das funções); watchpoints de hardware tipados por símbolo | Detecta em runtime os mesmos casos da F2 | Pendente |
 | F7 | UI desktop MVP (referência: MonitorVGA): código asm/C com breakpoints na margem, disassembly, step/continue, registradores com destaque de mudança e RSP mod 16, bt clicável; abrir projeto (asmdbg.toml/CMake do CLion) ou executável | Depurar o Brick Smash só pela UI | Pendente |
 | F8 | UI avançada: pilha visual por frame com alinhamento, memória tipada por símbolos/struc, xmm como float, achados do analisador no código, console gdb | — | Pendente |
@@ -401,16 +401,25 @@ ausência de falso positivo das famílias já implementadas.
    além do `examples/crashdemo`?
 5. (F4) audio.asm tem `global LoadWAV` sem o label: criar uma regra (HYG004 "global sem
    definição")?
-6. (UI) O MonitorVGA é C#/WinForms? A UI do asmdbg deve ser no mesmo stack (C# .NET) falando
+6. (F5) O critério original era reproduzir o crash antigo do harfbuzz no Brick Smash. O
+   código antigo não existe como commit (o corpus é reconstruído) e não posso compilar
+   dentro do Brick Smash. Usei o `examples/crashdemo` (mesma classe). Quer que eu monte um
+   build do Brick Smash atual fora da árvore (cópia em pasta temporária, com o SDL de
+   `external/`) para validar o `asmdbg run` nele? O crash novo (UpdateHiScore, só quando
+   bate o recorde) é um bom alvo.
+7. (UI) O MonitorVGA é C#/WinForms? A UI do asmdbg deve ser no mesmo stack (C# .NET) falando
    com o núcleo Python (processo/JSON), ou Python desktop (PySide6/Qt)? Decisão provisória
    anotada na fase F7.
 
-## Handoff — próxima sessão: F5 (backend gdb MI)
+## Handoff — próxima sessão: F6 (alinhamento em runtime, watchpoints tipados)
 
-Estado: F4 concluída; analisador estático completo (CLI `asmdbg check`, texto/JSON/SARIF).
-Alvo de teste da F5/F6: `examples/crashdemo` (`python examples/crashdemo/build.py <saída>`
-gera `crashdemo.exe` com nasm `-g -F cv8` + gcc do CLion; quebra com access violation em
-`movaps` dentro de `Render`, chamado desalinhado por `Step`). gdb do CLion (ver Ambiente).
+Estado: F5 concluída. `asmdbg/gdb/`: `mi.py` (protocolo + processo), `srcmap.py` (endereço
+↔ linha .asm via listagem do texto do `nasm -E`), `session.py` (execução, breakpoints em
+linhas .asm, registradores, memória, backtrace que atravessa asm usando a profundidade de
+pilha da F2, DLLs), `explain.py`, `runner.py` (`asmdbg run`). F6: `gdb/aligncheck.py`
+(o runner já chama `AlignmentChecker(s).run()/.report()` com `--check-alignment`):
+breakpoints silenciosos na entrada de cada função asm (endereços via `SourceMap`) e nos
+calls externos; watchpoints de hardware por símbolo com tamanho do `SymbolTable`.
 
 ## Diário de sessões
 
@@ -571,3 +580,27 @@ gera `crashdemo.exe` com nasm `-g -F cv8` + gcc do CLion; quebra com access viol
     limpo. Novo caso STK006 ganhou `known_externs = ["consume"]`.
 - Verificado: `pytest` inteiro 384 passed (todas as variantes de detecção do corpus verdes).
   Brick Smash: 100 achados, conferidos por amostragem no fonte; Brick Smash não alterado.
+
+### Sessão 4 (cont.) — 2026-11-21 — F5 (backend gdb MI) — concluída
+- Feito:
+  - `gdb/mi.py`: parser MI (resultados, tuplas, listas, chaves repetidas, strings C),
+    processo do gdb com leitura em thread, comandos com token, eventos, comandos de console;
+    `find_gdb` (ASMDBG_GDB, PATH, gdb do CLion).
+  - `gdb/srcmap.py`: no Windows o NASM só gera CodeView, que o gdb não lê (o CLion também
+    não mostra linhas .asm). O texto do `nasm -E` é montado de novo com `-l`: linha k da
+    listagem = linha k do texto pré-processado → statement → linha original. Base de cada
+    seção = endereço (gdb) de um label − offset dele no objeto.
+  - `gdb/session.py`: run/start/continue/step/next/stepi/nexti/finish/interrupt,
+    breakpoints em `arquivo.asm:linha` (endereços do mapa), em C e em `*endereço`,
+    watchpoints, registradores, xmm como float, memória, disassembly Intel, DLLs carregadas
+    (`=library-loaded`), `full_backtrace` (atravessa funções asm sem unwind info: o endereço
+    de retorno está em `[rsp + d]`, com d da análise de pilha da F2).
+  - `gdb/explain.py`: instrução que falhou, endereço efetivo e alinhamento, causa
+    (SSE desalinhado / ponteiro nulo / inválido), call desalinhado provável, origem do
+    ponteiro (fluxo de valores da F3), achados estáticos da cadeia, DLLs fora do sistema.
+  - `asmdbg run [--config] programa [args]` (exit 3 em crash). `tests/objsyms.py` virou
+    `asmdbg/frontend/objfile.py`.
+- Verificado: `pytest` inteiro verde (inclui `tests/test_gdb.py` com gdb real): o crash do
+  crashdemo é explicado (movaps, 8 mod 16, call desalinhado em game.asm:36, STK001 do
+  analisador, pilha Render → Step → GameLoop → main); breakpoint em game.asm:22 para no
+  `call Render` com RSP 0 mod 16 e o stepi entra em Render com 8 mod 16.
