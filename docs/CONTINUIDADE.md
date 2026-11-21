@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.4 (2026-11-21)
+Versão do documento: 1.5 (2026-11-21)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -70,6 +70,9 @@ asmdbg/
       units.py        # NasmUnit: fonte + cwd + -f/-D/-I; compile_commands + toml
       directives.py   # varredura do fonte original: %if ativo, %define, %macro, %include
       preprocess.py   # nasm -E + %line -> (pos, site) por linha; reconcile dos %if
+      expr.py         # expressoes NASM: tokens, arvore, avaliacao (int | Addr)
+      parser.py       # PPLine -> Statement (label + Instruction/Data/Reserve/Equ/Directive/Unknown)
+      symbols.py      # SymbolTable: secoes, offsets, tamanhos, struc; load_unit(unit)
     analysis/     # F2–F4: CFG, pilha, ABI, protótipos, largura, higiene
     abi/          # modelos SysV e Win64; regras por destino de chamada
     cprotos/      # F3: leitura de protótipos C via libclang
@@ -80,6 +83,8 @@ asmdbg/
     conftest.py, corpus_lib.py
     test_corpus_integrity.py   # verde: corpus bem formado e montável
     test_detections.py         # RED: analisador contra o corpus
+    test_frontend.py, test_parser.py   # F1
+    objsyms.py, symcheck.py    # leitura COFF/ELF64 e conferencia da tabela de simbolos
     corpus/       # um caso por ID (variantes bad/good) + _shared/
   docs/
     CONTINUIDADE.md
@@ -141,6 +146,44 @@ senão o TOML as coloca dentro da regra.
   `None` e `reconcile` decide pelo que o NASM emitiu (ramo com linha de código emitida =
   ativo). Divergência entre avaliação própria e saída do NASM vira `Conflict` (testes
   exigem zero).
+
+### Parser e tabela de símbolos (F1, sessão 3)
+
+API: `load_unit(NasmUnit) -> SymbolTable` (= `preprocess` + `parse_unit` + `build_symbols`).
+`table.statements[i]` (com `.line` = PPLine, `.site`, `.label`, `.op`), `table.placement[i]`
+= (seção, offset ou None) no início do statement, `table.symbols`, `table.strucs`,
+`table.sections`, `table.globals`/`externs` (nome → site), `table.unresolved` (tem de ser
+vazio), `table.constant(nome)`.
+
+- Statement: no máximo um label + uma operação. `Instruction(mnemonic, operands, prefixes,
+  times)`; operandos `Reg(Register)`, `Imm(expr, size, strict, jump)`, `Mem(size, base,
+  index, scale, disp, seg, rel)`. `Mem.size = None` = sem `byte/word/...` (base da MEM004).
+  `Register.family` = registrador de 64 bits (al/ah/ax/eax → rax; xmm/ymm → xmmN).
+  `Data(keyword, unit, items, times)`, `Reserve(keyword, unit, count, times)`, `Equ`,
+  `Directive(name, args, bracketed)` (com e sem colchetes), `Unknown(text, reason)`.
+- Labels: com ou sem `:`; locais `.x` viram `Pai.x`; `equ`, `..@x` e `..x` não mudam o pai
+  (conferido no objeto do NASM). Label sozinho sem `:` é aceito (como o NASM, `label-orphan`).
+- Classificação da primeira palavra por tabela de mnemônicos x86-64 (GP, x87, SSE/AVX,
+  FMA, cc expandidos). Instrução fora da tabela vira `Unknown` (ou, se estiver sozinha na
+  linha, label órfão — a conferência com o objeto pega isso como label a mais).
+- Seções: padrão `.text`; `[absolute N]` abre bloco absoluto (labels são constantes, seção
+  `*abs*`). Dados/bss têm offset exato; código não é codificado: após a primeira instrução
+  (exceto `nop`, 1 byte, do `align`) o offset da seção fica None e labels de código só têm
+  seção e ordem.
+- Tamanho de símbolo: até o próximo label não-local da mesma seção em offset MAIOR (ou fim
+  da seção). Locais `.x` não encerram o pai; o tamanho do local vai até o próximo label de
+  qualquer tipo. `..@x` não é fronteira. Label sem bytes próprios é apelido do seguinte
+  (ex.: `level_1_bricks_end:` herda o tamanho de `level_2_bricks`). `Symbol.unit` = tamanho
+  do elemento do primeiro dado/res não vazio no label (db/resb = 1).
+- struc: label absoluto `X` + constante `X_size` → `Struc(X, size, fields)`, `Field(offset,
+  size, unit)`. `%define` numérico já chega substituído pelo `nasm -E`; `equ` é avaliado
+  (referência adiante resolvida no fim).
+- Conferência (decisão desta sessão): em vez da listagem `nasm -l` (não traz seção nem
+  offset de linha só com label), os testes montam cada unidade em `tmp_path` e leem a tabela
+  de símbolos do objeto (COFF win64 e ELF64, `tests/objsyms.py`), que tem seção e valor de
+  todos os labels (inclusive locais, `..@`, equ e campos de struc) e o tamanho das seções.
+  Confere: conjunto de símbolos, seção, valor (dados/bss/abs; código só seção), tamanho das
+  seções, tamanhos pela regra acima, globals, externs usados.
 
 ## Catálogo de detecções (especificação final)
 
@@ -254,6 +297,16 @@ Nada foi alterado no Brick Smash.
   ball_animation.asm `mov [ball_counter], 0` e `mov [ball_animation_time], 0`; ball.asm
   `cmp [r9 + rax], 0` / `cmp [r9 + rax], 1` sobre `bricks_hits` (dd). Todos esses
   símbolos são `dd`: só o byte baixo é escrito/comparado/incrementado.
+- MEM004, levantamento com o parser (sessão 3, preliminar: inclui alvos `extern` e campos
+  de 4 bytes; a F4 confirma). Além dos acima: ball.asm `cmp [active_extra_balls], 0`,
+  `mov [current_power]/[previous_power], POWER_NONE`, `cmp [current_power], ...` (462, 501),
+  `inc [brick_counter]` (661), `mov [r8 + rcx + BallDefinition.collision], 1` (760, campo
+  resd); ball_animation.asm `cmp/mov [r8 + rbx + BallDefinition.collision], 0` (35, 50);
+  input.asm/render.asm/window.asm `cmp [current_state], STATE_*`; paddle.asm
+  `mov [active_block], 0`; powerup.asm `cmp [current_power], ...`, `mov [previous_power], ...`,
+  `cmp [active_extra_balls], 0/2`, `mov [r8 + rax + BallDefinition.state], BALL_STATE_FREE`;
+  render.asm `cmp [r9 + rax + BallDefinition.collision], 1`, `mov/inc [render_brick_counter]`,
+  `cmp [r9 + rax], 0`. Total: 40 instruções em 10 arquivos.
 - Avisos do NASM ao montar: ball.asm:230 `.finish_power` sozinho na linha sem `:`
   (`label-orphan`, possível erro de digitação); `SDL_structs.inc` sem include guard
   (macros redefinidas a cada include, `pp-macro-redef-multi`).
@@ -263,7 +316,7 @@ Nada foi alterado no Brick Smash.
 | Fase | Conteúdo | Critério de pronto | Status |
 |---|---|---|---|
 | F0 | Esqueleto do repo, especificação final do catálogo, corpus de testes (um caso mínimo por ID com exemplo real) e resultado esperado de cada um | `pytest` roda; corpus montado; testes esperados falham (RED) | Concluída (2026-11-21) |
-| F1 | Front-end NASM: leitura do compile_commands.json, `nasm -E` com os mesmos -D/-I, parser de instruções, labels (locais `.x`), seções, símbolos de dados com tamanho, struc/endstruc | Brick Smash inteiro parseado sem erro; tabela de símbolos confere com listagem `nasm -l` | Em andamento: compile_commands, `nasm -E`, mapeamento de linhas e diretivas prontos (sessão 2); falta parser/símbolos/struc |
+| F1 | Front-end NASM: leitura do compile_commands.json, `nasm -E` com os mesmos -D/-I, parser de instruções, labels (locais `.x`), seções, símbolos de dados com tamanho, struc/endstruc | Brick Smash inteiro parseado sem erro; tabela de símbolos confere com listagem `nasm -l` | Concluída (2026-11-21; conferência feita com a tabela de símbolos do objeto, ver "Parser e tabela de símbolos") |
 | F2 | CFG por função, rastreio do deslocamento de RSP (push/pop/sub/add/and/leave/mov rsp,rbp), propagação interprocedural a partir dos entry points; STK001–STK005 | Detecta a cadeia do crash do Brick Smash em uma cópia do estado antigo do código (corpus) | Pendente |
 | F3 | Protótipos C via libclang; modelos SysV/Win64; regras por símbolo; PRT001–PRT004, ABI001–ABI002 | Casos PRT do corpus detectados; sem falsos positivos no Brick Smash atual além dos conhecidos | Pendente |
 | F4 | MEM001–MEM004, HYG001–HYG003; CLI `asmdbg check`; relatórios texto/JSON/SARIF; asmdbg.toml; supressões | Rodar no Brick Smash e em um segundo projeto; SARIF abre no CLion/VS Code | Pendente |
@@ -298,71 +351,23 @@ ausência de falso positivo das famílias já implementadas.
   Brick Smash e do catálogo da sessão 0, com os nomes da API atual; não são cópias
   literais de um commit.
 
-## Handoff — próxima sessão: concluir a F1
+## Handoff — próxima sessão: F2 (pilha, STK001–STK005)
 
-Estado no início: commit da MEM004 (ver diário, sessão 2). 216 testes de integridade e
-front-end verdes, 36 de detecção RED. Já existe (sessão 2): `load_units(cfg)` →
-`NasmUnit`; `preprocess(unit)` → `Preprocessed` com `lines: list[PPLine]` (`text`, `pos`,
-`site`, `expansion`), `scan` (diretivas, ramos `%if`, macros, chamadas, includes) e
-`conflicts`. Achados usam sempre `site`.
+Estado no início: F1 concluída (ver diário, sessão 3). Front-end pronto: `load_unit(unit)`
+→ `SymbolTable` com statements, operandos decompostos, seções, símbolos, struc. Achados
+usam sempre `statement.site`.
 
-Critério de pronto da F1 (tabela de fases): Brick Smash inteiro parseado sem erro; tabela
-de símbolos confere com a listagem `nasm -l`.
-
-Entregas, nesta ordem:
-
-1. `frontend/parser.py` — `PPLine` → `Statement` (guardar o `PPLine` de origem):
-   - Labels: com `:` ou sem (`score dd 0` é label + dado); locais `.x` com nome completo
-     `Ultimo_NaoLocal.x`; `..@N.xxx` (locais de macro), `..start`. Label sozinho sem `:`
-     é aceito pelo NASM (aviso `label-orphan`).
-   - Diretivas na forma que o `nasm -E` emite: `[section .text]`, `[global X]`,
-     `[extern X]`, `[bits 64]`, `[default rel]`, `[absolute 0]`, `[warning push/pop/-x]`;
-     também `section`/`global`/`extern` sem colchetes (podem vir de `%define`).
-   - Dados: `db/dw/dd/dq/dt/do/dy/dz` com lista (números, floats como `16.0`, strings
-     `"..."`/`'...'`/`` `...` ``, expressões com símbolos); `resb/resw/resd/resq/rest/reso/
-     resy/resz N`; prefixo `times N`; `equ` (ex.: `SDL_FRect_size equ ($-SDL_FRect)`).
-   - Instruções: prefixos (`rep`, `lock`...), mnemônico, operandos: registrador (com
-     largura e banco: gpr/xmm/ymm/seg), imediato/expressão, memória (`byte/word/dword/
-     qword/oword/tword` explícito ou ausente, base, índice, escala, deslocamento,
-     símbolo, `rel`). Guardar "tamanho ausente" — é a base da MEM004 proposta.
-   - Linha não reconhecida vira `Unknown` com o texto (o teste exige zero no Brick Smash).
-2. `frontend/symbols.py` — por unidade: seções; offsets por seção dos dados/bss
-   calculados pelo parser (tamanho exato de `d*`, `res*`, `times`, strings); símbolos com
-   seção, offset, tamanho (= bytes até o próximo label não-local da mesma seção; label
-   local dentro de dado não encerra o símbolo — decidir e documentar), escopo
-   (global/extern/local) e linha (`site`). Em `.text` não é preciso codificar instruções:
-   registrar label, seção e ordem; offsets de código ficam fora da F1.
-   - `struc`: o `nasm -E` já expande para `[absolute 0]` + `.campo: resX n` +
-     `Nome_size equ ($-Nome)` (linhas com `site` = linha do `struc`). Montar
-     `Struc(nome, campos{nome: (offset, tamanho)}, tamanho)`; `Nome.campo` vira constante.
-     `istruc/at/iend` aparecem como `times`/labels `..@N.strucstart`.
-   - Constantes `equ` e `%define` numéricos resolvidos onde possível (offsets de campos,
-     `BRICK_HIT_POINTS`).
-3. Conferência com `nasm -l` (só nos testes): montar com `-l <tmp>/x.lst -o <tmp>/x.o`
-   (nunca escrever na árvore do Brick Smash; usar `tmp_path`). Formato observado:
-   `NNNNNN OOOOOOOO BYTES  <d> fonte` — número da linha no arquivo corrente (recomeça em
-   cada include; `<1>`, `<2>` = profundidade do include), offset hex na seção, bytes
-   (`????????` = res; `<res 10h>` = reserva grande; linhas longas continuam com `-` no
-   fim e o mesmo número de linha). Comparar, para cada símbolo de dados/bss, offset e
-   tamanho; para labels de código, existência e seção.
-4. `tests/test_parser.py`: unitários de cada forma acima; corpus inteiro sem `Unknown`;
-   os 16 .asm do Brick Smash (flags espelhando o CMakeLists, ver Ambiente) sem `Unknown` e
-   com a tabela de símbolos igual à da listagem.
-5. Fechar a F1: tabela de fases, diário, versão do doc, commit.
-
-Decisão tomada (sessão 2): MEM004 criada (catálogo, `catalog.py`, corpus `MEM004/`). A
-detecção é da F4; na F1 o parser só precisa registrar "tamanho ausente" no operando de
-memória e o tamanho dos campos de struc, que a regra usa para não reportar alvos de 1 byte.
-
-Cuidados:
-- `Preprocessed.stderr` (do `nasm -E`) só traz avisos do pré-processador
-  (`pp-macro-redef-multi`). Avisos do montador, como `label-orphan` (ball.asm:230), só
-  saem ao montar de verdade (ex.: na conferência com `nasm -l`); podem virar informação
-  no relatório mais tarde, não erro do front-end.
-- `SDL_structs.inc` é incluído várias vezes sem guarda: a varredura registra as macros a
-  cada inclusão; o mapa de corpos usa (arquivo, linha), então não há conflito, mas não
-  conte macros por nome.
-- Rodar pytest sem `| tail` quando o código de saída importar.
+Pontos de partida para a F2 (detalhes no catálogo, "Modelo de pilha" e "Função"):
+- Funções: labels não-locais em seção de código (`placement[i][0]` com `has_code`) que são
+  alvo de `call` (`Imm.expr.symbols()`), `global`, entry point ou órfãos. Locais `Pai.x` já
+  vêm com nome completo, então `jmp .done` resolve direto.
+- RSP: `push/pop` (8 bytes; `push word` = 2), `sub/add rsp, imm` (avaliar `Imm.expr` com
+  `table.constant`/`evaluate`), `and rsp, -16`, `leave`, `mov rsp, rbp`. Valor não constante
+  → caminho inconclusivo (definir o ID do aviso, pendência da F0).
+- Interprocedural: o projeto tem várias unidades; montar o grafo de chamadas juntando as
+  tabelas (`globals`/`externs`) de todas as unidades de `load_units(cfg)`.
+- Ligar `asmdbg.api.check` ao front-end nesta fase (os casos good começam a passar quando
+  `check()` deixar de lançar exceção — ver observação da tabela de fases).
 
 ## Diário de sessões
 
@@ -433,3 +438,34 @@ Cuidados:
     `shl`, `not`, `mov`, `cmp` sem tamanho → byte; `push [x]` → qword (fora da regra).
   - Verificado: `pytest -m "not detection"` 216 passed; `pytest -m detection` 36 failed
     (RED, esperado). Brick Smash intocado.
+
+### Sessão 3 — 2026-11-21 — F1, parte 2 (parser, símbolos, struc) — F1 concluída
+- Feito:
+  - `frontend/expr.py`: tokenizador e parser de expressões NASM (todos os formatos de
+    número, strings com escapes de crase, floats, `$`/`$$`, operadores com precedência do
+    NASM, `?:`), avaliação para `int` ou `Addr(seção, offset)`.
+  - `frontend/parser.py`: `Statement` por linha do `nasm -E` (labels com/sem `:`, locais
+    com nome completo, diretivas com/sem colchetes, `d*`/`res*`/`times`/`equ`/`incbin`,
+    instruções com prefixos e operandos `Reg`/`Imm`/`Mem` decompostos; registradores com
+    largura, banco e família; tamanho ausente registrado).
+  - `frontend/symbols.py`: `SymbolTable` (seções, offsets, tamanhos, escopo, `unit`, struc
+    com campos, constantes, equ com referência adiante), `load_unit`.
+  - Testes: `tests/test_parser.py` (101), `tests/objsyms.py` (leitor COFF/ELF64),
+    `tests/symcheck.py` (conferência com o objeto).
+  - Decisões: conferência pelo objeto em vez da listagem; regra de tamanho com apelidos
+    (seção "Parser e tabela de símbolos").
+- Verificado:
+  - `pytest -m "not detection"`: 317 passed. `pytest -m detection`: 36 failed (RED, esperado).
+  - Brick Smash 16 .asm × (win64+WIN32, elf64): zero `Unknown`, zero não resolvido; tabela
+    igual à do objeto do NASM. Corpus (44 unidades) × 2 formatos idem. No total 120
+    unidades: 1766 valores, 686 tamanhos, 164 tamanhos de seção, 400 externs conferidos;
+    462 labels de código conferidos só por seção.
+  - Teste de mutação manual (string com 1 byte a mais) faz a conferência falhar (9
+    divergências em HUD.asm).
+  - Brick Smash não foi alterado (objetos só em `tmp_path`/scratch).
+- Pendências:
+  - Offsets de código não são calculados (não é preciso codificar instruções até a F5;
+    para mapear endereço → linha, a F5 pode usar a informação de depuração do objeto).
+  - Levantamento preliminar da MEM004 no Brick Smash achou 40 instruções (seção de achados
+    conhecidos); confirmar na F4.
+  - Usuário: regenerar o compile_commands.json do Brick Smash (pendência da sessão 2).
