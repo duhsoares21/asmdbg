@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.3 (2026-11-21)
+Versão do documento: 1.4 (2026-11-21)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -176,6 +176,7 @@ seguem `internal_abi`.
 | MEM001 | erro | escrita com offset 0 e largura maior que o símbolo | a escrita | antigo: `mov [textColor], rdx` em `resb 4` |
 | MEM002 | erro | leitura com offset 0 e largura maior que o símbolo | a leitura | antigo: `mov rax, [score]` / `cmp rax, [hiscore]` em `dd` |
 | MEM003 | erro | acesso com offset constante > 0 e offset + largura > tamanho | o acesso | antigo: `mov r8d, [textColor + SDL_Color.a]` |
+| MEM004 | erro | instrução inteira com operando de memória sem `byte/word/dword/qword` e sem outro operando que defina o tamanho (o outro é imediato, ou não há: `inc/dec/not/neg`, shift por imediato): o NASM 3 assume byte sem avisar. Não reporta se o alvo é provadamente de 1 byte (símbolo `db`/`resb`, campo de struc `resb 1`); base em registrador sem símbolo/campo conhecido reporta. Fora: `push/pop/call/jmp [mem]` (64 bits), `lea`, SSE | a instrução | atual: game.asm `mov [current_level], 1`, `inc [current_level]`, `mov [total_balls], 0`; ball_animation.asm `mov [ball_counter], 0`, `mov [ball_animation_time], 0`; ball.asm `cmp [r9 + rax], 0/1` (bricks_hits) |
 | HYG001 | erro | extern não resolvido por: global de outro .asm, definição/declaração em `c_sources`/`c_include_dirs`, `known_externs` | linha do extern | atual: render.asm `extern ScoreValueTexture` |
 | HYG002 | aviso | `%define A B` (ramo `%if` ativo) em que B parece símbolo e não é extern, global nem label | linha do %define | antigo: HUD.asm `TTF_CloseFont_sysv` com extern `TTF_CloseFont_syv` |
 | HYG003 | aviso | extern sem nenhuma referência depois do pré-processamento | linha do extern | atual: render.asm `IntToString`; HUD.asm `TTF_UpdateText_sysv`, `TTF_GetTextSize_sysv` |
@@ -228,6 +229,7 @@ tests/corpus/_shared/wrapper_sysv.c    protótipos do wrapper real, sem headers 
 | MEM001 | 1 | MEM001 |
 | MEM002 | 1 | MEM002 ×2 |
 | MEM003 | 1 | MEM003 |
+| MEM004 | 1 | MEM004 ×4 (`inc`/`mov` em `dd`, `cmp` com base em registrador); sem achado em `cmp` com reg, `db` e campo `resb 1` |
 | HYG001 | render/score | HYG001 (ScoreValueTexture) |
 | HYG002 | 1 | HYG002 + HYG001 + HYG003 (extern com typo) |
 | HYG003 | 1 | HYG003 (IntToString) |
@@ -246,12 +248,12 @@ Nada foi alterado no Brick Smash.
   rdx depois de `call AddScore`.
 - HYG001 + HYG003: render.asm `extern ScoreValueTexture`.
 - HYG003: render.asm `extern IntToString`; HUD.asm `TTF_UpdateText_sysv`, `TTF_GetTextSize_sysv`.
-- Sem ID ainda (ver proposta MEM004 no handoff): o NASM 3 monta operando de memória sem
-  tamanho com imediato como BYTE, sem aviso. Confirmado na listagem `nasm -l`:
-  game.asm `mov [current_level], 1` (`C6 05 .. 01`) e `mov [total_balls], 0`;
+- MEM004: o NASM 3 monta operando de memória sem tamanho com imediato (ou unário) como
+  BYTE, sem aviso. Confirmado na listagem `nasm -l`: game.asm `mov [current_level], 1`
+  (`C6 05 .. 01`), `inc [current_level]` (`FE 05`, linha 281) e `mov [total_balls], 0`;
   ball_animation.asm `mov [ball_counter], 0` e `mov [ball_animation_time], 0`; ball.asm
   `cmp [r9 + rax], 0` / `cmp [r9 + rax], 1` sobre `bricks_hits` (dd). Todos esses
-  símbolos são `dd`: só o byte baixo é escrito/comparado.
+  símbolos são `dd`: só o byte baixo é escrito/comparado/incrementado.
 - Avisos do NASM ao montar: ball.asm:230 `.finish_power` sozinho na linha sem `:`
   (`label-orphan`, possível erro de digitação); `SDL_structs.inc` sem include guard
   (macros redefinidas a cada include, `pp-macro-redef-multi`).
@@ -264,7 +266,7 @@ Nada foi alterado no Brick Smash.
 | F1 | Front-end NASM: leitura do compile_commands.json, `nasm -E` com os mesmos -D/-I, parser de instruções, labels (locais `.x`), seções, símbolos de dados com tamanho, struc/endstruc | Brick Smash inteiro parseado sem erro; tabela de símbolos confere com listagem `nasm -l` | Em andamento: compile_commands, `nasm -E`, mapeamento de linhas e diretivas prontos (sessão 2); falta parser/símbolos/struc |
 | F2 | CFG por função, rastreio do deslocamento de RSP (push/pop/sub/add/and/leave/mov rsp,rbp), propagação interprocedural a partir dos entry points; STK001–STK005 | Detecta a cadeia do crash do Brick Smash em uma cópia do estado antigo do código (corpus) | Pendente |
 | F3 | Protótipos C via libclang; modelos SysV/Win64; regras por símbolo; PRT001–PRT004, ABI001–ABI002 | Casos PRT do corpus detectados; sem falsos positivos no Brick Smash atual além dos conhecidos | Pendente |
-| F4 | MEM001–MEM003, HYG001–HYG003; CLI `asmdbg check`; relatórios texto/JSON/SARIF; asmdbg.toml; supressões | Rodar no Brick Smash e em um segundo projeto; SARIF abre no CLion/VS Code | Pendente |
+| F4 | MEM001–MEM004, HYG001–HYG003; CLI `asmdbg check`; relatórios texto/JSON/SARIF; asmdbg.toml; supressões | Rodar no Brick Smash e em um segundo projeto; SARIF abre no CLion/VS Code | Pendente |
 | F5 | Backend gdb MI: sessão, breakpoints, step, leitura de registradores/memória/bt; "explicar crash" (instrução que falhou, movaps desalinhado, origem do ponteiro); mapa de DLLs carregadas e de onde vieram | `asmdbg run` reproduz e explica o crash antigo do harfbuzz | Pendente |
 | F6 | Verificador de alinhamento em runtime (breakpoints silenciosos na entrada das funções); watchpoints de hardware tipados por símbolo | Detecta em runtime os mesmos casos da F2 | Pendente |
 | F7 | UI MVP: código asm/C com breakpoints na margem, disassembly, step/continue, registradores com destaque de mudança e RSP mod 16, bt clicável | Depurar o Brick Smash só pela UI | Pendente |
@@ -298,8 +300,8 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Handoff — próxima sessão: concluir a F1
 
-Estado no início: commit `a7ad2d0` (+ commit deste handoff). 205 testes de integridade e
-front-end verdes, 34 de detecção RED. Já existe (sessão 2): `load_units(cfg)` →
+Estado no início: commit da MEM004 (ver diário, sessão 2). 216 testes de integridade e
+front-end verdes, 36 de detecção RED. Já existe (sessão 2): `load_units(cfg)` →
 `NasmUnit`; `preprocess(unit)` → `Preprocessed` com `lines: list[PPLine]` (`text`, `pos`,
 `site`, `expansion`), `scan` (diretivas, ramos `%if`, macros, chamadas, includes) e
 `conflicts`. Achados usam sempre `site`.
@@ -348,12 +350,9 @@ Entregas, nesta ordem:
    com a tabela de símbolos igual à da listagem.
 5. Fechar a F1: tabela de fases, diário, versão do doc, commit.
 
-Decisão pendente para o usuário (perguntar no início da sessão):
-- Criar `MEM004` — "operando de memória sem tamanho explícito com imediato (o NASM assume
-  byte) em símbolo maior que 1 byte"? Achados reais listados em "Achados conhecidos".
-  Se sim: entrada em `catalog.py` (F4), caso no corpus (bad: `mov [current_level], 1` em
-  `dd`; good: `mov dword [...]`) e linha no catálogo. O teste
-  `test_every_rule_has_a_case` exige os dois juntos.
+Decisão tomada (sessão 2): MEM004 criada (catálogo, `catalog.py`, corpus `MEM004/`). A
+detecção é da F4; na F1 o parser só precisa registrar "tamanho ausente" no operando de
+memória e o tamanho dos campos de struc, que a regra usa para não reportar alvos de 1 byte.
 
 Cuidados:
 - `Preprocessed.stderr` (do `nasm -E`) só traz avisos do pré-processador
@@ -425,3 +424,12 @@ Cuidados:
     asmdbg poder usar `build_dir` em vez de flags espelhadas.
   - Limites não testados: macro que chama outra macro deve atribuir tudo à chamada externa
     (pelo desenho); macros com `%rep` interno não foram exercitadas.
+- Adendo (mesma sessão):
+  - Handoff para concluir a F1 escrito (seção própria).
+  - Montando o Brick Smash para a listagem (saídas só no scratch), achada uma classe de bug
+    nova: memória sem tamanho com imediato/unário vira byte no NASM 3. Com aprovação do
+    usuário, criada a MEM004 (`catalog.py`, catálogo, corpus `MEM004/` com 4 achados e 3
+    controles que não devem disparar). Comportamento conferido na listagem: `inc`, `add`,
+    `shl`, `not`, `mov`, `cmp` sem tamanho → byte; `push [x]` → qword (fora da regra).
+  - Verificado: `pytest -m "not detection"` 216 passed; `pytest -m detection` 36 failed
+    (RED, esperado). Brick Smash intocado.

@@ -37,6 +37,7 @@ RULES: dict[str, Rule] = {
         Rule("MEM001", "escrita maior que o simbolo", Severity.ERROR, "F4"),
         Rule("MEM002", "leitura maior que o simbolo", Severity.ERROR, "F4"),
         Rule("MEM003", "offset + largura passa do fim do simbolo", Severity.ERROR, "F4"),
+        Rule("MEM004", "operando de memoria sem tamanho: NASM assume byte", Severity.ERROR, "F4"),
         Rule("HYG001", "extern sem definicao no projeto nem em bibliotecas", Severity.ERROR, "F4"),
         Rule("HYG002", "%define apontando para simbolo nao declarado", Severity.WARNING, "F4"),
         Rule("HYG003", "extern nao usado", Severity.WARNING, "F4"),
