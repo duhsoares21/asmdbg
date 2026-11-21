@@ -73,6 +73,10 @@ class Server:
                 self._handle(req)
             else:
                 self.jobs.put(req)
+        else:  # fim da entrada: termina o que ja foi pedido
+            done = threading.Event()
+            self.jobs.put(("barrier", done))
+            done.wait()
         self._close_session()
         return 0
 

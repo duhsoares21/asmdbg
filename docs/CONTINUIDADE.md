@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.11 (2026-11-21)
+Versão do documento: 1.12 (2026-11-21)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -27,7 +27,7 @@ Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplata
 | Interface | UI desktop (decisão do usuário na sessão 3, substitui a UI web): design e funcionalidades de referência no projeto MonitorVGA (`C:/Users/edusc/orca/projects/MonitorVGA`); recursos de depuração do CLion e além (pilha visual com alinhamento, memória tipada, explicação de crash); trabalha junto do CLion (conecta ao projeto aberto) ou sozinho (conecta ao executável) |
 | Plataformas alvo | Windows (MinGW, gdb do CLion) e Linux (elf64, gdb do sistema) |
 | Ordem | Analisador estático primeiro (F0–F4), depurador visual depois (F5–F9) |
-| Documentação | Só este documento no repositório (sem PDF) |
+| Documentação | Este documento (continuidade) + `README.md` (uso, F9); sem PDF |
 | Python | `requires-python >= 3.11` (tomllib; scripts do gdb rodam no Python 3.11 do gdb) |
 | Ambiente de dev | venv em `.venv` (Python 3.14 do host) com pytest; sem dependências de runtime na F0 |
 | Contrato do analisador | `asmdbg.api.check(ProjectConfig) -> list[Finding]` (ver "Contrato") |
@@ -366,7 +366,7 @@ Nada foi alterado no Brick Smash.
 | F6 | Verificador de alinhamento em runtime (breakpoints silenciosos na entrada das funções); watchpoints de hardware tipados por símbolo | Detecta em runtime os mesmos casos da F2 | Concluída (2026-11-21) |
 | F7 | UI desktop MVP (referência: MonitorVGA): código asm/C com breakpoints na margem, disassembly, step/continue, registradores com destaque de mudança e RSP mod 16, bt clicável; abrir projeto (asmdbg.toml/CMake do CLion) ou executável | Depurar o Brick Smash só pela UI | Concluída (2026-11-21): breakpoint em window.asm, passo por linha .asm, pilha até main/CRT no BrickSmash.exe real; clique humano pendente de conferência do usuário |
 | F8 | UI avançada: pilha visual por frame com alinhamento, memória tipada por símbolos/struc, xmm como float, achados do analisador no código, console gdb | — | Concluída (2026-11-21) |
-| F9 | Empacotamento (pip/pipx), documentação de uso, validação em outro projeto | Instalação limpa em outra máquina/projeto | Pendente |
+| F9 | Empacotamento (pip/pipx), documentação de uso, validação em outro projeto | Instalação limpa em outra máquina/projeto | Concluída (2026-11-21) nesta máquina: venv limpo + `pip install .` + UI publicada fora do repositório; outra máquina fica com o usuário |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
 F7–F9 só valem se a UI própria trouxer o que o CLion não oferece para assembly (pilha
@@ -423,12 +423,11 @@ ausência de falso positivo das famílias já implementadas.
    palavra (abre a memória tipada do símbolo), "Abrir no CLion". Testei por protocolo e por
    captura de tela, não por cliques reais.
 
-## Handoff — próxima sessão: F9 (empacotamento, documentação, outro projeto)
+## Estado: todas as fases concluídas (F0–F9)
 
-Estado: F7 e F8 concluídas. UI desktop C#/WinForms (.NET 10) em `ui/AsmdbgUI`, no estilo do
-MonitorVGA (ToolStrip, SplitContainers, ListViews Consolas, StatusStrip, controle de código
-desenhado à mão), conversando com `python -m asmdbg serve` (`asmdbg/ui/server.py`,
-JSON por linha). `asmdbg ui [pasta|asmdbg.toml|exe]` abre a UI.
+Próximos passos dependem das respostas em "Dúvidas abertas". Sugestões de continuação:
+build do Brick Smash fora da árvore para validar o `asmdbg run` no crash do UpdateHiScore;
+alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcional.
 
 ## Diário de sessões
 
@@ -663,3 +662,17 @@ JSON por linha). `asmdbg ui [pasta|asmdbg.toml|exe]` abre a UI.
   na barra de status (vermelho quando o crash é de alinhamento), verificação de alinhamento
   em runtime pela UI.
 - Verificado: `pytest` inteiro 395 passed; UI compila sem avisos.
+
+### Sessão 4 (cont.) — 2026-11-21 — F9 (empacotamento e documentação) — concluída
+- Feito: versão 0.1.0; `README.md` (instalação com pipx/pip, configuração, uso das três
+  peças, tabela de regras, UI, integração com o CLion — Ferramenta Externa com
+  `ui "$ProjectFileDir$" --line "$FilePath$:$LineNumber$"`, Abrir no CLion, Anexar a PID —,
+  exemplo); `asmdbg ui --build` publica a UI em `%LOCALAPPDATA%/asmdbg/ui`; a UI acha o
+  Python por `ASMDBG_PYTHON` (o `asmdbg ui` define) ou pelo `.venv` do clone; `asmdbg serve`
+  termina os pedidos pendentes quando a entrada fecha.
+- Verificado: venv novo (Python 3.14 do host) + `pip install .` (não editável): `asmdbg
+  --version`, `check` (exit 1, STK001) e `run` (exit 3, crash explicado) rodando do
+  site-packages; `dotnet publish` da UI para uma pasta fora do repositório + backend
+  instalado: abriu o crashdemo, F5, crash explicado na tela. `pytest` 395 passed.
+- Pendências: instalação em outra máquina; validação manual da UI com cliques; respostas
+  das Dúvidas abertas.

@@ -31,7 +31,10 @@ public sealed class Backend : IDisposable
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             StandardInputEncoding = new UTF8Encoding(false),
         };
-        psi.Environment["PYTHONPATH"] = RepoRoot;
+        // Com ASMDBG_PYTHON (lancado por 'asmdbg ui') usa o pacote instalado; senao, o clone do repositorio.
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASMDBG_PYTHON")) &&
+            File.Exists(Path.Combine(RepoRoot, "asmdbg", "__init__.py")))
+            psi.Environment["PYTHONPATH"] = RepoRoot;
         psi.Environment["PYTHONIOENCODING"] = "utf-8";
         _proc = Process.Start(psi) ?? throw new InvalidOperationException("nao consegui iniciar o Python");
         _proc.OutputDataReceived += (_, e) => { if (e.Data != null) OnLine(e.Data); };

@@ -52,7 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("serve", help="protocolo JSON (stdin/stdout) usado pela UI desktop")
 
     p_ui = sub.add_parser("ui", help="interface desktop")
-    p_ui.add_argument("target", nargs="?", default=None, help="asmdbg.toml ou executavel")
+    p_ui.add_argument("target", nargs="?", default=None, help="pasta do projeto, asmdbg.toml ou executavel")
+    p_ui.add_argument("--build", action="store_true", help="compila/instala a UI (SDK .NET 10) antes de abrir")
 
     args = parser.parse_args(argv)
 
@@ -69,5 +70,5 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "ui":
         from asmdbg.ui.app import run_ui
 
-        return run_ui(args.target)
+        return run_ui(args.target, build=args.build)
     return 2
