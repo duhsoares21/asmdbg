@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.7 (2026-11-21)
+Versão do documento: 1.8 (2026-11-21)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -281,6 +281,17 @@ tests/corpus/_shared/wrapper_sysv.c    protótipos do wrapper real, sem headers 
 
 ## Achados conhecidos no Brick Smash atual (leitura manual, a confirmar pela ferramenta)
 
+Confirmados pela F4 (`tests/test_report.py` fixa as contagens; relatório completo:
+`asmdbg check --config asmdbg.toml --root <Brick Smash>` = 100 achados, 56 erros):
+- MEM004: as 40 instruções do levantamento preliminar, todas confirmadas.
+- HYG001 (9): render.asm `ScoreValueTexture` e `x`, `y`, `width`, `height` (externs que
+  ninguém exporta), HUD.asm `TTF_UpdateText_sysv` e `TTF_GetTextSize_sysv` (não existem
+  no wrapper), game.asm `offset`, window.asm `LoadWAV` (audio.asm declara `global LoadWAV`
+  mas não define o label: erro de link se for usado).
+- HYG003 (27): externs nunca usados (render.asm `IntToString`, `current_brick_count`...;
+  audio.asm 5 wrappers de áudio; input.asm `Paddle`, `Ball`, `printf`; etc.).
+- `printf` entrou em `known_externs` do asmdbg.toml de exemplo (vem da CRT).
+
 Confirmados pela F3 (`tests/test_values.py` fixa a lista): ABI001 brick.asm:78 (r12 em
 `Brick`) e ball_animation.asm:32 (ebx em `Ball_Animation`); ABI002 ball.asm:811 e 871
 (rdx lido depois de `call AddScore`). Nenhum PRT no estado atual (os exemplos PRT do
@@ -343,7 +354,7 @@ Nada foi alterado no Brick Smash.
 | F1 | Front-end NASM: leitura do compile_commands.json, `nasm -E` com os mesmos -D/-I, parser de instruções, labels (locais `.x`), seções, símbolos de dados com tamanho, struc/endstruc | Brick Smash inteiro parseado sem erro; tabela de símbolos confere com listagem `nasm -l` | Concluída (2026-11-21; conferência feita com a tabela de símbolos do objeto, ver "Parser e tabela de símbolos") |
 | F2 | CFG por função, rastreio do deslocamento de RSP (push/pop/sub/add/and/leave/mov rsp,rbp), propagação interprocedural a partir dos entry points; STK001–STK005 | Detecta a cadeia do crash do Brick Smash em uma cópia do estado antigo do código (corpus) | Concluída (2026-11-21) |
 | F3 | Protótipos C via libclang; modelos SysV/Win64; regras por símbolo; PRT001–PRT004, ABI001–ABI002 | Casos PRT do corpus detectados; sem falsos positivos no Brick Smash atual além dos conhecidos | Concluída (2026-11-21) |
-| F4 | MEM001–MEM004, HYG001–HYG003; CLI `asmdbg check`; relatórios texto/JSON/SARIF; asmdbg.toml; supressões | Rodar no Brick Smash e em um segundo projeto; SARIF abre no CLion/VS Code | Pendente |
+| F4 | MEM001–MEM004, HYG001–HYG003; CLI `asmdbg check`; relatórios texto/JSON/SARIF; asmdbg.toml; supressões | Rodar no Brick Smash e em um segundo projeto; SARIF abre no CLion/VS Code | Concluída (2026-11-21; segundo projeto = `examples/crashdemo`; abrir o SARIF no CLion/VS Code fica para o usuário conferir, ver Dúvidas) |
 | F5 | Backend gdb MI: sessão, breakpoints, step, leitura de registradores/memória/bt; "explicar crash" (instrução que falhou, movaps desalinhado, origem do ponteiro); mapa de DLLs carregadas e de onde vieram | `asmdbg run` reproduz e explica o crash antigo do harfbuzz | Pendente |
 | F6 | Verificador de alinhamento em runtime (breakpoints silenciosos na entrada das funções); watchpoints de hardware tipados por símbolo | Detecta em runtime os mesmos casos da F2 | Pendente |
 | F7 | UI desktop MVP (referência: MonitorVGA): código asm/C com breakpoints na margem, disassembly, step/continue, registradores com destaque de mudança e RSP mod 16, bt clicável; abrir projeto (asmdbg.toml/CMake do CLion) ou executável | Depurar o Brick Smash só pela UI | Pendente |
@@ -384,19 +395,22 @@ ausência de falso positivo das famílias já implementadas.
 3. (F3) O leitor de protótipos é próprio (sem libclang, nenhuma dependência nova); cobre o
    wrapper e headers simples. Instalar `libclang` (pip) para headers complexos do SDL, ou
    manter assim?
-4. (UI) O MonitorVGA é C#/WinForms? A UI do asmdbg deve ser no mesmo stack (C# .NET) falando
+4. (F4) Abrir o SARIF no CLion (plugin SARIF/Qodana) e no VS Code (extensão SARIF Viewer)
+   não dá para conferir daqui: gere com `asmdbg check ... --format sarif -o asmdbg.sarif`
+   e confira se as marcações aparecem. Existe um segundo projeto NASM real para validar,
+   além do `examples/crashdemo`?
+5. (F4) audio.asm tem `global LoadWAV` sem o label: criar uma regra (HYG004 "global sem
+   definição")?
+6. (UI) O MonitorVGA é C#/WinForms? A UI do asmdbg deve ser no mesmo stack (C# .NET) falando
    com o núcleo Python (processo/JSON), ou Python desktop (PySide6/Qt)? Decisão provisória
    anotada na fase F7.
 
-## Handoff — próxima sessão: F4 (MEM, HYG, CLI, relatórios)
+## Handoff — próxima sessão: F5 (backend gdb MI)
 
-Estado: F3 concluída. `api.check` roda STK (stack.py) e ABI/PRT (values.py, fluxo de valores
-por registrador com tipos C). Próximo: `analysis/memory.py` (MEM001–MEM004 sobre
-`Mem.size`, `Symbol.size/unit`, `Struc`), `analysis/hygiene.py` (HYG001–HYG003 com
-`table.externs`, `scan.directives` (%define ativos), `CProtos.funcs/variables`,
-`known_externs`), `report/` (texto com cadeia, JSON, SARIF 2.1.0), CLI `check --format`.
-Candidatos já vistos no Brick Smash para HYG001: `ScoreValueTexture`, `LoadWAV`, `offset`,
-`printf` (printf é da CRT: precisa de `known_externs` ou de header da libc).
+Estado: F4 concluída; analisador estático completo (CLI `asmdbg check`, texto/JSON/SARIF).
+Alvo de teste da F5/F6: `examples/crashdemo` (`python examples/crashdemo/build.py <saída>`
+gera `crashdemo.exe` com nasm `-g -F cv8` + gcc do CLion; quebra com access violation em
+`movaps` dentro de `Render`, chamado desalinhado por `Step`). gdb do CLion (ver Ambiente).
 
 ## Diário de sessões
 
@@ -540,3 +554,20 @@ Candidatos já vistos no Brick Smash para HYG001: `ScoreValueTexture`, `LoadWAV`
     `pytest -m detection`: 31 passed, 7 failed (só MEM/HYG, fase F4).
   - Brick Smash: exatamente os 4 achados ABI conhecidos; 1 falso positivo encontrado e
     corrigido no caminho (`movss xmm2, xmm3` não lê xmm2). Brick Smash não foi alterado.
+
+### Sessão 4 (cont.) — 2026-11-21 — F4 (MEM, HYG, CLI, relatórios) — concluída
+- Feito:
+  - `analysis/memory.py`: MEM001–MEM003 (largura do acesso por tamanho explícito,
+    registrador ou instrução SSE; símbolo + offset constante) e MEM004 (instruções inteiras
+    sem tamanho; não reporta alvo provadamente de 1 byte).
+  - `analysis/hygiene.py`: HYG001 (extern sem global/protótipo/variável C/known_externs),
+    HYG002 (%define ativo para identificador não declarado), HYG003 (extern sem referência).
+  - `report/formats.py`: texto (cadeia, origem, relacionados), JSON, SARIF 2.1.0.
+  - CLI: `check --config --root --format text|json|sarif -o`; exit 0/1/2. Config: `sources`
+    aceita glob, chave nova `cwd` (diretório do NASM); `ProjectConfig.load(path, root=)`.
+  - asmdbg.toml de exemplo agora roda no Brick Smash sem o compile_commands desatualizado.
+  - Segundo projeto `examples/crashdemo` (Win64 direto, C + NASM): STK001 detectado, e o
+    executável realmente quebra (access violation); a versão corrigida roda e o check fica
+    limpo. Novo caso STK006 ganhou `known_externs = ["consume"]`.
+- Verificado: `pytest` inteiro 384 passed (todas as variantes de detecção do corpus verdes).
+  Brick Smash: 100 achados, conferidos por amostragem no fonte; Brick Smash não alterado.

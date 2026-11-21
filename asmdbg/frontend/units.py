@@ -164,7 +164,7 @@ def load_units(cfg: ProjectConfig) -> list[NasmUnit]:
         units.append(
             NasmUnit(
                 source=Path(src).resolve(),
-                cwd=cfg.root,
+                cwd=cfg.cwd or cfg.root,
                 format=cfg.nasm_format,
                 defines=list(cfg.defines),
                 include_dirs=list(extra_inc),

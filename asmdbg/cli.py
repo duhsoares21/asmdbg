@@ -10,6 +10,26 @@ from asmdbg import __version__, api
 from asmdbg.config import ProjectConfig
 
 
+def _check(args) -> int:
+    from asmdbg.frontend.preprocess import PreprocessError
+    from asmdbg.frontend.units import CompileCommandsError
+    from asmdbg.report.formats import FORMATS
+
+    try:
+        config = ProjectConfig.load(args.config, root=args.root)
+        findings = api.check(config)
+    except (OSError, ValueError, PreprocessError, CompileCommandsError) as exc:
+        print(f"asmdbg: {exc}", file=sys.stderr)
+        return 2
+    text = FORMATS[args.format](findings)
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+        print(FORMATS["text"](findings).splitlines()[-1])
+    else:
+        sys.stdout.write(text)
+    return 1 if findings else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="asmdbg")
     parser.add_argument("--version", action="version", version=f"asmdbg {__version__}")
@@ -17,22 +37,31 @@ def main(argv: list[str] | None = None) -> int:
 
     p_check = sub.add_parser("check", help="analise estatica")
     p_check.add_argument("--config", type=Path, default=Path("asmdbg.toml"))
+    p_check.add_argument("--root", type=Path, default=None, help="raiz do projeto (padrao: pasta do asmdbg.toml)")
+    p_check.add_argument("--format", choices=["text", "json", "sarif"], default="text")
+    p_check.add_argument("--output", "-o", type=Path, default=None)
 
-    sub.add_parser("run", help="depuracao via gdb (F5)")
-    sub.add_parser("ui", help="interface web local (F7)")
+    p_run = sub.add_parser("run", help="depuracao via gdb")
+    p_run.add_argument("--config", type=Path, default=None)
+    p_run.add_argument("--root", type=Path, default=None)
+    p_run.add_argument("--gdb", default=None, help="executavel do gdb")
+    p_run.add_argument("--check-alignment", action="store_true", help="verificador de alinhamento em runtime")
+    p_run.add_argument("program", type=Path)
+    p_run.add_argument("args", nargs=argparse.REMAINDER)
+
+    p_ui = sub.add_parser("ui", help="interface desktop")
+    p_ui.add_argument("target", nargs="?", default=None, help="asmdbg.toml ou executavel")
 
     args = parser.parse_args(argv)
 
     if args.command == "check":
-        config = ProjectConfig.load(args.config)
-        try:
-            findings = api.check(config)
-        except NotImplementedError as exc:
-            print(f"asmdbg: {exc}", file=sys.stderr)
-            return 2
-        for f in findings:
-            print(f"{f.location.file}:{f.location.line}: {f.severity.value} {f.id}: {f.message}")
-        return 1 if findings else 0
+        return _check(args)
+    if args.command == "run":
+        from asmdbg.gdb.runner import run_cli
 
-    print(f"asmdbg: comando '{args.command}' ainda nao implementado", file=sys.stderr)
+        return run_cli(args)
+    if args.command == "ui":
+        from asmdbg.ui.app import run_ui
+
+        return run_ui(args.target)
     return 2

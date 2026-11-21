@@ -11,6 +11,7 @@ rastreavel e nao gera aviso."""
 entry_points = ["Grow", "Dispatch"]
 default_abi = "sysv"
 internal_abi = "sysv"
+known_externs = ["consume"]
 
 [variants.bad]
 files = ["bad.asm"]

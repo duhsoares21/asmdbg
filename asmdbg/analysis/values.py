@@ -97,14 +97,11 @@ class FuncResult:
 
 
 class ValueAnalysis:
-    def __init__(self, prog: Program):
+    def __init__(self, prog: Program, protos: CProtos | None = None):
         self.p = prog
         cfg = prog.cfg
         self.internal_abi = ABIS[cfg.internal_abi]
-        wanted = set()
-        for u in prog.units:
-            wanted |= set(u.table.externs)
-        self.protos: CProtos = load_protos(cfg.c_sources, cfg.c_include_dirs, wanted, llp64=cfg.default_abi == "win64")
+        self.protos: CProtos = protos if protos is not None else project_protos(prog)
         self.effect: dict = {}
         self.results: dict = {}
         self.content: dict[SymKey, CType] = {}
@@ -528,5 +525,14 @@ def _cls(t: CType) -> str:
     return "unknown"
 
 
-def check_values(prog: Program) -> list[Finding]:
-    return ValueAnalysis(prog).run()
+def project_protos(prog: Program) -> CProtos:
+    """Prototipos dos c_sources + declaracoes dos externs encontradas nos headers."""
+    cfg = prog.cfg
+    wanted: set[str] = set()
+    for u in prog.units:
+        wanted |= set(u.table.externs)
+    return load_protos(cfg.c_sources, cfg.c_include_dirs, wanted, llp64=cfg.default_abi == "win64")
+
+
+def check_values(prog: Program, protos: CProtos | None = None) -> list[Finding]:
+    return ValueAnalysis(prog, protos).run()

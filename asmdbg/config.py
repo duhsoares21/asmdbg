@@ -35,6 +35,7 @@ class ProjectConfig:
     # Formato de saida do NASM (-f) para fontes sem compile_commands; None = deduz de default_abi.
     format: str | None = None
     nasm: str | None = None  # executavel do NASM; None = o do compile_commands ou o do PATH
+    cwd: Path | None = None  # diretorio de trabalho do NASM para 'sources' (padrao: root)
 
     @property
     def nasm_format(self) -> str:
@@ -45,7 +46,13 @@ class ProjectConfig:
         root = Path(root)
 
         def paths(key: str) -> list[Path]:
-            return [(root / p).resolve() for p in data.get(key, [])]
+            out: list[Path] = []
+            for p in data.get(key, []):
+                if any(ch in str(p) for ch in "*?["):  # padrao glob relativo a raiz
+                    out += sorted(q.resolve() for q in root.glob(str(p)))
+                else:
+                    out.append((root / p).resolve())
+            return out
 
         rules = [AbiRule(r["match"], r["abi"]) for r in data.get("abi_rule", [])]
         for abi in [data.get("default_abi", "sysv"), data.get("internal_abi", "sysv"), *(r.abi for r in rules)]:
@@ -69,10 +76,12 @@ class ProjectConfig:
             suppress=dict(data.get("suppress", {})),
             format=data.get("format"),
             nasm=data.get("nasm"),
+            cwd=(root / data["cwd"]).resolve() if data.get("cwd") else None,
         )
 
     @classmethod
-    def load(cls, path: Path) -> "ProjectConfig":
+    def load(cls, path: Path, root: Path | None = None) -> "ProjectConfig":
+        """Le o asmdbg.toml; caminhos relativos a 'root' (padrao: pasta do arquivo)."""
         path = Path(path)
         with path.open("rb") as f:
-            return cls.from_dict(tomllib.load(f), path.parent)
+            return cls.from_dict(tomllib.load(f), Path(root) if root is not None else path.parent)
