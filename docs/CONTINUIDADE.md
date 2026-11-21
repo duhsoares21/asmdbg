@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.9 (2026-11-21)
+Versão do documento: 1.10 (2026-11-21)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -356,7 +356,7 @@ Nada foi alterado no Brick Smash.
 | F3 | Protótipos C via libclang; modelos SysV/Win64; regras por símbolo; PRT001–PRT004, ABI001–ABI002 | Casos PRT do corpus detectados; sem falsos positivos no Brick Smash atual além dos conhecidos | Concluída (2026-11-21) |
 | F4 | MEM001–MEM004, HYG001–HYG003; CLI `asmdbg check`; relatórios texto/JSON/SARIF; asmdbg.toml; supressões | Rodar no Brick Smash e em um segundo projeto; SARIF abre no CLion/VS Code | Concluída (2026-11-21; segundo projeto = `examples/crashdemo`; abrir o SARIF no CLion/VS Code fica para o usuário conferir, ver Dúvidas) |
 | F5 | Backend gdb MI: sessão, breakpoints, step, leitura de registradores/memória/bt; "explicar crash" (instrução que falhou, movaps desalinhado, origem do ponteiro); mapa de DLLs carregadas e de onde vieram | `asmdbg run` reproduz e explica o crash antigo do harfbuzz | Concluída (2026-11-21) com o `examples/crashdemo` (mesma classe de crash); o build do Brick Smash antigo fica pendente (ver Dúvidas) |
-| F6 | Verificador de alinhamento em runtime (breakpoints silenciosos na entrada das funções); watchpoints de hardware tipados por símbolo | Detecta em runtime os mesmos casos da F2 | Pendente |
+| F6 | Verificador de alinhamento em runtime (breakpoints silenciosos na entrada das funções); watchpoints de hardware tipados por símbolo | Detecta em runtime os mesmos casos da F2 | Concluída (2026-11-21) |
 | F7 | UI desktop MVP (referência: MonitorVGA): código asm/C com breakpoints na margem, disassembly, step/continue, registradores com destaque de mudança e RSP mod 16, bt clicável; abrir projeto (asmdbg.toml/CMake do CLion) ou executável | Depurar o Brick Smash só pela UI | Pendente |
 | F8 | UI avançada: pilha visual por frame com alinhamento, memória tipada por símbolos/struc, xmm como float, achados do analisador no código, console gdb | — | Pendente |
 | F9 | Empacotamento (pip/pipx), documentação de uso, validação em outro projeto | Instalação limpa em outra máquina/projeto | Pendente |
@@ -411,15 +411,10 @@ ausência de falso positivo das famílias já implementadas.
    com o núcleo Python (processo/JSON), ou Python desktop (PySide6/Qt)? Decisão provisória
    anotada na fase F7.
 
-## Handoff — próxima sessão: F6 (alinhamento em runtime, watchpoints tipados)
+## Handoff — próxima sessão: F7 (UI desktop MVP)
 
-Estado: F5 concluída. `asmdbg/gdb/`: `mi.py` (protocolo + processo), `srcmap.py` (endereço
-↔ linha .asm via listagem do texto do `nasm -E`), `session.py` (execução, breakpoints em
-linhas .asm, registradores, memória, backtrace que atravessa asm usando a profundidade de
-pilha da F2, DLLs), `explain.py`, `runner.py` (`asmdbg run`). F6: `gdb/aligncheck.py`
-(o runner já chama `AlignmentChecker(s).run()/.report()` com `--check-alignment`):
-breakpoints silenciosos na entrada de cada função asm (endereços via `SourceMap`) e nos
-calls externos; watchpoints de hardware por símbolo com tamanho do `SymbolTable`.
+Estado: F6 concluída; CLI + backend completos (`asmdbg check`, `asmdbg run
+[--check-alignment]`). A UI fala com `asmdbg.gdb.session.Session` (e `api.check`).
 
 ## Diário de sessões
 
@@ -604,3 +599,15 @@ calls externos; watchpoints de hardware por símbolo com tamanho do `SymbolTable
   crashdemo é explicado (movaps, 8 mod 16, call desalinhado em game.asm:36, STK001 do
   analisador, pilha Render → Step → GameLoop → main); breakpoint em game.asm:22 para no
   `call Render` com RSP 0 mod 16 e o stepi entra em Render com 8 mod 16.
+
+### Sessão 4 (cont.) — 2026-11-21 — F6 (alinhamento em runtime, watchpoints) — concluída
+- Feito: `gdb/aligncheck.py`: `AlignmentChecker` (breakpoints silenciosos na entrada de
+  cada função asm — RSP tem de ser 8 mod 16 — e em cada call externo/indireto — 0 mod 16;
+  ponto desarmado após a 1ª violação ou 20 passagens boas; pilha de cada violação pelo
+  `full_backtrace`); `watch_symbol` (watchpoint de hardware com tamanho e tipo do símbolo
+  ou campo de struc: `*(unsigned int*)addr`, float/double para dados com literal float).
+  `asmdbg run --check-alignment`.
+- Verificado: `tests/test_runtime.py` monta o caso STK001-bad do corpus (a cadeia do crash
+  antigo) num .exe real e o verificador acha exatamente os calls do STK001 estático e as
+  entradas desalinhadas que a F2 deduz (Process_Ball, AddScore, UpdateScore, UpdateText);
+  watchpoint em `current` (resd 1) dispara no `inc dword [current]` do game.asm.
