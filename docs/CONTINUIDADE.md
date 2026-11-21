@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.1 (2026-11-21)
+Versão do documento: 1.2 (2026-11-21)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -13,7 +13,9 @@ Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplata
   de status e o diário da última sessão.
 - Ao terminar a fase: atualizar a tabela, escrever a entrada no diário (o que foi
   feito, o que foi verificado, pendências) e subir a versão do documento.
-- O usuário revisa e faz os commits entre as fases. O agente não faz commit.
+- O usuário revisa entre as fases. Desde a sessão 2 o agente está autorizado a commitar
+  neste repositório ao fim de cada sessão (testes verdes, documento atualizado). Nunca
+  commitar nem escrever nada no Brick Smash.
 - O código do Brick Smash é somente leitura: pode ser lido, nunca alterado de forma
   alguma. Casos de teste derivados dele são copiados para `tests/corpus/`.
 
@@ -39,6 +41,11 @@ Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplata
   na F3; clang-tidy/cppcheck opcionais, integrados só se presentes.
 - 2026-11-21: venv criado com `C:/Users/edusc/AppData/Local/Programs/Python/Python314/python.exe`
   (3.14.7) + pytest 9.2.0. NASM no PATH (`C:/Program Files/NASM`).
+- 2026-11-21: o `cmake-build-debug/compile_commands.json` do Brick Smash está desatualizado
+  (11/10): lista só 10 dos 16 .asm (faltam audio, HUD, brick, powerup, score,
+  ball_animation) e não tem `-DWIN32`/`-g` que o CMakeLists.txt atual passa. Só o usuário
+  pode regenerar (recarregar o CMake no CLion). Até lá os testes usam fontes e flags
+  espelhando o CMakeLists (`-DWIN32 -I<raiz>/includes/ -f win64`, cwd = cmake-build-debug).
 
 Comandos (a partir da raiz do repositório):
 
@@ -60,6 +67,9 @@ asmdbg/
     catalog.py    # IDs, títulos, severidade, fase (fonte de verdade em código)
     findings.py   # Finding / Location
     frontend/     # F1: compile_commands, nasm -E, parser, símbolos, struc
+      units.py        # NasmUnit: fonte + cwd + -f/-D/-I; compile_commands + toml
+      directives.py   # varredura do fonte original: %if ativo, %define, %macro, %include
+      preprocess.py   # nasm -E + %line -> (pos, site) por linha; reconcile dos %if
     analysis/     # F2–F4: CFG, pilha, ABI, protótipos, largura, higiene
     abi/          # modelos SysV e Win64; regras por destino de chamada
     cprotos/      # F3: leitura de protótipos C via libclang
@@ -107,6 +117,30 @@ senão o TOML as coloca dentro da regra.
 - `known_externs`: símbolos de bibliotecas sem protótipo disponível (resolvem HYG001).
 - `[types]`: tipo C do conteúdo de símbolos de dados, quando a inferência não basta.
 - `[suppress]`: `"arquivo:símbolo" = "ID"`.
+- `format` (opcional): `-f` do NASM para fontes fora do compile_commands; padrão `win64`
+  se `default_abi = "win64"`, senão `elf64`. `nasm` (opcional): executável do NASM.
+- Com `build_dir`, `defines`/`include_dirs` do toml são somados às flags de cada entrada do
+  compile_commands, e `sources` que não estiverem nele entram com as flags do toml.
+
+### Mapeamento nasm -E → fonte original (F1, sessão 2)
+
+- `%line N+M arquivo`: a próxima linha veio de `arquivo:N` e cada linha seguinte avança M.
+  `M = 0` = expansão de macro embutida (struc/istruc/at...), tudo na linha da chamada.
+- NASM 3: a expansão de macro definida com `%macro` é marcada com a linha da DEFINIÇÃO
+  (ex.: `SDL_FRECT` → SDL_structs.inc:9). Cada linha pré-processada guarda `pos` (origem do
+  texto) e `site` (onde reportar). Para corpo de `%macro`, `site` = primeira chamada da
+  macro (registrada pela varredura) a partir da última posição vista fora de corpo de macro.
+  Não dá para usar "linha de retomada − 1": o NASM pula linhas vazias ao retomar. Chamadas
+  em linhas seguidas (ex.: `LEVEL_BRICK` nos níveis) não emitem nada entre si; o NASM abre
+  cada expansão com um `%line` para o corpo, e um `%line` que volta a uma linha já vista do
+  corpo da mesma macro marca uma nova expansão (próxima chamada).
+- Achados sempre usam `site`.
+- Varredura de diretivas (sem o NASM): avalia `%ifdef/%ifndef/%elif*`, `%ifidn(i)`
+  (inclusive `__OUTPUT_FORMAT__`), `%ifmacro`, `%if/%elif` com expressão inteira; resolve
+  `%include` como o NASM (cwd, depois cada `-I` concatenado). Condição não suportada vira
+  `None` e `reconcile` decide pelo que o NASM emitiu (ramo com linha de código emitida =
+  ativo). Divergência entre avaliação própria e saída do NASM vira `Conflict` (testes
+  exigem zero).
 
 ## Catálogo de detecções (especificação final)
 
@@ -218,7 +252,7 @@ Nada foi alterado no Brick Smash.
 | Fase | Conteúdo | Critério de pronto | Status |
 |---|---|---|---|
 | F0 | Esqueleto do repo, especificação final do catálogo, corpus de testes (um caso mínimo por ID com exemplo real) e resultado esperado de cada um | `pytest` roda; corpus montado; testes esperados falham (RED) | Concluída (2026-11-21) |
-| F1 | Front-end NASM: leitura do compile_commands.json, `nasm -E` com os mesmos -D/-I, parser de instruções, labels (locais `.x`), seções, símbolos de dados com tamanho, struc/endstruc | Brick Smash inteiro parseado sem erro; tabela de símbolos confere com listagem `nasm -l` | Pendente |
+| F1 | Front-end NASM: leitura do compile_commands.json, `nasm -E` com os mesmos -D/-I, parser de instruções, labels (locais `.x`), seções, símbolos de dados com tamanho, struc/endstruc | Brick Smash inteiro parseado sem erro; tabela de símbolos confere com listagem `nasm -l` | Em andamento: compile_commands, `nasm -E`, mapeamento de linhas e diretivas prontos (sessão 2); falta parser/símbolos/struc |
 | F2 | CFG por função, rastreio do deslocamento de RSP (push/pop/sub/add/and/leave/mov rsp,rbp), propagação interprocedural a partir dos entry points; STK001–STK005 | Detecta a cadeia do crash do Brick Smash em uma cópia do estado antigo do código (corpus) | Pendente |
 | F3 | Protótipos C via libclang; modelos SysV/Win64; regras por símbolo; PRT001–PRT004, ABI001–ABI002 | Casos PRT do corpus detectados; sem falsos positivos no Brick Smash atual além dos conhecidos | Pendente |
 | F4 | MEM001–MEM003, HYG001–HYG003; CLI `asmdbg check`; relatórios texto/JSON/SARIF; asmdbg.toml; supressões | Rodar no Brick Smash e em um segundo projeto; SARIF abre no CLion/VS Code | Pendente |
@@ -283,3 +317,33 @@ ausência de falso positivo das famílias já implementadas.
   - A F1 precisa mapear linhas do `nasm -E` de volta ao fonte original (marcadores
     `%line`) e preservar diretivas `%define`/`%if` para a HYG002.
   - Os achados reais do Brick Smash atual foram levantados à mão; a F3/F4 confirma.
+
+### Sessão 2 — 2026-11-21 — F1, parte 1 (mapeamento nasm -E → fonte)
+- Feito:
+  - `frontend/units.py`: `NasmUnit`; leitura do compile_commands.json (`command` com regras
+    de aspas do Windows ou `arguments`), extração de `-f/-D/-I`, soma com o asmdbg.toml.
+  - `frontend/directives.py`: varredura do fonte original com avaliação de `%if`, registro
+    de `%define`/`%undef`/`%assign`, `%include` resolvido como o NASM, corpos de `%macro` e
+    linhas que chamam macros.
+  - `frontend/preprocess.py`: `nasm -E` com as flags da unidade, `%line` → `pos`/`site` por
+    linha (expansões de `%macro` vão para a linha da chamada), `reconcile` dos `%if`.
+  - `ProjectConfig`: chaves `format` e `nasm`.
+  - `tests/test_frontend.py` (51 testes): quoting do Windows, compile_commands sintético,
+    parser de `%line` (inclusive expansões seguidas), avaliação de condicionais,
+    includes/macros, todo o corpus e os 16 .asm do Brick Smash (win64 com WIN32 e elf64 sem).
+- Verificado:
+  - `pytest -m "not detection"`: 205 passed. `pytest -m detection`: 34 failed (RED, esperado).
+  - Brick Smash: 16 fontes × 2 configurações sem conflito de `%if`, sem ramo sem avaliação,
+    sem include não resolvido; primeira palavra de cada linha emitida confere com o fonte
+    (exceto expansões de struc/istruc, que vão para a linha da chamada, como deve ser);
+    o conjunto de `site`s de expansões é exatamente o conjunto de chamadas de `%macro`
+    (cada `LEVEL_BRICK` com os seus 5 `dd`).
+  - Primeira versão juntava chamadas seguidas na mesma linha; corrigido e coberto por teste.
+  - Brick Smash não foi alterado (só leitura e `nasm -E` para stdout).
+- Pendências:
+  - Resto da F1: parser de instruções, labels (locais `.x`), seções, símbolos de dados com
+    tamanho, struc/endstruc, conferência com `nasm -l`.
+  - Usuário: regenerar o compile_commands.json do Brick Smash (recarregar o CMake) para o
+    asmdbg poder usar `build_dir` em vez de flags espelhadas.
+  - Limites não testados: macro que chama outra macro deve atribuir tudo à chamada externa
+    (pelo desenho); macros com `%rep` interno não foram exercitadas.

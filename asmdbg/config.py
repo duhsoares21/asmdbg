@@ -32,6 +32,13 @@ class ProjectConfig:
     known_externs: list[str] = field(default_factory=list)
     types: dict[str, str] = field(default_factory=dict)  # simbolo -> tipo C do conteudo
     suppress: dict[str, str] = field(default_factory=dict)
+    # Formato de saida do NASM (-f) para fontes sem compile_commands; None = deduz de default_abi.
+    format: str | None = None
+    nasm: str | None = None  # executavel do NASM; None = o do compile_commands ou o do PATH
+
+    @property
+    def nasm_format(self) -> str:
+        return self.format or ("win64" if self.default_abi == "win64" else "elf64")
 
     @classmethod
     def from_dict(cls, data: dict, root: Path) -> "ProjectConfig":
@@ -60,6 +67,8 @@ class ProjectConfig:
             known_externs=list(data.get("known_externs", [])),
             types=dict(data.get("types", {})),
             suppress=dict(data.get("suppress", {})),
+            format=data.get("format"),
+            nasm=data.get("nasm"),
         )
 
     @classmethod
