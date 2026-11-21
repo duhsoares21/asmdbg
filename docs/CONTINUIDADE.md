@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.10 (2026-11-21)
+Versão do documento: 1.11 (2026-11-21)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -281,6 +281,13 @@ tests/corpus/_shared/wrapper_sysv.c    protótipos do wrapper real, sem headers 
 
 ## Achados conhecidos no Brick Smash atual (leitura manual, a confirmar pela ferramenta)
 
+Visto pela F7 (mapa de DLLs do `asmdbg run`/UI no BrickSmash.exe): **o `harfbuzz.dll`
+carregado vem de `C:\Program Files\gstreamer.0\msvc_x86_64in\`** (junto com
+`freetype-6.dll`, `glib-2.0-0.dll`, `intl-8.dll`, `z-1.dll`, `pcre2-8-0.dll`, `bz2.dll`,
+`png16.dll`), não de `cmake-build-debug`: o SDL_ttf do projeto está usando o harfbuzz do
+GStreamer achado no PATH. É candidato forte a causa (ou agravante) do crash antigo "no
+harfbuzz" e a crashes futuros por versão incompatível.
+
 Confirmados pela F4 (`tests/test_report.py` fixa as contagens; relatório completo:
 `asmdbg check --config asmdbg.toml --root <Brick Smash>` = 100 achados, 56 erros):
 - MEM004: as 40 instruções do levantamento preliminar, todas confirmadas.
@@ -357,8 +364,8 @@ Nada foi alterado no Brick Smash.
 | F4 | MEM001–MEM004, HYG001–HYG003; CLI `asmdbg check`; relatórios texto/JSON/SARIF; asmdbg.toml; supressões | Rodar no Brick Smash e em um segundo projeto; SARIF abre no CLion/VS Code | Concluída (2026-11-21; segundo projeto = `examples/crashdemo`; abrir o SARIF no CLion/VS Code fica para o usuário conferir, ver Dúvidas) |
 | F5 | Backend gdb MI: sessão, breakpoints, step, leitura de registradores/memória/bt; "explicar crash" (instrução que falhou, movaps desalinhado, origem do ponteiro); mapa de DLLs carregadas e de onde vieram | `asmdbg run` reproduz e explica o crash antigo do harfbuzz | Concluída (2026-11-21) com o `examples/crashdemo` (mesma classe de crash); o build do Brick Smash antigo fica pendente (ver Dúvidas) |
 | F6 | Verificador de alinhamento em runtime (breakpoints silenciosos na entrada das funções); watchpoints de hardware tipados por símbolo | Detecta em runtime os mesmos casos da F2 | Concluída (2026-11-21) |
-| F7 | UI desktop MVP (referência: MonitorVGA): código asm/C com breakpoints na margem, disassembly, step/continue, registradores com destaque de mudança e RSP mod 16, bt clicável; abrir projeto (asmdbg.toml/CMake do CLion) ou executável | Depurar o Brick Smash só pela UI | Pendente |
-| F8 | UI avançada: pilha visual por frame com alinhamento, memória tipada por símbolos/struc, xmm como float, achados do analisador no código, console gdb | — | Pendente |
+| F7 | UI desktop MVP (referência: MonitorVGA): código asm/C com breakpoints na margem, disassembly, step/continue, registradores com destaque de mudança e RSP mod 16, bt clicável; abrir projeto (asmdbg.toml/CMake do CLion) ou executável | Depurar o Brick Smash só pela UI | Concluída (2026-11-21): breakpoint em window.asm, passo por linha .asm, pilha até main/CRT no BrickSmash.exe real; clique humano pendente de conferência do usuário |
+| F8 | UI avançada: pilha visual por frame com alinhamento, memória tipada por símbolos/struc, xmm como float, achados do analisador no código, console gdb | — | Concluída (2026-11-21) |
 | F9 | Empacotamento (pip/pipx), documentação de uso, validação em outro projeto | Instalação limpa em outra máquina/projeto | Pendente |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
@@ -407,14 +414,21 @@ ausência de falso positivo das famílias já implementadas.
    build do Brick Smash atual fora da árvore (cópia em pasta temporária, com o SDL de
    `external/`) para validar o `asmdbg run` nele? O crash novo (UpdateHiScore, só quando
    bate o recorde) é um bom alvo.
-7. (UI) O MonitorVGA é C#/WinForms? A UI do asmdbg deve ser no mesmo stack (C# .NET) falando
-   com o núcleo Python (processo/JSON), ou Python desktop (PySide6/Qt)? Decisão provisória
-   anotada na fase F7.
+7. (UI) Decidi fazer a UI no mesmo stack do MonitorVGA (C#/WinForms .NET 10) falando com o
+   núcleo Python por JSON (stdin/stdout). Ok, ou prefere tudo em Python (PySide6)?
+8. (UI) O DLL map mostra o harfbuzz do GStreamer sendo usado pelo Brick Smash (ver Achados
+   conhecidos). Quer que a UI/`asmdbg run` marque como erro DLL de mesmo nome achada em
+   mais de uma pasta do PATH?
+9. (UI) Conferir à mão: clicar na margem para breakpoint, F5/F10/F11, duplo clique numa
+   palavra (abre a memória tipada do símbolo), "Abrir no CLion". Testei por protocolo e por
+   captura de tela, não por cliques reais.
 
-## Handoff — próxima sessão: F7 (UI desktop MVP)
+## Handoff — próxima sessão: F9 (empacotamento, documentação, outro projeto)
 
-Estado: F6 concluída; CLI + backend completos (`asmdbg check`, `asmdbg run
-[--check-alignment]`). A UI fala com `asmdbg.gdb.session.Session` (e `api.check`).
+Estado: F7 e F8 concluídas. UI desktop C#/WinForms (.NET 10) em `ui/AsmdbgUI`, no estilo do
+MonitorVGA (ToolStrip, SplitContainers, ListViews Consolas, StatusStrip, controle de código
+desenhado à mão), conversando com `python -m asmdbg serve` (`asmdbg/ui/server.py`,
+JSON por linha). `asmdbg ui [pasta|asmdbg.toml|exe]` abre a UI.
 
 ## Diário de sessões
 
@@ -611,3 +625,41 @@ Estado: F6 concluída; CLI + backend completos (`asmdbg check`, `asmdbg run
   antigo) num .exe real e o verificador acha exatamente os calls do STK001 estático e as
   entradas desalinhadas que a F2 deduz (Process_Ball, AddScore, UpdateScore, UpdateText);
   watchpoint em `current` (resd 1) dispara no `inc dword [current]` do game.asm.
+
+### Sessão 4 (cont.) — 2026-11-21 — F7 (UI desktop MVP) — concluída
+- Feito:
+  - `asmdbg/ui/server.py` (`asmdbg serve`): open (asmdbg.toml, pasta CLion/CMake ou .exe),
+    check, source (linhas executáveis), break_set/del/list, run/start/cont/step/next/stepi/
+    nexti/finish (step/next por linha .asm e finish pelo endereço de retorno da F2: o gdb não
+    sabe fazer isso sem informação de linha), interrupt, kill, attach (PID), state
+    (registradores com "mudou", xmm em float, pilha de chamadas, disassembly, pilha em
+    memória), explain, memory, symbol, evaluate, console, libraries, watch, align_check.
+  - `asmdbg/ui/project.py`: detecção automática de projeto de pasta (asmdbg.toml; senão
+    compile_commands se estiver completo; senão as fontes; WIN32 do CMakeLists; wrappers
+    sysv_abi → ABI interna + regras por função; headers de external/*/include; executável
+    mais novo em cmake-build-*). No Brick Smash dá exatamente os mesmos 100 achados do
+    asmdbg.toml escrito à mão.
+  - `ui/AsmdbgUI` (C#): árvore de arquivos, funções, editor com margem de breakpoints,
+    linha atual, marcadores e sublinhado dos achados com tooltip (cadeia), realce de sintaxe
+    asm/C; registradores, XMM, pilha de chamadas clicável; abas Achados (com detalhe:
+    cadeia, origem, relacionados), Saída, Disassembly, Pilha (memória), Memória, Console gdb,
+    DLLs (marca as de fora do sistema), Explicação do crash, Alinhamento (runtime); F5, F10,
+    F11, Shift+F11, F7/F8 (instrução), Ctrl+O; Anexar a PID; Abrir no CLion (`--line`); a UI
+    aceita `pasta --line arquivo:linha` (para Ferramenta Externa do CLion).
+  - Config: chave nova `program` (executável do projeto).
+- Verificado: `tests/test_server.py` (protocolo com gdb real no crashdemo e detecção do
+  Brick Smash); UI compilada (0 avisos) e aberta de verdade: capturas de tela do crashdemo
+  (achado STK001 na lista, crash explicado, linha 17 do main.c marcada, pilha Render → Step →
+  GameLoop → main) e do Brick Smash (16 .asm, 105→100 achados depois do ajuste da detecção).
+  BrickSmash.exe real: breakpoint em window.asm:171, `next` vai para a linha 177, pilha
+  create_window → main → __tmainCRTStartup, pilha em memória com o retorno para main.asm:18.
+  Brick Smash não foi alterado (só executado sob o gdb; nenhum arquivo novo na árvore).
+
+### Sessão 4 (cont.) — 2026-11-21 — F8 (UI avançada) — concluída
+- Feito: pilha em memória por frame (coluna Frame, retorno de cada frame, linhas 16 ✓),
+  memória tipada (`símbolo` usa tamanho/elemento/float do SymbolTable; `símbolo@Struc` mostra
+  o array de structs campo a campo), XMM como 4 floats, achados no código (triângulo +
+  sublinhado + tooltip), console gdb, watchpoint de escrita pelo nome do símbolo, RSP mod 16
+  na barra de status (vermelho quando o crash é de alinhamento), verificação de alinhamento
+  em runtime pela UI.
+- Verificado: `pytest` inteiro 395 passed; UI compila sem avisos.

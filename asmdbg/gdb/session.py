@@ -401,3 +401,52 @@ class Session:
             out.append(fr)
             cur = fr
         return out
+
+    # ------------------------------------------------------------ passos por linha .asm
+    def _pc(self) -> int | None:
+        try:
+            return _int(self.evaluate("$pc"))
+        except MIError:
+            return None
+
+    def step_line(self, into: bool, max_steps: int = 20000, timeout: float = 60.0) -> Stop:
+        """step/next em linhas .asm (sem informacao de linha no gdb): instrucao a instrucao
+        ate a linha do fonte mudar. Fora do mapa .asm usa o step/next do gdb."""
+        pc = self._pc()
+        cur = self.asm_line(pc) if pc is not None else None
+        if cur is None:
+            return self.step(timeout) if into else self.next(timeout)
+        site = cur.site
+        st = Stop("end-stepping-range")
+        for _ in range(max_steps):
+            st = self.stepi(timeout) if into else self.nexti(timeout)
+            if st.reason not in ("end-stepping-range",):
+                return st
+            pc = st.addr if st.addr is not None else self._pc()
+            line = self.asm_line(pc) if pc is not None else None
+            if line is None:
+                if into:
+                    return st  # entrou em codigo sem mapa (C, biblioteca): para aqui
+                continue
+            if line.site != site:
+                return st
+        return st
+
+    def finish_asm(self, timeout: float = 120.0) -> Stop:
+        """'Sair da funcao' em asm: o endereco de retorno sai da profundidade de pilha (F2)."""
+        pc = self._pc()
+        cur = self.asm_line(pc) if pc is not None else None
+        an = self.analysis()
+        if cur is None or an is None:
+            return self.finish(timeout)
+        _prog, sm, _ = an
+        d = sm.depth.get((cur.unit, cur.stmt))
+        sp = _int(self.evaluate("$sp"))
+        if d is None or sp is None:
+            return self.finish(timeout)
+        raw = self.read_memory(sp + d, 8)
+        if not raw:
+            return self.finish(timeout)
+        ret = int.from_bytes(raw, "little")
+        self.mi.command(f"-break-insert -t *{ret:#x}")
+        return self.cont(timeout)

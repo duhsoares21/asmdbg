@@ -49,6 +49,8 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("program", type=Path)
     p_run.add_argument("args", nargs=argparse.REMAINDER)
 
+    sub.add_parser("serve", help="protocolo JSON (stdin/stdout) usado pela UI desktop")
+
     p_ui = sub.add_parser("ui", help="interface desktop")
     p_ui.add_argument("target", nargs="?", default=None, help="asmdbg.toml ou executavel")
 
@@ -60,6 +62,10 @@ def main(argv: list[str] | None = None) -> int:
         from asmdbg.gdb.runner import run_cli
 
         return run_cli(args)
+    if args.command == "serve":
+        from asmdbg.ui.server import serve_main
+
+        return serve_main()
     if args.command == "ui":
         from asmdbg.ui.app import run_ui
 

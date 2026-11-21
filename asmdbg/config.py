@@ -36,6 +36,7 @@ class ProjectConfig:
     format: str | None = None
     nasm: str | None = None  # executavel do NASM; None = o do compile_commands ou o do PATH
     cwd: Path | None = None  # diretorio de trabalho do NASM para 'sources' (padrao: root)
+    program: Path | None = None  # executavel para depurar (asmdbg run/ui)
 
     @property
     def nasm_format(self) -> str:
@@ -77,6 +78,7 @@ class ProjectConfig:
             format=data.get("format"),
             nasm=data.get("nasm"),
             cwd=(root / data["cwd"]).resolve() if data.get("cwd") else None,
+            program=(root / data["program"]).resolve() if data.get("program") else None,
         )
 
     @classmethod

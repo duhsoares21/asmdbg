@@ -1,0 +1,91 @@
+"""Deteccao automatica de projeto a partir de uma pasta (projeto aberto no CLion / CMake)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+
+from asmdbg.config import ProjectConfig
+
+SKIP_DIRS = {".git", ".idea", "external", "build", "out", "node_modules", ".venv", "__pycache__"}
+
+
+def _walk(root: Path, suffixes: tuple[str, ...]) -> list[Path]:
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith("cmake-build")]
+        for fn in filenames:
+            if fn.lower().endswith(suffixes):
+                out.append(Path(dirpath) / fn)
+    return sorted(out)
+
+
+def autodetect(folder: Path) -> dict:
+    """Devolve {config, root, cfg, program, notes}. asmdbg.toml na pasta tem prioridade."""
+    folder = folder.resolve()
+    notes: list[str] = []
+    toml = folder / "asmdbg.toml"
+    builds = sorted((p for p in folder.glob("cmake-build-*") if p.is_dir()), key=lambda p: p.name != "cmake-build-debug")
+    program = None
+    for b in builds:
+        exes = sorted(b.glob("*.exe"), key=lambda p: p.stat().st_mtime, reverse=True) or sorted(
+            (p for p in b.iterdir() if p.is_file() and os.access(p, os.X_OK) and not p.suffix), key=lambda p: p.stat().st_mtime,
+            reverse=True)
+        if exes:
+            program = str(exes[0])
+            break
+    if toml.is_file():
+        notes.append(f"usando {toml.name} da pasta")
+        return {"config": str(toml), "root": str(folder), "program": program, "notes": notes}
+    asm = _walk(folder, (".asm", ".nasm"))
+    c_src = _walk(folder, (".c",))
+    inc_dirs = sorted({p.parent for p in _walk(folder, (".inc",))})
+    cmake = (folder / "CMakeLists.txt").read_text(encoding="utf-8", errors="replace") if (folder / "CMakeLists.txt").is_file() else ""
+    data: dict = {"entry_points": ["main"], "default_abi": "win64" if os.name == "nt" else "sysv"}
+    build_dir = None
+    for b in builds:
+        cc = b / "compile_commands.json"
+        if cc.is_file():
+            try:
+                listed = {Path(e["file"]).resolve() for e in json.loads(cc.read_text(encoding="utf-8"))}
+            except (ValueError, KeyError, OSError):
+                listed = set()
+            missing = [a for a in asm if a.resolve() not in listed]
+            if not missing:
+                build_dir = b
+            else:
+                notes.append(f"{b.name}/compile_commands.json nao lista {len(missing)} .asm: usando as fontes da pasta")
+            break
+    if build_dir is not None:
+        data["build_dir"] = str(build_dir.relative_to(folder))
+    else:
+        data["sources"] = [str(a.relative_to(folder)).replace("\\", "/") for a in asm]
+        data["include_dirs"] = [str(d.relative_to(folder)).replace("\\", "/") for d in inc_dirs]
+        if os.name == "nt" and re.search(r"-DWIN32|WIN32", cmake):
+            data["defines"] = ["WIN32"]
+        if builds:
+            data["cwd"] = builds[0].name
+    data["c_sources"] = [str(c.relative_to(folder)).replace("\\", "/") for c in c_src]
+    if any("sysv_abi" in c.read_text(encoding="utf-8", errors="replace") for c in c_src):
+        data["internal_abi"] = "sysv"
+        data["abi_rule"] = [{"match": "*_sysv", "abi": "sysv"}]
+        from asmdbg.cprotos.cparse import load_protos
+
+        protos = load_protos(c_src, [], set(), llp64=os.name == "nt")
+        for name, fn in sorted(protos.funcs.items()):
+            if fn.sysv_attr and not name.endswith("_sysv"):
+                data["abi_rule"].append({"match": name, "abi": "sysv"})
+        notes.append("wrappers sysv_abi encontrados: ABI interna = sysv, regra *_sysv"
+                     + (f" + {len(data['abi_rule']) - 1} funcao(oes) sysv sem o sufixo" if len(data["abi_rule"]) > 1 else ""))
+    else:
+        data["internal_abi"] = data["default_abi"]
+    data["known_externs"] = ["printf", "puts", "putchar", "sprintf", "snprintf", "malloc", "calloc", "realloc", "free",
+                             "memcpy", "memmove", "memset", "strlen", "strcmp", "exit", "abort"]
+    ext = folder / "external"
+    if ext.is_dir():
+        data["c_include_dirs"] = [str(p.relative_to(folder)).replace("\\", "/") for p in sorted(ext.glob("*/include"))]
+    cfg = ProjectConfig.from_dict(data, folder)
+    notes.append(f"configuracao automatica: {len(asm)} .asm, {len(c_src)} .c")
+    return {"config": None, "root": str(folder), "cfg": cfg, "program": program, "notes": notes, "data": data}

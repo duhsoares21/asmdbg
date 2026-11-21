@@ -1,0 +1,517 @@
+"""asmdbg serve: protocolo JSON por linhas (stdin/stdout) para a UI desktop.
+
+Pedido:   {"id": 1, "cmd": "open", "args": {...}}
+Resposta: {"id": 1, "ok": true, "result": {...}}  ou  {"id": 1, "ok": false, "error": "..."}
+Evento:   {"event": "stopped" | "output" | "library" | "state" | "log", ...}
+
+Comandos de execucao (run, cont, step...) rodam numa thread de trabalho; 'interrupt' e
+atendido na hora. Tudo que vai para a UI passa por _send (uma linha JSON por mensagem).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import sys
+import threading
+import traceback
+from pathlib import Path
+
+from asmdbg.config import ProjectConfig
+
+EXEC_CMDS = {"run", "start", "cont", "step", "next", "stepi", "nexti", "finish", "align_check"}
+
+
+def _loc(f) -> dict:
+    return {"file": f.location.file, "line": f.location.line}
+
+
+class Server:
+    def __init__(self, out=None):
+        self.out = out or sys.stdout
+        self.wlock = threading.Lock()
+        self.config: ProjectConfig | None = None
+        self.session = None
+        self.program: Path | None = None
+        self.args: list[str] = []
+        self.breakpoints: dict[str, dict] = {}  # id -> {file, line, gdb}
+        self.next_bp = 1
+        self.prev_regs: dict[str, int] = {}
+        self.findings = []
+        self.jobs: queue.Queue = queue.Queue()
+        self.worker = threading.Thread(target=self._work, daemon=True)
+        self.worker.start()
+
+    # ------------------------------------------------------------ transporte
+    def _send(self, obj: dict) -> None:
+        line = json.dumps(obj, ensure_ascii=False, default=str)
+        with self.wlock:
+            self.out.write(line + "\n")
+            self.out.flush()
+
+    def serve(self, inp=None) -> int:
+        inp = inp or sys.stdin
+        self._send({"event": "hello", "version": _version()})
+        for raw in inp:
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                req = json.loads(raw)
+            except json.JSONDecodeError as e:
+                self._send({"event": "log", "text": f"JSON invalido: {e}"})
+                continue
+            cmd = req.get("cmd", "")
+            if cmd == "quit":
+                done = threading.Event()
+                self.jobs.put(("barrier", done))
+                done.wait()
+                self._reply(req, {"bye": True})
+                break
+            if cmd == "interrupt":
+                self._handle(req)
+            else:
+                self.jobs.put(req)
+        self._close_session()
+        return 0
+
+    def _work(self) -> None:
+        while True:
+            req = self.jobs.get()
+            if isinstance(req, tuple):
+                req[1].set()
+                continue
+            self._handle(req)
+
+    def _reply(self, req: dict, result) -> None:
+        self._send({"id": req.get("id"), "ok": True, "result": result})
+
+    def _handle(self, req: dict) -> None:
+        cmd = req.get("cmd", "")
+        fn = getattr(self, "cmd_" + cmd, None)
+        if fn is None:
+            self._send({"id": req.get("id"), "ok": False, "error": f"comando desconhecido: {cmd}"})
+            return
+        try:
+            self._reply(req, fn(**(req.get("args") or {})))
+        except Exception as e:  # noqa: BLE001 - erro vai para a UI
+            self._send({"id": req.get("id"), "ok": False, "error": str(e) or type(e).__name__,
+                        "trace": traceback.format_exc(limit=6)})
+
+    # ------------------------------------------------------------ projeto
+    def cmd_open(self, config: str | None = None, root: str | None = None, program: str | None = None,
+                 args: list[str] | None = None, folder: str | None = None) -> dict:
+        """Abre um projeto: asmdbg.toml, pasta (CLion/CMake) ou so um executavel."""
+        from asmdbg.ui.project import autodetect
+
+        self._close_session()
+        info = {"notes": []}
+        if folder and not config:
+            det = autodetect(Path(folder))
+            config, root = det.get("config"), det.get("root")
+            program = program or det.get("program")
+            info["notes"] += det.get("notes", [])
+            if det.get("cfg") is not None:
+                self.config = det["cfg"]
+        if config:
+            self.config = ProjectConfig.load(Path(config), root=Path(root) if root else None)
+        if not program and self.config is not None and self.config.program is not None:
+            program = str(self.config.program)
+        self.program = Path(program).resolve() if program else None
+        self.args = list(args or [])
+        self.breakpoints.clear()
+        self.findings = []
+        return self._project_info(info)
+
+    def _project_info(self, info: dict) -> dict:
+        files: list[str] = []
+        functions = []
+        if self.config is not None:
+            from asmdbg.analysis.program import Program
+            from asmdbg.frontend.symbols import load_unit
+            from asmdbg.frontend.units import load_units
+
+            tables = [load_unit(u) for u in load_units(self.config)]
+            seen = set()
+            for t in tables:
+                for f in t.parsed.pp.scan.files:
+                    p = str(Path(f).resolve())
+                    if p not in seen:
+                        seen.add(p)
+                        files.append(p)
+            for c in self.config.c_sources:
+                if str(c) not in seen:
+                    files.append(str(c))
+            prog = Program(self.config, tables)
+            for fn in sorted(prog.functions.values(), key=lambda f: (str(f.site.file), f.site.line)):
+                functions.append({"name": fn.name, "file": str(fn.site.file), "line": fn.site.line})
+        info.update({
+            "root": str(self.config.root) if self.config else None,
+            "program": str(self.program) if self.program else None,
+            "files": files,
+            "functions": functions,
+        })
+        return info
+
+    def cmd_check(self) -> dict:
+        from asmdbg import api
+        from asmdbg.report.formats import to_dict
+
+        if self.config is None:
+            raise ValueError("abra um projeto (asmdbg.toml ou pasta) para analisar")
+        self.findings = api.check(self.config)
+        out = []
+        for f in self.findings:
+            d = to_dict(f)
+            d["path"] = str((self.config.root / f.location.file).resolve())
+            out.append(d)
+        return {"findings": out}
+
+    def cmd_source(self, path: str) -> dict:
+        p = Path(path)
+        text = p.read_text(encoding="utf-8", errors="replace")
+        code_lines: list[int] = []
+        s = self.session
+        if s is not None and s.srcmap is not None:
+            code_lines = sorted(s.srcmap.lines_of(p))
+        elif self.config is not None:
+            code_lines = sorted(self._static_code_lines(p))
+        return {"path": str(p.resolve()), "text": text, "code_lines": code_lines}
+
+    def _static_code_lines(self, p: Path) -> set[int]:
+        from asmdbg.frontend.parser import Instruction
+        from asmdbg.frontend.symbols import load_unit
+        from asmdbg.frontend.units import load_units
+
+        assert self.config is not None
+        f = p.resolve()
+        out = set()
+        for u in load_units(self.config):
+            t = load_unit(u)
+            for st in t.statements:
+                if isinstance(st.op, Instruction) and st.site.file == f:
+                    out.add(st.site.line)
+        return out
+
+    # ------------------------------------------------------------ sessao
+    def _ensure_session(self):
+        from asmdbg.gdb.session import Session
+
+        if self.session is None:
+            if self.program is None:
+                raise ValueError("escolha o executavel (Abrir executavel)")
+            self.session = Session(self.program, self.args, config=self.config)
+            self.session.on_event = self._on_gdb_event
+        return self.session
+
+    def _insert(self, file: str, line: int) -> str | None:
+        s = self.session
+        if s is None:
+            return None
+        try:
+            return s.break_insert(f"{file}:{line}")
+        except Exception as e:  # noqa: BLE001
+            self._send({"event": "log", "text": f"breakpoint {Path(file).name}:{line}: {e}"})
+            return None
+
+    def _on_gdb_event(self, rec) -> None:
+        if rec.kind == "target":
+            self._send({"event": "output", "text": rec.text})
+        elif rec.kind == "notify" and rec.cls == "library-loaded":
+            self._send({"event": "library", "path": rec.data.get("target-name") or rec.data.get("id")})
+        elif rec.kind == "exec" and rec.cls == "running":
+            self._send({"event": "running"})
+
+    def _close_session(self) -> None:
+        if self.session is not None:
+            try:
+                self.session.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self.session = None
+        self.prev_regs = {}
+
+    def cmd_break_set(self, file: str, line: int) -> dict:
+        file = str(Path(file).resolve())
+        bid = str(self.next_bp)
+        self.next_bp += 1
+        live = self.session is not None and self.session.state not in ("idle", "exited")
+        gdb_id = self._insert(file, line) if live else None
+        self.breakpoints[bid] = {"id": bid, "file": file, "line": line, "gdb": gdb_id}
+        return self.breakpoints[bid]
+
+    def cmd_break_del(self, id: str) -> dict:  # noqa: A002
+        bp = self.breakpoints.pop(id, None)
+        if bp and bp.get("gdb") and self.session is not None and self.session.state != "exited":
+            try:
+                self.session.break_delete(bp["gdb"])
+            except Exception:  # noqa: BLE001
+                pass
+        return {"deleted": id}
+
+    def cmd_break_list(self) -> dict:
+        return {"breakpoints": list(self.breakpoints.values())}
+
+    def _after_stop(self, st) -> dict:
+        res = {"reason": st.reason, "signal": st.signal, "meaning": st.meaning, "exited": st.exited,
+               "crashed": st.crashed, "exit_code": st.exit_code}
+        if not st.exited and st.reason not in ("timeout", "gdb-exited"):
+            res["state"] = self.cmd_state()
+            if st.crashed:
+                res["explanation"] = self.cmd_explain()
+        self._send({"event": "stopped", **{k: v for k, v in res.items() if k != "state"}})
+        return res
+
+    def _exec(self, what: str):
+        s = self._ensure_session()
+        if s.state == "idle":
+            st = s.start()
+            if not (st.exited or st.crashed):
+                for bp in self.breakpoints.values():
+                    bp["gdb"] = self._insert(bp["file"], bp["line"])
+            if what == "start" or st.exited or st.crashed:
+                return self._after_stop(st)
+            if what in ("step", "next", "stepi", "nexti"):
+                return self._after_stop(st)
+            what = "cont"
+        if s.state == "exited":
+            raise ValueError("o programa terminou; use Executar para reiniciar")
+        fn = {"cont": s.cont, "run": s.cont, "step": lambda: s.step_line(True), "next": lambda: s.step_line(False),
+              "stepi": s.stepi, "nexti": s.nexti, "finish": s.finish_asm}[what]
+        return self._after_stop(fn())
+
+    def cmd_run(self) -> dict:
+        if self.session is not None and self.session.state != "idle":
+            self._close_session()
+        return self._exec("run")
+
+    def cmd_start(self) -> dict:
+        if self.session is not None and self.session.state != "idle":
+            self._close_session()
+        return self._exec("start")
+
+    def cmd_cont(self) -> dict:
+        return self._exec("cont")
+
+    def cmd_step(self) -> dict:
+        return self._exec("step")
+
+    def cmd_next(self) -> dict:
+        return self._exec("next")
+
+    def cmd_stepi(self) -> dict:
+        return self._exec("stepi")
+
+    def cmd_nexti(self) -> dict:
+        return self._exec("nexti")
+
+    def cmd_finish(self) -> dict:
+        return self._exec("finish")
+
+    def cmd_interrupt(self) -> dict:
+        if self.session is not None:
+            self.session.interrupt()
+        return {}
+
+    def cmd_kill(self) -> dict:
+        self._close_session()
+        self._send({"event": "stopped", "reason": "killed", "exited": True})
+        return {}
+
+    def cmd_align_check(self) -> dict:
+        from asmdbg.gdb.aligncheck import AlignmentChecker
+
+        self._close_session()
+        s = self._ensure_session()
+        checker = AlignmentChecker(s)
+        st = checker.run()
+        res = self._after_stop(st)
+        res["violations"] = [{"kind": v.kind, "file": v.file, "line": v.line, "func": v.func,
+                              "rsp_mod16": v.rsp % 16, "target": v.target, "chain": v.chain,
+                              "path": str((self.config.root / v.file).resolve()) if self.config else v.file}
+                             for v in checker.violations]
+        res["report"] = checker.report()
+        return res
+
+    def cmd_attach(self, pid: int) -> dict:
+        s = self._ensure_session()
+        s.mi.command(f"-target-attach {int(pid)}")
+        st = s.wait_stop(30)
+        s.state = "stopped"
+        if s.srcmap is not None:
+            s._resolve_map()
+        return self._after_stop(st)
+
+    # ------------------------------------------------------------ estado
+    def cmd_state(self) -> dict:
+        s = self.session
+        if s is None or s.state in ("idle", "exited"):
+            return {"running": False}
+        regs = s.registers()
+        names = ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13",
+                 "r14", "r15", "rip", "eflags"]
+        reg_list = [{"name": n, "value": regs[n], "changed": n in self.prev_regs and self.prev_regs[n] != regs[n]}
+                    for n in names if n in regs]
+        self.prev_regs = regs
+        xmm = []
+        for k in range(8):
+            v = s.xmm(k)
+            if v is not None:
+                xmm.append({"name": f"xmm{k}", "floats": v})
+        pc = regs.get("rip")
+        loc = None
+        cl = s.asm_line(pc) if pc is not None else None
+        if cl is not None:
+            loc = {"file": str(cl.site.file), "line": cl.site.line, "text": cl.text, "asm": True}
+        frames = []
+        for f in s.full_backtrace(32):
+            fr = {"level": f.level, "addr": f.addr, "func": f.func, "where": f.where()}
+            if f.asm is not None:
+                fr.update({"file": str(f.asm.site.file), "line": f.asm.site.line})
+            elif f.file:
+                fr.update({"file": f.file, "line": f.line})
+            frames.append(fr)
+        if loc is None and frames and frames[0].get("file"):
+            loc = {"file": frames[0]["file"], "line": frames[0]["line"], "asm": False}
+        disasm = []
+        if pc is not None:
+            try:
+                for a, txt in s.disassemble(max(pc - 32, 0), pc + 48):
+                    al = s.asm_line(a)
+                    disasm.append({"addr": a, "text": txt, "current": a == pc,
+                                   "src": f"{al.site.file.name}:{al.site.line}" if al else ""})
+            except Exception:  # noqa: BLE001
+                pass
+        rsp = regs.get("rsp")
+        misaligned = False
+        if s.last_stop is not None and s.last_stop.crashed:
+            try:
+                from asmdbg.gdb.explain import ALIGNED16, effective_address
+
+                ins = s.instruction_at(pc) if pc is not None else None
+                ea = effective_address(ins or "", regs)
+                misaligned = bool(ins and ins.split()[0].lower() in ALIGNED16 and ea is not None and ea % 16)
+            except Exception:  # noqa: BLE001
+                pass
+        return {"running": True, "misaligned": misaligned, "registers": reg_list, "xmm": xmm, "pc": pc, "location": loc, "frames": frames,
+                "disassembly": disasm, "rsp": rsp, "rsp_mod16": (rsp % 16) if rsp is not None else None,
+                "stack": self.stack_view(rsp, frames) if rsp is not None else []}
+
+    def stack_view(self, rsp: int, frames: list[dict], qwords: int = 24) -> list[dict]:
+        """Pilha visual: qwords a partir de RSP, com alinhamento e enderecos de retorno."""
+        s = self.session
+        assert s is not None
+        raw = s.read_memory(rsp, qwords * 8) or b""
+        rets = {f["addr"]: f for f in frames[1:]}
+        out = []
+        cur = frames[0] if frames else {"level": 0, "func": "?"}
+        for k in range(len(raw) // 8):
+            a = rsp + 8 * k
+            v = int.from_bytes(raw[8 * k: 8 * k + 8], "little")
+            note = ""
+            owner = f"#{cur.get('level')} {cur.get('func') or '?'}"
+            if v in rets:
+                note = f"retorno para {rets[v].get('func') or '?'} ({rets[v].get('where')})"
+                cur = rets[v]
+            else:
+                cl = s.asm_line(v)
+                if cl is not None:
+                    note = f"aponta para codigo {cl.site.file.name}:{cl.site.line}"
+            out.append({"addr": a, "value": v, "aligned16": a % 16 == 0, "note": note, "frame": owner})
+        return out
+
+    def cmd_explain(self) -> dict:
+        from asmdbg.gdb.explain import explain
+
+        s = self.session
+        if s is None or s.last_stop is None:
+            raise ValueError("nada para explicar")
+        ex = explain(s, s.last_stop)
+        return {"text": ex.text(), "cause": ex.cause, "address": ex.address, "instruction": ex.instruction,
+                "findings": [_loc(f) | {"id": f.id} for f in ex.related_findings]}
+
+    def cmd_memory(self, addr: str | int, size: int = 256) -> dict:
+        s = self._ensure_session()
+        a = int(addr, 0) if isinstance(addr, str) else int(addr)
+        data = s.read_memory(a, size) or b""
+        return {"addr": a, "hex": data.hex()}
+
+    def cmd_symbol(self, name: str, struc: str = "") -> dict:
+        """Memoria tipada de um simbolo de dados: tamanho, itens (db/dd/float) e campos de struc."""
+        s = self._ensure_session()
+        a = s.symbol_address(name)
+        if a is None:
+            raise ValueError(f"simbolo {name} nao encontrado")
+        size, unit, kind = 8, 8, "int"
+        if s.tables:
+            for t in s.tables:
+                sym = t.symbols.get(name)
+                if sym is not None and sym.kind == "label":
+                    size = sym.size or 8
+                    unit = sym.unit or 1
+                    op = t.statements[sym.index].op
+                    if any(getattr(i, "kind", "") == "float" for i in getattr(op, "items", ())):
+                        kind = "float"
+                    break
+        data = s.read_memory(a, min(size, 4096)) or b""
+        import struct
+
+        items = []
+        layout = None
+        if struc and s.tables:
+            layout = next((t.strucs[struc] for t in s.tables if struc in t.strucs), None)
+            if layout is None:
+                raise ValueError(f"struc {struc} nao encontrado")
+        if layout is not None:
+            for base in range(0, len(data) - layout.size + 1, layout.size):
+                for fname, f in sorted(layout.fields.items(), key=lambda kv: kv[1].offset):
+                    chunk = data[base + f.offset: base + f.offset + f.size]
+                    v: object = int.from_bytes(chunk, "little")
+                    items.append({"offset": base + f.offset, "label": f"[{base // layout.size}].{fname}", "value": v,
+                                  "float": struct.unpack("<f", chunk)[0] if f.size == 4 else None})
+            for it in items:
+                if it.get("float") is not None and abs(it["float"]) < 1e7 and it["value"] > 0x00800000:
+                    it["value"] = f"{it['value']} ({it['float']:.6g} se float)"
+            return {"name": name, "addr": a, "size": size, "unit": layout.size, "kind": f"struc {struc}",
+                    "hex": data.hex(), "items": items[:1024]}
+        for k in range(0, len(data) - unit + 1, unit):
+            chunk = data[k:k + unit]
+            v: object = int.from_bytes(chunk, "little")
+            if kind == "float" and unit in (4, 8):
+                v = struct.unpack("<f" if unit == 4 else "<d", chunk)[0]
+            items.append({"offset": k, "value": v})
+        return {"name": name, "addr": a, "size": size, "unit": unit, "kind": kind, "hex": data.hex(), "items": items[:512]}
+
+    def cmd_evaluate(self, expr: str) -> dict:
+        s = self._ensure_session()
+        return {"value": s.evaluate(expr)}
+
+    def cmd_console(self, command: str) -> dict:
+        s = self._ensure_session()
+        return {"text": s.mi.console_command(command)}
+
+    def cmd_libraries(self) -> dict:
+        s = self.session
+        libs = s.libraries if s else []
+        return {"libraries": [{"path": lib.path, "ranges": lib.ranges} for lib in libs]}
+
+    def cmd_watch(self, symbol: str, field: str | None = None, kind: str = "write") -> dict:
+        from asmdbg.gdb.aligncheck import watch_symbol
+
+        s = self._ensure_session()
+        num, expr = watch_symbol(s, symbol, field, kind)
+        return {"number": num, "expr": expr}
+
+
+def _version() -> str:
+    from asmdbg import __version__
+
+    return __version__
+
+
+def serve_main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+    sys.stdin.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+    os.environ.setdefault("PYTHONUNBUFFERED", "1")
+    return Server().serve()
