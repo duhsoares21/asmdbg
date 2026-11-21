@@ -282,7 +282,7 @@ tests/corpus/_shared/wrapper_sysv.c    protótipos do wrapper real, sem headers 
 ## Achados conhecidos no Brick Smash atual (leitura manual, a confirmar pela ferramenta)
 
 Visto pela F7 (mapa de DLLs do `asmdbg run`/UI no BrickSmash.exe): **o `harfbuzz.dll`
-carregado vem de `C:\Program Files\gstreamer.0\msvc_x86_64in\`** (junto com
+carregado vem de `C:/Program Files/gstreamer/1.0/msvc_x86_64/bin/`** (junto com
 `freetype-6.dll`, `glib-2.0-0.dll`, `intl-8.dll`, `z-1.dll`, `pcre2-8-0.dll`, `bz2.dll`,
 `png16.dll`), não de `cmake-build-debug`: o SDL_ttf do projeto está usando o harfbuzz do
 GStreamer achado no PATH. É candidato forte a causa (ou agravante) do crash antigo "no
