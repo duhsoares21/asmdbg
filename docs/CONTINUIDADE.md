@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.6 (2026-11-21)
+Versão do documento: 1.7 (2026-11-21)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -281,6 +281,11 @@ tests/corpus/_shared/wrapper_sysv.c    protótipos do wrapper real, sem headers 
 
 ## Achados conhecidos no Brick Smash atual (leitura manual, a confirmar pela ferramenta)
 
+Confirmados pela F3 (`tests/test_values.py` fixa a lista): ABI001 brick.asm:78 (r12 em
+`Brick`) e ball_animation.asm:32 (ebx em `Ball_Animation`); ABI002 ball.asm:811 e 871
+(rdx lido depois de `call AddScore`). Nenhum PRT no estado atual (os exemplos PRT do
+catálogo são do código antigo).
+
 Confirmados pela F2 (regras de pilha, teste `tests/test_stack.py` fixa a lista exata):
 - STK001 (NOVO, erro real, mesmo padrão do crash antigo): ball.asm `call UpdateHiScore`
   sem `sub rsp, 8` (linhas 812 em `.reduce_hits` e 872 em `destroy_brick`). UpdateHiScore
@@ -337,7 +342,7 @@ Nada foi alterado no Brick Smash.
 | F0 | Esqueleto do repo, especificação final do catálogo, corpus de testes (um caso mínimo por ID com exemplo real) e resultado esperado de cada um | `pytest` roda; corpus montado; testes esperados falham (RED) | Concluída (2026-11-21) |
 | F1 | Front-end NASM: leitura do compile_commands.json, `nasm -E` com os mesmos -D/-I, parser de instruções, labels (locais `.x`), seções, símbolos de dados com tamanho, struc/endstruc | Brick Smash inteiro parseado sem erro; tabela de símbolos confere com listagem `nasm -l` | Concluída (2026-11-21; conferência feita com a tabela de símbolos do objeto, ver "Parser e tabela de símbolos") |
 | F2 | CFG por função, rastreio do deslocamento de RSP (push/pop/sub/add/and/leave/mov rsp,rbp), propagação interprocedural a partir dos entry points; STK001–STK005 | Detecta a cadeia do crash do Brick Smash em uma cópia do estado antigo do código (corpus) | Concluída (2026-11-21) |
-| F3 | Protótipos C via libclang; modelos SysV/Win64; regras por símbolo; PRT001–PRT004, ABI001–ABI002 | Casos PRT do corpus detectados; sem falsos positivos no Brick Smash atual além dos conhecidos | Pendente |
+| F3 | Protótipos C via libclang; modelos SysV/Win64; regras por símbolo; PRT001–PRT004, ABI001–ABI002 | Casos PRT do corpus detectados; sem falsos positivos no Brick Smash atual além dos conhecidos | Concluída (2026-11-21) |
 | F4 | MEM001–MEM004, HYG001–HYG003; CLI `asmdbg check`; relatórios texto/JSON/SARIF; asmdbg.toml; supressões | Rodar no Brick Smash e em um segundo projeto; SARIF abre no CLion/VS Code | Pendente |
 | F5 | Backend gdb MI: sessão, breakpoints, step, leitura de registradores/memória/bt; "explicar crash" (instrução que falhou, movaps desalinhado, origem do ponteiro); mapa de DLLs carregadas e de onde vieram | `asmdbg run` reproduz e explica o crash antigo do harfbuzz | Pendente |
 | F6 | Verificador de alinhamento em runtime (breakpoints silenciosos na entrada das funções); watchpoints de hardware tipados por símbolo | Detecta em runtime os mesmos casos da F2 | Pendente |
@@ -376,18 +381,22 @@ ausência de falso positivo das famílias já implementadas.
    ou suprimir por padrão quando o label alvo termina em `ret` sem mexer na pilha?
 2. (F2) `call` indireto (`call rax`/`call [x]`) é tratado como destino externo com
    `default_abi` (alinhamento checado). Ok?
-3. (UI) O MonitorVGA é C#/WinForms? A UI do asmdbg deve ser no mesmo stack (C# .NET) falando
+3. (F3) O leitor de protótipos é próprio (sem libclang, nenhuma dependência nova); cobre o
+   wrapper e headers simples. Instalar `libclang` (pip) para headers complexos do SDL, ou
+   manter assim?
+4. (UI) O MonitorVGA é C#/WinForms? A UI do asmdbg deve ser no mesmo stack (C# .NET) falando
    com o núcleo Python (processo/JSON), ou Python desktop (PySide6/Qt)? Decisão provisória
    anotada na fase F7.
 
-## Handoff — próxima sessão: F3 (protótipos C, ABI, PRT/ABI)
+## Handoff — próxima sessão: F4 (MEM, HYG, CLI, relatórios)
 
-Estado: F2 concluída. `asmdbg.api.check` já roda o front-end e as regras STK
-(`asmdbg/analysis/program.py` = Program/funções/CFG; `stack.py` = STK001–STK006).
-Próximo: `cprotos/` (protótipos de `c_sources`/`c_include_dirs`; libclang se instalado,
-senão parser simples de declarações para o wrapper), `abi/` (SysV/Win64: registradores de
-argumento, callee-saved, retorno), regras PRT001–PRT004 e ABI001–ABI002 reaproveitando o
-percurso de CFG de `stack.py` (fluxo de valores por registrador).
+Estado: F3 concluída. `api.check` roda STK (stack.py) e ABI/PRT (values.py, fluxo de valores
+por registrador com tipos C). Próximo: `analysis/memory.py` (MEM001–MEM004 sobre
+`Mem.size`, `Symbol.size/unit`, `Struc`), `analysis/hygiene.py` (HYG001–HYG003 com
+`table.externs`, `scan.directives` (%define ativos), `CProtos.funcs/variables`,
+`known_externs`), `report/` (texto com cadeia, JSON, SARIF 2.1.0), CLI `check --format`.
+Candidatos já vistos no Brick Smash para HYG001: `ScoreValueTexture`, `LoadWAV`, `offset`,
+`printf` (printf é da CRT: precisa de `known_externs` ou de header da libc).
 
 ## Diário de sessões
 
@@ -512,3 +521,22 @@ percurso de CFG de `stack.py` (fluxo de valores por registrador).
   - Brick Smash: 22 achados de pilha, todos conferidos no fonte; 2 erros reais novos
     (UpdateHiScore e input). Brick Smash não foi alterado.
 - Dúvidas para o usuário (não bloqueiam): ver seção "Dúvidas abertas".
+
+### Sessão 4 (cont.) — 2026-11-21 — F3 (protótipos, ABI, PRT/ABI) — concluída
+- Feito:
+  - `cprotos/cparse.py`: leitor de protótipos C sem libclang (macros objeto, typedefs,
+    atributos, corpos, ponteiros para função, LP64/LLP64, typedefs do SDL conhecidos);
+    headers de `c_include_dirs` só são lidos para símbolos que faltam.
+  - `abi/models.py`: SysV e Win64 (argumentos, posicional, caller/callee-saved, shadow).
+  - `analysis/regs.py`: leituras/escritas por instrução (idiomas de zerar, cdq/div, cmov,
+    setcc, strings, syscall).
+  - `analysis/values.py`: fluxo de valores por função com ponto fixo entre funções
+    (conjunto destruído/saídas de cada função asm); inferência de tipo do conteúdo de
+    símbolos e herança de tipo de parâmetro repassado; ABI001, ABI002, PRT001–PRT004.
+  - Decisão: registrador escrito de propósito por uma função asm (não destruído por call
+    interno) é saída dela, não ABI002 no chamador.
+- Verificado:
+  - `pytest -m "not detection"`: todos verdes (inclui `tests/test_values.py`).
+    `pytest -m detection`: 31 passed, 7 failed (só MEM/HYG, fase F4).
+  - Brick Smash: exatamente os 4 achados ABI conhecidos; 1 falso positivo encontrado e
+    corrigido no caminho (`movss xmm2, xmm3` não lê xmm2). Brick Smash não foi alterado.

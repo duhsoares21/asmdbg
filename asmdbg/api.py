@@ -23,10 +23,12 @@ def check(config: ProjectConfig) -> list[Finding]:
     """Analisa o projeto e devolve os achados (ordem: arquivo, linha, id)."""
     from asmdbg.analysis.program import Program
     from asmdbg.analysis.stack import check_stack
+    from asmdbg.analysis.values import check_values
 
     prog = Program(config)
     findings: list[Finding] = []
     findings += check_stack(prog)
+    findings += check_values(prog)
     findings = [f for f in findings if not _suppressed(config, f)]
     findings.sort(key=lambda f: (f.location.file, f.location.line, f.id))
     return findings
