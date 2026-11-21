@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.5 (2026-11-21)
+Versão do documento: 1.6 (2026-11-21)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -24,7 +24,7 @@ Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplata
 | Tema | Decisão |
 |---|---|
 | Linguagem do núcleo | Python (analisador + controle do gdb via MI) |
-| Interface | UI web local (servidor Python local + navegador) |
+| Interface | UI desktop (decisão do usuário na sessão 3, substitui a UI web): design e funcionalidades de referência no projeto MonitorVGA (`C:/Users/edusc/orca/projects/MonitorVGA`); recursos de depuração do CLion e além (pilha visual com alinhamento, memória tipada, explicação de crash); trabalha junto do CLion (conecta ao projeto aberto) ou sozinho (conecta ao executável) |
 | Plataformas alvo | Windows (MinGW, gdb do CLion) e Linux (elf64, gdb do sistema) |
 | Ordem | Analisador estático primeiro (F0–F4), depurador visual depois (F5–F9) |
 | Documentação | Só este documento no repositório (sem PDF) |
@@ -222,6 +222,7 @@ seguem `internal_abi`.
 | MEM004 | erro | instrução inteira com operando de memória sem `byte/word/dword/qword` e sem outro operando que defina o tamanho (o outro é imediato, ou não há: `inc/dec/not/neg`, shift por imediato): o NASM 3 assume byte sem avisar. Não reporta se o alvo é provadamente de 1 byte (símbolo `db`/`resb`, campo de struc `resb 1`); base em registrador sem símbolo/campo conhecido reporta. Fora: `push/pop/call/jmp [mem]` (64 bits), `lea`, SSE | a instrução | atual: game.asm `mov [current_level], 1`, `inc [current_level]`, `mov [total_balls], 0`; ball_animation.asm `mov [ball_counter], 0`, `mov [ball_animation_time], 0`; ball.asm `cmp [r9 + rax], 0/1` (bricks_hits) |
 | HYG001 | erro | extern não resolvido por: global de outro .asm, definição/declaração em `c_sources`/`c_include_dirs`, `known_externs` | linha do extern | atual: render.asm `extern ScoreValueTexture` |
 | HYG002 | aviso | `%define A B` (ramo `%if` ativo) em que B parece símbolo e não é extern, global nem label | linha do %define | antigo: HUD.asm `TTF_CloseFont_sysv` com extern `TTF_CloseFont_syv` |
+| STK006 | aviso | análise de pilha inconclusiva: salto indireto, ou call/ret/tail call em que RSP ficou desconhecido (alterado por registrador, `and` sem restauração) | o salto / o call / o ret; `related` = instrução que tornou RSP desconhecido | — (sintético) |
 | HYG003 | aviso | extern sem nenhuma referência depois do pré-processamento | linha do extern | atual: render.asm `IntToString`; HUD.asm `TTF_UpdateText_sysv`, `TTF_GetTextSize_sysv` |
 
 Tamanho de símbolo de dados: bytes até o próximo label da mesma seção (cobre `resb N`,
@@ -263,6 +264,7 @@ tests/corpus/_shared/wrapper_sysv.c    protótipos do wrapper real, sem headers 
 | STK003 | 1 | STK003 (ret de UpdateLives) |
 | STK004 | 1 | STK004 ×2 (jae/jmp Continue) |
 | STK005 | 1 | STK005 (SDL_Log direto) |
+| STK006 | 1 | STK006 ×2 (call com RSP dinâmico, jmp por tabela) |
 | ABI001 | 1 | ABI001 (r12 em Brick) |
 | ABI002 | 1 | ABI002 (edx após AddScore) |
 | PRT001 | 1 | PRT001 (UpdateText) |
@@ -278,6 +280,23 @@ tests/corpus/_shared/wrapper_sysv.c    protótipos do wrapper real, sem headers 
 | HYG003 | 1 | HYG003 (IntToString) |
 
 ## Achados conhecidos no Brick Smash atual (leitura manual, a confirmar pela ferramenta)
+
+Confirmados pela F2 (regras de pilha, teste `tests/test_stack.py` fixa a lista exata):
+- STK001 (NOVO, erro real, mesmo padrão do crash antigo): ball.asm `call UpdateHiScore`
+  sem `sub rsp, 8` (linhas 812 em `.reduce_hits` e 872 em `destroy_brick`). UpdateHiScore
+  entra desalinhado e chega desalinhado em `IntToString` (score.asm:164) e, via UpdateText,
+  em `TTF_SetTextString_sysv` (HUD.asm:215). Cadeia: main → create_window → GameLoop →
+  Process_Ball → Ball_Brick_Collision → UpdateHiScore → UpdateText → TTF_SetTextString_sysv.
+  Só acontece quando o recorde é batido.
+- STK001 (NOVO): input.asm:57 `input` chama `SDL_GetKeyboardState_sysv` sem ajuste (entra
+  alinhado a partir de window.asm:332).
+- STK002: game.asm:254–257 (Process_Ball chamado por GameLoop sem ajuste, game.asm:306);
+  audio.asm:150 (PlayAudio, entrada via ball.asm:456 e .reduce_hits); powerup.asm:43
+  (PowerUps → State_Machine, entrada via game.asm:300).
+- STK004: ball.asm `Continue` alvo de 11 saltos (State_Machine 136/193, Ball_Wall_Collision
+  255/308, Ball_Paddle_Collision 334–517). `State_Machine` é função própria (órfã: só `Ball`
+  salta para ela, por tail call).
+
 
 Referência para o critério da F3/F4 ("sem falsos positivos além dos conhecidos").
 Nada foi alterado no Brick Smash.
@@ -317,12 +336,12 @@ Nada foi alterado no Brick Smash.
 |---|---|---|---|
 | F0 | Esqueleto do repo, especificação final do catálogo, corpus de testes (um caso mínimo por ID com exemplo real) e resultado esperado de cada um | `pytest` roda; corpus montado; testes esperados falham (RED) | Concluída (2026-11-21) |
 | F1 | Front-end NASM: leitura do compile_commands.json, `nasm -E` com os mesmos -D/-I, parser de instruções, labels (locais `.x`), seções, símbolos de dados com tamanho, struc/endstruc | Brick Smash inteiro parseado sem erro; tabela de símbolos confere com listagem `nasm -l` | Concluída (2026-11-21; conferência feita com a tabela de símbolos do objeto, ver "Parser e tabela de símbolos") |
-| F2 | CFG por função, rastreio do deslocamento de RSP (push/pop/sub/add/and/leave/mov rsp,rbp), propagação interprocedural a partir dos entry points; STK001–STK005 | Detecta a cadeia do crash do Brick Smash em uma cópia do estado antigo do código (corpus) | Pendente |
+| F2 | CFG por função, rastreio do deslocamento de RSP (push/pop/sub/add/and/leave/mov rsp,rbp), propagação interprocedural a partir dos entry points; STK001–STK005 | Detecta a cadeia do crash do Brick Smash em uma cópia do estado antigo do código (corpus) | Concluída (2026-11-21) |
 | F3 | Protótipos C via libclang; modelos SysV/Win64; regras por símbolo; PRT001–PRT004, ABI001–ABI002 | Casos PRT do corpus detectados; sem falsos positivos no Brick Smash atual além dos conhecidos | Pendente |
 | F4 | MEM001–MEM004, HYG001–HYG003; CLI `asmdbg check`; relatórios texto/JSON/SARIF; asmdbg.toml; supressões | Rodar no Brick Smash e em um segundo projeto; SARIF abre no CLion/VS Code | Pendente |
 | F5 | Backend gdb MI: sessão, breakpoints, step, leitura de registradores/memória/bt; "explicar crash" (instrução que falhou, movaps desalinhado, origem do ponteiro); mapa de DLLs carregadas e de onde vieram | `asmdbg run` reproduz e explica o crash antigo do harfbuzz | Pendente |
 | F6 | Verificador de alinhamento em runtime (breakpoints silenciosos na entrada das funções); watchpoints de hardware tipados por símbolo | Detecta em runtime os mesmos casos da F2 | Pendente |
-| F7 | UI MVP: código asm/C com breakpoints na margem, disassembly, step/continue, registradores com destaque de mudança e RSP mod 16, bt clicável | Depurar o Brick Smash só pela UI | Pendente |
+| F7 | UI desktop MVP (referência: MonitorVGA): código asm/C com breakpoints na margem, disassembly, step/continue, registradores com destaque de mudança e RSP mod 16, bt clicável; abrir projeto (asmdbg.toml/CMake do CLion) ou executável | Depurar o Brick Smash só pela UI | Pendente |
 | F8 | UI avançada: pilha visual por frame com alinhamento, memória tipada por símbolos/struc, xmm como float, achados do analisador no código, console gdb | — | Pendente |
 | F9 | Empacotamento (pip/pipx), documentação de uso, validação em outro projeto | Instalação limpa em outra máquina/projeto | Pendente |
 
@@ -351,23 +370,24 @@ ausência de falso positivo das famílias já implementadas.
   Brick Smash e do catálogo da sessão 0, com os nomes da API atual; não são cópias
   literais de um commit.
 
-## Handoff — próxima sessão: F2 (pilha, STK001–STK005)
+## Dúvidas abertas (para o usuário responder)
 
-Estado no início: F1 concluída (ver diário, sessão 3). Front-end pronto: `load_unit(unit)`
-→ `SymbolTable` com statements, operandos decompostos, seções, símbolos, struc. Achados
-usam sempre `statement.site`.
+1. (F2) STK004 no Brick Smash: o `Continue` compartilhado gera 11 avisos. Manter como aviso,
+   ou suprimir por padrão quando o label alvo termina em `ret` sem mexer na pilha?
+2. (F2) `call` indireto (`call rax`/`call [x]`) é tratado como destino externo com
+   `default_abi` (alinhamento checado). Ok?
+3. (UI) O MonitorVGA é C#/WinForms? A UI do asmdbg deve ser no mesmo stack (C# .NET) falando
+   com o núcleo Python (processo/JSON), ou Python desktop (PySide6/Qt)? Decisão provisória
+   anotada na fase F7.
 
-Pontos de partida para a F2 (detalhes no catálogo, "Modelo de pilha" e "Função"):
-- Funções: labels não-locais em seção de código (`placement[i][0]` com `has_code`) que são
-  alvo de `call` (`Imm.expr.symbols()`), `global`, entry point ou órfãos. Locais `Pai.x` já
-  vêm com nome completo, então `jmp .done` resolve direto.
-- RSP: `push/pop` (8 bytes; `push word` = 2), `sub/add rsp, imm` (avaliar `Imm.expr` com
-  `table.constant`/`evaluate`), `and rsp, -16`, `leave`, `mov rsp, rbp`. Valor não constante
-  → caminho inconclusivo (definir o ID do aviso, pendência da F0).
-- Interprocedural: o projeto tem várias unidades; montar o grafo de chamadas juntando as
-  tabelas (`globals`/`externs`) de todas as unidades de `load_units(cfg)`.
-- Ligar `asmdbg.api.check` ao front-end nesta fase (os casos good começam a passar quando
-  `check()` deixar de lançar exceção — ver observação da tabela de fases).
+## Handoff — próxima sessão: F3 (protótipos C, ABI, PRT/ABI)
+
+Estado: F2 concluída. `asmdbg.api.check` já roda o front-end e as regras STK
+(`asmdbg/analysis/program.py` = Program/funções/CFG; `stack.py` = STK001–STK006).
+Próximo: `cprotos/` (protótipos de `c_sources`/`c_include_dirs`; libclang se instalado,
+senão parser simples de declarações para o wrapper), `abi/` (SysV/Win64: registradores de
+argumento, callee-saved, retorno), regras PRT001–PRT004 e ABI001–ABI002 reaproveitando o
+percurso de CFG de `stack.py` (fluxo de valores por registrador).
 
 ## Diário de sessões
 
@@ -469,3 +489,26 @@ Pontos de partida para a F2 (detalhes no catálogo, "Modelo de pilha" e "Funçã
   - Levantamento preliminar da MEM004 no Brick Smash achou 40 instruções (seção de achados
     conhecidos); confirmar na F4.
   - Usuário: regenerar o compile_commands.json do Brick Smash (pendência da sessão 2).
+
+### Sessão 4 — 2026-11-21 — F2 (pilha) — concluída
+- Feito:
+  - `analysis/program.py`: Program (todas as unidades), descoberta de funções (call, global,
+    entry point, órfão = sem queda de fluxo e sem salto vindo da função anterior), dono por
+    posição no fonte, destinos de call/jmp (função, label, externo, indireto), ABI do destino.
+  - `analysis/stack.py`: contextos (função, e) propagados pelos calls a partir dos entry
+    points (BFS, cadeia mais curta); rastreio de d, RSP mod 16, rbp salvo (`mov rbp, rsp`,
+    `leave`, `mov rsp, rbp`, `lea rsp`), `and rsp, -16`, pilha de shadow space por push.
+    STK001 (chain + origin), STK002 (related), STK003 (junção, ret, tail call), STK004,
+    STK005, STK006.
+  - Decisão: novo ID STK006 (aviso de análise inconclusiva, pendência da F0), com caso no
+    corpus. Só é reportado onde o valor importa (call/ret/tail call/salto indireto); reserva
+    dinâmica realinhada com `and` + `leave` é rastreável e não avisa.
+  - `api.check` ligado; `[suppress]` "arquivo:função" (ou `*`) = "ID[,ID]".
+  - `tests/test_stack.py`: lista exata de achados de pilha no Brick Smash + cadeia do crash.
+  - Decisão do usuário registrada: UI desktop (não web), referência MonitorVGA.
+- Verificado:
+  - `pytest -m "not detection"`: 334 passed. `pytest -m detection`: 25 passed (todos os
+    STK bad/good e todos os good), 13 failed (famílias ABI/PRT/MEM/HYG, fases seguintes).
+  - Brick Smash: 22 achados de pilha, todos conferidos no fonte; 2 erros reais novos
+    (UpdateHiScore e input). Brick Smash não foi alterado.
+- Dúvidas para o usuário (não bloqueiam): ver seção "Dúvidas abertas".

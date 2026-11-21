@@ -28,6 +28,7 @@ RULES: dict[str, Rule] = {
         Rule("STK003", "profundidade de pilha diferente entre caminhos", Severity.ERROR, "F2"),
         Rule("STK004", "jmp para label de outra funcao", Severity.WARNING, "F2"),
         Rule("STK005", "call Win64 sem shadow space de 32 bytes", Severity.ERROR, "F2"),
+        Rule("STK006", "analise de pilha inconclusiva (salto indireto ou RSP dinamico)", Severity.WARNING, "F2"),
         Rule("ABI001", "callee-saved alterado sem restaurar", Severity.ERROR, "F3"),
         Rule("ABI002", "caller-saved usado apos call como se preservado", Severity.ERROR, "F3"),
         Rule("PRT001", "argumento com valor de outro parametro/tipo incompativel", Severity.ERROR, "F3"),
