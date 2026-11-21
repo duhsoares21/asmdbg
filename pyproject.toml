@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "asmdbg"
+version = "0.0.1"
+description = "Analisador estatico e depurador para projetos NASM + C (x86-64)"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+c = ["libclang>=18"]
+
+[project.scripts]
+asmdbg = "asmdbg.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["asmdbg*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "detection: casos do corpus que exigem o analisador (RED ate a fase que implementa o ID)",
+]

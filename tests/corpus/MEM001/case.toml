@@ -1,0 +1,16 @@
+id = "MEM001"
+title = "escrita maior que o simbolo (invade o vizinho)"
+origin = """Brick Smash, estado antigo de src/HUD.asm (CreateText): 'mov [textColor], rdx'
+grava 8 bytes em 'textColor resb 4' e sobrescreve metade de textOutput."""
+notes = "Escrita com offset 0 e largura > tamanho do simbolo. Tamanho = bytes ate o proximo label da secao."
+
+[project]
+entry_points = ["CreateText"]
+default_abi = "win64"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

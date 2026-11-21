@@ -1,0 +1,17 @@
+id = "STK004"
+title = "jmp para label de outra funcao"
+origin = """Brick Smash atual, src/ball.asm: o label 'Continue:' (fim de Ball_Brick_Collision)
+e alvo de jmp/jb/jbe de State_Machine, Ball_Wall_Collision e Ball_Paddle_Collision."""
+notes = """Dono de um label nao-local = a funcao cujo inicio o precede no fonte. Saltos para
+o inicio de outra funcao (tail call) nao contam."""
+
+[project]
+entry_points = ["Ball_Wall_Collision", "Ball_Brick_Collision"]
+default_abi = "win64"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

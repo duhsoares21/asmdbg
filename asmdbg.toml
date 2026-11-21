@@ -1,0 +1,27 @@
+# Exemplo de configuracao para o Brick Smash (rodar a partir da raiz do projeto analisado).
+# Chaves soltas precisam vir antes de qualquer [tabela] / [[array de tabelas]].
+
+build_dir = "cmake-build-debug"          # onde esta compile_commands.json (fontes, -D, -I)
+# sources = ["src/main.asm"]             # alternativa sem compile_commands
+# defines = ["WIN32"]
+# include_dirs = ["includes"]
+entry_points = ["main"]                  # raizes da analise interprocedural
+default_abi = "win64"                    # ABI de calls externos sem regra
+internal_abi = "sysv"                    # convencao das funcoes asm do proprio projeto
+c_sources = ["wrapper/wrapper_sysv.c"]   # prototipos/definicoes a cruzar com os calls
+c_include_dirs = ["external/SDL/include", "external/SDL_ttf/include"]
+known_externs = []                       # simbolos de bibliotecas sem prototipo disponivel
+
+[[abi_rule]]                             # regra por padrao de simbolo (fnmatch)
+match = "*_sysv"
+abi = "sysv"
+
+[[abi_rule]]
+match = "IntToString"
+abi = "sysv"
+
+[types]                                  # tipo C do conteudo de simbolos de dados
+# ScoreValueOutput = "TTF_Text*"
+
+[suppress]                               # "arquivo:simbolo" = "ID"
+# "src/ball.asm:Continue" = "STK004"

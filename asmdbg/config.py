@@ -1,0 +1,69 @@
+"""Configuracao por projeto (asmdbg.toml)."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ABIS = ("sysv", "win64")
+
+
+@dataclass(frozen=True)
+class AbiRule:
+    match: str  # padrao fnmatch sobre o nome do simbolo chamado
+    abi: str
+
+
+@dataclass
+class ProjectConfig:
+    root: Path
+    # Fontes: via compile_commands.json (build_dir) ou lista explicita (sources).
+    build_dir: Path | None = None
+    sources: list[Path] = field(default_factory=list)
+    defines: list[str] = field(default_factory=list)
+    include_dirs: list[Path] = field(default_factory=list)
+    entry_points: list[str] = field(default_factory=lambda: ["main"])
+    default_abi: str = "sysv"  # ABI de calls externos sem regra
+    internal_abi: str = "sysv"  # convencao das funcoes asm do proprio projeto
+    abi_rules: list[AbiRule] = field(default_factory=list)
+    c_sources: list[Path] = field(default_factory=list)
+    c_include_dirs: list[Path] = field(default_factory=list)
+    known_externs: list[str] = field(default_factory=list)
+    types: dict[str, str] = field(default_factory=dict)  # simbolo -> tipo C do conteudo
+    suppress: dict[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, data: dict, root: Path) -> "ProjectConfig":
+        root = Path(root)
+
+        def paths(key: str) -> list[Path]:
+            return [(root / p).resolve() for p in data.get(key, [])]
+
+        rules = [AbiRule(r["match"], r["abi"]) for r in data.get("abi_rule", [])]
+        for abi in [data.get("default_abi", "sysv"), data.get("internal_abi", "sysv"), *(r.abi for r in rules)]:
+            if abi not in ABIS:
+                raise ValueError(f"ABI desconhecida: {abi!r} (use {ABIS})")
+        build_dir = data.get("build_dir")
+        return cls(
+            root=root.resolve(),
+            build_dir=(root / build_dir).resolve() if build_dir else None,
+            sources=paths("sources"),
+            defines=list(data.get("defines", [])),
+            include_dirs=paths("include_dirs"),
+            entry_points=list(data.get("entry_points", ["main"])),
+            default_abi=data.get("default_abi", "sysv"),
+            internal_abi=data.get("internal_abi", "sysv"),
+            abi_rules=rules,
+            c_sources=paths("c_sources"),
+            c_include_dirs=paths("c_include_dirs"),
+            known_externs=list(data.get("known_externs", [])),
+            types=dict(data.get("types", {})),
+            suppress=dict(data.get("suppress", {})),
+        )
+
+    @classmethod
+    def load(cls, path: Path) -> "ProjectConfig":
+        path = Path(path)
+        with path.open("rb") as f:
+            return cls.from_dict(tomllib.load(f), path.parent)
