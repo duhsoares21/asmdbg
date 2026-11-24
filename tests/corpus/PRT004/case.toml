@@ -19,3 +19,13 @@ files = ["bad.asm"]
 
 [variants.good]
 files = ["good.asm"]
+
+[project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
+"*bad.asm:TTF_Font" = "RES002"
+"*bad.asm:defaultFontFace" = "HYG007"
+"*bad.asm:font_failed" = "HYG007"
+"*bad.asm:text_failed" = "HYG007"
+"*good.asm:TTF_Font" = "RES002"
+"*good.asm:defaultFontFace" = "HYG007"
+"*good.asm:font_failed" = "HYG007"
+"*good.asm:text_failed" = "HYG007"

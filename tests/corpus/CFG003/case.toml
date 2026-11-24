@@ -1,0 +1,14 @@
+id = "CFG003"
+title = "código inalcançável"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """Instrucao sem nenhum caminho que chegue nela (depois de jmp, sem label)."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

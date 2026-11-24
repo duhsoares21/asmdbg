@@ -44,12 +44,18 @@ def test_regras_table_matches_catalog():
         assert cells[1] == SEV[rule.severity], f"{rule.id}: severidade"
         assert cells[2] == rule.title, f"{rule.id}: titulo difere do catalogo"
         assert all(cells[3:6]), f"{rule.id}: definicao/onde reporta/limites vazios"
+        assert len(cells) == 7 and cells[6] == rule.hint, f"{rule.id}: 'Como corrigir' difere do catalogo"
 
 
 def test_readme_table_matches_catalog():
     rows = _rows((ROOT / "README.md").read_text(encoding="utf-8"))
-    assert {r[0]: (r[1], r[2]) for r in rows} == {r.id: (SEV[r.severity], r.title) for r in RULES.values()}
+    assert {r[0]: (r[1], r[2], r[3]) for r in rows} == {r.id: (SEV[r.severity], r.title, r.hint) for r in RULES.values()}
     assert f"({len(RULES)} regras" in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_every_rule_has_actionable_hint():
+    for r in RULES.values():
+        assert len(r.hint) > 20 and r.hint.endswith("."), f"{r.id}: orientacao de correcao ausente ou incompleta"
 
 
 def test_regras_corpus_table_matches_markers():

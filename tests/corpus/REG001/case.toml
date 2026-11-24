@@ -1,0 +1,14 @@
+id = "REG001"
+title = "valor escrito em registrador nunca lido"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """Escrita (mov/lea/movzx/cvt...) sem leitura antes de ser sobrescrita ou de a funcao terminar."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

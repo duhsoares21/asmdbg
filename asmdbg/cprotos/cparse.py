@@ -203,22 +203,24 @@ def parse_c(text: str, file: Path, protos: CProtos) -> None:
     chunks: list[tuple[str, int, bool]] = []
     cur: list[str] = []
     depth, line, start_line = 0, 1, 1
+    text_seen = False  # o chunk atual ja tem caractere nao branco?
     for ch in raw:
         if ch == "\n":
             line += 1
         if depth == 0:
             if ch == "{":
                 chunks.append(("".join(cur), start_line, True))
-                cur = []
+                cur, text_seen = [], False
                 depth = 1
                 continue
             if ch == ";":
                 chunks.append(("".join(cur), start_line, False))
-                cur = []
+                cur, text_seen = [], False
                 start_line = line
                 continue
-            if not cur and ch.isspace():
-                start_line = line + (1 if ch == "\n" else 0) if False else line
+            if not text_seen:
+                start_line = line  # linha do primeiro caractere nao branco do chunk
+                text_seen = not ch.isspace()
             cur.append(ch)
         else:
             if ch == "{":
@@ -231,8 +233,8 @@ def parse_c(text: str, file: Path, protos: CProtos) -> None:
         decl = " ".join(text_.split())
         if not decl:
             continue
-        lead = len(text_) - len(text_.lstrip())
-        ln = ln + text_[:lead].count("\n")
+        # ln ja aponta para a linha do primeiro caractere nao branco (start_line acompanha os
+        # brancos iniciais); somar as quebras de linha iniciais contaria duas vezes.
         decl, sysv = _remove_attributes(_expand(decl, protos.defines))
         decl = " ".join(decl.split())
         if decl.startswith("typedef"):

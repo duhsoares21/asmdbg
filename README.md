@@ -7,7 +7,7 @@ tamanho que o NASM monta como byte.
 
 Três peças:
 
-- `asmdbg check` — análise estática (30 regras: pilha, flags, ABI, protótipos C, memória, higiene).
+- `asmdbg check` — análise estática (46 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes).
 - `asmdbg run` — executa sob o gdb e explica o crash (instrução, alinhamento, cadeia de chamadas
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
 - `asmdbg ui` — interface desktop (Windows) que trabalha junto do CLion: abre a pasta do projeto
@@ -86,38 +86,54 @@ Viewer) e no CLion (plugin Qodana/SARIF).
 Especificação completa (definição, onde reporta, o que não reporta, supressão, corpus):
 `docs/REGRAS.md`.
 
-| ID | Sev. | Título |
-|---|---|---|
-| STK001 | erro | call com RSP desalinhado |
-| STK002 | aviso | alinhamento correto por acaso (dois erros se anulam) |
-| STK003 | erro | profundidade de pilha diferente entre caminhos |
-| STK004 | aviso | salto para label de outra função |
-| STK005 | erro | call Win64 sem shadow space de 32 bytes |
-| STK006 | aviso | análise de pilha inconclusiva (salto indireto ou RSP dinâmico) |
-| STK007 | erro | escrita sobrescreve endereço de retorno salvo |
-| STK008 | aviso | escrita abaixo da área de pilha reservada |
-| FLAGS001 | aviso | salto condicional usa flags sobrescritas |
-| ABI001 | erro | callee-saved alterado sem restaurar |
-| ABI002 | erro | caller-saved usado após call como se preservado |
-| ABI003 | erro | direction flag ativo em call ou retorno |
-| ABI004 | erro | XMM6-XMM15 não preservado pela função Win64 |
-| PRT001 | erro | argumento com valor de outro parâmetro/tipo incompatível |
-| PRT002 | erro | nível de ponteiro trocado (valor vs endereço) |
-| PRT003 | erro | int/float no banco de registradores errado |
-| PRT004 | erro | retorno testado com largura errada |
-| MEM001 | erro | escrita maior que o símbolo |
-| MEM002 | erro | leitura maior que o símbolo |
-| MEM003 | erro | acesso com offset constante fora do símbolo |
-| MEM004 | erro | operando de memória sem tamanho: NASM assume byte |
-| MEM006 | erro | acesso ultrapassa campo de estrutura ou elemento de array |
-| MEM007 | aviso | acesso parcial a campo de estrutura |
-| MEM008 | erro | acesso SIMD alinhado com endereço desalinhado |
-| MEM010 | aviso | acesso usa registrador diferente do índice escalado |
-| HYG001 | erro | extern sem definição no projeto nem em bibliotecas |
-| HYG002 | aviso | %define apontando para símbolo não declarado |
-| HYG003 | aviso | extern não usado |
-| HYG004 | aviso | global sem definição correspondente |
-| HYG005 | aviso | label NASM sem dois-pontos |
+| ID | Sev. | Título | Como corrigir |
+|---|---|---|---|
+| STK001 | erro | call com RSP desalinhado | Ajuste a pilha antes do call (sub rsp, 8 ou um push a mais) para que RSP fique múltiplo de 16; corrija no ponto de origem da cadeia. |
+| STK002 | aviso | alinhamento correto por acaso (dois erros se anulam) | Corrija a entrada desalinhada (o call em 'related') e remova o ajuste local que a compensa, juntos. |
+| STK003 | erro | profundidade de pilha diferente entre caminhos | Faça cada push/sub ter o pop/add correspondente em todos os caminhos antes do ret ou da junção. |
+| STK004 | aviso | salto para label de outra função | Duplique o trecho comum como label local da função ou transforme-o em função chamada com call. |
+| STK005 | erro | call Win64 sem shadow space de 32 bytes | Reserve pelo menos 32 bytes (sub rsp, 32 + alinhamento) antes de chamar funções Win64. |
+| STK006 | aviso | análise de pilha inconclusiva (salto indireto ou RSP dinâmico) | Realinhe RSP com and rsp, -16 e restaure por rbp/leave, ou torne o destino do salto direto. |
+| STK007 | erro | escrita sobrescreve endereço de retorno salvo | Reserve espaço com sub rsp antes de escrever argumentos/locais e use deslocamentos dentro dele. |
+| STK008 | aviso | escrita abaixo da área de pilha reservada | Reserve a área com sub rsp antes de escrever; abaixo de RSP o próximo call ou interrupção sobrescreve o dado. |
+| FLAGS001 | aviso | salto condicional usa flags sobrescritas | Mova o CMP/TEST para logo antes do Jcc ou a instrução intermediária para antes da comparação. |
+| FLAGS002 | aviso | salto condicional com resultado já determinado | Troque o salto sempre tomado por jmp, remova o nunca tomado, ou corrija a condição que deveria ser testada. |
+| ABI001 | erro | callee-saved alterado sem restaurar | Salve o registrador na entrada (push ou mov para a pilha) e restaure antes de cada ret. |
+| ABI002 | erro | caller-saved usado após call como se preservado | Recarregue o valor depois do call ou guarde-o num registrador callee-saved/na pilha antes. |
+| ABI003 | erro | direction flag ativo em call ou retorno | Execute cld depois da operação de string com std e antes de qualquer call/ret. |
+| ABI004 | erro | XMM6-XMM15 não preservado pela função Win64 | Salve xmm6-xmm15 usados com movdqu/movaps na pilha e restaure antes do ret. |
+| PRT001 | erro | argumento com valor de outro parâmetro/tipo incompatível | Passe em cada registrador de argumento o valor do tipo que o protótipo C pede. |
+| PRT002 | erro | nível de ponteiro trocado (valor vs endereço) | Use lea para passar o endereço do símbolo e mov para passar o conteúdo, conforme o nível do parâmetro. |
+| PRT003 | erro | int/float no banco de registradores errado | Passe float/double em xmm (movss/movsd) e inteiros/ponteiros nos registradores inteiros da ABI. |
+| PRT004 | erro | retorno testado com largura errada | Teste a largura do tipo de retorno: al para bool, eax para int, rax para ponteiro/int64. |
+| RET001 | erro | retorno indefinido em algum caminho | Defina rax em todos os caminhos até o ret (ex.: xor eax, eax no caminho de erro) e documente o contrato. |
+| REG001 | aviso | valor escrito em registrador nunca lido | Remova a instrução ou use o valor onde ele era esperado (às vezes o registrador errado foi lido depois). |
+| RES001 | aviso | resultado de função falível ignorado ou usado sem verificação | Teste o ponteiro (test rax, rax / jz erro) logo após o call e trate a falha antes de usá-lo. |
+| RES002 | aviso | recurso criado sem liberação correspondente no projeto | Chame a função que libera esse tipo de recurso no encerramento (ou antes de recriá-lo). |
+| CFG001 | erro | execução continua além do fim da seção de código | Termine o caminho com ret ou jmp para a continuação pretendida. |
+| CFG002 | aviso | função cai na função seguinte sem ret | Termine a função com ret/jmp, ou faça a continuação explícita com jmp/call. |
+| CFG003 | aviso | código inalcançável | Remova o trecho ou ligue-o ao fluxo (o salto que deveria chegar nele pode estar errado). |
+| CFG004 | aviso | salto para a instrução seguinte | Remova o salto; se havia intenção de pular algo, o alvo está errado. |
+| MEM001 | erro | escrita maior que o símbolo | Use a largura do símbolo (byte/word/dword) ou aumente a declaração. |
+| MEM002 | erro | leitura maior que o símbolo | Leia com a largura do símbolo (movzx/movsx para estender) ou aumente a declaração. |
+| MEM003 | erro | acesso com offset constante fora do símbolo | Corrija o deslocamento ou a largura para ficar dentro do símbolo. |
+| MEM004 | erro | operando de memória sem tamanho: NASM assume byte | Escreva o tamanho explícito (byte/word/dword/qword) igual ao da declaração. |
+| MEM006 | erro | acesso ultrapassa campo de estrutura ou elemento de array | Use a largura do campo/elemento declarado ou corrija o deslocamento. |
+| MEM007 | aviso | acesso parcial a campo de estrutura | Acesse o campo inteiro (movzx/movsx para ler parte com extensão) ou suprima se for intencional. |
+| MEM008 | erro | acesso SIMD alinhado com endereço desalinhado | Alinhe o endereço a 16 bytes (ajuste da pilha/área local) ou use a forma não alinhada (movups/movdqu). |
+| MEM010 | aviso | acesso usa registrador diferente do índice escalado | Use no endereço o mesmo registrador que foi multiplicado pelo tamanho do elemento. |
+| MEM011 | aviso | índice vindo de dado sem verificação de limites | Compare o índice com o número de elementos (cmp idx, N / jae erro) antes de indexar a tabela. |
+| DIV001 | aviso | divisor vindo de variável sem verificação de zero | Teste o divisor (test reg, reg / jz) antes de div/idiv ou garanta que a variável nunca é zero. |
+| HYG001 | erro | extern sem definição no projeto nem em bibliotecas | Defina o símbolo (global no .asm certo), corrija o nome ou declare-o em known_externs se vier de biblioteca. |
+| HYG002 | aviso | %define apontando para símbolo não declarado | Corrija o nome no %define ou declare o símbolo de destino (extern/label). |
+| HYG003 | aviso | extern não usado | Remova a declaração extern. |
+| HYG004 | aviso | global sem definição correspondente | Defina o label na mesma unidade ou remova o global (e declare extern onde ele é definido). |
+| HYG005 | aviso | label NASM sem dois-pontos | Acrescente ':' ao label (ou corrija a instrução que foi lida como label). |
+| HYG006 | aviso | dado definido e nunca referenciado | Remova o dado ou use-o onde ele deveria ser usado. |
+| HYG007 | aviso | dado escrito e nunca lido | Remova as escritas e o dado, ou leia-o onde o valor deveria ser usado. |
+| HYG008 | aviso | função do wrapper C nunca chamada | Remova a função do wrapper ou chame-a onde ela era necessária. |
+| INC001 | aviso | include sem guarda incluído mais de uma vez | Envolva o arquivo em %ifndef NOME_INC / %define NOME_INC / %endif. |
+| INC002 | aviso | include com dados ou código em várias unidades | Defina o dado/código num único .asm (global) e deixe no include só extern, equ, struc e macros. |
 
 ## Interface desktop
 

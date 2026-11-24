@@ -146,6 +146,7 @@ def _split(node, sign=1, out=None):
 class MemoryRules:
     def __init__(self, prog: Program):
         self.p = prog
+        self._written: set[str] | None = None
 
     # ------------------------------------------------------------ resolucao
     def symbol(self, unit: int, name: str) -> Symbol | None:
@@ -339,6 +340,12 @@ class MemoryRules:
         def add(id_: str, msg: str, subject: str | None) -> None:
             out.append(Finding(id_, loc, msg, fname, subject=subject))
 
+        if m in ("div", "idiv"):
+            hit = self.unchecked_divisor(unit, i, ins)
+            if hit is not None:
+                add("DIV001", f"o divisor de {m} vem de {hit}, que pode ser zero, e nao e testado antes: div por zero "
+                    "gera excecao (#DE); teste-o (test reg, reg / jz) ou garanta que nunca e zero", hit)
+
         for k, op in enumerate(ins.operands):
             if not isinstance(op, Mem) or m == "lea" or m.startswith("prefetch"):
                 continue
@@ -354,6 +361,9 @@ class MemoryRules:
             write = writes_memory(ins, k)
             verb = "escrita" if write else "leitura"
             ft = self.field_target(unit, op) if (op.base is not None or op.index is not None) else None
+            unchecked = self.unchecked_index(unit, i, op)
+            if unchecked is not None:
+                add("MEM011", unchecked, op.index.family if op.index is not None else None)
             wrong_index = self.mismatched_scaled_index(unit, i, op)
             if wrong_index is not None:
                 add("MEM010", f"acesso ao array {wrong_index[0]} usa {op.index.name}, mas o indice escalado por "
@@ -397,6 +407,123 @@ class MemoryRules:
                     add("MEM003", f"acesso de {w} bytes em {sym.name}{off} (dentro de {inner.name}) passa do fim de "
                         f"{inner.name} ({inner.size} bytes)", inner.name)
         return out
+
+    # ------------------------------------------------------------ MEM011 / DIV001
+    def written_symbols(self) -> set[str]:
+        if self._written is None:
+            w: set[str] = set()
+            for u in self.p.units:
+                for st in u.table.statements:
+                    op = st.op
+                    if isinstance(op, Instruction):
+                        for k, o in enumerate(op.operands):
+                            if isinstance(o, Mem) and writes_memory(op, k):
+                                w |= set(o.symbols)
+            self._written = w
+        return self._written
+
+    def _origin(self, unit: int, index: int, fam: str):
+        """(origem, ajustado, guardado): como o registrador 'fam' recebeu o valor no bloco que domina
+        o acesso. origem = Mem de onde foi carregado (ou None); ajustado = passou por dec/sub/add/inc;
+        guardado = houve cmp/test do registrador (ou da memoria de origem) no caminho."""
+        view = self.p.units[unit]
+        adjusted = False
+        guarded = False
+        origin = None
+        recent = self.window(unit, index, 24)
+        for j in recent:
+            ins = view.st(j).op
+            if not isinstance(ins, Instruction) or not ins.operands:
+                continue
+            m = ins.mnemonic
+            if m in ("cmp", "test") and any(isinstance(o, Reg) and o.reg.family == fam for o in ins.operands):
+                guarded = True
+            d = ins.operands[0]
+            if not (isinstance(d, Reg) and d.reg.family == fam) or m in ("cmp", "test"):
+                continue
+            if m in ("dec", "inc") or (m in ("sub", "add") and len(ins.operands) == 2 and isinstance(ins.operands[1], Imm)):
+                adjusted = True
+                continue
+            if self.scaling(unit, ins) is not None:
+                continue
+            if m in ("mov", "movzx", "movsx", "movsxd") and len(ins.operands) == 2 and isinstance(ins.operands[1], Mem):
+                origin = ins.operands[1]
+                # cmp da mesma memoria antes da carga tambem protege
+                pos = recent.index(j)
+                for k in recent[pos + 1:]:
+                    other = view.st(k).op
+                    if isinstance(other, Instruction) and other.mnemonic in ("cmp", "test") and any(
+                            isinstance(o, Mem) and o.symbols == origin.symbols and o.base == origin.base
+                            and o.index == origin.index for o in other.operands):
+                        guarded = True
+            break
+        return origin, adjusted, guarded
+
+    def unchecked_index(self, unit: int, index: int, mem: Mem) -> str | None:
+        """MEM011: [tabela + idx*escala] com idx carregado de um campo/elemento de outro dado (ou de um
+        id ajustado por dec/sub) sem cmp/test do indice no bloco que domina o acesso."""
+        if mem.index is None or mem.index.family in ("rsp", "rbp"):
+            return None
+        table = None
+        if mem.disp is not None and mem.base is None:
+            names = [n for n in mem.symbols if self.symbol(unit, n) is not None]
+            table = names[0] if names else None
+        elif mem.base is not None:
+            view = self.p.units[unit]
+            for j in self.window(unit, index):
+                ins = view.st(j).op
+                if isinstance(ins, Instruction) and ins.operands and isinstance(ins.operands[0], Reg) \
+                        and ins.operands[0].reg.family == mem.base.family:
+                    if ins.mnemonic == "lea" and isinstance(ins.operands[1], Mem):
+                        names = [n for n in ins.operands[1].symbols if self.symbol(unit, n) is not None]
+                        table = names[0] if names else None
+                    break
+        if table is None:
+            return None
+        origin, adjusted, guarded = self._origin(unit, index, mem.index.family)
+        if origin is None or guarded:
+            return None
+        from_record = origin.base is not None or origin.index is not None
+        if not (from_record or adjusted):
+            return None
+        sym = self.symbol(unit, table)
+        count = ""
+        if sym is not None and sym.size and mem.scale:
+            count = f" ({sym.size // mem.scale} elemento(s) de {mem.scale} bytes)"
+        src = "campo/elemento de outro dado" if from_record else "variavel"
+        adj = " e ajustado por dec/sub" if adjusted else ""
+        return (f"indice {mem.index.name} vem de um {src}{adj} e indexa {table}{count} sem verificacao de limites; "
+                f"um valor fora da faixa (ex.: 0 - 1 = 0xFFFFFFFF) le fora da tabela; compare-o com o numero de "
+                f"elementos (cmp {mem.index.name}, N / jae erro) antes")
+
+    def unchecked_divisor(self, unit: int, index: int, ins: Instruction) -> str | None:
+        if not ins.operands:
+            return None
+        op = ins.operands[0]
+        view = self.p.units[unit]
+        src = None
+        if isinstance(op, Mem):
+            src = op
+        elif isinstance(op, Reg) and op.reg.bank == "gpr":
+            origin, _adj, guarded = self._origin(unit, index, op.reg.family)
+            if guarded:
+                return None
+            src = origin
+        if src is None or src.base is not None or src.index is not None or len(src.symbols) != 1:
+            return None
+        name = src.symbols[0]
+        for j in self.window(unit, index, 24):
+            other = view.st(j).op
+            if isinstance(other, Instruction) and other.mnemonic in ("cmp", "test") and any(
+                    isinstance(o, Mem) and name in o.symbols for o in other.operands):
+                return None
+        sym = self.symbol(unit, name)
+        du = self.p.defined_in(unit, name)
+        mutable = name in self.written_symbols() or du is None
+        if sym is not None and du is not None:
+            sec = self.p.units[du].table.sections.get(sym.section or "")
+            mutable = mutable or (sec is not None and sec.nobits)
+        return name if mutable else None
 
     def mismatched_scaled_index(self, unit: int, index: int, mem: Mem) -> tuple[str, int, str] | None:
         """Acesso [base + idx + Struc.campo] em que o indice escalado pelo tamanho da struc, no

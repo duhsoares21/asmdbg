@@ -180,6 +180,13 @@ def reconcile(pp: Preprocessed) -> None:
     """Confere a avaliacao propria dos %if com o que o NASM emitiu e preenche os desconhecidos."""
     emitted = pp.emitted_sites()
     scan = pp.scan
+    # O mesmo arquivo incluido mais de uma vez gera um ramo por inclusao com a mesma (arquivo,
+    # linha): a saida do NASM so diz se ALGUMA inclusao emitiu. Ex.: guarda %ifndef X, ativa na
+    # 1a inclusao e inativa na 2a.
+    active_sibling: dict[tuple, bool] = {}
+    for b in scan.branches:
+        if b.active:
+            active_sibling[(b.file, b.start)] = True
     for b in scan.branches:
         if not b.content:
             continue
@@ -187,6 +194,8 @@ def reconcile(pp: Preprocessed) -> None:
         if b.active is None:
             b.active = observed
         elif b.active != observed:
+            if b.active is False and observed and active_sibling.get((b.file, b.start)):
+                continue  # o que foi emitido veio da outra inclusao, ativa
             pp.conflicts.append(Conflict(b.file, b.start, b.active, observed))
             b.active = observed
     for d in scan.directives:

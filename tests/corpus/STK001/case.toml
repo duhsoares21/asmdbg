@@ -39,3 +39,6 @@ related = ["compensates"]
 
 [variants.good]
 files = ["good/game.asm", "good/ball.asm", "good/score.asm", "good/hud.asm"]
+
+[project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
+"*game.asm:edi" = "REG001"

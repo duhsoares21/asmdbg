@@ -24,6 +24,7 @@ def to_text(findings: list[Finding]) -> str:
             lines.append(f"    origem: {f.origin.file}:{f.origin.line} (call onde o desalinhamento entrou)")
         for r in f.related:
             lines.append(f"    relacionado: {r.file}:{r.line}")
+        lines.append(f"    como corrigir: {RULES[f.id].hint}")
     errors = sum(1 for f in findings if f.severity.value == "error")
     lines.append(f"{len(findings)} achado(s): {errors} erro(s), {len(findings) - errors} aviso(s)")
     return "\n".join(lines) + "\n"
@@ -37,6 +38,7 @@ def to_dict(f: Finding) -> dict:
     return {
         "id": f.id,
         "title": RULES[f.id].title,
+        "hint": RULES[f.id].hint,
         "severity": f.severity.value,
         "message": f.message,
         "location": _loc(f.location.file, f.location.line),
@@ -64,6 +66,7 @@ def to_sarif(findings: list[Finding]) -> str:
             "id": rid,
             "name": rid,
             "shortDescription": {"text": RULES[rid].title},
+            "help": {"text": RULES[rid].hint},
             "defaultConfiguration": {"level": "error" if RULES[rid].severity.value == "error" else "warning"},
         }
         for rid in used

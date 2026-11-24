@@ -154,3 +154,93 @@ def check_direction_flag(p: Program) -> list[Finding]:
             for nxt in _successors(p, f, unit, i, ins):
                 work.append((nxt, dirty))
     return list(out.values())
+
+
+# ------------------------------------------------------------------ FLAGS002
+# Conjunto de combinacoes possiveis de (CF, ZF, SF, OF, PF) depois do ultimo escritor de flags,
+# estreitado pelos Jcc ja decididos no caminho. Jcc cujo lado tomado (ou nao tomado) e vazio
+# em todos os caminhos tem resultado determinado.
+_CF, _ZF, _SF, _OF, _PF = 1, 2, 4, 8, 16
+ALL_FLAGS = frozenset(range(32))
+_CONDS = {
+    "o": lambda f: bool(f & _OF), "no": lambda f: not f & _OF,
+    "b": lambda f: bool(f & _CF), "c": lambda f: bool(f & _CF), "nae": lambda f: bool(f & _CF),
+    "ae": lambda f: not f & _CF, "nb": lambda f: not f & _CF, "nc": lambda f: not f & _CF,
+    "e": lambda f: bool(f & _ZF), "z": lambda f: bool(f & _ZF),
+    "ne": lambda f: not f & _ZF, "nz": lambda f: not f & _ZF,
+    "be": lambda f: bool(f & (_CF | _ZF)), "na": lambda f: bool(f & (_CF | _ZF)),
+    "a": lambda f: not f & (_CF | _ZF), "nbe": lambda f: not f & (_CF | _ZF),
+    "s": lambda f: bool(f & _SF), "ns": lambda f: not f & _SF,
+    "p": lambda f: bool(f & _PF), "pe": lambda f: bool(f & _PF), "np": lambda f: not f & _PF, "po": lambda f: not f & _PF,
+    "l": lambda f: bool(f & _SF) != bool(f & _OF), "nge": lambda f: bool(f & _SF) != bool(f & _OF),
+    "ge": lambda f: bool(f & _SF) == bool(f & _OF), "nl": lambda f: bool(f & _SF) == bool(f & _OF),
+    "le": lambda f: bool(f & _ZF) or bool(f & _SF) != bool(f & _OF),
+    "ng": lambda f: bool(f & _ZF) or bool(f & _SF) != bool(f & _OF),
+    "g": lambda f: not f & _ZF and bool(f & _SF) == bool(f & _OF),
+    "nle": lambda f: not f & _ZF and bool(f & _SF) == bool(f & _OF),
+}
+# Instrucoes que certamente nao alteram EFLAGS (o resto, por seguranca, volta a "qualquer").
+_PRESERVE = {"mov", "movzx", "movsx", "movsxd", "lea", "push", "pop", "xchg", "nop", "not", "bswap", "cdq", "cqo",
+             "cwd", "cdqe", "cbw", "cwde", "jmp"}
+_PRESERVE_PREFIX = ("mov", "vmov", "cvt", "vcvt", "set", "cmov", "pshuf", "punpck", "unpck", "shufp", "vshufp")
+_SSE_ARITH = {f"{v}{op}{t}" for v in ("", "v") for op in ("add", "sub", "mul", "div", "min", "max", "sqrt", "and",
+                                                           "andn", "or", "xor") for t in ("ss", "sd", "ps", "pd")}
+
+
+def _preserves_flags(m: str) -> bool:
+    return m in _PRESERVE or m in _SSE_ARITH or m.startswith(_PRESERVE_PREFIX)
+
+
+def check_decided_branches(p: Program) -> list[Finding]:
+    out: dict = {}
+    for f in p.functions.values():
+        if f.entry is None:
+            continue
+        unit = f.key.unit
+        view = p.units[unit]
+        state: dict[int, tuple[frozenset, int | None]] = {}
+        work = deque([(f.entry, ALL_FLAGS, None)])
+        while work:
+            i, flags, writer = work.popleft()
+            old = state.get(i)
+            if old is not None:
+                merged = old[0] | flags
+                w = old[1] if old[1] == writer else None
+                if merged == old[0] and w == old[1]:
+                    continue
+                flags, writer = merged, w
+            state[i] = (flags, writer)
+            ins = view.instr(i)
+            m = ins.mnemonic
+            if m in FLAG_JCC:
+                cond = _CONDS[m[1:]]
+                taken = frozenset(c for c in flags if cond(c))
+                fall = flags - taken
+                succ = _successors(p, f, unit, i, ins)
+                nxt = view.next_instr(i)
+                for s in succ:
+                    work.append((s, fall if s == nxt and s != p.target(unit, ins).index else taken, writer))
+                continue
+            if not _preserves_flags(m):
+                flags, writer = ALL_FLAGS, i
+            for s in _successors(p, f, unit, i, ins):
+                work.append((s, flags, writer))
+        for i, (flags, writer) in state.items():
+            ins = view.instr(i)
+            m = ins.mnemonic
+            if m not in FLAG_JCC or flags == ALL_FLAGS:
+                continue
+            cond = _CONDS[m[1:]]
+            taken = [c for c in flags if cond(c)]
+            if taken and len(taken) < len(flags):
+                continue
+            how = "sempre tomado" if taken else "nunca tomado"
+            advice = "use jmp" if taken else "remova o salto ou corrija a condicao"
+            owner = p.owner(unit, i) or f
+            related = [p.location(p.site(unit, writer))] if writer is not None else []
+            fd = Finding("FLAGS002", p.location(p.site(unit, i)),
+                         f"{m} e {how}: os saltos anteriores sobre as mesmas flags (do '{view.instr(writer).mnemonic}' "
+                         f"em 'related') ja decidiram este caso; {advice}" if writer is not None else
+                         f"{m} e {how}; {advice}", owner.name, related=related)
+            out.setdefault(fd.dedup_key(), fd)
+    return list(out.values())

@@ -1,0 +1,14 @@
+id = "CFG004"
+title = "salto para a instrução seguinte"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """jmp/jcc cujo alvo e a proxima instrucao."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

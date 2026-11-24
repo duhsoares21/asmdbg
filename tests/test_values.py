@@ -69,6 +69,8 @@ EXPECTED_VALUES = {
     ("ABI002", "src/ball.asm", 808),  # rdx (destruido por PlayAudio) passado a UpdateHiScore
     ("ABI002", "src/HUD.asm", 94),  # 'xor rsi, rax' le rsi depois de SDL_GetError
     ("PRT004", "src/HUD.asm", 76),  # ponteiro de TTF_OpenFont testado so em AL
+    ("ABI002", "src/audio.asm", 134),  # rdi/rsi (argumentos de SDL_Log) destruidos por SDL_GetError
+    ("RET001", "src/audio.asm", 139),  # LoadAudio: caminho de erro devolve o lixo de SDL_Log em rax
 }
 
 @needs_nasm

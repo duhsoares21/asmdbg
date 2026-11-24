@@ -49,7 +49,10 @@ def check(config: ProjectConfig) -> list[Finding]:
     from asmdbg.analysis.hygiene import check_hygiene
     from asmdbg.analysis.memory import check_memory
     from asmdbg.analysis.values import check_values, project_protos
-    from asmdbg.analysis.flow_rules import check_flags, check_direction_flag
+    from asmdbg.analysis.flow_rules import check_flags, check_direction_flag, check_decided_branches
+    from asmdbg.analysis.cfg_rules import check_cfg
+    from asmdbg.analysis.liveness import check_liveness
+    from asmdbg.analysis.resources import check_resources
 
     prog = Program(config)
     validate_suppress(config)
@@ -57,8 +60,12 @@ def check(config: ProjectConfig) -> list[Finding]:
     findings: list[Finding] = []
     findings += check_stack(prog)
     findings += check_flags(prog)
+    findings += check_decided_branches(prog)
     findings += check_direction_flag(prog)
+    findings += check_cfg(prog)
     findings += check_values(prog, protos)
+    findings += check_liveness(prog, protos)
+    findings += check_resources(prog, protos)
     findings += check_memory(prog)
     findings += check_hygiene(prog, protos)
     findings = [f for f in findings if not _suppressed(config, f)]

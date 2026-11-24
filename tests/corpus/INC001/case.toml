@@ -1,0 +1,16 @@
+id = "INC001"
+title = "include sem guarda incluído mais de uma vez"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """O mesmo .inc sem %ifndef/%define/%endif chega duas vezes na unidade (direto e por outro include)."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+include_dirs = ["."]
+
+[variants.bad]
+files = ["bad/main.asm"]
+markers = ["bad/shapes.inc"]
+
+[variants.good]
+files = ["good/main.asm"]

@@ -187,3 +187,113 @@ C:
 """, known_externs=["ext"])
     stk1 = [f for f in got if f.id == "STK001"]
     assert len(stk1) == 1 and "mais 1 cadeia" in stk1[0].message
+
+
+# ------------------------------------------------------------------ R2
+API_C = """typedef struct Thing Thing;
+const char *get_error(void);
+void log_msg(const char *fmt, const char *arg);
+Thing *Thing_Create(int size);
+void Thing_Destroy(Thing *t);
+"""
+
+
+def _check_c(tmp_path: Path, source: str, **cfg):
+    (tmp_path / "api.c").write_text(API_C, encoding="utf-8")
+    return _check(tmp_path, source, c_sources=["api.c"], **cfg)
+
+
+def test_abi002_argument_destroyed_by_previous_call(tmp_path):
+    got = _check_c(tmp_path, """global F
+extern get_error
+extern log_msg
+section .rodata
+    fmt db "erro: %s", 0
+section .text
+F:
+    sub rsp, 8
+    lea rdi, [fmt]
+    call get_error
+    mov rsi, rax
+    call log_msg
+    add rsp, 8
+    ret
+""")
+    abi2 = [(f.location.line, f.subject) for f in got if f.id == "ABI002"]
+    assert abi2 == [(14, "rdi")]  # rsi foi recarregado; rdi nao
+    assert not [f for f in got if f.id == "REG001"]  # o achado certo e ABI002, nao valor morto
+
+
+def test_reg001_respects_outputs_read_by_callers(tmp_path):
+    got = _check(tmp_path, """global main
+section .text
+main:
+    sub rsp, 8
+    call Pair
+    add rsp, 8
+    lea eax, [rcx + rax]                ; le a segunda saida de Pair (rcx)
+    ret
+Pair:
+    mov eax, 1
+    mov ecx, 2                          ; saida deliberada: nao e valor morto
+    ret
+""")
+    assert not [f for f in got if f.id == "REG001"]
+
+
+def test_res001_follows_the_pointer_through_a_global(tmp_path):
+    src = """global Make
+global Release
+extern Thing_Create
+extern Thing_Destroy
+section .bss
+    thing resq 1
+section .text
+Make:
+    sub rsp, 8
+    mov edi, 4
+    call Thing_Create
+    mov [thing], rax
+    {check}
+    mov rdi, [thing]
+    call Thing_Destroy
+    add rsp, 8
+    ret
+Release:
+    ret
+"""
+    bad = _check_c(tmp_path, src.format(check=""))
+    assert [(f.id, f.location.line) for f in bad if f.id == "RES001"] == [("RES001", 17)]
+    good = _check_c(tmp_path, src.format(check="cmp qword [thing], 0"))
+    assert not [f for f in good if f.id == "RES001"]
+
+
+def test_void_call_leaves_rax_destroyed(tmp_path):
+    got = _check_c(tmp_path, """global F
+extern log_msg
+section .text
+F:
+    sub rsp, 8
+    call log_msg
+    add rsp, 8
+    test eax, eax                       ; log_msg e void: eax e lixo
+    ret
+""")
+    assert [(f.id, f.location.line, f.subject) for f in got if f.id == "ABI002"] == [("ABI002", 10, "rax")]
+
+
+def test_hint_is_in_every_report_format(tmp_path):
+    from asmdbg.catalog import RULES
+    from asmdbg.report.formats import to_json, to_sarif, to_text
+
+    got = _check(tmp_path, """global F
+section .text
+F:
+    mov ecx, 3
+    xor eax, eax
+    ret
+""")
+    assert [f.id for f in got] == ["REG001"]
+    hint = RULES["REG001"].hint
+    assert "como corrigir: " + hint in to_text(got)
+    assert hint in to_json(got) and hint in to_sarif(got)

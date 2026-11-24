@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.13 (2026-11-24)
+Versão do documento: 1.15 (2026-11-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -32,6 +32,7 @@ Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplata
 | Ambiente de dev | venv em `.venv` (Python 3.14 do host) com pytest; sem dependências de runtime na F0 |
 | Contrato do analisador | `asmdbg.api.check(ProjectConfig) -> list[Finding]` (ver "Contrato") |
 | Testes de detecção | corpus com marcadores no fonte; comparação exata (sem achado a mais nem a menos) |
+| Visual da UI | Aprovado pelo usuário na sessão 7: direção "E · Outrun+Vetor" do mockup `docs/design/asmdbg Synthwave Layouts v2.html` (synthwave retro-futurista). Pele Outrun (sol listrado animado, logo cromado com reflexo, grade em perspectiva sob o código, linha do horizonte com pulso, linha atual em gradiente magenta→ciano com rastro a cada passo) + registradores em blocos de 2 colunas e coluna própria "Pilha · RSP" em torre por frame, ambos vindos da direção Vetor. Sol reage ao estado (parado / executando / crash / sem processo). Decoração e movimento desligáveis. Ainda não implementado no WinForms (fase U1) |
 
 ## Ambiente verificado
 
@@ -73,7 +74,8 @@ asmdbg/
       expr.py         # expressoes NASM: tokens, arvore, avaliacao (int | Addr)
       parser.py       # PPLine -> Statement (label + Instruction/Data/Reserve/Equ/Directive/Unknown)
       symbols.py      # SymbolTable: secoes, offsets, tamanhos, struc; load_unit(unit)
-    analysis/     # F2–F4: CFG, pilha, ABI, protótipos, largura, higiene; flow_rules.py (FLAGS001, ABI003)
+    analysis/     # F2–F4: CFG, pilha, ABI, protótipos, largura, higiene; flow_rules.py (FLAGS001-002, ABI003)
+                  # R2: cfg_rules.py (CFG001-004), liveness.py (REG001), resources.py (RES001-002)
     abi/          # modelos SysV e Win64; regras por destino de chamada
     cprotos/      # F3: leitura de protótipos C via libclang
     report/       # texto, JSON, SARIF
@@ -236,6 +238,11 @@ Brick Smash). O Brick Smash vivo mudou e hoje não tem achados, então os testes
 
 ## Achados conhecidos no Brick Smash
 
+R2 (2026-11-24): as regras novas foram derivadas de uma leitura completa do Brick Smash vivo,
+mas o pedido do usuário foi transformar os problemas em regras genéricas, não listá-los aqui.
+`asmdbg check --config asmdbg.toml --root <Brick Smash>` mostra o que a ferramenta acusa (62
+achados no estado do dia, cada um com a orientação de correção).
+
 Estado em 2026-11-24 (R1): o Brick Smash vivo (commit 0d7955b + alterações locais do usuário) dá
 **0 achados** com o `asmdbg.toml` antigo; com a regra nova `main = win64` dá 2, ambos em
 `src/main.asm:18` (`call create_window`): ABI001 (rsi, rdi) e ABI004 (xmm6–xmm15). `main` é
@@ -340,6 +347,8 @@ Nada foi alterado no Brick Smash.
 | F8 | UI avançada: pilha visual por frame com alinhamento, memória tipada por símbolos/struc, xmm como float, achados do analisador no código, console gdb | — | Concluída (2026-11-21) |
 | F9 | Empacotamento (pip/pipx), documentação de uso, validação em outro projeto | Instalação limpa em outra máquina/projeto | Concluída (2026-11-21) nesta máquina: venv limpo + `pip install .` + UI publicada fora do repositório; outra máquina fica com o usuário |
 | R1 | Revisão das regras existentes (sem regras novas): falsos positivos/negativos, especificação única, corpus completo, base de regressão congelada | Todo ID com caso bad/good; FPs e FNs da revisão cobertos por teste; docs sincronizados por teste | Concluída (2026-11-24) |
+| R2 | Regras novas genéricas a partir dos problemas reais do Brick Smash; orientação de correção em toda regra | Cada regra com caso bad/good; achados no Brick Smash vivo e na cópia conferidos no fonte, sem falso positivo conhecido | Concluída (2026-11-24) |
+| U1 | Aplicar o visual aprovado ("E · Outrun+Vetor", ver Decisões fechadas) ao WinForms `ui/AsmdbgUI`: tokens de cor/fonte, controles com pintura própria, registradores em blocos, torre da pilha RSP, animações (timer) desligáveis | UI real fiel ao mockup v2 nas capturas, sem perder nenhuma função da F7/F8 | Não iniciada (aguardando pedido do usuário; não implementar antes) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
 F7–F9 só valem se a UI própria trouxer o que o CLion não oferece para assembly (pilha
@@ -395,7 +404,7 @@ ausência de falso positivo das famílias já implementadas.
    palavra (abre a memória tipada do símbolo), "Abrir no CLion". Testei por protocolo e por
    captura de tela, não por cliques reais.
 
-## Estado: fases F0–F9 e revisão R1 concluídas
+## Estado: fases F0–F9 e revisões R1–R2 concluídas; U1 (visual) aprovada no mockup, não iniciada
 
 Próximos passos dependem das respostas em "Dúvidas abertas". Sugestões de continuação:
 build do Brick Smash fora da árvore para validar o `asmdbg run` no crash do UpdateHiScore;
@@ -704,3 +713,56 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   exigiria modelar o alinhamento de seção (não feito); ABI002 continua tratando registrador
   escrito por função asm interna como saída dela (decisão da F3 mantida; anotação explícita de
   saídas seria funcionalidade nova).
+
+### Sessão 6 — 2026-11-24 — R2 (regras novas a partir do Brick Smash real) — concluída
+- Pedido do usuário: analisar o Brick Smash vivo inteiro e transformar os problemas encontrados
+  em regras genéricas que orientem a solução (sem corrigir o jogo e sem listar os problemas).
+- Levantamento: montagem com `nasm -w+all` (saída só no scratch) e leitura completa em 4
+  frentes paralelas (subagentes só leitura); cada classe aproveitada foi conferida no fonte.
+  Ficaram de fora, por não serem detectáveis com confiança ou por não serem do asm: comentário
+  que diverge do código, constante de contagem vs número de casos, laço que termina por
+  igualdade, problemas de CMakeLists e de C (sprintf sem limite, wrapper variádico fixo),
+  struct com tamanho não múltiplo de 4 (legal no x86), call desalinhado para função interna
+  folha (não é erro pelo modelo da F2).
+- Regras novas (16): CFG001-CFG004 (fluxo de controle), FLAGS002 (Jcc decidido), REG001
+  (liveness interprocedural), RET001 (retorno indefinido), RES001-RES002 (recursos), MEM011
+  (índice sem limites), DIV001 (divisor sem teste), HYG006-HYG008 (dado/wrapper sem uso),
+  INC001-INC002 (includes). ABI002 estendida: argumento de call destruído por call anterior;
+  call `void` deixa rax/xmm0 como lixo.
+- Orientação de correção: `Rule.hint` para as 46 regras; sai no texto ("como corrigir"), no
+  JSON (`hint`) e no SARIF (`help`); `REGRAS.md` e README ganharam a coluna "Como corrigir"
+  (conferida por `test_docs_sync.py`).
+- Correções de frontend achadas no caminho: linhas dos protótipos C (cparse contava as quebras
+  de linha iniciais duas vezes); `reconcile` dava conflito de `%if` para include com guarda
+  incluído duas vezes; `Directive.target` guarda o arquivo de cada `%include`.
+- Corpus: 16 casos novos; `corpus_lib` aceita `markers` (.inc/.c) e `c_sources` por variante e
+  `// EXPECT:` em C; o wrapper de `_shared` é tratado como biblioteca (HYG008 suprimido);
+  artefatos de recorte dos casos antigos (dado/argumento/recurso que o trecho não usa) ficam em
+  `[project.suppress]` de cada caso, pelo nome, todos conferidos como verdadeiros.
+- Verificado: `pytest` inteiro verde (877 passed); crashdemo continua só com o STK001 esperado;
+  cópia congelada c524549 com a lista nova fixada em `test_report.py`/`test_values.py`; Brick
+  Smash vivo: 62 achados, os das regras novas revistos um a um no fonte (2 falsos positivos
+  sistemáticos achados e corrigidos antes do fim: campos de `struc` contados como dados no
+  INC002; REG001 duplicando ABI002 quando um call destrói o argumento). Brick Smash não foi
+  alterado (só leitura; o `main.asm` foi corrigido pelo usuário durante a sessão).
+- Pendências: RES002 sugere o nome do destrutor por analogia (ex.: Create→Destroy), sem
+  conferir nos headers; RES001 não segue o ponteiro entre funções; MEM011 olha só o bloco que
+  domina o acesso.
+
+### Sessão 7 — 2026-11-24 — Design do visual da UI (só mockup, sem código de produção)
+- Pedido do usuário: sugestões de layout 80/90 synthwave retro-terminal que deem vontade de
+  usar a ferramenta, sem atrapalhar o uso; elementos puramente decorativos permitidos.
+- Feito: `docs/design/asmdbg Synthwave Layouts.html` com 4 direções clicáveis (A Outrun,
+  B Fósforo/CRT, C Vetor/HUD, D Turbo '89) sobre os painéis reais do MainForm, com código real
+  do `ball.asm` da cópia congelada (valores de registradores e achados ilustrativos); depois
+  `... v2.html` com a direção E (Outrun + registradores em blocos e torre de pilha RSP da Vetor)
+  e as animações (sol com faixas descendo e brilho pulsando, reagindo ao estado; reflexo no
+  logo cromado; pulso na linha do horizonte; rastro na linha atual a cada passo).
+- Decisão do usuário: direção E aprovada (registrada em Decisões fechadas). Não implementar
+  ainda; a aplicação no WinForms fica como fase U1.
+- Verificado: mockups abertos no navegador (1600×900) sem erros de console; passo, F5 até o
+  breakpoint, análise e crash simulados funcionam; capturas revisadas para sobreposição,
+  contraste e cortes.
+- Notas para a U1: fontes do mockup (Orbitron, JetBrains Mono) são OFL e precisam ir embutidas
+  (PrivateFontCollection); ListView/TreeView com pintura própria; animações por timer, com
+  opção de desligar; mapear cada token CSS para uma cor do tema C#.

@@ -1,0 +1,1 @@
+extern shared_table

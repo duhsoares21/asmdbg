@@ -1,0 +1,14 @@
+id = "DIV001"
+title = "divisor vindo de variável sem verificação de zero"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """div/idiv por variavel que e escrita em algum lugar (ou .bss/extern) sem test/cmp antes."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

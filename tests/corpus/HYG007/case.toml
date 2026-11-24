@@ -1,0 +1,14 @@
+id = "HYG007"
+title = "dado escrito e nunca lido"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """Todas as referencias ao dado sao escritas (mov [x], ... ou inc/add [x]): o valor nunca e usado."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

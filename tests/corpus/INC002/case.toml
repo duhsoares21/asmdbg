@@ -1,0 +1,16 @@
+id = "INC002"
+title = "include com dados ou código em várias unidades"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """Cada unidade que inclui o arquivo ganha uma copia propria do dado."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+include_dirs = ["."]
+
+[variants.bad]
+files = ["bad/a.asm", "bad/b.asm"]
+markers = ["bad/table.inc"]
+
+[variants.good]
+files = ["good/a.asm", "good/b.asm", "good/table.asm"]

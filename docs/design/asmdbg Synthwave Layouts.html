@@ -1,0 +1,897 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>asmdbg — direções de layout retro-futuristas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=JetBrains+Mono:wght@400;600;700&family=VT323&family=Share+Tech+Mono&family=Rajdhani:wght@500;700&family=IBM+Plex+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* =====================================================================
+   Tokens base (sobrescritos por tema em body[data-theme])
+   ===================================================================== */
+:root{
+  --bg:#0b0418; --panel:#120726; --panel2:#170a31; --ink:#f2e9ff; --mut:#b9a9dc; --dim:#8571b0;
+  --line:#2d1655; --acc:#ff3ea5; --acc2:#22e4ff; --hot:#ff3ea5; --ok:#3dffb0; --warn:#ffb347; --err:#ff4d6d;
+  --cur:rgba(255,62,165,.16); --sel:rgba(34,228,255,.14);
+  --font-ui:"JetBrains Mono",Consolas,monospace; --font-code:"JetBrains Mono",Consolas,monospace; --font-title:"Orbitron",sans-serif;
+  --fs:12.5px; --fs-code:13px; --lh:20px; --radius:6px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:var(--fs)/1.35 var(--font-ui);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--acc2);outline-offset:1px}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--line);border:2px solid var(--panel);border-radius:6px}
+.mut{color:var(--mut)} .dim{color:var(--dim)} .ok{color:var(--ok)} .warn{color:var(--warn)} .err{color:var(--err)}
+
+/* =====================================================================
+   Estrutura comum
+   ===================================================================== */
+#app{position:fixed;inset:var(--dock-h,46px) 0 0 0;display:grid;gap:8px;padding:8px}
+.pane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.ph{flex:none;display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-bottom:1px solid var(--line);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.ph .pt{color:var(--ink);font-weight:700}
+.ph .sp{flex:1;min-width:8px}
+.ph>*{white-space:nowrap}
+.ph .mut{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ph.only-turbo{display:none}
+.pb{flex:1;min-height:0;overflow:auto}
+#p-side{grid-area:side} #p-code{grid-area:code} #p-right{grid-area:right;background:none;border:0;gap:8px;overflow:visible}
+#p-right>.pane{flex:1}
+#p-regs{flex:1.45!important} #p-frames{flex:.8!important}
+#p-bottom{grid-area:bottom} #p-stackviz{grid-area:stackviz;display:none}
+#topbar{grid-area:top;display:flex;align-items:center;gap:6px;min-width:0}
+#status{grid-area:status;display:flex;align-items:center;gap:18px;padding:0 10px;font-size:11px;color:var(--mut);min-width:0;overflow:hidden;white-space:nowrap}
+#fkeys,#menubar{display:none}
+
+/* tabs */
+.tabs{display:flex;gap:2px;height:30px;align-items:flex-end;padding:0 6px;border-bottom:1px solid var(--line);flex:none;overflow:hidden}
+.tab{padding:6px 11px;font-size:11.5px;color:var(--mut);border-radius:5px 5px 0 0;white-space:nowrap}
+.tab[aria-selected=true]{color:var(--ink);background:var(--panel2);box-shadow:inset 0 2px 0 var(--acc)}
+.tab .cnt{margin-left:6px;padding:0 5px;border-radius:8px;background:var(--acc);color:var(--bg);font-weight:700;font-size:10px}
+.tabbody{display:none;height:100%;overflow:auto}
+.tabbody.on{display:block}
+
+/* toolbar */
+.logo{font-family:var(--font-title);font-weight:900;font-size:22px;letter-spacing:.12em;margin:0 14px 0 4px;white-space:nowrap}
+.grp{display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.btn{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:5px;white-space:nowrap;font-size:11.5px}
+.btn:hover{background:var(--sel)}
+.btn kbd{font:10px var(--font-ui);color:var(--mut);border:1px solid var(--line);border-radius:3px;padding:0 3px}
+.btn .ic{font-size:13px;color:var(--acc2)}
+.btn.prime .ic{color:var(--ok)}
+.state{margin-left:auto;display:flex;align-items:center;gap:8px;padding:0 12px;height:32px;border-radius:16px;border:1px solid var(--line);font-weight:700;letter-spacing:.1em;font-size:11px;white-space:nowrap}
+.state i{width:8px;height:8px;border-radius:50%;background:var(--warn);box-shadow:0 0 10px var(--warn)}
+body[data-run=running] .state i{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+body[data-run=crash] .state i{background:var(--err);box-shadow:0 0 10px var(--err)}
+
+/* arquivos */
+.tree{padding:6px 0;font-size:12px}
+.tree .dir{padding:4px 12px;color:var(--mut);letter-spacing:.06em;text-transform:uppercase;font-size:10.5px;margin-top:6px}
+.tree .f{display:flex;gap:8px;padding:3px 12px 3px 22px;cursor:pointer;white-space:nowrap}
+.tree .f:hover{background:var(--sel)}
+.tree .f.on{background:var(--cur);color:var(--ink)}
+.tree .f .b{margin-left:auto;font-size:10px;padding:0 5px;border-radius:7px}
+.tree .f .b.e{background:var(--err);color:var(--bg)} .tree .f .b.w{background:var(--warn);color:var(--bg)}
+.fnl .f{padding-left:12px}
+
+/* editor */
+.etabs .tab{font-size:11.5px}
+.code{font:var(--fs-code)/var(--lh) var(--font-code);padding:6px 0 40px;position:relative;z-index:1;min-width:max-content}
+.ln{display:flex;height:var(--lh);white-space:pre;position:relative}
+.ln .g{width:22px;flex:none;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.ln .g::before{content:"";width:9px;height:9px;border-radius:50%}
+.ln .g:hover::before{background:color-mix(in srgb,var(--err) 40%,transparent)}
+.ln.bp .g::before{background:var(--err);box-shadow:0 0 8px var(--err)}
+.ln .n{width:42px;flex:none;text-align:right;padding-right:10px;color:var(--dim)}
+.ln .mk{width:14px;flex:none;text-align:center;font-weight:700}
+.ln .mk.e{color:var(--err)} .ln .mk.w{color:var(--warn)}
+.ln .tx{padding-right:30px}
+.ln.cur{background:var(--cur)}
+.ln.cur .n{color:var(--ink)}
+.ln.cur .mk::after{content:"▶";color:var(--acc)}
+.ln.cur .mk.e::after,.ln.cur .mk.w::after{content:"▶"}
+.ln.hit{background:color-mix(in srgb,var(--err) 18%,transparent)}
+.t-mn{color:var(--acc2);font-weight:600} .t-rg{color:var(--acc)} .t-nu{color:#ffd166} .t-lab{color:#c792ff;font-weight:700}
+.t-sy{color:var(--ink)} .t-br{color:var(--mut)} .t-cm{color:var(--dim);font-style:italic}
+.inline-val{margin-left:18px;color:var(--mut);font-style:italic;opacity:.0;transition:opacity .2s}
+.ln.cur .inline-val,.ln.prev .inline-val{opacity:1}
+
+/* registradores */
+.regs{font:12.5px/1.25 var(--font-code)}
+.reg{display:grid;grid-template-columns:52px 1fr auto;gap:8px;align-items:center;padding:2px 10px;border-radius:3px}
+.reg .rn{color:var(--mut);font-weight:700}
+.reg .rv{letter-spacing:.02em}
+.reg .rv .z{color:var(--dim)}
+.reg .rx{color:var(--mut);font-size:11px;text-align:right;white-space:nowrap}
+.reg.ch .rn,.reg.ch .rv{color:var(--hot)}
+.reg.ch{animation:flash 1.1s ease-out}
+@keyframes flash{0%{background:color-mix(in srgb,var(--hot) 45%,transparent)}100%{background:transparent}}
+.reg.rsp{background:color-mix(in srgb,var(--acc2) 9%,transparent)}
+.flags{display:flex;flex-wrap:wrap;gap:4px;padding:8px 10px 6px}
+.flag{min-width:30px;text-align:center;padding:2px 4px;border:1px solid var(--line);border-radius:3px;color:var(--dim);font-size:10.5px;font-weight:700}
+.flag.on{color:var(--bg);background:var(--acc2);border-color:var(--acc2)}
+.flag.on.ch{background:var(--hot);border-color:var(--hot)}
+.xmm{border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
+.align{display:flex;align-items:center;gap:12px;padding:8px 10px;border-top:1px solid var(--line)}
+.align svg{flex:none}
+.align .al-t{font-size:11px;line-height:1.4}
+.align .al-t b{font-size:15px;color:var(--ink)}
+.ring-seg{fill:none;stroke:var(--line);stroke-width:5}
+.ring-seg.on{stroke:var(--acc2)}
+.ring-seg.bad{stroke:var(--err)}
+
+/* frames, tabelas */
+table{border-collapse:collapse;width:100%;font:12px/1.3 var(--font-code)}
+th{position:sticky;top:0;background:var(--panel);text-align:left;font:10.5px var(--font-ui);letter-spacing:.07em;text-transform:uppercase;color:var(--mut);padding:6px 10px;border-bottom:1px solid var(--line);z-index:1}
+td{padding:4px 10px;white-space:nowrap;border-bottom:1px solid color-mix(in srgb,var(--line) 45%,transparent)}
+td.flex{max-width:0;width:100%;overflow:hidden;text-overflow:ellipsis}
+tr.click{cursor:pointer} tr.click:hover td{background:var(--sel)}
+tr.on td{background:var(--cur)}
+tr.curd td{background:var(--cur)} tr.curd td:first-child{color:var(--acc)}
+.sev{display:inline-block;min-width:44px;text-align:center;font-size:10px;font-weight:700;border-radius:3px;padding:1px 4px;color:var(--bg)}
+.sev.e{background:var(--err)} .sev.w{background:var(--warn)}
+.fsplit{display:grid;grid-template-columns:minmax(0,1fr) 380px;height:100%}
+.fdetail{border-left:1px solid var(--line);padding:12px 14px;overflow:auto;font-size:12px;line-height:1.55}
+.fdetail h4{margin:0 0 6px;font:700 13px var(--font-ui);color:var(--ink)}
+.fdetail .hint{margin-top:10px;padding:8px 10px;border:1px dashed var(--line);border-radius:4px;color:var(--mut)}
+.fdetail .chain{margin:8px 0 0;padding-left:16px;color:var(--mut)}
+.scanbar{height:2px;background:linear-gradient(90deg,transparent,var(--acc2),var(--acc),transparent);width:30%;position:absolute;left:-30%;top:58px;display:none}
+.scanning .scanbar{display:block;animation:sweep .9s linear infinite}
+@keyframes sweep{to{left:100%}}
+.console{font:12.5px/1.5 var(--font-code);padding:8px 12px;white-space:pre-wrap;min-height:calc(100% - 36px)}
+.console .pr{color:var(--acc)}
+.cin{display:flex;gap:8px;align-items:center;border-top:1px solid var(--line);padding:6px 12px;position:sticky;bottom:0;background:var(--panel)}
+.cin input{flex:1;background:none;border:0;color:var(--ink);font:12.5px var(--font-code);outline:none}
+.blk{display:inline-block;width:.6em;height:1.05em;background:var(--acc);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.crash{padding:14px 18px;font-size:12.5px;line-height:1.6}
+.crash .big{font:700 16px var(--font-title);letter-spacing:.06em;color:var(--err);margin-bottom:6px}
+.crash ol{margin:6px 0 0;padding-left:20px}
+.mem{display:grid;grid-template-columns:1fr 330px;height:100%}
+.mem pre{margin:0;padding:8px 12px;font:12px/1.55 var(--font-code)}
+.mem .typed{border-left:1px solid var(--line);overflow:auto}
+
+/* pilha visual (coluna lateral nos temas C e D) */
+.tower{padding:8px 10px;display:flex;flex-direction:column;gap:3px;font:11.5px/1.2 var(--font-code)}
+.cell{display:grid;grid-template-columns:62px 1fr;gap:6px;align-items:center;padding:5px 8px;border:1px solid var(--line);border-radius:3px;position:relative}
+.cell .o{color:var(--mut)}
+.cell .v{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cell .note{grid-column:1/-1;color:var(--mut);font-size:10.5px}
+.cell.ret{border-color:var(--acc)} .cell.ret .note{color:var(--acc)}
+.cell.top{box-shadow:inset 3px 0 0 var(--acc2)}
+.cell.a16::after{content:"16";position:absolute;right:6px;top:5px;font-size:9px;color:var(--acc2)}
+.framesep{margin:6px 0 2px;font-size:10px;letter-spacing:.1em;color:var(--mut);text-transform:uppercase}
+
+/* barra de direções (fora da composição do app) */
+#dock{position:fixed;left:0;right:0;top:0;height:46px;z-index:50;display:flex;align-items:center;gap:14px;padding:0 12px;background:#0b0b12;color:#e9e9f2;border-bottom:1px solid #2c2c3a;font:12px/1.35 "IBM Plex Mono",Consolas,monospace;white-space:nowrap}
+body.dockmin #dock{height:20px;gap:8px} body.dockmin{--dock-h:20px}
+body.dockmin #dock>:not(.dk-h){display:none}
+.dk-h{display:flex;align-items:center;gap:8px;font-weight:700;letter-spacing:.08em;font-size:11px;color:#a7a7bb}
+.dk-h button{width:20px;height:20px;border:1px solid #3a3a4a;border-radius:4px;color:#e9e9f2}
+.dk-dirs{display:flex;gap:4px}
+.dk-dirs button{height:32px;padding:0 10px;border:1px solid #3a3a4a;border-radius:6px;font-weight:700;font-size:13px;display:flex;align-items:center;gap:6px}
+.dk-dirs button small{font-size:11px;font-weight:400;color:#b4b4c6}
+.dk-dirs button[aria-pressed=true]{background:#e9e9f2;color:#0b0b12;border-color:#e9e9f2}
+.dk-dirs button[aria-pressed=true] small{color:#2a2a36}
+.dk-desc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;color:#c9c9d8;margin:0}
+.dk-desc b{color:#fff}
+.dk-tw{display:flex;gap:10px}
+.dk-tw label{display:flex;gap:5px;align-items:center;cursor:pointer;color:#c9c9d8}
+.dk-tw input{accent-color:#e9e9f2}
+.dk-act{display:flex;gap:4px}
+.dk-act button{border:1px solid #3a3a4a;border-radius:5px;padding:4px 8px;font-size:11px;color:#e9e9f2}
+.dk-act button:hover,.dk-dirs button:hover{border-color:#8a8aa0}
+
+/* boot */
+#boot{position:fixed;inset:0;z-index:80;background:var(--bg);display:none;align-items:center;justify-content:center;flex-direction:column;font:15px/1.6 var(--font-code);color:var(--ink)}
+#boot.on{display:flex}
+#boot .bl{width:min(720px,90vw);white-space:pre;min-height:260px}
+#boot .bl div{opacity:0;animation:in .01s forwards}
+@keyframes in{to{opacity:1}}
+#boot .skip{position:absolute;bottom:24px;color:var(--mut);font-size:11px}
+
+/* overlays decorativos (por padrão ocultos) */
+.fx{pointer-events:none;position:fixed;inset:var(--dock-h,46px) 0 0 0;z-index:40;display:none}
+.deco{display:none}
+
+/* glitch de crash */
+body.glitch #app{animation:glitch .5s steps(2) 1}
+@keyframes glitch{0%{transform:translate(0)}20%{transform:translate(-6px,2px);filter:hue-rotate(40deg)}40%{transform:translate(5px,-2px)}60%{transform:translate(-3px,1px);filter:hue-rotate(-40deg) saturate(2)}80%{transform:translate(2px,0)}100%{transform:none;filter:none}}
+.toast{position:fixed;left:50%;top:150px;transform:translateX(-50%) translateY(-20px);z-index:60;opacity:0;transition:.35s;padding:10px 22px;border:1px solid var(--acc2);background:var(--panel);color:var(--ink);font:700 13px var(--font-title);letter-spacing:.14em;border-radius:6px;box-shadow:0 0 30px color-mix(in srgb,var(--acc2) 40%,transparent);white-space:nowrap}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* =====================================================================
+   A — OUTRUN / NEON GRID
+   ===================================================================== */
+body[data-theme=neon] #app{grid-template-columns:250px minmax(0,1fr) 390px;grid-template-rows:54px minmax(0,1fr) 270px 24px;
+  grid-template-areas:"top top top" "side code right" "side bottom bottom" "status status status";
+  background:radial-gradient(1200px 500px at 70% -10%,rgba(255,62,165,.14),transparent 60%),radial-gradient(900px 600px at 0% 110%,rgba(34,228,255,.10),transparent 60%),var(--bg)}
+body[data-theme=neon] .pane{box-shadow:0 0 0 1px rgba(255,62,165,.05),0 8px 30px rgba(0,0,0,.35)}
+body[data-theme=neon] .ph .pt{font-family:var(--font-title);font-weight:700;letter-spacing:.16em;font-size:10.5px}
+body[data-theme=neon] .logo{background:linear-gradient(180deg,#fff 0%,#ffd1f0 38%,#ff3ea5 52%,#7a2cff 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 8px rgba(255,62,165,.55));font-style:italic}
+body[data-theme=neon] .sun{display:block;width:40px;height:40px;border-radius:50%;flex:none;margin-left:6px;
+  background:linear-gradient(180deg,#ffe14d 0%,#ff8a3d 45%,#ff3ea5 100%);
+  -webkit-mask:linear-gradient(180deg,#000 52%,transparent 52% 58%,#000 58% 66%,transparent 66% 71%,#000 71% 78%,transparent 78% 82%,#000 82% 89%,transparent 89% 92%,#000 92%);
+          mask:linear-gradient(180deg,#000 52%,transparent 52% 58%,#000 58% 66%,transparent 66% 71%,#000 71% 78%,transparent 78% 82%,#000 82% 89%,transparent 89% 92%,#000 92%);
+  box-shadow:0 0 24px rgba(255,62,165,.6)}
+body[data-theme=neon] .ln.cur{background:linear-gradient(90deg,rgba(255,62,165,.28),rgba(34,228,255,.08) 70%,transparent);box-shadow:inset 0 1px 0 rgba(255,62,165,.5),inset 0 -1px 0 rgba(255,62,165,.5)}
+body[data-theme=neon] .grid-floor{display:block;position:absolute;left:-20%;right:-20%;bottom:-2px;height:190px;z-index:0;pointer-events:none;
+  background:linear-gradient(transparent 0 0),
+    repeating-linear-gradient(90deg,rgba(255,62,165,.30) 0 1px,transparent 1px 60px),
+    repeating-linear-gradient(0deg,rgba(255,62,165,.30) 0 1px,transparent 1px 30px);
+  transform:perspective(260px) rotateX(62deg);transform-origin:bottom;
+  -webkit-mask:linear-gradient(transparent,#000 70%);mask:linear-gradient(transparent,#000 70%);
+  animation:floor 3s linear infinite;opacity:var(--deco-op,.55)}
+@keyframes floor{from{background-position:0 0,0 0,0 0}to{background-position:0 0,0 0,0 30px}}
+body[data-theme=neon] .reg.ch .rv{text-shadow:0 0 10px var(--hot)}
+body[data-theme=neon] .state{border-color:rgba(255,62,165,.5);box-shadow:0 0 16px rgba(255,62,165,.25) inset;font-family:var(--font-title)}
+body[data-theme=neon] .stars{display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;background-image:radial-gradient(1px 1px at 12% 20%,#fff8,transparent),radial-gradient(1px 1px at 33% 8%,#fff6,transparent),radial-gradient(1px 1px at 64% 14%,#fff8,transparent),radial-gradient(1px 1px at 82% 30%,#fff5,transparent),radial-gradient(1px 1px at 91% 6%,#fff8,transparent)}
+body[data-theme=neon] #status{background:linear-gradient(90deg,rgba(255,62,165,.12),rgba(34,228,255,.08));border-radius:4px}
+body[data-theme=neon] .vhs{display:inline-flex;gap:6px;font-family:var(--font-title);color:var(--acc2);letter-spacing:.14em;font-size:10px}
+
+/* =====================================================================
+   B — FÓSFORO (CRT terminal)
+   ===================================================================== */
+body[data-theme=crt]{--bg:#020a05;--panel:#03110a;--panel2:#062014;--ink:#5cff9a;--mut:#46d47f;--dim:#2f9c5c;--line:#1f7a45;
+  --acc:#b6ffd2;--acc2:#5cff9a;--hot:#ffffff;--ok:#5cff9a;--warn:#d9ff5c;--err:#ff6b5c;--cur:rgba(92,255,154,.16);--sel:rgba(92,255,154,.10);
+  --font-ui:"VT323",Consolas,monospace;--font-code:"VT323",Consolas,monospace;--font-title:"VT323",monospace;--fs:17px;--fs-code:19px;--lh:21px;--radius:0}
+body[data-theme=crt][data-phos=amber]{--ink:#ffb340;--mut:#e09a36;--dim:#a87326;--line:#7a5218;--acc:#ffe0a8;--acc2:#ffb340;--panel:#110a02;--panel2:#1e1204;--bg:#0a0602;--cur:rgba(255,179,64,.17);--sel:rgba(255,179,64,.10);--ok:#ffb340;--warn:#fff07a}
+body[data-theme=crt] #app{grid-template-columns:230px minmax(0,1fr) 400px;grid-template-rows:30px minmax(0,1fr) 280px 30px;gap:0;padding:14px 18px;
+  grid-template-areas:"top top top" "side code right" "bottom bottom bottom" "fkeys fkeys fkeys"}
+body[data-theme=crt] *{text-shadow:0 0 6px color-mix(in srgb,var(--ink) 55%,transparent)}
+body[data-theme=crt] .pane{border:0;border-radius:0;background:transparent;outline:2px double var(--line);outline-offset:-6px;padding:6px}
+body[data-theme=crt] .ph{border:0;height:22px;margin:-6px 10px 0;padding:0 6px;align-self:flex-start;background:var(--bg);font-size:17px;letter-spacing:.04em}
+body[data-theme=crt] .ph .pt{font-weight:400}
+body[data-theme=crt] .ph::before{content:"┤"} body[data-theme=crt] .ph::after{content:"├"}
+body[data-theme=crt] .ph .sp{display:none}
+body[data-theme=crt] #p-right{gap:0}
+body[data-theme=crt] #topbar{font-size:18px;gap:16px;padding:0 6px;border-bottom:1px solid var(--line)}
+body[data-theme=crt] #topbar .grp,body[data-theme=crt] .sun{display:none}
+body[data-theme=crt] .logo{font-family:var(--font-title);font-size:24px;font-weight:400;letter-spacing:.2em;margin:0}
+body[data-theme=crt] .crtinfo{display:flex;gap:18px;color:var(--mut)}
+body[data-theme=crt] .state{border:0;border-radius:0;font-size:18px;height:auto;padding:0 6px;background:var(--ink);color:var(--bg);text-shadow:none}
+body[data-theme=crt] .state i{display:none}
+body[data-theme=crt] #status{display:none}
+body[data-theme=crt] #fkeys{grid-area:fkeys;display:flex;align-items:center;gap:2px;font-size:18px;overflow:hidden;white-space:nowrap}
+#fkeys button{display:flex;gap:4px;padding:0 8px 0 0}
+#fkeys button b{padding:0 3px}
+body[data-theme=crt] #fkeys button b{background:var(--ink);color:var(--bg);text-shadow:none;font-weight:400}
+body[data-theme=crt] .tab{font-size:17px;border-radius:0;padding:2px 10px}
+body[data-theme=crt] .tab[aria-selected=true]{background:var(--ink);color:var(--bg);box-shadow:none;text-shadow:none}
+body[data-theme=crt] .tab .cnt{background:none;color:inherit;padding:0}
+body[data-theme=crt] .tab .cnt::before{content:"["} body[data-theme=crt] .tab .cnt::after{content:"]"}
+body[data-theme=crt] .tabs{border-bottom:1px dashed var(--line)}
+body[data-theme=crt] .t-mn,body[data-theme=crt] .t-lab{color:var(--acc);font-weight:400}
+body[data-theme=crt] .t-rg{color:var(--ink)} body[data-theme=crt] .t-nu{color:var(--acc)} body[data-theme=crt] .t-sy{color:var(--mut)}
+body[data-theme=crt] .ln.cur{background:var(--ink);color:var(--bg)}
+body[data-theme=crt] .ln.cur *{color:var(--bg)!important;text-shadow:none}
+body[data-theme=crt] .ln.cur .mk::after{content:">"}
+body[data-theme=crt] .ln.bp .g::before{content:"*";background:none;box-shadow:none;width:auto;height:auto;color:var(--err);font-size:20px}
+body[data-theme=crt] .ln .g::before{border-radius:0}
+body[data-theme=crt] .reg{grid-template-columns:44px 1fr auto;padding:0 8px}
+body[data-theme=crt] .regs{font-size:18px}
+body[data-theme=crt] .reg.ch{animation:none;background:var(--ink)} body[data-theme=crt] .reg.ch *{color:var(--bg)!important;text-shadow:none}
+body[data-theme=crt] .reg .rx{font-size:16px}
+body[data-theme=crt] .flag{border-radius:0;font-size:16px;border-style:dashed}
+body[data-theme=crt] .flag.on{background:var(--ink);color:var(--bg);text-shadow:none}
+body[data-theme=crt] table{font-size:17px} body[data-theme=crt] th{font-size:16px;background:var(--bg)}
+body[data-theme=crt] td{border-bottom:0;padding:1px 10px}
+body[data-theme=crt] .sev{background:none!important;color:var(--err);font-size:16px}
+body[data-theme=crt] .sev.w{color:var(--warn)}
+body[data-theme=crt] .sev::before{content:"["} body[data-theme=crt] .sev::after{content:"]"}
+body[data-theme=crt] .fdetail{font-size:17px;line-height:1.3} body[data-theme=crt] .fdetail h4{font-size:19px;font-weight:400}
+body[data-theme=crt] .console{font-size:18px;line-height:1.25}
+body[data-theme=crt] .crash .big{font-size:26px}
+body[data-theme=crt] .crash{font-size:17px;line-height:1.3}
+body[data-theme=crt] .scan{display:block;background:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 1px,transparent 1px 3px);mix-blend-mode:multiply}
+body[data-theme=crt] .vign{display:block;background:radial-gradient(ellipse at center,transparent 58%,rgba(0,0,0,.55) 100%);box-shadow:inset 0 0 120px rgba(0,0,0,.7)}
+body[data-theme=crt] .flick{display:block;background:color-mix(in srgb,var(--ink) 3%,transparent);animation:flick .12s infinite}
+@keyframes flick{50%{opacity:.4}}
+body[data-theme=crt] .roll{display:block;height:120px;bottom:auto;background:linear-gradient(transparent,color-mix(in srgb,var(--ink) 6%,transparent),transparent);animation:roll 7s linear infinite}
+@keyframes roll{from{transform:translateY(-130px)}to{transform:translateY(110vh)}}
+body[data-theme=crt] .toast{font-family:var(--font-title);font-size:22px;border-radius:0;background:var(--ink);color:var(--bg);text-shadow:none;border:0;box-shadow:none}
+body[data-theme=crt] .align .al-t{font-size:16px}
+body[data-theme=crt] .tree{font-size:18px} body[data-theme=crt] .tree .dir{font-size:16px}
+body[data-theme=crt] .tree .f .b{background:none!important;color:var(--err);font-size:16px}
+body[data-theme=crt] .cin input{font-size:18px}
+body[data-theme=crt] .mem pre{font-size:17px;line-height:1.25}
+
+/* =====================================================================
+   C — VETOR / HUD de cockpit
+   ===================================================================== */
+body[data-theme=hud]{--bg:#02060c;--panel:#040c16;--panel2:#071627;--ink:#d4ecff;--mut:#9cbad1;--dim:#6788a3;--line:#12334d;
+  --acc:#ff9f1c;--acc2:#38f2ff;--hot:#ff9f1c;--ok:#4dffa6;--warn:#ffd23f;--err:#ff3b5c;--cur:rgba(56,242,255,.13);--sel:rgba(56,242,255,.08);
+  --font-ui:"Share Tech Mono",Consolas,monospace;--font-code:"Share Tech Mono",Consolas,monospace;--font-title:"Rajdhani",sans-serif;--fs:13px;--fs-code:14px;--radius:0}
+body[data-theme=hud] #app{grid-template-columns:220px minmax(0,1fr) 330px 240px;grid-template-rows:56px minmax(0,1fr) 250px 26px;gap:10px;padding:10px;
+  grid-template-areas:"top top top top" "side code right stackviz" "side bottom bottom stackviz" "status status status status";
+  background:radial-gradient(circle at 50% 40%,rgba(56,242,255,.06),transparent 60%),
+    repeating-linear-gradient(0deg,rgba(56,242,255,.035) 0 1px,transparent 1px 40px),repeating-linear-gradient(90deg,rgba(56,242,255,.035) 0 1px,transparent 1px 40px),var(--bg)}
+body[data-theme=hud] #p-stackviz{display:flex}
+body[data-theme=hud] .pane{border:1px solid rgba(56,242,255,.18);background:linear-gradient(180deg,rgba(7,22,39,.9),rgba(4,12,22,.92));
+  clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,14px 100%,0 calc(100% - 14px))}
+body[data-theme=hud] .pane::before,body[data-theme=hud] .pane::after{content:"";position:absolute;width:14px;height:14px;border:2px solid var(--acc2);pointer-events:none;z-index:3}
+body[data-theme=hud] .pane::before{left:-1px;top:-1px;border-right:0;border-bottom:0}
+body[data-theme=hud] .pane::after{right:-1px;bottom:-1px;border-left:0;border-top:0}
+body[data-theme=hud] #p-right{background:none;clip-path:none} body[data-theme=hud] #p-right::before,body[data-theme=hud] #p-right::after{display:none}
+body[data-theme=hud] .ph{font-family:var(--font-title);font-size:13px;font-weight:700;letter-spacing:.22em;border-bottom:1px solid rgba(56,242,255,.15)}
+body[data-theme=hud] .ph .pt{color:var(--acc2)}
+body[data-theme=hud] .ph .pt::before{content:"▸ ";color:var(--acc)}
+body[data-theme=hud] .ph .sp::after{content:"";display:block;height:1px;background:linear-gradient(90deg,rgba(56,242,255,.4),transparent);margin:0 6px}
+body[data-theme=hud] .logo{font-family:var(--font-title);font-weight:700;font-size:26px;letter-spacing:.35em;color:var(--acc2);text-shadow:0 0 12px rgba(56,242,255,.6)}
+body[data-theme=hud] .radar{display:block;width:38px;height:38px;border-radius:50%;flex:none;border:1px solid rgba(56,242,255,.5);position:relative;
+  background:conic-gradient(from 0deg,rgba(56,242,255,.55),transparent 22%),radial-gradient(circle,transparent 40%,rgba(56,242,255,.25) 41% 43%,transparent 44%);animation:spin 2.6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+body[data-theme=hud] .grp{border-radius:0;border-color:rgba(56,242,255,.25);background:rgba(4,12,22,.8)}
+body[data-theme=hud] .btn{border-radius:0;font-family:var(--font-title);font-weight:700;letter-spacing:.08em;font-size:13px}
+body[data-theme=hud] .btn .ic{color:var(--acc)}
+body[data-theme=hud] .state{border-radius:0;border-color:var(--acc2);color:var(--acc2);font-family:var(--font-title);font-size:14px;letter-spacing:.3em}
+body[data-theme=hud] .regs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:8px}
+body[data-theme=hud] .reg{grid-template-columns:1fr;gap:0;padding:5px 8px 4px;border:1px solid rgba(56,242,255,.14);border-radius:0;position:relative}
+body[data-theme=hud] .reg .rn{font-family:var(--font-title);font-size:12px;letter-spacing:.2em;color:var(--acc2)}
+body[data-theme=hud] .reg .rv{font-size:12.5px}
+body[data-theme=hud] .reg .rx{position:absolute;right:8px;top:5px;font-size:10px}
+body[data-theme=hud] .reg.ch{border-color:var(--hot);box-shadow:0 0 14px rgba(255,159,28,.35) inset}
+body[data-theme=hud] .reg.ch .rn{color:var(--hot)}
+body[data-theme=hud] .reg.wide{grid-column:1/-1}
+body[data-theme=hud] .flag{border-radius:0;font-family:var(--font-title);letter-spacing:.1em}
+body[data-theme=hud] .ln.cur{background:linear-gradient(90deg,rgba(56,242,255,.18),transparent 75%);box-shadow:inset 2px 0 0 var(--acc2)}
+body[data-theme=hud] .ln.cur .mk::after{content:"◆";color:var(--acc)}
+body[data-theme=hud] .t-mn{color:var(--acc2)} body[data-theme=hud] .t-rg{color:var(--acc)} body[data-theme=hud] .t-lab{color:#9ab8ff}
+body[data-theme=hud] .tab{border-radius:0;font-family:var(--font-title);font-weight:700;letter-spacing:.12em;font-size:12.5px}
+body[data-theme=hud] .tab[aria-selected=true]{box-shadow:inset 0 -2px 0 var(--acc2);background:rgba(56,242,255,.07)}
+body[data-theme=hud] .tab .cnt{border-radius:0;background:var(--acc)}
+body[data-theme=hud] #status{border-top:1px solid rgba(56,242,255,.2);font-family:var(--font-title);letter-spacing:.18em;font-size:12px}
+body[data-theme=hud] .ticker{display:block;flex:1;overflow:hidden;color:var(--dim)}
+body[data-theme=hud] .ticker span{display:inline-block;padding-left:100%;animation:tick 28s linear infinite}
+@keyframes tick{to{transform:translateX(-100%)}}
+body[data-theme=hud] .align{flex-direction:column;align-items:stretch}
+body[data-theme=hud] .align svg{align-self:center}
+body[data-theme=hud] .cell{border-radius:0}
+body[data-theme=hud] .cell.top{box-shadow:inset 3px 0 0 var(--acc2),0 0 12px rgba(56,242,255,.2)}
+body[data-theme=hud] .toast{border-radius:0;font-family:var(--font-title);font-size:16px;letter-spacing:.4em;color:var(--acc2)}
+body[data-theme=hud] .crash .big{font-family:var(--font-title);font-size:20px;letter-spacing:.2em}
+body[data-theme=hud] .reticle{display:block}
+
+/* =====================================================================
+   D — TURBO '89 (text-mode em janelas, paleta CGA synthwave)
+   ===================================================================== */
+body[data-theme=turbo]{--bg:#1a0457;--panel:#22077a;--panel2:#2b0d93;--ink:#f1eaff;--mut:#c4bcf4;--dim:#9a90e0;--line:#5b4bd1;
+  --acc:#ff3fd8;--acc2:#3ff0ff;--hot:#ffff55;--ok:#55ff99;--warn:#ffff55;--err:#ff5577;--cur:#3ff0ff;--sel:rgba(63,240,255,.18);
+  --font-ui:"IBM Plex Mono",Consolas,monospace;--font-code:"IBM Plex Mono",Consolas,monospace;--font-title:"IBM Plex Mono",monospace;--fs:12.5px;--fs-code:13px;--lh:19px;--radius:0}
+body[data-theme=turbo] #app{grid-template-columns:minmax(0,1fr) 330px 300px;grid-template-rows:24px minmax(0,1fr) 250px 24px;gap:14px 16px;padding:0 18px 0 12px;
+  grid-template-areas:"menu menu menu" "code right stackviz" "bottom bottom stackviz" "fkeys fkeys fkeys";
+  background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='1' height='1' fill='%23ff3fd8' fill-opacity='.22'/%3E%3Crect x='2' y='2' width='1' height='1' fill='%233ff0ff' fill-opacity='.16'/%3E%3C/svg%3E")}
+body[data-theme=turbo] #p-side,body[data-theme=turbo] #topbar,body[data-theme=turbo] #status{display:none}
+body[data-theme=turbo] #p-stackviz{display:flex}
+body[data-theme=turbo] .pane{border:0;border-radius:0;background:var(--panel);outline:3px double var(--acc2);outline-offset:-5px;box-shadow:10px 10px 0 rgba(0,0,0,.65);overflow:visible;padding:4px}
+body[data-theme=turbo] #p-right{outline:0;box-shadow:none;background:none;padding:0;gap:14px}
+body[data-theme=turbo] .pb,body[data-theme=turbo] .tabbody{overflow:auto}
+body[data-theme=turbo] .ph{justify-content:center;border:0;height:20px;margin:-4px 0 0;text-transform:none;letter-spacing:0;font-size:12.5px;color:var(--acc2)}
+body[data-theme=turbo] .ph .pt{background:var(--panel);padding:0 6px;color:var(--ink);font-weight:700}
+body[data-theme=turbo] .ph .sp{display:none}
+body[data-theme=turbo] .ph::before{content:"[■]";position:absolute;left:14px;background:var(--panel);padding:0 2px;color:var(--acc)}
+body[data-theme=turbo] .ph::after{content:attr(data-n);position:absolute;right:14px;background:var(--panel);padding:0 4px;color:var(--acc2)}
+body[data-theme=turbo] .pane.focus{outline-color:#fff}
+body[data-theme=turbo] #menubar{grid-area:menu;display:flex;align-items:center;gap:0;margin:0 -18px 0 -12px;background:#c8c0ff;color:#1a0457;font-weight:600}
+#menubar span{padding:0 10px} #menubar span b{color:#c4006e}
+#menubar .r{margin-left:auto;display:flex;gap:14px;padding-right:12px}
+body[data-theme=turbo] #fkeys{grid-area:fkeys;display:flex;align-items:center;margin:0 -18px 0 -12px;padding:0 10px;background:#c8c0ff;color:#1a0457;white-space:nowrap;overflow:hidden}
+body[data-theme=turbo] #fkeys button b{color:#c4006e}
+body[data-theme=turbo] .ln.cur{background:var(--cur);color:#1a0457}
+body[data-theme=turbo] .ln.cur *{color:#1a0457!important}
+body[data-theme=turbo] .ln.cur .mk::after{content:"►"}
+body[data-theme=turbo] .ln.bp{background:#c4006e} body[data-theme=turbo] .ln.bp.cur{background:linear-gradient(90deg,#c4006e 0 64px,var(--cur) 64px)}
+body[data-theme=turbo] .ln.bp .g::before{background:#fff;box-shadow:none;border-radius:0;width:7px;height:7px}
+body[data-theme=turbo] .ln .n{color:var(--dim)}
+body[data-theme=turbo] .t-mn{color:#fff;font-weight:700} body[data-theme=turbo] .t-rg{color:var(--hot)} body[data-theme=turbo] .t-nu{color:var(--acc2)}
+body[data-theme=turbo] .t-lab{color:var(--acc)} body[data-theme=turbo] .t-sy{color:#d9d2ff} body[data-theme=turbo] .t-cm{color:var(--dim)}
+body[data-theme=turbo] .tabs{border-bottom:1px solid var(--line);padding-top:2px}
+body[data-theme=turbo] .tab{border-radius:0;padding:3px 9px}
+body[data-theme=turbo] .tab[aria-selected=true]{background:var(--acc2);color:#1a0457;box-shadow:none;font-weight:700}
+body[data-theme=turbo] .tab .cnt{border-radius:0;background:#1a0457;color:#fff}
+body[data-theme=turbo] .reg{grid-template-columns:54px 1fr auto;padding:1px 10px}
+body[data-theme=turbo] .ph.only-turbo{display:flex}
+body[data-theme=turbo] tr.curd td:first-child{color:#1a0457}
+body[data-theme=turbo] .reg .rn{color:var(--acc2)}
+body[data-theme=turbo] .reg.ch{animation:none} body[data-theme=turbo] .reg.ch .rn,body[data-theme=turbo] .reg.ch .rv{color:var(--hot)}
+body[data-theme=turbo] .reg.ch .rv::after{content:" ◄";color:var(--acc)}
+body[data-theme=turbo] .reg.rsp{background:rgba(63,240,255,.12)}
+body[data-theme=turbo] .flags{display:grid;grid-template-columns:repeat(5,1fr);gap:2px}
+body[data-theme=turbo] .flag{border:0;border-radius:0;text-align:left;color:var(--dim)}
+body[data-theme=turbo] .flag.on{background:none;color:#fff}
+body[data-theme=turbo] .flag::after{content:"=0"} body[data-theme=turbo] .flag.on::after{content:"=1";color:var(--hot)}
+body[data-theme=turbo] th{background:var(--panel);color:var(--acc2)} body[data-theme=turbo] td{border-bottom:0;padding:2px 10px}
+body[data-theme=turbo] tr.on td,body[data-theme=turbo] tr.curd td{background:var(--acc2);color:#1a0457}
+body[data-theme=turbo] .sev{border-radius:0}
+body[data-theme=turbo] .cell{border:0;border-radius:0;padding:2px 6px;grid-template-columns:54px 1fr}
+body[data-theme=turbo] .cell.top{background:var(--acc2);color:#1a0457;box-shadow:none} body[data-theme=turbo] .cell.top .o{color:#1a0457}
+body[data-theme=turbo] .cell.ret .v{color:var(--acc)} body[data-theme=turbo] .cell.top.ret .v,body[data-theme=turbo] .cell.top .note{color:#1a0457}
+body[data-theme=turbo] .cell .note{padding-left:60px}
+body[data-theme=turbo] .toast{border-radius:0;background:#c8c0ff;color:#1a0457;border:0;box-shadow:8px 8px 0 #000;font-family:var(--font-ui)}
+body[data-theme=turbo] .crash .big{font-family:var(--font-ui);color:var(--hot);background:#c4006e;display:inline-block;padding:0 8px}
+body[data-theme=turbo] .fdetail{border-left:1px solid var(--line)}
+body[data-theme=turbo] .cin{background:var(--panel)}
+
+/* toggles globais */
+body.noscan .scan,body.noscan .roll,body.noscan .flick,body.noscan .vign{display:none!important}
+body.nodeco .grid-floor,body.nodeco .stars,body.nodeco .radar,body.nodeco .ticker,body.nodeco .sun,body.nodeco .roll{display:none!important}
+body.nomotion *,body.nomotion *::before,body.nomotion *::after{animation:none!important;transition:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important}}
+</style>
+</head>
+<body data-theme="neon" data-run="stopped">
+<div class="stars"></div>
+
+<div id="app">
+  <div id="menubar" aria-label="Menu">
+    <span><b>≡</b></span><span><b>A</b>rquivo</span><span><b>E</b>ditar</span><span><b>V</b>er</span><span><b>E</b>xecutar</span><span><b>B</b>reakpoints</span><span><b>D</b>ados</span><span><b>A</b>nálise</span><span><b>J</b>anela</span><span>Aj<b>u</b>da</span>
+    <div class="r"><span id="mb-state">PARADO</span><span>Brick Smash</span></div>
+  </div>
+
+  <header id="topbar">
+    <span class="sun deco"></span><span class="radar deco"></span>
+    <div class="logo">ASMDBG</div>
+    <div class="crtinfo deco"><span>v0.1.0</span><span>PROJ: Brick Smash</span><span id="crt-loc">ball.asm:244</span><span id="crt-rsp">RSP%16=8</span></div>
+    <div class="grp">
+      <button class="btn" data-act="open" title="Abrir projeto (Ctrl+O)"><span class="ic">⌂</span>Projeto</button>
+      <button class="btn" data-act="check" title="Analisar (Ctrl+A)"><span class="ic">◎</span>Analisar</button>
+    </div>
+    <div class="grp">
+      <button class="btn prime" data-act="cont" title="Executar/Continuar (F5)"><span class="ic">▶</span>Continuar<kbd>F5</kbd></button>
+      <button class="btn" data-act="pause" title="Pausar"><span class="ic">❚❚</span></button>
+      <button class="btn" data-act="kill" title="Parar (Shift+F5)"><span class="ic">■</span></button>
+    </div>
+    <div class="grp">
+      <button class="btn" data-act="step" title="Entrar (F11)"><span class="ic">↓</span>Entrar<kbd>F11</kbd></button>
+      <button class="btn" data-act="next" title="Passar (F10)"><span class="ic">↷</span>Passar<kbd>F10</kbd></button>
+      <button class="btn" data-act="finish" title="Sair da função (Shift+F11)"><span class="ic">↑</span>Sair<kbd>⇧F11</kbd></button>
+      <button class="btn" data-act="stepi" title="Uma instrução (F7)"><span class="ic">⇣</span>Instr<kbd>F7</kbd></button>
+    </div>
+    <div class="grp">
+      <button class="btn" data-act="align" title="Verificar alinhamento em runtime"><span class="ic">⌖</span>Alinhamento</button>
+    </div>
+    <div class="state"><i></i><span id="st-text">PARADO</span></div>
+  </header>
+
+  <section class="pane" id="p-side">
+    <div class="tabs" role="tablist" data-group="side">
+      <button class="tab" role="tab" aria-selected="true" data-tab="files">Arquivos</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="funcs">Funções</button>
+    </div>
+    <div class="pb">
+      <div class="tabbody on" data-body="files"><div class="tree" id="tree"></div></div>
+      <div class="tabbody" data-body="funcs"><div class="tree fnl" id="funcs"></div></div>
+    </div>
+  </section>
+
+  <section class="pane" id="p-code">
+    <div class="ph" data-n="1"><span class="pt" id="code-title">src/ball.asm</span><span class="sp"></span><span class="mut" id="code-fn">Ball_Wall_Collision</span></div>
+    <div class="pb" id="code-scroll"><div class="code" id="code"></div></div>
+    <div class="grid-floor deco"></div>
+  </section>
+
+  <div class="pane" id="p-right">
+    <section class="pane" id="p-regs">
+      <div class="ph" data-n="2"><span class="pt">Registradores</span><span class="sp"></span><span class="mut" id="reg-hint">mudou = destaque</span></div>
+      <div class="pb">
+        <div class="regs" id="regs"></div>
+        <div class="flags" id="flags"></div>
+        <div class="regs xmm" id="xmm"></div>
+        <div class="align" id="align"></div>
+      </div>
+    </section>
+    <section class="pane" id="p-frames">
+      <div class="ph" data-n="3"><span class="pt">Pilha de chamadas</span><span class="sp"></span><span class="mut">atravessa asm</span></div>
+      <div class="pb"><table id="frames"></table></div>
+    </section>
+  </div>
+
+  <section class="pane" id="p-stackviz">
+    <div class="ph" data-n="4"><span class="pt">Pilha · RSP</span><span class="sp"></span><span class="mut" id="sv-rsp"></span></div>
+    <div class="pb"><div class="tower" id="tower"></div></div>
+  </section>
+
+  <section class="pane" id="p-bottom">
+    <div class="ph only-turbo" data-n="5"><span class="pt">Mensagens</span></div>
+    <div class="tabs" role="tablist" data-group="bottom" id="btabs">
+      <button class="tab" aria-selected="true" data-tab="findings">Achados<span class="cnt" id="fcount">6</span></button>
+      <button class="tab" aria-selected="false" data-tab="out">Saída</button>
+      <button class="tab" aria-selected="false" data-tab="dis">Disassembly</button>
+      <button class="tab" aria-selected="false" data-tab="stk">Pilha (memória)</button>
+      <button class="tab" aria-selected="false" data-tab="mem">Memória</button>
+      <button class="tab" aria-selected="false" data-tab="con">Console gdb</button>
+      <button class="tab" aria-selected="false" data-tab="dll">DLLs</button>
+      <button class="tab" aria-selected="false" data-tab="crash">Explicação do crash</button>
+      <button class="tab" aria-selected="false" data-tab="aln">Alinhamento</button>
+    </div>
+    <div class="scanbar"></div>
+    <div class="pb">
+      <div class="tabbody on" data-body="findings"><div class="fsplit"><div style="overflow:auto"><table id="findings"></table></div><div class="fdetail" id="fdetail"></div></div></div>
+      <div class="tabbody" data-body="out"><div class="console" id="out"></div></div>
+      <div class="tabbody" data-body="dis"><table id="dis"></table></div>
+      <div class="tabbody" data-body="stk"><table id="stk"></table></div>
+      <div class="tabbody" data-body="mem"><div class="mem"><pre id="hexd"></pre><div class="typed"><table id="typed"></table></div></div></div>
+      <div class="tabbody" data-body="con"><div class="console" id="con"></div><div class="cin"><span class="pr">(gdb)</span><input id="cin" spellcheck="false" placeholder="info registers · x/4gx $rsp · bt"></div></div>
+      <div class="tabbody" data-body="dll"><table id="dll"></table></div>
+      <div class="tabbody" data-body="crash"><div class="crash" id="crash"></div></div>
+      <div class="tabbody" data-body="aln"><table id="aln"></table></div>
+    </div>
+  </section>
+
+  <footer id="status">
+    <span class="vhs deco">● REC</span>
+    <span id="s-state">PARADO</span><span id="s-loc">ball.asm:244</span><span id="s-rsp">RSP mod 16 = 8</span><span id="s-steps">passos: 0</span>
+    <span class="ticker deco"><span>STK001 OK · ABI OK · SHADOW SPACE 32 B · SDL3.dll CARREGADA · BREAKPOINT ball.asm:274 ARMADO · GDB 15.2 MI3 · TODAS AS FUNÇÕES ASM MAPEADAS ·</span></span>
+    <span style="margin-left:auto" class="dim">gdb/mi · nasm win64</span>
+  </footer>
+
+  <div id="fkeys"></div>
+</div>
+
+<div class="fx scan"></div><div class="fx vign"></div><div class="fx flick"></div><div class="fx roll"></div>
+<div class="toast" id="toast"></div>
+<div id="boot"><div class="bl" id="bootl"></div><div class="skip">qualquer tecla para pular</div></div>
+
+<aside id="dock" aria-label="Direções de layout">
+  <div class="dk-h"><button id="dk-min" title="Recolher a barra">–</button><span>DIREÇÃO</span></div>
+  <div class="dk-dirs" id="dk-dirs">
+    <button data-th="neon">A<small>Outrun</small></button>
+    <button data-th="crt">B<small>Fósforo</small></button>
+    <button data-th="hud">C<small>Vetor</small></button>
+    <button data-th="turbo">D<small>Turbo '89</small></button>
+  </div>
+  <p class="dk-desc" id="dk-desc"></p>
+  <div class="dk-tw">
+    <label><input type="checkbox" id="tw-deco" checked> decoração</label>
+    <label><input type="checkbox" id="tw-scan" checked> CRT fx</label>
+    <label><input type="checkbox" id="tw-motion" checked> movimento</label>
+    <label id="lb-amber"><input type="checkbox" id="tw-amber"> âmbar</label>
+  </div>
+  <div class="dk-act">
+    <button data-act="cont">F5</button><button data-act="next">F10</button><button data-act="check">analisar</button><button data-act="crash">crash</button><button id="dk-boot">boot</button>
+  </div>
+</aside>
+
+<script>
+(() => {
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const store = { get(k,d){ try{ const v=localStorage.getItem('asmdbg-ui-'+k); return v===null?d:JSON.parse(v);}catch(e){return d;} },
+                set(k,v){ try{ localStorage.setItem('asmdbg-ui-'+k,JSON.stringify(v)); }catch(e){} } };
+
+/* ---------------- dados ---------------- */
+const START = 243;
+const SRC = [
+"Ball_Wall_Collision:",
+"    lea r8, [balls]",
+"    mov ecx, [index]",
+"    imul ecx, BallDefinition_size",
+"",
+"    movss xmm0, [r8 + rcx + BallDefinition.x]",
+"",
+"    movss xmm1, [r8 + rcx + BallDefinition.direction_x]",
+"    ucomiss xmm1, [zero]",
+"    jb .sub",
+"    ja .add",
+"",
+"    jmp Continue",
+"",
+"        .sub:",
+"            lea r8, [balls]",
+"            mov ecx, [index]",
+"            imul ecx, BallDefinition_size",
+"",
+"            subss xmm0, [r8 + rcx + BallDefinition.radius]",
+"            jmp .checks",
+"",
+"        .add:",
+"            lea r8, [balls]",
+"            mov ecx, [index]",
+"            imul ecx, BallDefinition_size",
+"",
+"            addss xmm0, [r8 + rcx + BallDefinition.radius]",
+"",
+"        .checks:",
+"",
+"        ucomiss xmm0, [left_screen_limit]",
+"        jbe .invert",
+"",
+"        ucomiss xmm0, [right_screen_limit]",
+"        jae .invert",
+"",
+"        jmp .vertical_ball_collision",
+"",
+"        .invert:"];
+const SIZES = {lea:7,mov:7,imul:3,movss:6,ucomiss:7,jb:2,ja:2,jbe:2,jae:2,jmp:5,subss:6,addss:6};
+const BASE = 0x7ff6a1c41a20;
+const ADDR = {}; { let a = BASE; SRC.forEach((t,i)=>{ const m=t.trim().split(/\s+/)[0]; if (t.trim() && !/:$/.test(t.trim()) && SIZES[m]) { ADDR[START+i]=a; a+=SIZES[m]; } }); }
+const REG_NAMES = ['rax','rbx','rcx','rdx','rsi','rdi','rbp','rsp','r8','r9','r10','r11','r12','r13','r14','r15','rip','eflags'];
+const INIT = {rax:0x1,rbx:0x7ff6a1c4f2a0,rcx:0x2,rdx:0x0,rsi:0x0,rdi:0x1,rbp:0x5ffe80,rsp:0x5ffe28,r8:0x0,r9:0x7ff6a1c4e1f0,r10:0x0,r11:0x246,r12:0x1,r13:0x0,r14:0x7ff6a1c50010,r15:0x0,eflags:0x246};
+const XINIT = {xmm0:0.0,xmm1:0.0};
+// cada passo: linha atual após executar + o que mudou
+const STEPS = [
+  {line:244},
+  {line:245, set:{r8:0x7ff6a1c4e040}},
+  {line:246, set:{rcx:0x1}},
+  {line:248, set:{rcx:0x3a, eflags:0x206}},
+  {line:250, x:{xmm0:412.5}},
+  {line:251, x:{xmm1:-1.0}},
+  {line:252, set:{eflags:0x203}},
+  {line:258},
+  {line:259},
+  {line:260, set:{rcx:0x1}},
+  {line:262, set:{rcx:0x3a, eflags:0x206}},
+  {line:263, x:{xmm0:404.5}},
+  {line:274},
+  {line:275, set:{eflags:0x202}},
+  {line:277},
+  {line:278, set:{eflags:0x203}},
+  {line:280},
+];
+const FILES = {src:['audio.asm','ball.asm','ball_animation.asm','brick.asm','collision.asm','game.asm','HUD.asm','input.asm','main.asm','main_menu.asm','paddle.asm','powerup.asm','render.asm'],
+  includes:['ball.inc','ball_state_machine.inc','bricks.inc','input.inc','main.inc','materials.inc','powerups.inc','SDL_structs.inc','state_machine.inc'], wrapper:['wrapper_sysv.c']};
+const FUNCS = [['Ball',72],['Initialize_Ball',76],['Set_Ball_State',118],['State_Machine',125],['Ball_Wall_Collision',243],['Ball_Paddle_Collision',327],['Ball_Brick_Collision',528],['Continue',873]];
+const FINDINGS = [
+  {s:'e',id:'STK001',f:'src/render.asm',l:118,fn:'Render',t:'call com RSP desalinhado',m:'call SDL_RenderTexture com RSP mod 16 = 8; ajuste a pilha antes do call (sub rsp, 8 ou push extra).',
+   hint:'Garanta RSP ≡ 0 (mod 16) no ponto do call: some pushes + sub rsp da função e compense com 8 quando necessário.',chain:['entrada de Render: RSP mod 16 = 8','push rbx → 0','sub rsp, 40 → 8 ✗','call SDL_RenderTexture']},
+  {s:'e',id:'ABI002',f:'src/game.asm',l:131,fn:'LoadLevel',t:'caller-saved usado após call como se preservado',m:'rcx lido após call SDL_RenderClear; o call pode ter destruído rcx.',
+   hint:'Salve o valor em um registrador callee-saved (rbx, rsi, rdi, r12–r15) ou na pilha antes do call.',chain:['mov rcx, [level_ptr]  @131-3','call SDL_RenderClear','mov eax, [rcx]  ← aqui']},
+  {s:'e',id:'MEM004',f:'src/ball.asm',l:611,fn:'Ball_Brick_Collision',t:'operando de memória sem tamanho: NASM assume byte',m:'inc [brick_counter] sem dword; o NASM gera inc byte.',
+   hint:'Declare o tamanho explicitamente: byte/word/dword/qword.',chain:['brick_counter resd 1  (4 bytes)','inc [brick_counter]  → 1 byte']},
+  {s:'w',id:'MEM010',f:'src/ball.asm',l:248,fn:'Ball_Wall_Collision',t:'acesso usa registrador diferente do índice escalado',m:'endereço [r8 + rcx + .x] usa rcx; confira se rcx ainda é index * BallDefinition_size.',
+   hint:'Use o mesmo registrador calculado pelo imul/lea do índice.',chain:['imul ecx, BallDefinition_size  @246','movss xmm0, [r8 + rcx + BallDefinition.x]']},
+  {s:'w',id:'HYG003',f:'src/ball.asm',l:25,fn:'—',t:'extern não usado',m:'extern track_lose declarado e nunca referenciado nesta unidade.',hint:'Remova o extern ou use o símbolo.',chain:[]},
+  {s:'w',id:'RES001',f:'src/main.asm',l:40,fn:'main',t:'resultado de função falível ignorado',m:'retorno de SDL_CreateWindow usado sem teste de NULL.',hint:'Teste rax (test rax, rax / jz erro) antes de usar o ponteiro.',chain:['call SDL_CreateWindow','mov [window], rax  ← sem teste']},
+];
+const DLLS = [['C:\\Windows\\SYSTEM32\\ntdll.dll','sistema'],['C:\\Windows\\System32\\KERNEL32.DLL','sistema'],['C:\\Windows\\System32\\ucrtbase.dll','sistema'],['C:\\Windows\\System32\\msvcrt.dll','sistema'],['…\\cmake-build-debug\\SDL3.dll','pasta do exe'],['…\\cmake-build-debug\\SDL3_mixer.dll','pasta do exe']];
+const ALIGN = [['entrada','src/ball.asm:243','Ball_Wall_Collision','8','ok (entrada de função)'],['call ext','src/ball.asm:301','Ball_Wall_Collision','0','PlayAudio ✓'],['call ext','src/render.asm:118','Render','8','SDL_RenderTexture ✗  → STK001'],['entrada','src/game.asm:249','Process_Ball','8','ok']];
+
+const DESCS = {
+  neon:'<b>Outrun</b> · estrutura do app atual, pele synthwave (sol, cromado, grade). Menor risco.',
+  crt:'<b>Fósforo</b> · terminal CRT monocromático, F-keys estilo Norton. Mais focado e legível.',
+  hud:'<b>Vetor</b> · cockpit: regs em blocos, mira RSP, pilha em torre própria. Mais divergente.',
+  turbo:'<b>Turbo \'89</b> · janelas text-mode com sombra sólida, menu e F-keys. Mais denso.'
+};
+const BOOT = {
+  neon:['','        ▄▀█ █▀ █▀▄▀█ █▀▄ █▄▄ █▀▀','        █▀█ ▄█ █░▀░█ █▄▀ █▄█ █▄█','','   ── NASM + C · x86-64 · gdb/mi ──','','   carregando projeto ........ Brick Smash','   analisador estático ....... 46 regras','   gdb ....................... conectado','','   >>> PRONTO PARA CORRER'],
+  crt:['ASMDBG BIOS v0.1.0   (C) 1986-2026','','CPU : x86-64 LONG MODE','MEMÓRIA: 640K OK','','Detectando NASM ........ OK','Detectando GDB ......... OK','Lendo compile_commands . 16 UNIDADES','Mapeando %line ......... OK','','C:\\BRICKSM> asmdbg ui _'],
+  hud:['[ SYS ] INICIALIZANDO NÚCLEO DE ANÁLISE','[ SYS ] SENSOR NASM ........ ONLINE','[ SYS ] ENLACE GDB/MI ...... ONLINE','[ SYS ] MODELO DE PILHA .... CALIBRADO','[ SYS ] 46 REGRAS ARMADAS','','[ OK  ] ALVO: BrickSmash.exe','','        ◢◤ ASMDBG ◥◣'],
+  turbo:['╔══════════════════════════════════════════╗','║  Turbo ASMDBG  Versão 0.1                 ║','║  Copyright (c) 2026 Eduardo                 ║','║                                            ║','║  Carregando símbolos de BrickSmash.exe…   ║','║  ████████████████████████████░░░░  88%     ║','╚══════════════════════════════════════════╝']
+};
+
+/* ---------------- estado ---------------- */
+let si = 0, total = 0, run = 'stopped', bps = new Set(store.get('bps',[274])), selF = 3, prevLine = null;
+const stateAt = i => { const r = {...INIT}, x = {...XINIT}; for (let k=0;k<=i;k++){ Object.assign(r, STEPS[k].set||{}); Object.assign(x, STEPS[k].x||{}); } r.rip = ADDR[STEPS[i].line]; return {r,x}; };
+
+/* ---------------- util ---------------- */
+const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const hex = (n,w=16) => n.toString(16).padStart(w,'0');
+const hexz = (n,w=16) => { const h = hex(n,w); const i = h.search(/[1-9a-f]/); const k = i<0 ? w-1 : i; return '0x<span class="z">'+h.slice(0,k)+'</span>'+h.slice(k); };
+const REGRX = /^(r[a-ds-z0-9]+[dwb]?|e[a-ds][xip]|e[sd]i|xmm\d+|[re]?[sb]p|r\d+[dwb]?|[abcd][lh]|[abcd]x|rsi|rdi)$/i;
+function hl(t){
+  const c = t.indexOf(';'); let code = c>=0 ? t.slice(0,c) : t, cm = c>=0 ? t.slice(c) : '';
+  const m = code.match(/^(\s*)(\S+)(.*)$/); if (!m) return esc(t);
+  let [, ws, first, rest] = m, out = ws;
+  if (/:$/.test(first)) out += '<span class="t-lab">'+esc(first)+'</span>';
+  else out += '<span class="t-mn">'+esc(first)+'</span>';
+  out += (rest.match(/\s+|\[|\]|,|\+|\*|-|0x[0-9a-f]+|\d+(?:\.\d+)?|[A-Za-z_.][\w.@]*|./gi)||[]).map(k=>{
+    if (/^\s+$/.test(k)) return k;
+    if (k==='['||k===']') return '<span class="t-br">'+k+'</span>';
+    if (/^(0x[0-9a-f]+|\d+(\.\d+)?)$/i.test(k)) return '<span class="t-nu">'+k+'</span>';
+    if (REGRX.test(k)) return '<span class="t-rg">'+k+'</span>';
+    if (/^\./.test(k) && /:$/.test(first)===false && /^j/.test(first)) return '<span class="t-lab">'+esc(k)+'</span>';
+    return '<span class="t-sy">'+esc(k)+'</span>';
+  }).join('');
+  if (cm) out += '<span class="t-cm">'+esc(cm)+'</span>';
+  return out;
+}
+function toast(msg, ms=1800){ const t=$('#toast'); t.textContent=msg; t.classList.add('on'); clearTimeout(toast.h); toast.h=setTimeout(()=>t.classList.remove('on'),ms); }
+const theme = () => document.body.dataset.theme;
+
+/* ---------------- render ---------------- */
+function renderStatic(){
+  let h=''; for (const [d,fs] of Object.entries(FILES)){ h+='<div class="dir">▾ '+d+'/</div>'; for (const f of fs){
+    const n = FINDINGS.filter(x=>x.f===d+'/'+f); const e=n.filter(x=>x.s==='e').length, w=n.length-e;
+    h+='<div class="f'+(f==='ball.asm'?' on':'')+'" tabindex="0"><span>'+f+'</span>'+(e?'<span class="b e">'+e+'</span>':'')+(w&&!e?'<span class="b w">'+w+'</span>':'')+'</div>'; } }
+  $('#tree').innerHTML=h;
+  $('#funcs').innerHTML = FUNCS.map(([n,l])=>'<div class="f'+(l===243?' on':'')+'" data-l="'+l+'"><span>'+n+'</span><span class="b dim">'+l+'</span></div>').join('');
+  $('#dll').innerHTML = '<tr><th>DLL / biblioteca carregada</th><th>Origem</th></tr>'+DLLS.map(([p,o])=>'<tr><td>'+esc(p)+'</td><td class="'+(o==='sistema'?'mut':'ok')+'">'+o+'</td></tr>').join('');
+  $('#aln').innerHTML = '<tr><th>Tipo</th><th>Arquivo:linha</th><th>Função</th><th>RSP mod 16</th><th>Destino / pilha</th></tr>'+ALIGN.map(a=>'<tr class="click"><td>'+a[0]+'</td><td>'+a[1]+'</td><td>'+a[2]+'</td><td class="'+(a[4].includes('✗')?'err':'ok')+'">'+a[3]+'</td><td>'+a[4]+'</td></tr>').join('');
+  const mem = [ ['x_initial',0,'400.0'],['x',4,'412.5'],['y',8,'301.0'],['previous_x',12,'408.5'],['previous_y',16,'305.0'],['direction_x',20,'-1.0'],['direction_y',24,'-1.0'],['radius',28,'8.0'],['speed',32,'420.0'],['offset',36,'0.0'],['state',40,'2'],['collision',44,'0'],['color',48,'{255,62,165,255}'],['color_glow',52,'{34,228,255,128}'],['is_extra',56,'0'],['is_active',57,'1'] ];
+  $('#typed').innerHTML = '<tr><th>balls[1] @BallDefinition</th><th>+off</th><th>valor</th></tr>'+mem.map(m=>'<tr><td>.'+m[0]+'</td><td class="mut">+'+m[1]+'</td><td>'+m[2]+'</td></tr>').join('');
+  const bytes = '00 00 c8 43 00 40 ce 43 00 80 96 43 00 40 cc 43 00 80 98 43 00 00 80 bf 00 00 80 bf 00 00 00 41 00 00 d2 43 00 00 00 00 02 00 00 00 00 00 00 00 ff 3e a5 ff 22 e4 ff 80 00 01'.split(' ');
+  let hd=''; for (let i=0;i<bytes.length;i+=16){ const row=bytes.slice(i,i+16); hd+='<span class="mut">'+hex(0x7ff6a1c4e07a+i,12)+'</span>  '+row.join(' ').padEnd(48)+'  <span class="dim">'+row.map(b=>{const c=parseInt(b,16);return c>32&&c<127?String.fromCharCode(c):'.';}).join('')+'</span>\n'; }
+  $('#hexd').innerHTML = '<span class="mut">x/58xb &amp;balls[1]</span>\n\n'+hd;
+  $('#out').innerHTML = '<span class="mut">$ cmake --build cmake-build-debug</span>\n[ 6%] Building ASM_NASM object ball.asm.obj\n[ 12%] Building ASM_NASM object game.asm.obj\n…\n[100%] Linking C executable BrickSmash.exe\n<span class="ok">build ok · 16 unidades · 0 avisos do nasm</span>';
+  $('#con').innerHTML = '<span class="mut">GNU gdb (GDB) 15.2 · interpretador MI3</span>\n<span class="pr">(gdb)</span> break ball.asm:274\nBreakpoint 1 at 0x7ff6a1c41a7b: file ball.asm, line 274.\n<span class="pr">(gdb)</span> run\nBreakpoint 2, Ball_Wall_Collision () at ball.asm:244\n';
+  $('#crash').innerHTML = '<div class="mut">Nenhum crash nesta sessão. Use “simular crash” no painel de direções para ver o estado de falha.</div>';
+  renderFkeys();
+}
+function renderFkeys(){
+  const k = theme()==='turbo'
+    ? [['F1','Ajuda'],['F2','Bkpt'],['F5','Cont'],['F7','Instr'],['F8','Instr→'],['F10','Passar'],['F11','Entrar'],['⇧F11','Sair'],['^A','Analisar'],['Alt-X','Sair']]
+    : [['F1','Ajuda'],['F2','Bkpt'],['F3','Abrir'],['F5','Cont'],['F7','Instr'],['F8','Instr→'],['F9','Alinh'],['F10','Passar'],['F11','Entrar'],['^A','Analisar']];
+  const act = {F2:'bp',F5:'cont',F7:'stepi',F8:'next',F10:'next',F11:'step','⇧F11':'finish','^A':'check',F9:'align',F3:'open'};
+  $('#fkeys').innerHTML = k.map(([a,b])=>'<button data-act="'+(act[a]||'')+'"><b>'+a+'</b>'+b+'</button>').join('');
+}
+function renderCode(){
+  const cur = STEPS[si].line, fl = Object.fromEntries(FINDINGS.filter(f=>f.f==='src/ball.asm').map(f=>[f.l,f.s]));
+  const {x} = stateAt(si);
+  $('#code').innerHTML = SRC.map((t,i)=>{
+    const L = START+i, cls = ['ln']; if (L===cur) cls.push('cur'); if (L===prevLine) cls.push('prev'); if (bps.has(L)) cls.push('bp');
+    let iv = ''; if (L===248||L===262||L===263) iv = '<span class="inline-val">xmm0 = '+x.xmm0.toFixed(1)+'</span>'; else if (L===251) iv = '<span class="inline-val">xmm1 = '+x.xmm1.toFixed(1)+'</span>'; else if (L===246) iv = '<span class="inline-val">rcx = 0x3a (BallDefinition_size = 58)</span>';
+    return '<div class="'+cls.join(' ')+'" data-l="'+L+'"><span class="g" title="breakpoint"></span><span class="n">'+L+'</span><span class="mk '+(fl[L]||'')+'">'+(fl[L] && L!==cur ? (fl[L]==='e'?'●':'▲'):'')+'</span><span class="tx">'+hl(t)+iv+'</span></div>';
+  }).join('');
+  const el = $('#code .cur'), sc = $('#code-scroll'); if (el){ const y = el.offsetTop - sc.clientHeight/2; if (Math.abs(sc.scrollTop - y) > sc.clientHeight/3) sc.scrollTop = Math.max(0,y); }
+}
+function renderRegs(){
+  const {r,x} = stateAt(si), prev = si>0 ? stateAt(si-1) : null, ch = new Set(); 
+  if (prev) { for (const k of REG_NAMES) if (r[k]!==prev.r[k] && k!=='rip') ch.add(k); for (const k in x) if (x[k]!==prev.x[k]) ch.add(k); }
+  const hud = theme()==='hud';
+  $('#regs').innerHTML = REG_NAMES.map(n=>{
+    const v = r[n]; let ex = '';
+    if (n==='rsp') ex = 'mod16 = '+(v%16); else if (n==='rip') ex = 'ball.asm:'+STEPS[si].line; else if (n==='eflags') ex = flagStr(v); else if (v<0x10000) ex = String(v);
+    else if (n==='r8' && v===0x7ff6a1c4e040) ex = '&balls'; 
+    const cls = 'reg'+(ch.has(n)?' ch':'')+(n==='rsp'?' rsp':'')+(hud&&(n==='rip'||n==='eflags')?' wide':'');
+    const w = n==='eflags' ? 8 : 16;
+    return '<div class="'+cls+'"><span class="rn">'+n+'</span><span class="rv">'+hexz(v,w)+'</span><span class="rx">'+ex+'</span></div>';
+  }).join('');
+  const F = [['CF',0],['PF',2],['AF',4],['ZF',6],['SF',7],['TF',8],['IF',9],['DF',10],['OF',11]];
+  const pf = prev ? prev.r.eflags : r.eflags;
+  $('#flags').innerHTML = F.map(([n,b])=>{ const on=(r.eflags>>b)&1, was=(pf>>b)&1; return '<span class="flag'+(on?' on':'')+(on!==was?' ch':'')+'">'+n+'</span>'; }).join('');
+  $('#xmm').innerHTML = Object.keys(x).map(n=>'<div class="reg'+(ch.has(n)?' ch':'')+(hud?' wide':'')+'"><span class="rn">'+n+'</span><span class="rv">['+x[n].toFixed(1)+', 0.0, 0.0, 0.0]</span><span class="rx">float</span></div>').join('');
+  // anel RSP mod 16
+  const mod = r.rsp % 16, R = 22, segs = [];
+  for (let i=0;i<16;i++){ const a0=(i/16)*Math.PI*2-Math.PI/2+.04, a1=((i+1)/16)*Math.PI*2-Math.PI/2-.04;
+    const p = (a)=>[30+R*Math.cos(a),30+R*Math.sin(a)].map(v=>v.toFixed(2)).join(' ');
+    const on = i<=mod; segs.push('<path class="ring-seg'+(on?(mod===8||mod===0?' on':' bad'):'')+'" d="M '+p(a0)+' A '+R+' '+R+' 0 0 1 '+p(a1)+'"/>'); }
+  $('#align').innerHTML = '<svg width="60" height="60" viewBox="0 0 60 60" aria-hidden="true">'+segs.join('')+'<text x="30" y="35" text-anchor="middle" fill="currentColor" font-size="15" font-weight="700">'+mod+'</text></svg>'+
+    '<div class="al-t"><b>RSP mod 16 = '+mod+'</b><br><span class="mut">entrada de função: esperado 8 </span><span class="ok">✓</span><br><span class="mut">próximo call externo precisa de 0</span></div>';
+  const fr = [['0','Ball_Wall_Collision','ball.asm:'+STEPS[si].line,hex(r.rip,12)],['1','Process_Ball','game.asm:252','7ff6a1c43b11'],['2','GameLoop','game.asm:262','7ff6a1c43c48'],['3','main','main.asm:52','7ff6a1c4130e'],['4','__tmainCRTStartup','crtexe.c:267','7ff6a1c41395']];
+  $('#frames').innerHTML = '<tr><th>#</th><th>Função</th><th>Onde</th><th>Endereço</th></tr>'+fr.map((f,i)=>'<tr class="click'+(i===0?' curd':'')+'"><td>'+f[0]+'</td><td class="flex" title="'+f[1]+'">'+f[1]+'</td><td class="mut">'+f[2]+'</td><td class="dim">0x'+f[3]+'</td></tr>').join('');
+  // disassembly
+  $('#dis').innerHTML = '<tr><th></th><th>Endereço</th><th>Instrução</th><th>Fonte</th></tr>'+SRC.map((t,i)=>[START+i,t]).filter(([L])=>ADDR[L]).map(([L,t])=>
+    '<tr class="'+(L===STEPS[si].line?'curd':'')+'"><td>'+(L===STEPS[si].line?'▶':'')+'</td><td class="mut">0x'+hex(ADDR[L],12)+'</td><td>'+hl(t.trim())+'</td><td class="dim">ball.asm:'+L+'</td></tr>').join('');
+  // pilha
+  const rsp = r.rsp, rows = [
+    [0,'00007ff6a1c43b11','ret → Process_Ball+0x21','Ball_Wall_Collision','ret'],
+    [8,'0000000000000001','',''],[16,'00007ff6a1c4f2a0','rbx salvo por Process_Ball','Process_Ball'],[24,'00000000005ffe80','rbp salvo','Process_Ball'],
+    [32,'0000000000000000','shadow space (32 B)','Process_Ball'],[40,'0000000000000000','shadow space','Process_Ball'],[48,'00007ff6a1c43c48','ret → GameLoop+0x14','GameLoop','ret'],
+    [56,'0000000000000002','',''],[64,'00007ff6a1c4130e','ret → main+0x3e','main','ret']];
+  $('#stk').innerHTML = '<tr><th>Endereço</th><th>Valor</th><th>RSP+</th><th>Alinh.</th><th>Frame</th><th>Observação</th></tr>'+rows.map(w=>{ const a=rsp+w[0];
+    return '<tr class="'+(w[0]===0?'curd':'')+'"><td class="mut">0x'+hex(a,12)+'</td><td>0x'+w[1]+'</td><td>+'+w[0]+'</td><td class="ok">'+(a%16===0?'16 ✓':'')+'</td><td>'+(w[3]||'')+'</td><td class="'+(w[4]?'warn':'mut')+'">'+w[2]+'</td></tr>'; }).join('');
+  let tw = '', lastF = null;
+  rows.forEach(w=>{ const a=rsp+w[0]; if (w[3] && w[3]!==lastF){ tw+='<div class="framesep">frame · '+w[3]+'</div>'; lastF=w[3]; }
+    tw+='<div class="cell'+(w[0]===0?' top':'')+(w[4]?' ret':'')+(a%16===0?' a16':'')+'"><span class="o">rsp+'+w[0]+'</span><span class="v">0x'+w[1].replace(/^0+(?=.)/,'')+'</span>'+(w[2]?'<span class="note">'+w[2]+'</span>':'')+'</div>'; });
+  $('#tower').innerHTML = tw; $('#sv-rsp').textContent = '0x'+hex(rsp,8);
+  // status
+  const loc = 'ball.asm:'+STEPS[si].line, st = {stopped:'PARADO',running:'EXECUTANDO',crash:'CRASH',none:'SEM PROCESSO'}[run];
+  $('#st-text').textContent = st; $('#mb-state').textContent = st; $('#s-state').textContent = st;
+  $('#s-loc').textContent = loc; $('#crt-loc').textContent = loc; $('#s-rsp').textContent = 'RSP mod 16 = '+mod; $('#crt-rsp').textContent = 'RSP%16='+mod; $('#s-steps').textContent = 'passos: '+total;
+  document.body.dataset.run = run;
+}
+function flagStr(v){ return ['CF','PF','ZF','SF','IF'].filter(n=>(v>>{CF:0,PF:2,ZF:6,SF:7,IF:9}[n])&1).join(' '); }
+function renderFindings(list=FINDINGS){
+  $('#findings').innerHTML = '<tr><th>Sev.</th><th>ID</th><th>Arquivo:linha</th><th>Função</th><th>Mensagem</th></tr>'+list.map((f,i)=>
+    '<tr class="click'+(i===selF?' on':'')+'" data-i="'+i+'"><td><span class="sev '+f.s+'">'+(f.s==='e'?'erro':'aviso')+'</span></td><td>'+f.id+'</td><td>'+f.f.replace('src/','')+':'+f.l+'</td><td class="mut">'+f.fn+'</td><td class="flex" title="'+esc(f.m)+'">'+esc(f.m)+'</td></tr>').join('');
+  $('#fcount').textContent = list.length;
+  const f = list[selF]; if (!f) { $('#fdetail').innerHTML=''; return; }
+  $('#fdetail').innerHTML = '<h4>'+f.id+' · '+esc(f.t)+'</h4><div class="mut">'+f.f+':'+f.l+' · '+f.fn+'</div><div style="margin-top:6px">'+esc(f.m)+'</div>'+
+    (f.chain.length?'<ol class="chain">'+f.chain.map(c=>'<li>'+esc(c)+'</li>').join('')+'</ol>':'')+'<div class="hint"><b>Como corrigir:</b> '+esc(f.hint)+'</div>';
+}
+function renderAll(){ renderCode(); renderRegs(); }
+
+/* ---------------- ações ---------------- */
+let busy = false;
+function stepOnce(){ prevLine = STEPS[si].line; si = (si+1) % STEPS.length; total++; run='stopped'; renderAll(); }
+async function cont(){
+  if (busy) return; busy = true; run='running'; renderRegs();
+  for (let n=0;n<STEPS.length+1;n++){ prevLine = STEPS[si].line; si=(si+1)%STEPS.length; total++; renderCode(); renderRegs(); $('#st-text').textContent='EXECUTANDO';
+    if (bps.has(STEPS[si].line)) break; await new Promise(r=>setTimeout(r, document.body.classList.contains('nomotion')?0:70)); }
+  run='stopped'; renderRegs(); busy=false; const l=$('#code .cur'); if (l){ l.classList.add('hit'); setTimeout(()=>l.classList.remove('hit'),600); }
+  toast(bps.has(STEPS[si].line) ? 'BREAKPOINT · ball.asm:'+STEPS[si].line : 'PARADO');
+}
+function finish(){ prevLine = STEPS[si].line; si = STEPS.length-1; total++; renderAll(); toast('SAIU DE Ball_Wall_Collision → Process_Ball'); }
+async function check(){
+  if (busy) return; busy = true; showTab('bottom','findings'); const p = $('#p-bottom'); p.classList.add('scanning');
+  const all = [...FILES.src, ...FILES.includes]; const shown = [];
+  for (const f of all){ $('#fdetail').innerHTML = '<h4>analisando…</h4><div class="mut">'+f+'</div>'; 
+    const add = FINDINGS.filter(x=>x.f.endsWith('/'+f)); shown.push(...add); renderFindings(shown); $('#fdetail').innerHTML = '<h4>analisando…</h4><div class="mut">'+f+'</div>';
+    await new Promise(r=>setTimeout(r, document.body.classList.contains('nomotion')?0:55)); }
+  p.classList.remove('scanning'); busy=false; selF = 0; renderFindings(); 
+  const e = FINDINGS.filter(f=>f.s==='e').length; toast('ANÁLISE COMPLETA · '+e+' ERROS · '+(FINDINGS.length-e)+' AVISOS', 2400);
+}
+function crash(){
+  run = 'crash'; renderRegs(); document.body.classList.remove('glitch'); void document.body.offsetWidth; document.body.classList.add('glitch');
+  setTimeout(()=>document.body.classList.remove('glitch'),600);
+  const t = $('[data-tab=crash]'); t.textContent = 'Explicação do crash ●'; showTab('bottom','crash');
+  $('#crash').innerHTML = '<div class="big">EXCEPTION_ACCESS_VIOLATION · 0xC0000005</div>'+
+    '<div>Falha dentro de <b>SDL3.dll</b> em <span class="t-mn">movaps</span> [rsp+0x20], xmm6 — instrução SSE que exige endereço alinhado a 16.</div>'+
+    '<ol><li><b>render.asm:118</b> (Render) chamou SDL_RenderTexture com <span class="err">RSP mod 16 = 8</span>.</li><li>Dentro da DLL, o frame ficou desalinhado e o movaps falhou.</li><li>Achado estático correspondente: <b>STK001</b> (já estava na lista).</li></ol>'+
+    '<div class="hint" style="margin-top:10px;border:1px dashed var(--line);padding:8px 10px">Correção sugerida: em Render, use sub rsp, 40 → sub rsp, 48 (ou um push a mais) antes do call.</div>'+
+    '<div class="mut" style="margin-top:8px">exemplo ilustrativo · o painel real é preenchido por gdb/explain.py</div>';
+  toast('CRASH DETECTADO · VER EXPLICAÇÃO', 2200);
+}
+function act(a){
+  if (!a) return;
+  if (a==='next'||a==='step'||a==='stepi') { if (!busy) stepOnce(); }
+  else if (a==='cont') cont();
+  else if (a==='finish') finish();
+  else if (a==='check') check();
+  else if (a==='crash') crash();
+  else if (a==='kill') { run='none'; renderRegs(); toast('PROCESSO ENCERRADO'); }
+  else if (a==='pause') toast('JÁ PARADO');
+  else if (a==='align') { showTab('bottom','aln'); toast('ALINHAMENTO · 1 call externo desalinhado'); }
+  else if (a==='bp') toggleBp(STEPS[si].line);
+  else if (a==='open') toast('ABRIR PROJETO…');
+}
+function toggleBp(L){ bps.has(L)?bps.delete(L):bps.add(L); store.set('bps',[...bps]); renderCode(); }
+function showTab(group, name){
+  const tabs = $(`[data-group=${group}]`); if (!tabs) return; const pane = tabs.parentElement;
+  tabs.querySelectorAll('.tab').forEach(t=>t.setAttribute('aria-selected', t.dataset.tab===name));
+  pane.querySelectorAll('.tabbody').forEach(b=>b.classList.toggle('on', b.dataset.body===name));
+}
+
+/* ---------------- tema / tweaks / boot ---------------- */
+function setTheme(th, boot){
+  document.body.dataset.theme = th; store.set('theme', th);
+  $$('#dk-dirs button').forEach(b=>b.setAttribute('aria-pressed', b.dataset.th===th));
+  $('#dk-desc').innerHTML = DESCS[th]; $('#lb-amber').style.display = th==='crt'?'flex':'none'; $('#dk-desc').title = $('#dk-desc').textContent;
+  renderFkeys(); renderAll(); if (boot) runBoot();
+}
+let bootT = [];
+function runBoot(){
+  bootT.forEach(clearTimeout); bootT = [];
+  const b = $('#boot'), l = $('#bootl'), lines = BOOT[theme()], fast = document.body.classList.contains('nomotion');
+  l.innerHTML = ''; b.classList.add('on');
+  lines.forEach((t,i)=>bootT.push(setTimeout(()=>{ const d=document.createElement('div'); d.textContent=t||' '; l.appendChild(d); }, fast?0:90*i)));
+  bootT.push(setTimeout(()=>b.classList.remove('on'), fast?300:90*lines.length+650));
+}
+function applyTweaks(){
+  document.body.classList.toggle('nodeco', !$('#tw-deco').checked);
+  document.body.classList.toggle('noscan', !$('#tw-scan').checked);
+  document.body.classList.toggle('nomotion', !$('#tw-motion').checked);
+  document.body.dataset.phos = $('#tw-amber').checked ? 'amber' : 'green';
+  store.set('tw', {deco:$('#tw-deco').checked, scan:$('#tw-scan').checked, motion:$('#tw-motion').checked, amber:$('#tw-amber').checked});
+}
+
+/* ---------------- eventos ---------------- */
+document.addEventListener('click', e=>{
+  const a = e.target.closest('[data-act]'); if (a) { act(a.dataset.act); return; }
+  const t = e.target.closest('.tab[data-tab]'); if (t){ showTab(t.parentElement.dataset.group, t.dataset.tab); return; }
+  const g = e.target.closest('.ln .g'); if (g){ toggleBp(+g.parentElement.dataset.l); return; }
+  const fr = e.target.closest('#findings tr[data-i]'); if (fr){ selF = +fr.dataset.i; renderFindings(); return; }
+  const th = e.target.closest('#dk-dirs button'); if (th){ setTheme(th.dataset.th, false); return; }
+});
+$('#dk-min').onclick = ()=>{ document.body.classList.toggle('dockmin'); $('#dk-min').textContent = document.body.classList.contains('dockmin')?'+':'–'; };
+$('#dk-boot').onclick = runBoot;
+['tw-deco','tw-scan','tw-motion','tw-amber'].forEach(id=>$('#'+id).addEventListener('change', applyTweaks));
+$('#cin').addEventListener('keydown', e=>{
+  if (e.key!=='Enter') return; const v = e.target.value.trim(); e.target.value=''; if (!v) return;
+  const {r} = stateAt(si); let out = '';
+  if (/^info r/.test(v)) out = REG_NAMES.slice(0,8).map(n=>n.padEnd(8)+'0x'+hex(r[n])).join('\n');
+  else if (/^x\/4gx \$rsp/.test(v)) out = '0x'+hex(r.rsp,12)+':\t0x00007ff6a1c43b11\t0x0000000000000001\n0x'+hex(r.rsp+16,12)+':\t0x00007ff6a1c4f2a0\t0x00000000005ffe80';
+  else if (/^bt/.test(v)) out = '#0  Ball_Wall_Collision () at ball.asm:'+STEPS[si].line+'\n#1  Process_Ball () at game.asm:252\n#2  GameLoop () at game.asm:262\n#3  main () at main.asm:52';
+  else if (/^(n|next|s|step)$/.test(v)) { stepOnce(); out = STEPS[si].line+'\t'+SRC[STEPS[si].line-START].trim(); }
+  else out = '(mockup) comando enviado ao gdb: '+v;
+  $('#con').innerHTML += '<span class="pr">(gdb)</span> '+esc(v)+'\n'+esc(out)+'\n'; const tb=$('[data-body=con]'); tb.scrollTop = tb.scrollHeight;
+});
+document.addEventListener('keydown', e=>{
+  if ($('#boot').classList.contains('on')) { bootT.forEach(clearTimeout); $('#boot').classList.remove('on'); e.preventDefault(); return; }
+  const inInput = e.target.tagName==='INPUT' && e.target.type!=='checkbox';
+  const map = {F5: e.shiftKey?'kill':'cont', F7:'stepi', F8:'next', F10:'next', F11: e.shiftKey?'finish':'step', F2:'bp', F9:'align'};
+  if (map[e.key]) { e.preventDefault(); act(map[e.key]); return; }
+  if (e.ctrlKey && (e.key==='a'||e.key==='A') && !inInput) { e.preventDefault(); act('check'); return; }
+  if (!inInput && !e.ctrlKey && !e.altKey && '1234'.includes(e.key)) setTheme(['neon','crt','hud','turbo'][+e.key-1], false);
+});
+
+/* ---------------- init ---------------- */
+const tw = store.get('tw', null); if (tw){ $('#tw-deco').checked=tw.deco; $('#tw-scan').checked=tw.scan; $('#tw-motion').checked=tw.motion; $('#tw-amber').checked=tw.amber; }
+applyTweaks(); renderStatic(); renderFindings();
+setTheme(store.get('theme','neon'), true);
+})();
+</script>
+</body>
+</html>

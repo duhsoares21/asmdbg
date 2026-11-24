@@ -14,3 +14,11 @@ files = ["bad.asm"]
 
 [variants.good]
 files = ["good.asm"]
+
+[project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
+"*bad.asm:textColor" = "HYG007"
+"*bad.asm:textInput" = "HYG007"
+"*bad.asm:textOutput" = "HYG007"
+"*good.asm:textColor" = "HYG007"
+"*good.asm:textInput" = "HYG007"
+"*good.asm:textOutput" = "HYG007"

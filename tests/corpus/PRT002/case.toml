@@ -21,3 +21,9 @@ files = ["bad.asm"]
 
 [variants.good]
 files = ["good.asm"]
+
+[project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
+"*bad.asm:TTF_Text" = "RES002"
+"*bad.asm:TTF_TextEngine" = "RES002"
+"*good.asm:TTF_Text" = "RES002"
+"*good.asm:TTF_TextEngine" = "RES002"

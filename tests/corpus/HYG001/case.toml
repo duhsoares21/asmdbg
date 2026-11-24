@@ -18,3 +18,6 @@ files = ["bad/render.asm", "bad/score.asm"]
 
 [variants.good]
 files = ["good/render.asm", "good/score.asm"]
+
+[project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
+"*score.asm:ScoreValueOutput" = "HYG006"

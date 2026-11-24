@@ -1,0 +1,14 @@
+id = "CFG002"
+title = "função cai na função seguinte sem ret"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """Queda de fluxo para o inicio de outra funcao (alvo de call/global)."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

@@ -1,0 +1,14 @@
+id = "HYG006"
+title = "dado definido e nunca referenciado"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """Label em .data/.bss/.rodata sem nenhuma referencia (nem global usado por outra unidade ou pelo C)."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

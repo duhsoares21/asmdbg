@@ -1,0 +1,14 @@
+id = "MEM011"
+title = "índice vindo de dado sem verificação de limites"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """Id 1-based lido de um campo, decrementado e usado como indice de tabela sem cmp/jae."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

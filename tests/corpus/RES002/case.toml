@@ -1,0 +1,15 @@
+id = "RES002"
+title = "recurso criado sem liberação correspondente no projeto"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """Construtor de T* chamado e nenhum destrutor de T* (parametro T*, verbo Destroy/Close/Free...) chamado."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+c_sources = ["api.c"]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

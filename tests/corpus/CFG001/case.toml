@@ -1,0 +1,14 @@
+id = "CFG001"
+title = "execução continua além do fim da seção de código"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """O ultimo caminho da secao nao termina em ret/jmp: a CPU executa o que o linker puser depois."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

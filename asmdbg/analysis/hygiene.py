@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
+from pathlib import Path
 
+from asmdbg.analysis.memory import writes_memory
 from asmdbg.analysis.program import Program
 from asmdbg.cprotos.cparse import CProtos
-from asmdbg.findings import Finding
+from asmdbg.findings import Finding, Location
 from asmdbg.frontend.directives import SrcPos
 from asmdbg.frontend.parser import (
     DATA_SIZES,
@@ -97,9 +100,133 @@ class HygieneRules:
             if not used_at[site]:
                 f = Finding("HYG003", loc, f"extern {name} declarado e nunca usado", subject=name)
                 out.setdefault(f.dedup_key(), f)
-        for f in self.defines():
+        for f in self.defines() + self.unused_data() + self.unused_wrappers() + self.includes():
             out.setdefault(f.dedup_key(), f)
         return list(out.values())
+
+    # ------------------------------------------------------------ HYG006 / HYG007
+    def unused_data(self) -> list[Finding]:
+        """Dados nunca referenciados (HYG006) ou so escritos (HYG007), agregados por linha de definicao
+        (um dado de include conta como usado se alguma unidade que o inclui o le)."""
+        c_text = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in self.p.cfg.c_sources if p.exists())
+        reads: dict[str, set[str]] = {}  # chave de escopo -> nomes lidos
+        writes: dict[str, set[str]] = {}
+        extern_names: set[str] = set()
+        for u in self.p.units:
+            extern_names |= set(u.table.externs)
+        for u in self.p.units:
+            rd, wr = reads.setdefault(str(u.index), set()), writes.setdefault(str(u.index), set())
+            for st in u.table.statements:
+                op = st.op
+                if isinstance(op, Instruction):
+                    for k, o in enumerate(op.operands):
+                        if isinstance(o, Mem):
+                            names = set(o.symbols)
+                            if writes_memory(op, k) and op.mnemonic not in ("xchg", "xadd", "cmpxchg"):
+                                wr |= names  # inc/add [x] tambem: le so para escrever de volta
+                            else:
+                                rd |= names
+                        elif isinstance(o, Imm):
+                            rd |= set(o.expr.symbols())  # endereco tomado: conta como uso
+                    if op.times is not None:
+                        rd |= set(op.times.symbols())
+                elif op is not None and not isinstance(op, Instruction):
+                    rd |= set(_expr_symbols(op))
+        by_site: dict = {}
+        for u in self.p.units:
+            for name, sym in u.table.symbols.items():
+                if sym.kind != "label" or sym.special or sym.section is None or sym.section in u.code_sections \
+                        or sym.section == "*abs*":
+                    continue
+                if name in u.table.strucs or "." in name and name.rsplit(".", 1)[0] in u.table.strucs:
+                    continue
+                is_global = name in u.table.globals
+                used_r = name in reads[str(u.index)]
+                used_w = name in writes[str(u.index)]
+                if is_global:
+                    if name in extern_names or re.search(rf"\b{re.escape(name)}\b", c_text):
+                        used_r = True  # usado por outra unidade ou pelo C (a outra unidade responde por si)
+                rec = by_site.setdefault(sym.site, [name, False, False])
+                rec[1] |= used_r
+                rec[2] |= used_w
+        out = []
+        for site, (name, used_r, used_w) in by_site.items():
+            if used_r:
+                continue
+            if used_w:
+                out.append(Finding("HYG007", self.p.location(site), f"{name} e escrito mas nunca lido: o valor guardado "
+                                   "nao tem efeito", subject=name))
+            else:
+                out.append(Finding("HYG006", self.p.location(site), f"{name} e definido e nunca referenciado",
+                                   subject=name))
+        return out
+
+    # ------------------------------------------------------------ HYG008
+    def unused_wrappers(self) -> list[Finding]:
+        refs: set[str] = set()
+        for u in self.p.units:
+            for st in u.table.statements:
+                refs.update(_expr_symbols(st.op))
+        texts = {p: p.read_text(encoding="utf-8", errors="replace") for p in self.p.cfg.c_sources if p.exists()}
+        out = []
+        for name, fn in sorted(self.protos.funcs.items()):
+            if not fn.defined or fn.file not in texts or name in refs or name == "main":
+                continue
+            lines = texts[fn.file].splitlines()
+            head = lines[fn.line - 1] if 0 < fn.line <= len(lines) else ""
+            if re.match(r"\s*static\b", head):
+                continue
+            calls_in_c = sum(len(re.findall(rf"\b{re.escape(name)}\s*\(", t)) for t in texts.values())
+            if calls_in_c > 1:  # a definicao conta uma vez; o resto sao chamadas em C
+                continue
+            rel = Location(os.path.relpath(fn.file, self.p.cfg.root).replace("\\", "/"), fn.line)
+            out.append(Finding("HYG008", rel, f"{name} e definida em {Path(fn.file).name} e nunca chamada pelo asm nem "
+                               "pelo C do projeto", subject=name))
+        return out
+
+    # ------------------------------------------------------------ INC001 / INC002
+    def includes(self) -> list[Finding]:
+        out = []
+        contributes: dict[Path, list] = {}  # include -> [(unidade, statement da 1a definicao)]
+        inc_sites: dict[Path, list] = {}
+        for u in self.p.units:
+            scan = u.table.parsed.pp.scan
+            seen: dict[Path, int] = {}
+            for d in scan.directives:
+                if d.name != "include" or not d.active or d.target is None:
+                    continue
+                t = d.target.resolve()
+                seen[t] = seen.get(t, 0) + 1
+                inc_sites.setdefault(t, []).append(d.pos)
+                if seen[t] == 2 and not _guarded(t):
+                    out.append(Finding("INC001", self.p.location(d.pos),
+                                       f"{t.name} ja foi incluido nesta unidade e nao tem guarda: struc, equ e macros sao "
+                                       f"redefinidos; envolva o arquivo em %ifndef {_guard_name(t)} / %define "
+                                       f"{_guard_name(t)} / %endif", subject=t.name))
+            for i, st in enumerate(u.table.statements):
+                if not isinstance(st.op, (Instruction, Data, Reserve)):
+                    continue
+                sec = u.table.placement[i][0] if i < len(u.table.placement) else None
+                if sec in (None, "*abs*"):
+                    continue  # campos de struc / [absolute]: nao ocupam espaco na unidade
+                f = Path(st.site.file).resolve()
+                if f == Path(u.table.parsed.pp.unit.source).resolve() or f not in seen:
+                    continue
+                lst = contributes.setdefault(f, [])
+                if not any(x[0] == u.index for x in lst):
+                    lst.append((u.index, i))
+        for inc, lst in sorted(contributes.items()):
+            if len(lst) < 2:
+                continue
+            unit, i = lst[0]
+            st = self.p.units[unit].table.statements[i]
+            what = "codigo" if isinstance(st.op, Instruction) else "dados"
+            out.append(Finding("INC002", self.p.location(st.site),
+                               f"{inc.name} define {what} e e incluido por {len(lst)} unidades: cada uma recebe uma copia "
+                               "propria (alteracoes numa nao aparecem nas outras; um global duplicado nao linka); "
+                               "defina uma vez num .asm e deixe no include so extern/equ/struc/macros",
+                               related=[self.p.location(pos) for pos in inc_sites.get(inc, [])], subject=inc.name))
+        return out
 
     def defines(self) -> list[Finding]:
         out = []
@@ -131,6 +258,28 @@ class HygieneRules:
                                    f"%define {parts[0]} aponta para {value}, que nao e extern, global nem label",
                                    subject=parts[0]))
         return out
+
+
+def _logical(path: Path) -> list[str]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return [line.split(";", 1)[0].strip() for line in text.splitlines() if line.split(";", 1)[0].strip()]
+
+
+def _guarded(path: Path) -> bool:
+    """%ifndef X / %define X no inicio e %endif no fim."""
+    lines = _logical(path)
+    if len(lines) < 3:
+        return False
+    m = re.match(r"%ifndef\s+(\S+)$", lines[0], re.I)
+    return bool(m) and re.match(rf"%define\s+{re.escape(m.group(1))}\b", lines[1], re.I) is not None \
+        and lines[-1].lower().startswith("%endif")
+
+
+def _guard_name(path: Path) -> str:
+    return re.sub(r"\W", "_", path.name).upper()
 
 
 def check_hygiene(prog: Program, protos: CProtos) -> list[Finding]:

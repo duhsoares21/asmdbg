@@ -44,6 +44,7 @@ class Directive:
     pos: SrcPos
     active: bool | None  # None = condicao nao avaliada
     branch: int  # indice em DirectiveScan.branches (-1 = nivel do arquivo)
+    target: Path | None = None  # %include: arquivo resolvido
 
 
 @dataclass
@@ -335,6 +336,7 @@ class _Scanner:
                     self.defines[parts[0]] = str(r) if r is not None else "\x00"
             elif name == "include":
                 target = self.resolve_include(args, path)
+                self.out.directives[-1].target = target
                 if target is None:
                     self.out.unresolved_includes.append((pos, args))
                 else:

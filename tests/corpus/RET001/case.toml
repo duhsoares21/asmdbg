@@ -1,0 +1,15 @@
+id = "RET001"
+title = "retorno indefinido em algum caminho"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """Funcao asm cujo rax e usado pelo chamador e cujo caminho de erro termina com o lixo de um call void."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+c_sources = ["api.c"]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

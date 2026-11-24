@@ -1,0 +1,17 @@
+id = "HYG008"
+title = "função do wrapper C nunca chamada"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """Funcao definida em c_sources sem nenhuma referencia no asm nem chamada no C."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+markers = ["wrap_bad.c"]
+c_sources = ["wrap_bad.c"]
+
+[variants.good]
+files = ["good.asm"]
+c_sources = ["wrap_good.c"]

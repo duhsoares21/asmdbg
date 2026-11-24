@@ -111,6 +111,7 @@ class ValueAnalysis:
         self.inherited: dict = {}  # FuncKey -> {registrador: CType}
         self.abi: Abi = self.internal_abi  # ABI da funcao sendo analisada (function_abi)
         self.unconverged: set = set()  # FuncKey sem ponto fixo (achados omitidos)
+        self.result_uses: dict = {}  # FuncKey -> local de um chamador que le o rax devolvido (RET001)
         for name, t in cfg.types.items():
             ct = self.protos.ctype(t)
             for u in prog.units:
@@ -195,6 +196,7 @@ class ValueAnalysis:
             if not self.collect_evidence(funcs):
                 break
         out: dict = {}
+        self.result_uses: dict = {}  # FuncKey -> local de um chamador que le o rax devolvido
         for f in funcs:
             res = self.results[f.key]
             if not res.converged:
@@ -203,7 +205,31 @@ class ValueAnalysis:
                 continue
             for fd in self.check(res):
                 out.setdefault(fd.dedup_key(), fd)
+        for fd in self.check_returns():
+            out.setdefault(fd.dedup_key(), fd)
         return list(out.values())
+
+    def check_returns(self) -> list[Finding]:
+        """RET001: funcao asm cujo rax e usado por chamadores, com caminho de ret sem definir rax."""
+        out = []
+        for fkey, use in self.result_uses.items():
+            res = self.results.get(fkey)
+            if res is None or fkey in self.unconverged:
+                continue
+            for i, s in res.rets:
+                v = s.regs.get("rax", UNK)
+                if v.kind == "entry":
+                    why = "rax nao e definido em nenhuma instrucao deste caminho"
+                elif v.kind == "clob":
+                    why = f"rax ficou com o lixo deixado por call {v.data or '(indireto)'} (sem valor de retorno)"
+                else:
+                    continue
+                owner = self.p.owner(fkey.unit, i) or res.func
+                out.append(Finding("RET001", self.p.location(self.p.site(fkey.unit, i)),
+                                   f"{res.func.name} devolve valor em rax (usado pelo chamador em 'related'), mas neste "
+                                   f"caminho {why}; defina rax antes do ret (ex.: xor eax, eax para falha)",
+                                   owner.name, related=[self.p.location(self.p.site(*use))], subject="rax"))
+        return out
 
     def entry_state(self) -> RState:
         regs = {r: Val("entry", r) for r in GPRS + XMMS}
@@ -279,8 +305,13 @@ class ValueAnalysis:
             for r in eff.outputs:
                 ns.regs[r] = Val("out", (name, r), site)
                 ns.defs[r] = site
-            ns.regs["rax"] = Val("ret", name, site)
-            ns.regs["xmm0"] = Val("ret", name, site)
+            fn = self.proto(name, internal)
+            if fn is not None and fn.ret.kind == "void":
+                ns.regs["rax"] = Val("clob", name, site)  # funcao void: rax fica com lixo
+                ns.regs["xmm0"] = Val("clob", name, site)
+            else:
+                ns.regs["rax"] = Val("ret", name, site)
+                ns.regs["xmm0"] = Val("ret", name, site)
             ns.defs["rax"] = ns.defs["xmm0"] = site
             return ns
         dst = ops[0] if ops else None
@@ -499,6 +530,12 @@ class ValueAnalysis:
             ins = view.instr(i)
             m = ins.mnemonic
             e = effects(ins)
+            rv = s.regs.get("rax")
+            if m != "call" and "rax" in e.reads and rv is not None and rv.kind == "ret" and rv.site is not None:
+                cu, ci = rv.site
+                t = self.p.target(cu, self.p.units[cu].instr(ci))
+                if t.kind == "function" and t.func is not None:
+                    self.result_uses.setdefault(t.func.key, (unit, i))
             # ABI002: leitura de registrador destruido por call
             if m != "call":
                 for r in sorted(e.reads):
@@ -561,6 +598,11 @@ class ValueAnalysis:
         if not params and fn is None:
             return
         label = name or "(indireto)"
+        for k, (reg, ty) in enumerate(params, 1):
+            v = s.regs.get(reg, UNK)
+            if v.kind == "clob" and ty.kind != "float" and v.site is not None:
+                fd("ABI002", i, f"{reg} (argumento {k} de {label}) foi destruido pelo call {v.data or '(indireto)'} "
+                   "e nao foi recarregado antes deste call", [v.site], subject=reg)
         used = set()
         for reg, ty in params:
             used.add(reg)
