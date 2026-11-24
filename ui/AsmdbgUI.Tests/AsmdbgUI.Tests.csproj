@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Testes do editor (CodeView) sem framework: sai com codigo 1 se algum falhar.
+       Rodado por tests/test_ui_editor.py (pula se o SDK .NET nao estiver instalado). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AsmdbgUI\AsmdbgUI.csproj" />
+  </ItemGroup>
+
+</Project>

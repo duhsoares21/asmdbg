@@ -408,6 +408,12 @@ public sealed class NeonButton : NeonControl
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Icon { get; set; }
 
+    private bool _active;
+
+    /// <summary>Botao de alternancia ligado (ex.: "Aa" = diferenciar maiusculas).</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Active { get => _active; set { _active = value; Invalidate(); } }
+
     private int Measure() => Theme.S(20) + (Icon.Length > 0 ? Theme.Measure(Icon, Theme.Icon).Width + Theme.S(6) : 0) + Theme.Measure(Text, Theme.UiSmall).Width;
 
     protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
@@ -423,7 +429,8 @@ public sealed class NeonButton : NeonControl
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
         Theme.FillRound(g, _down ? Theme.Mix(Theme.Panel2, Theme.Acc2, 0.2f) : _hover && Enabled ? Theme.Mix(Theme.Panel2, Theme.Acc2, 0.12f) : Theme.Panel2, r, Theme.S(5));
-        Theme.DrawRound(g, Theme.Line, r, Theme.S(5));
+        if (_active) Theme.FillRound(g, Theme.Alpha(Theme.Acc2, 0.16), r, Theme.S(5));
+        Theme.DrawRound(g, _active ? Theme.Acc2 : Theme.Line, r, Theme.S(5));
         int x = Theme.S(10);
         int cy = Height / 2;
         if (Icon.Length > 0)
@@ -433,7 +440,7 @@ public sealed class NeonButton : NeonControl
             x += isz.Width + Theme.S(6);
         }
         var tsz = Theme.Measure(Text, Theme.UiSmall);
-        Theme.Text(g, Text, Theme.UiSmall, Enabled ? Theme.Ink : Theme.Dim, x, cy - tsz.Height / 2);
+        Theme.Text(g, Text, Theme.UiSmall, !Enabled ? Theme.Dim : _active ? Theme.Acc2 : Theme.Ink, x, cy - tsz.Height / 2);
     }
 }
 

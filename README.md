@@ -161,7 +161,21 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   liga/desliga as animações (preferências em `%LOCALAPPDATA%\asmdbg\ui-settings.json`).
 - Teclas: F5 executar/continuar, Shift+F5 parar, F10 passar, F11 entrar, Shift+F11 sair da
   função, F7/F8 uma instrução (entrando/sem entrar), Ctrl+O abrir projeto, Ctrl+S salvar.
-  Duplo clique numa palavra abre a memória do símbolo.
+  Duplo clique numa palavra seleciona e abre a memória do símbolo.
+- Editor:
+  - Seleção: Shift + setas/Home/End/PgUp/PgDn, Ctrl+Shift+←/→ por palavra, Ctrl+A tudo,
+    Ctrl+L linha (repetir estende), arrastar com o mouse, Shift+clique. Home alterna entre o
+    início do texto e a coluna 0; Ctrl+Home/End vão ao início/fim do arquivo.
+  - Tab indenta e Shift+Tab desindenta a linha ou todas as linhas selecionadas (espaços de 4 em 4
+    ou tab, conforme o arquivo); Enter mantém a indentação; Backspace na indentação volta até a
+    parada de tab anterior; Ctrl+Backspace/Delete apaga palavra.
+  - Linhas: Ctrl+D duplica, Ctrl+Shift+K apaga, Alt+↑/↓ move, Ctrl+/ comenta/descomenta (`;` em
+    asm, `//` em C). Ctrl+C/X sem seleção copiam/recortam a linha. Ctrl+Z/Ctrl+Y desfazem/refazem.
+  - Ctrl+F busca no arquivo (contador "n de m", todas as ocorrências destacadas, `Aa` diferencia
+    maiúsculas, Enter/F3 próxima, Shift+Enter/Shift+F3 anterior, Esc fecha), Ctrl+H substitui
+    (uma ou todas; Ctrl+Z desfaz), Ctrl+G vai para a linha.
+  - Ctrl+Shift+F busca em todos os arquivos do projeto (aba "Busca"; arquivos abertos entram com
+    o texto ainda não salvo); Enter ou duplo clique no resultado abre o arquivo na ocorrência.
 - No Windows o NASM só gera CodeView, que o gdb não lê: o CLion não para em linhas `.asm`.
   O asmdbg monta o mapa endereço ↔ linha sozinho, então breakpoints e passos por linha `.asm`
   funcionam.
@@ -193,6 +207,7 @@ asmdbg ui examples/crashdemo/asmdbg.toml
 python -m venv .venv && .venv/Scripts/python.exe -m pip install -e .[dev]
 .venv/Scripts/python.exe -m pytest                 # tudo (gdb/gcc/Brick Smash: testes pulam se faltarem)
 dotnet build ui/AsmdbgUI -c Release
+dotnet run --project ui/AsmdbgUI.Tests -c Release   # testes do editor (também rodam pelo pytest)
 ```
 
 Histórico, decisões e estado de cada fase: `docs/CONTINUIDADE.md`.

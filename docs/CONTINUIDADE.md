@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.16 (2026-11-24)
+Versão do documento: 1.17 (2026-11-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -87,7 +87,8 @@ asmdbg/
     Grid.cs       # NeonGrid (tabelas), FileTree
     Panels.cs     # RegisterView (blocos, flags, xmm, anel RSP), StackTower, DocView
     Chrome.cs     # TopBar (sol, logo, botões, estado), StatusView, Toast, BootOverlay, ShellLayout
-    CodeView.cs, MainForm.cs, Backend.cs, Fonts/ (Orbitron, JetBrains Mono, OFL)
+    CodeView.cs, FindBar.cs, MainForm.cs, Backend.cs, Fonts/ (Orbitron, JetBrains Mono, OFL)
+  ui/AsmdbgUI.Tests/  # E1: testes do editor (console C#, rodado por tests/test_ui_editor.py)
   tests/
     conftest.py, corpus_lib.py
     test_corpus_integrity.py   # verde: corpus bem formado e montável
@@ -356,6 +357,7 @@ Nada foi alterado no Brick Smash.
 | R1 | Revisão das regras existentes (sem regras novas): falsos positivos/negativos, especificação única, corpus completo, base de regressão congelada | Todo ID com caso bad/good; FPs e FNs da revisão cobertos por teste; docs sincronizados por teste | Concluída (2026-11-24) |
 | R2 | Regras novas genéricas a partir dos problemas reais do Brick Smash; orientação de correção em toda regra | Cada regra com caso bad/good; achados no Brick Smash vivo e na cópia conferidos no fonte, sem falso positivo conhecido | Concluída (2026-11-24) |
 | U1 | Aplicar o visual aprovado ("E · Outrun+Vetor", ver Decisões fechadas) ao WinForms `ui/AsmdbgUI`: tokens de cor/fonte, controles com pintura própria, registradores em blocos, torre da pilha RSP, animações (timer) desligáveis | UI real fiel ao mockup v2 nas capturas, sem perder nenhuma função da F7/F8 | Concluída (2026-11-24; conferida por capturas e entrada simulada, clique humano pendente, ver Dúvidas 9) |
+| E1 | Editor básico no CodeView: seleção por teclado, Tab/Shift+Tab em linhas, operações de linha, comentar, buscar/substituir no arquivo, buscar no projeto, ir para linha | Atalhos cobertos por teste automatizado; busca conferida na UI real | Concluída (2026-11-24) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
 F7–F9 só valem se a UI própria trouxer o que o CLion não oferece para assembly (pilha
@@ -411,7 +413,7 @@ ausência de falso positivo das famílias já implementadas.
    palavra (abre a memória tipada do símbolo), "Abrir no CLion". Testei por protocolo e por
    captura de tela, não por cliques reais.
 
-## Estado: fases F0–F9, revisões R1–R2 e U1 (visual synthwave) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave) e E1 (editor básico) concluídas
 
 Próximos passos dependem das respostas em "Dúvidas abertas". Sugestões de continuação:
 build do Brick Smash fora da árvore para validar o `asmdbg run` no crash do UpdateHiScore;
@@ -815,3 +817,34 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
 - Pendências: clique humano de conferência (Dúvidas 9); comentário de bloco `/* */` em C não é
   reconhecido pelo realce (já era assim antes da U1); textos vindos do backend (explain.py,
   mensagens das regras) continuam sem acento.
+
+### Sessão 9 — 2026-11-24 — E1 (editor básico) — concluída
+- Pedido do usuário: recursos básicos de edição (Shift+Tab, buscar, buscar no projeto, selecionar
+  linhas pelo teclado e apagar, Tab/Shift+Tab na seleção), sem nada avançado (sem autocomplete).
+- Feito (só `ui/AsmdbgUI`; nenhum código Python de produção mudou):
+  - `CodeView`: colunas visuais com tab (parada de 4; cursor, seleção e clique certos em arquivos
+    com tab), Shift + setas/Home/End/PgUp/PgDn, Ctrl+←/→ por palavra, Home inteligente,
+    Ctrl+Home/End, Ctrl+L, Tab/Shift+Tab em linhas (espaços ou tab conforme o arquivo), Enter com
+    indentação, Backspace até a parada de tab, Ctrl+Backspace/Delete, Ctrl+D, Ctrl+Shift+K,
+    Alt+↑/↓, Ctrl+/ (`;` ou `//`; também a tecla `/` do ABNT2), Ctrl+C/X sem seleção = linha,
+    Esc limpa a seleção, Shift+roda rola na horizontal, arrastar para fora rola, rolagem mínima
+    para o cursor (vertical e horizontal), coluna lembrada ao subir/descer, undo limitado.
+    API de busca: `FindNext`, `MatchInfo`, `ReplaceCurrent`, `ReplaceAll` (um Ctrl+Z desfaz),
+    `SetSearch` (destaca todas as ocorrências; a atual com borda forte), `Select`, `GoToLine`.
+  - Correção: editar e salvar acrescentava uma linha vazia no fim do arquivo (o texto era
+    re-dividido mantendo a quebra final como linha extra). Também o cálculo da seleção por linha
+    deixou de ser O(n) por linha pintada.
+  - `FindBar.cs`: barra BUSCAR/TROCAR no topo do painel de código (Ctrl+F, Ctrl+H, F3/Shift+F3,
+    contador "n de m", Aa, Substituir/Todos, Esc). Aba "Busca" (Ctrl+Shift+F) busca em todos os
+    arquivos do projeto (os abertos com o texto não salvo), destaca o trecho e abre na ocorrência.
+    Ctrl+G vai para a linha. `NeonButton.Active` (botão de alternância).
+  - Testes: `ui/AsmdbgUI.Tests` (20 testes que dirigem o CodeView pelas teclas com os
+    modificadores no KeyData, sem área de transferência) + `tests/test_ui_editor.py` (pula sem SDK
+    .NET).
+- Verificado: `pytest` inteiro 878 passed (inclui os 20 do editor); UI real no crashdemo: Ctrl+F
+  abre a barra, "current" dá "4 de 5" com todas destacadas e F3 avança; no Brick Smash a busca
+  "UpdateHiScore" dá 5 ocorrências em 2 arquivos e o duplo clique abre ball.asm:14 com a
+  ocorrência selecionada. Atalhos com Ctrl/Shift/Alt foram conferidos pelos testes (teclas reais
+  exigiriam a janela em primeiro plano). Brick Smash não foi alterado.
+- Pendências: conferência manual dos atalhos pelo usuário; comentário de bloco `/* */` em C
+  continua sem realce.

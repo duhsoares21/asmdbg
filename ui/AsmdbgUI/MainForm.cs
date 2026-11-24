@@ -55,7 +55,15 @@ public sealed class MainForm : Form
     private readonly DocView _explain = new();
     private readonly NeonGrid _align = new();
     private readonly NeonTabs _bottomTabs = new() { Dock = DockStyle.Fill };
-    private readonly TabItem _tabFindings, _tabExplain, _tabMemory, _tabAlign;
+    private readonly TabItem _tabFindings, _tabExplain, _tabMemory, _tabAlign, _tabSearch;
+    private readonly FindBar _findBar;
+    private readonly TextBox _searchBox = new();
+    private readonly NeonButton _searchCase = new("", "Aa");
+    private readonly NeonGrid _searchResults = new();
+    private readonly Label _searchInfo = new() { AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall };
+    private readonly List<string> _projectFiles = [];
+
+    private sealed record SearchHit(string Path, int Line, int Col, int Length, int VisualCol, int VisualLength);
     private readonly BarButton _btnRun, _btnRestart, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish, _btnRebuild;
 
     public MainForm(string[] args)
@@ -114,9 +122,12 @@ public sealed class MainForm : Form
             if (_functions.SelectedRow?.Tag is (string p, int l)) await Guard(() => OpenFile(p, l));
         };
 
-        // centro: editores
+        // centro: editores (com a barra de busca do arquivo em cima)
+        _findBar = new FindBar(() => CurrentView) { Dock = DockStyle.Top };
         _paneCode.Controls.Add(_editorTabs);
+        _paneCode.Controls.Add(_findBar);
         _editorTabs.SelectedChanged += UpdateCodeHeader;
+        _editorTabs.SelectedChanged += _findBar.Retarget;
 
         // direita: registradores em blocos; pilha de chamadas; torre RSP
         _paneRegs.Controls.Add(_registers);
@@ -156,6 +167,8 @@ public sealed class MainForm : Form
         _bottomTabs.Add("Pilha (memória)", _stack);
         _tabMemory = _bottomTabs.Add("Memória", BuildMemoryTab());
         _bottomTabs.Add("Console gdb", BuildConsoleTab());
+        _tabSearch = _bottomTabs.Add("Busca", BuildSearchTab());
+        _tabSearch.Tip = "Buscar no projeto (Ctrl+Shift+F); Enter ou duplo clique no resultado abre o arquivo";
         _libs.AddColumn("DLL / biblioteca carregada", 600, flex: true);
         _libs.AddColumn("Origem", 230);
         _bottomTabs.Add("DLLs", _libs);
@@ -240,6 +253,133 @@ public sealed class MainForm : Form
         host.Controls.Add(body);
         host.Controls.Add(row);
         return host;
+    }
+
+    private Control BuildSearchTab()
+    {
+        var host = new Panel { BackColor = Theme.Panel };
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Panel, Padding = new Padding(Theme.S(8), Theme.S(6), Theme.S(8), Theme.S(2)), WrapContents = false };
+        var go = new NeonButton("◎", "Buscar");
+        go.Click += async (_, _) => await Guard(SearchProject);
+        _searchCase.Click += (_, _) => _searchCase.Active = !_searchCase.Active;
+        _searchBox.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await Guard(SearchProject); } };
+        _searchInfo.Margin = new Padding(Theme.S(10), Theme.S(9), 0, 0);
+        bar.Controls.AddRange([new Label { Text = "Texto em todos os arquivos do projeto:", AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall, Margin = new Padding(Theme.S(3), Theme.S(9), Theme.S(6), 0) },
+            new Field(_searchBox, Theme.S(340)), _searchCase, go, _searchInfo]);
+        _searchResults.AddColumn("Arquivo:linha", 240);
+        _searchResults.AddColumn("Texto", 400, flex: true);
+        _searchResults.Painter = PaintSearchCell;
+        _searchResults.Dock = DockStyle.Fill;
+        _searchResults.ItemActivate += async (_, _) =>
+        {
+            if (_searchResults.SelectedRow?.Tag is not SearchHit h) return;
+            await Guard(async () =>
+            {
+                var view = await OpenFile(h.Path, 0);
+                if (view == null) return;
+                view.Select(h.Line, h.Col, h.Length);
+                view.Focus();
+            });
+        };
+        host.Controls.Add(_searchResults);
+        host.Controls.Add(bar);
+        return host;
+    }
+
+    /// <summary>Coluna "Texto" da busca: a ocorrencia fica destacada como no editor.</summary>
+    private static bool PaintSearchCell(Graphics g, Rectangle r, GridRow row, int col, Color fore)
+    {
+        if (col != 1 || row.Tag is not SearchHit h) return false;
+        float cw = Theme.Measure("MMMMMMMMMM", Theme.Data).Width / 10f;
+        var hr = new RectangleF(r.X + h.VisualCol * cw, r.Y + Theme.S(3), Math.Max(2, h.VisualLength * cw), r.Height - Theme.S(6));
+        if (hr.X < r.Right)
+        {
+            using var b = new SolidBrush(Theme.Alpha(Theme.Num, 0.22));
+            using var pen = new Pen(Theme.Alpha(Theme.Num, 0.6));
+            g.FillRectangle(b, hr);
+            g.DrawRectangle(pen, hr.X, hr.Y, hr.Width, hr.Height);
+        }
+        Theme.Text(g, row.Cells[1], Theme.Data, Theme.Ink, r);
+        return true;
+    }
+
+    private void OpenProjectSearch()
+    {
+        _bottomTabs.Select(_tabSearch);
+        string sel = CurrentView?.SelectedText ?? "";
+        if (sel.Length > 0 && !sel.Contains('\n')) _searchBox.Text = sel;
+        _searchBox.Focus();
+        _searchBox.SelectAll();
+    }
+
+    private async Task SearchProject()
+    {
+        string q = _searchBox.Text;
+        if (q.Length == 0) return;
+        bool matchCase = _searchCase.Active;
+        // arquivos abertos entram com o texto do editor (inclusive o que ainda nao foi salvo)
+        var open = _editors.ToDictionary(kv => kv.Key, kv => kv.Value.View.SourceText, StringComparer.OrdinalIgnoreCase);
+        var files = _projectFiles.Select(Path.GetFullPath).Concat(open.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        _searchInfo.Text = "buscando…";
+        const int limit = 5000;
+        var (hits, fileCount) = await Task.Run(() =>
+        {
+            var list = new List<SearchHit>();
+            int withHits = 0;
+            var cmp = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            foreach (var path in files)
+            {
+                string text;
+                if (!open.TryGetValue(path, out var t))
+                {
+                    try { text = File.ReadAllText(path); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+                }
+                else text = t;
+                bool any = false;
+                var lines = text.Replace("\r\n", "\n").Split('\n');
+                for (int n = 0; n < lines.Length && list.Count < limit; n++)
+                {
+                    string line = lines[n];
+                    for (int i = line.IndexOf(q, cmp); i >= 0 && list.Count < limit; i = line.IndexOf(q, i + q.Length, cmp))
+                    {
+                        int lead = CodeView.VisualCol(line, line.Length - line.TrimStart().Length);
+                        int v0 = CodeView.VisualCol(line, i) - lead;
+                        list.Add(new SearchHit(path, n + 1, i, q.Length, v0, CodeView.VisualCol(line, i + q.Length) - lead - v0));
+                        any = true;
+                    }
+                }
+                if (any) withHits++;
+            }
+            return (list, withHits);
+        });
+        var cache = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        var rows = new List<GridRow>();
+        foreach (var h in hits)
+        {
+            if (!cache.TryGetValue(h.Path, out var lines))
+            {
+                string text = open.TryGetValue(h.Path, out var t) ? t : File.ReadAllText(h.Path);
+                cache[h.Path] = lines = text.Replace("\r\n", "\n").Split('\n');
+            }
+            string rel = _root != null && h.Path.StartsWith(_root, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(_root, h.Path).Replace('\\', '/') : Path.GetFileName(h.Path);
+            rows.Add(new GridRow($"{rel}:{h.Line}", CodeView.ExpandTabs(lines[h.Line - 1]).TrimStart()) { Tag = h, CellFore = [Theme.Mut, null] });
+        }
+        _searchResults.SetRows(rows);
+        if (rows.Count > 0) _searchResults.SelectedIndex = 0;
+        _tabSearch.Badge = rows.Count > 0 ? (rows.Count >= limit ? $"{limit}+" : rows.Count.ToString(CultureInfo.InvariantCulture)) : null;
+        _bottomTabs.Refresh(_tabSearch);
+        _searchInfo.Text = rows.Count == 0 ? $"nada encontrado em {files.Count} arquivos"
+            : $"{rows.Count}{(rows.Count >= limit ? "+ (limite)" : "")} ocorrência{(rows.Count == 1 ? "" : "s")} em {fileCount} arquivo{(fileCount == 1 ? "" : "s")}";
+    }
+
+    private void GoToLineDialog()
+    {
+        if (CurrentView is not CodeView view) return;
+        string? text = Prompt("Ir para a linha", $"Linha (1 a {view.LineCount}):");
+        if (text == null || !int.TryParse(text.Trim(), out int n)) return;
+        view.GoToLine(Math.Clamp(n, 1, view.LineCount));
+        view.Focus();
     }
 
     private CodeView? CurrentView => _editorTabs.Selected?.Content as CodeView;
@@ -429,9 +569,11 @@ public sealed class MainForm : Form
         _editors.Clear();
         _bpIds.Clear();
         var files = new List<(string, string)>();
+        _projectFiles.Clear();
         foreach (var f in res["files"]?.AsArray() ?? [])
         {
             string path = f!.GetValue<string>();
+            _projectFiles.Add(path);
             string dir = Path.GetDirectoryName(path) ?? "";
             string label = _root != null && dir.StartsWith(_root, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(_root, dir) : dir;
             files.Add((label == "." ? Path.GetFileName(_root ?? dir) : label.Replace('\\', '/'), path));
@@ -555,7 +697,7 @@ public sealed class MainForm : Form
             var page = _editorTabs.Add(Path.GetFileName(path), view);
             page.Tip = path;
             view.ContentChanged += () => { page.Text = Path.GetFileName(path) + " *"; _editorTabs.Refresh(page); };
-            view.MouseUp += (_, _) => UpdateCodeHeader();
+            view.CaretMoved += UpdateCodeHeader;
             ed = (page, view);
             _editors[path] = ed;
             RememberFileState(path);
@@ -1248,6 +1390,24 @@ public sealed class MainForm : Form
             return;
         }
         base.OnKeyDown(e);
+        // edicao/busca: valem tambem com o programa rodando
+        bool editKey = true;
+        if (e.Control && e.Shift && e.KeyCode == Keys.F) OpenProjectSearch();
+        else if (e.Control && !e.Shift && e.KeyCode == Keys.F && CurrentView != null) _findBar.Open(replace: false);
+        else if (e.Control && e.KeyCode == Keys.H && CurrentView != null) _findBar.Open(replace: true);
+        else if (e.KeyCode == Keys.F3 && CurrentView != null)
+        {
+            if (_findBar.Visible && _findBar.Query.Length > 0) _findBar.Next(e.Shift);
+            else _findBar.Open(replace: false);
+        }
+        else if (e.Control && e.KeyCode == Keys.G) GoToLineDialog();
+        else if (e.KeyCode == Keys.Escape && _findBar.Visible) _findBar.CloseBar();
+        else editKey = false;
+        if (editKey)
+        {
+            e.Handled = e.SuppressKeyPress = true;
+            return;
+        }
         Func<Task>? act = e.KeyCode switch
         {
             Keys.S when e.Control => SaveCurrentFile,

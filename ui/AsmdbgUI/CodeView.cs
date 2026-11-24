@@ -1,16 +1,21 @@
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace AsmdbgUI;
 
 /// <summary>Visualizador/editor de codigo (asm/C): numeros de linha, margem de breakpoints, linha atual com
-/// rastro de luz, marcadores de achados, valores de registradores na linha e grade synthwave ao fundo.</summary>
+/// rastro de luz, marcadores de achados, valores de registradores na linha e grade synthwave ao fundo.
+/// Edicao basica: selecao por teclado e mouse, indentar/desindentar, operacoes de linha, comentar,
+/// desfazer/refazer e busca/substituicao no arquivo.</summary>
 public sealed class CodeView : Control
 {
     private readonly record struct EditorSnapshot(string Text, int CaretLine, int CaretColumn, int SelectionStart, int VerticalScroll, int HorizontalScroll);
-    private string[] _lines = [];
+    public const int TabSize = 4;
+    private const int UndoLimit = 400;
+    private string[] _lines = [""];
     private readonly NeonScrollBar _vbar = new(true) { Dock = DockStyle.Right };
     private readonly NeonScrollBar _hbar = new(false) { Dock = DockStyle.Bottom };
     private readonly ToolTip _tip = Theme.MakeToolTip();
@@ -19,24 +24,30 @@ public sealed class CodeView : Control
     private int _lineH = 20;
     private float _charW = 8;
     private bool _isAsm = true;
+    private bool _useTabs;
     private int _caretLine;
     private int _caretColumn;
+    private int _desiredVCol = -1;
     private int _selectionStart = -1;
     private bool _dragSelecting;
     private bool _dirty;
     private string _newline = "\n";
     private bool _endsWithNewline;
-    private readonly Stack<EditorSnapshot> _undo = new();
+    private Stack<EditorSnapshot> _undo = new();
     private readonly Stack<EditorSnapshot> _redo = new();
     private Font _semi = Theme.CodeSemi, _bold = Theme.CodeBold, _italic = Theme.CodeItalic;
     private double _streakAt = -10, _hitAt = -10;
     private int _floorTick;
     private Dictionary<string, long>? _gp;
     private Dictionary<string, double>? _xmm;
+    private string? _search;
+    private bool _searchCase;
 
     public event Action<int>? BreakpointToggled;
     public event Action<string>? WordActivated;
     public event Action? ContentChanged;
+    /// <summary>Cursor ou selecao mudou (atualiza a barra de busca e o cabecalho).</summary>
+    public event Action? CaretMoved;
 
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string FilePath { get; private set; } = "";
@@ -57,6 +68,7 @@ public sealed class CodeView : Control
     public string SourceText => string.Join(_newline, _lines) + (_endsWithNewline ? _newline : "");
     /// <summary>Linha do cursor (1-based).</summary>
     public int CaretLine => _caretLine + 1;
+    public int LineCount => _lines.Length;
 
     private static readonly Regex Token = new(
         @"(?<com>;.*$)|(?<str>""[^""]*""|'[^']*'|`[^`]*`)|(?<num>\b(?:0x[0-9a-fA-F]+|[0-9][0-9a-fA-F]*h|\d+(?:\.\d+)?)\b)|(?<id>[%.$@?A-Za-z_][\w.$@?#~]*)|(?<other>.)",
@@ -107,7 +119,39 @@ public sealed class CodeView : Control
     protected override bool IsInputKey(Keys keyData)
     {
         return (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.Tab
-            || base.IsInputKey(keyData);
+            or Keys.PageUp or Keys.PageDown || base.IsInputKey(keyData);
+    }
+
+    // ───────────────────────── colunas visuais (tab = proxima parada de 4) ─────────────────────────
+    public static string ExpandTabs(string s)
+    {
+        if (!s.Contains('\t')) return s;
+        var sb = new StringBuilder(s.Length + 8);
+        foreach (char ch in s)
+        {
+            if (ch == '\t') sb.Append(' ', TabSize - sb.Length % TabSize);
+            else sb.Append(ch);
+        }
+        return sb.ToString();
+    }
+
+    public static int VisualCol(string s, int col)
+    {
+        int v = 0;
+        for (int i = 0; i < col && i < s.Length; i++) v = s[i] == '\t' ? (v / TabSize + 1) * TabSize : v + 1;
+        return v;
+    }
+
+    private static int RawCol(string s, double vcol)
+    {
+        int v = 0;
+        for (int i = 0; i < s.Length; i++)
+        {
+            int nv = s[i] == '\t' ? (v / TabSize + 1) * TabSize : v + 1;
+            if (vcol < (v + nv) / 2.0) return i;
+            v = nv;
+        }
+        return s.Length;
     }
 
     // margem: bolinha de breakpoint | numero | marcador (achado / linha atual)
@@ -115,8 +159,10 @@ public sealed class CodeView : Control
     private int NumCol => Math.Max(Theme.S(42), (int)(_charW * (_lines.Length.ToString(CultureInfo.InvariantCulture).Length + 1)) + Theme.S(10));
     private static int MarkCol => Theme.S(14);
     private int GutterWidth => BpCol + NumCol + MarkCol + Theme.S(4);
+    private int TextLeft => GutterWidth + Theme.S(4);
     private int TextBottom => ClientSize.Height - (_hbar.Visible ? _hbar.Height : 0);
     private int VisibleLines => Math.Max(1, TextBottom / _lineH);
+    private int VisibleCols => Math.Max(1, (int)((ClientSize.Width - TextLeft - _vbar.Width) / _charW));
 
     private void Measure()
     {
@@ -146,11 +192,10 @@ public sealed class CodeView : Control
         FilePath = path;
         _isAsm = !path.EndsWith(".c", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".h", StringComparison.OrdinalIgnoreCase);
         _newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        _endsWithNewline = text.EndsWith('\n');
-        string normalized = text.Replace("\r\n", "\n");
-        _lines = normalized.Split('\n');
-        if (_endsWithNewline && _lines.Length > 1) _lines = _lines[..^1];
+        SetContent(text.Replace("\r\n", "\n"));
+        _useTabs = _lines.Count(l => l.StartsWith('\t')) > _lines.Count(l => l.StartsWith("  ", StringComparison.Ordinal));
         _caretLine = _caretColumn = 0;
+        _selectionStart = -1;
         _dirty = false;
         _undo.Clear();
         _redo.Clear();
@@ -158,6 +203,17 @@ public sealed class CodeView : Control
         UpdateScroll();
         Invalidate();
     }
+
+    /// <summary>Texto normalizado (\n) para as linhas; a quebra final fica implicita, como no SetText.</summary>
+    private void SetContent(string content)
+    {
+        _endsWithNewline = content.EndsWith('\n');
+        _lines = content.Split('\n');
+        if (_endsWithNewline && _lines.Length > 1) _lines = _lines[..^1];
+        if (_lines.Length == 0) _lines = [""];
+    }
+
+    private string Content => string.Join("\n", _lines) + (_endsWithNewline ? "\n" : "");
 
     public void MarkSaved() => _dirty = false;
 
@@ -192,6 +248,7 @@ public sealed class CodeView : Control
         Invalidate();
     }
 
+    /// <summary>Rola para a linha (1-based), deixando-a no terco de cima se estiver fora da tela.</summary>
     public void ScrollTo(int line)
     {
         int top = _vbar.Value;
@@ -200,13 +257,24 @@ public sealed class CodeView : Control
         Invalidate();
     }
 
+    /// <summary>Rolagem minima para o cursor ficar visivel (vertical e horizontal).</summary>
+    private void EnsureCaretVisible()
+    {
+        int top = _vbar.Value, vis = VisibleLines;
+        if (_caretLine < top) _vbar.Value = _caretLine;
+        else if (_caretLine > top + vis - 1) _vbar.Value = _caretLine - vis + 1;
+        int vc = VisualCol(_lines[_caretLine], _caretColumn), cols = VisibleCols;
+        if (vc < _hbar.Value) _hbar.Value = Math.Max(0, vc - 4);
+        else if (vc > _hbar.Value + cols - 2) _hbar.Value = vc - cols + 4;
+    }
+
     private void UpdateScroll()
     {
         _vbar.Minimum = 0;
         _vbar.LargeChange = Math.Max(1, VisibleLines);
         _vbar.Maximum = Math.Max(0, _lines.Length + _vbar.LargeChange - 2);
-        int longest = _lines.Length == 0 ? 0 : _lines.Max(l => l.Replace("\t", "    ").Length);
-        int visCols = Math.Max(1, (int)((ClientSize.Width - GutterWidth - _vbar.Width) / _charW));
+        int longest = _lines.Length == 0 ? 0 : _lines.Max(l => ExpandTabs(l).Length);
+        int visCols = VisibleCols;
         _hbar.Minimum = 0;
         _hbar.LargeChange = visCols;
         _hbar.Maximum = Math.Max(0, longest + visCols - 1);
@@ -231,19 +299,35 @@ public sealed class CodeView : Control
             Font = new Font(Font.FontFamily, size, FontStyle.Regular, GraphicsUnit.Pixel);
             return;
         }
-        _vbar.Value = _vbar.Value - Math.Sign(e.Delta) * 3;
+        if ((ModifierKeys & Keys.Shift) != 0) _hbar.Value -= Math.Sign(e.Delta) * 6;
+        else _vbar.Value -= Math.Sign(e.Delta) * 3;
         Invalidate();
     }
 
-    private int LineAt(int y) => y / _lineH + _vbar.Value + 1;
+    // ───────────────────────── posicoes e selecao ─────────────────────────
+    private int LineAt(int y) => (int)Math.Floor((double)y / _lineH) + _vbar.Value + 1;
 
-    private int FlatCaret => _lines.Take(_caretLine).Sum(line => line.Length + 1) + _caretColumn;
+    private int Flat(int line, int col)
+    {
+        int f = 0;
+        for (int i = 0; i < line; i++) f += _lines[i].Length + 1;
+        return f + col;
+    }
+
+    private (int Line, int Col) Pos(int flat)
+    {
+        int l = 0;
+        while (l < _lines.Length - 1 && flat > _lines[l].Length) { flat -= _lines[l].Length + 1; l++; }
+        return (l, Math.Clamp(flat, 0, _lines[l].Length));
+    }
+
+    private int FlatCaret => Flat(_caretLine, _caretColumn);
 
     private (int Line, int Column) PositionAt(int x, int y)
     {
         int line = Math.Clamp(LineAt(y) - 1, 0, _lines.Length - 1);
-        int col = (int)Math.Round((x - GutterWidth - Theme.S(4) + (int)(_hbar.Value * _charW)) / _charW);
-        return (line, Math.Clamp(col, 0, _lines[line].Length));
+        double vcol = (x - TextLeft) / (double)_charW + _hbar.Value;
+        return (line, RawCol(_lines[line], vcol));
     }
 
     private (int Start, int End) Selection
@@ -255,42 +339,258 @@ public sealed class CodeView : Control
         }
     }
 
-    private void ReplaceSelection(string value)
+    public bool HasSelection => _selectionStart >= 0 && _selectionStart != FlatCaret;
+
+    public string SelectedText
     {
-        var (start, end) = Selection;
-        string content = string.Join("\n", _lines) + (_endsWithNewline ? "\n" : "");
-        _undo.Push(CaptureSnapshot(content));
-        _redo.Clear();
-        content = content[..start] + value.Replace("\r\n", "\n") + content[end..];
-        _endsWithNewline = content.EndsWith('\n');
-        _lines = content.Split('\n');
-        int newCaret = start + value.Replace("\r\n", "\n").Length;
-        _caretLine = 0;
-        _caretColumn = newCaret;
-        while (_caretLine < _lines.Length - 1 && _caretColumn > _lines[_caretLine].Length)
+        get
         {
-            _caretColumn -= _lines[_caretLine].Length + 1;
-            _caretLine++;
+            var (a, b) = Selection;
+            return b > a ? Content[a..b] : "";
         }
-        _caretColumn = Math.Min(_caretColumn, _lines[_caretLine].Length);
+    }
+
+    /// <summary>Linhas (0-based) cobertas pela selecao; uma selecao que termina na coluna 0 nao inclui essa linha.</summary>
+    private (int First, int Last) SelectedLines()
+    {
+        if (!HasSelection) return (_caretLine, _caretLine);
+        var (a, b) = Selection;
+        var pa = Pos(a);
+        var pb = Pos(b);
+        int last = pb.Col == 0 && pb.Line > pa.Line ? pb.Line - 1 : pb.Line;
+        return (pa.Line, last);
+    }
+
+    private void MoveCaret(int line, int col, bool extend, bool keepDesired = false)
+    {
+        if (extend) { if (_selectionStart < 0) _selectionStart = FlatCaret; }
+        else _selectionStart = -1;
+        _caretLine = Math.Clamp(line, 0, _lines.Length - 1);
+        _caretColumn = Math.Clamp(col, 0, _lines[_caretLine].Length);
+        if (!keepDesired) _desiredVCol = VisualCol(_lines[_caretLine], _caretColumn);
+        if (_selectionStart == FlatCaret) _selectionStart = -1;
+        EnsureCaretVisible();
+        Invalidate();
+        CaretMoved?.Invoke();
+    }
+
+    /// <summary>Seleciona (linha 1-based, coluna 0-based, tamanho) e rola ate la.</summary>
+    public void Select(int line, int col, int length)
+    {
+        int l = Math.Clamp(line - 1, 0, _lines.Length - 1);
+        int c = Math.Clamp(col, 0, _lines[l].Length);
         _selectionStart = -1;
+        _caretLine = l;
+        _caretColumn = c;
+        if (length > 0)
+        {
+            _selectionStart = FlatCaret;
+            var end = Pos(_selectionStart + length);
+            _caretLine = end.Line;
+            _caretColumn = end.Col;
+        }
+        _desiredVCol = VisualCol(_lines[_caretLine], _caretColumn);
+        ScrollTo(_caretLine + 1);
+        EnsureCaretVisible();
+        Invalidate();
+        CaretMoved?.Invoke();
+    }
+
+    public void GoToLine(int line) => Select(line, 0, 0);
+
+    private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '.' or '@' or '$' or '?';
+
+    private (int Line, int Col) WordLeft(int line, int col)
+    {
+        if (col == 0) return line > 0 ? (line - 1, _lines[line - 1].Length) : (0, 0);
+        string s = _lines[line];
+        int i = col;
+        while (i > 0 && char.IsWhiteSpace(s[i - 1])) i--;
+        if (i > 0 && IsWordChar(s[i - 1])) while (i > 0 && IsWordChar(s[i - 1])) i--;
+        else if (i > 0) while (i > 0 && !IsWordChar(s[i - 1]) && !char.IsWhiteSpace(s[i - 1])) i--;
+        return (line, i);
+    }
+
+    private (int Line, int Col) WordRight(int line, int col)
+    {
+        string s = _lines[line];
+        if (col >= s.Length) return line < _lines.Length - 1 ? (line + 1, 0) : (line, s.Length);
+        int i = col;
+        if (IsWordChar(s[i])) while (i < s.Length && IsWordChar(s[i])) i++;
+        else if (!char.IsWhiteSpace(s[i])) while (i < s.Length && !IsWordChar(s[i]) && !char.IsWhiteSpace(s[i])) i++;
+        while (i < s.Length && char.IsWhiteSpace(s[i])) i++;
+        return (line, i);
+    }
+
+    // ───────────────────────── edicao ─────────────────────────
+    private void BeginEdit()
+    {
+        _undo.Push(CaptureSnapshot());
+        if (_undo.Count > UndoLimit) _undo = new Stack<EditorSnapshot>(_undo.Take(UndoLimit / 2).Reverse());
+        _redo.Clear();
+    }
+
+    private void EndEdit()
+    {
         _dirty = true;
         UpdateScroll();
+        _desiredVCol = VisualCol(_lines[_caretLine], _caretColumn);
+        EnsureCaretVisible();
         ContentChanged?.Invoke();
+        CaretMoved?.Invoke();
         Invalidate();
     }
 
-    private EditorSnapshot CaptureSnapshot(string? content = null) => new(
-        content ?? (string.Join("\n", _lines) + (_endsWithNewline ? "\n" : "")),
-        _caretLine, _caretColumn, _selectionStart, _vbar.Value, _hbar.Value);
+    private void ReplaceSelection(string value)
+    {
+        var (start, end) = Selection;
+        string content = Content;
+        BeginEdit();
+        value = value.Replace("\r\n", "\n");
+        content = content[..start] + value + content[end..];
+        SetContent(content);
+        (_caretLine, _caretColumn) = Pos(start + value.Length);
+        _selectionStart = -1;
+        EndEdit();
+    }
+
+    /// <summary>Troca as linhas first..last (0-based) por outras e reposiciona cursor e ancora.</summary>
+    private void ReplaceLines(int first, int last, IEnumerable<string> replacement, (int Line, int Col) caret, (int Line, int Col)? anchor)
+    {
+        BeginEdit();
+        var list = _lines.ToList();
+        list.RemoveRange(first, last - first + 1);
+        list.InsertRange(first, replacement);
+        if (list.Count == 0) list.Add("");
+        _lines = [.. list];
+        _caretLine = Math.Clamp(caret.Line, 0, _lines.Length - 1);
+        _caretColumn = Math.Clamp(caret.Col, 0, _lines[_caretLine].Length);
+        if (anchor is { } an)
+        {
+            int al = Math.Clamp(an.Line, 0, _lines.Length - 1);
+            _selectionStart = Flat(al, Math.Clamp(an.Col, 0, _lines[al].Length));
+            if (_selectionStart == FlatCaret) _selectionStart = -1;
+        }
+        else _selectionStart = -1;
+        EndEdit();
+    }
+
+    private (int Line, int Col)? AnchorPos => _selectionStart >= 0 ? Pos(_selectionStart) : null;
+
+    private string IndentUnit(int vcol) => _useTabs ? "\t" : new string(' ', TabSize - vcol % TabSize);
+
+    private void IndentLines(int first, int last)
+    {
+        string unit = _useTabs ? "\t" : new string(' ', TabSize);
+        var added = new int[_lines.Length];
+        var repl = new List<string>();
+        for (int i = first; i <= last; i++)
+        {
+            if (_lines[i].Length == 0) { repl.Add(""); continue; }
+            repl.Add(unit + _lines[i]);
+            added[i] = unit.Length;
+        }
+        (int, int) Shift((int Line, int Col) p) => (p.Line, p.Line >= first && p.Line <= last && p.Col > 0 ? p.Col + added[p.Line] : p.Col);
+        ReplaceLines(first, last, repl, Shift((_caretLine, _caretColumn)), AnchorPos is { } a ? Shift(a) : null);
+    }
+
+    private void UnindentLines(int first, int last)
+    {
+        var removed = new int[_lines.Length];
+        var repl = new List<string>();
+        for (int i = first; i <= last; i++)
+        {
+            string s = _lines[i];
+            int n = 0;
+            if (s.StartsWith('\t')) n = 1;
+            else while (n < TabSize && n < s.Length && s[n] == ' ') n++;
+            removed[i] = n;
+            repl.Add(s[n..]);
+        }
+        (int, int) Shift((int Line, int Col) p) => (p.Line, p.Line >= first && p.Line <= last ? Math.Max(0, p.Col - removed[p.Line]) : p.Col);
+        if (removed.Sum() == 0) return;
+        ReplaceLines(first, last, repl, Shift((_caretLine, _caretColumn)), AnchorPos is { } a ? Shift(a) : null);
+    }
+
+    private void ToggleComment()
+    {
+        var (first, last) = SelectedLines();
+        string mark = _isAsm ? ";" : "//";
+        var lines = Enumerable.Range(first, last - first + 1).Select(i => _lines[i]).ToList();
+        var nonEmpty = lines.Where(l => l.Trim().Length > 0).ToList();
+        if (nonEmpty.Count == 0) return;
+        bool allCommented = nonEmpty.All(l => l.TrimStart().StartsWith(mark, StringComparison.Ordinal));
+        int indent = nonEmpty.Min(l => l.Length - l.TrimStart().Length);
+        var delta = new int[_lines.Length];
+        var repl = new List<string>();
+        for (int k = 0; k < lines.Count; k++)
+        {
+            string s = lines[k];
+            int i = first + k;
+            if (s.Trim().Length == 0) { repl.Add(s); continue; }
+            if (allCommented)
+            {
+                int at = s.IndexOf(mark, StringComparison.Ordinal);
+                int len = mark.Length + (at + mark.Length < s.Length && s[at + mark.Length] == ' ' ? 1 : 0);
+                repl.Add(s.Remove(at, len));
+                delta[i] = -len;
+            }
+            else
+            {
+                repl.Add(s.Insert(indent, mark + " "));
+                delta[i] = mark.Length + 1;
+            }
+        }
+        (int, int) Shift((int Line, int Col) p) => (p.Line, p.Line >= first && p.Line <= last && p.Col >= indent ? Math.Max(indent, p.Col + delta[p.Line]) : p.Col);
+        ReplaceLines(first, last, repl, Shift((_caretLine, _caretColumn)), AnchorPos is { } a ? Shift(a) : null);
+    }
+
+    private void DuplicateLines()
+    {
+        var (first, last) = SelectedLines();
+        int n = last - first + 1;
+        var block = _lines[first..(last + 1)];
+        var anchor = AnchorPos;
+        ReplaceLines(first, last, block.Concat(block), (_caretLine + n, _caretColumn), anchor is { } a ? (a.Line + n, a.Col) : null);
+    }
+
+    private void DeleteLines()
+    {
+        var (first, last) = SelectedLines();
+        int col = _caretColumn;
+        ReplaceLines(first, last, [], (first, col), null);
+    }
+
+    private void MoveLines(int dir)
+    {
+        var (first, last) = SelectedLines();
+        if (dir < 0 && first == 0 || dir > 0 && last >= _lines.Length - 1) return;
+        var anchor = AnchorPos;
+        if (dir < 0)
+        {
+            var block = _lines[first..(last + 1)].Append(_lines[first - 1]);
+            ReplaceLines(first - 1, last, block, (_caretLine - 1, _caretColumn), anchor is { } a ? (a.Line - 1, a.Col) : null);
+        }
+        else
+        {
+            var block = new[] { _lines[last + 1] }.Concat(_lines[first..(last + 1)]);
+            ReplaceLines(first, last + 1, block, (_caretLine + 1, _caretColumn), anchor is { } a ? (a.Line + 1, a.Col) : null);
+        }
+    }
+
+    private void NewLineWithIndent()
+    {
+        string s = _lines[_caretLine];
+        int n = 0;
+        while (n < s.Length && n < _caretColumn && s[n] is ' ' or '\t') n++;
+        ReplaceSelection("\n" + s[..n]);
+    }
+
+    private EditorSnapshot CaptureSnapshot() => new(Content, _caretLine, _caretColumn, _selectionStart, _vbar.Value, _hbar.Value);
 
     private void RestoreSnapshot(EditorSnapshot snapshot)
     {
-        string content = snapshot.Text;
-        _endsWithNewline = content.EndsWith('\n');
-        _lines = content.Split('\n');
-        if (_endsWithNewline && _lines.Length > 1) _lines = _lines[..^1];
-        if (_lines.Length == 0) _lines = [""];
+        SetContent(snapshot.Text);
         _caretLine = Math.Clamp(snapshot.CaretLine, 0, _lines.Length - 1);
         _caretColumn = Math.Clamp(snapshot.CaretColumn, 0, _lines[_caretLine].Length);
         _selectionStart = snapshot.SelectionStart;
@@ -299,6 +599,7 @@ public sealed class CodeView : Control
         _vbar.Value = snapshot.VerticalScroll;
         _hbar.Value = snapshot.HorizontalScroll;
         ContentChanged?.Invoke();
+        CaretMoved?.Invoke();
         Invalidate();
     }
 
@@ -316,10 +617,103 @@ public sealed class CodeView : Control
         RestoreSnapshot(_redo.Pop());
     }
 
+    // ───────────────────────── busca no arquivo ─────────────────────────
+    /// <summary>Destaca todas as ocorrencias (null desliga).</summary>
+    public void SetSearch(string? query, bool matchCase)
+    {
+        _search = string.IsNullOrEmpty(query) ? null : query;
+        _searchCase = matchCase;
+        Invalidate();
+    }
+
+    private static StringComparison Cmp(bool matchCase) => matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+
+    /// <summary>Seleciona a proxima (ou anterior) ocorrencia, dando a volta no arquivo.</summary>
+    public bool FindNext(string query, bool matchCase, bool backward = false, bool includeCurrent = false)
+    {
+        if (query.Length == 0) return false;
+        string text = Content;
+        var (a, b) = Selection;
+        var cmp = Cmp(matchCase);
+        int idx;
+        if (backward)
+        {
+            int from = a - 1;
+            idx = from >= 0 ? text.LastIndexOf(query, from, cmp) : -1;
+            if (idx < 0 || idx + query.Length > a) idx = LastBefore(text, query, a, cmp);
+            if (idx < 0) idx = text.LastIndexOf(query, cmp);
+        }
+        else
+        {
+            int from = includeCurrent ? a : b;
+            idx = from <= text.Length ? text.IndexOf(query, from, cmp) : -1;
+            if (idx < 0) idx = text.IndexOf(query, cmp);
+        }
+        if (idx < 0) return false;
+        var p = Pos(idx);
+        Select(p.Line + 1, p.Col, query.Length);
+        return true;
+    }
+
+    private static int LastBefore(string text, string q, int limit, StringComparison cmp)
+    {
+        int best = -1, i = text.IndexOf(q, cmp);
+        while (i >= 0 && i + q.Length <= limit) { best = i; i = text.IndexOf(q, i + 1, cmp); }
+        return best;
+    }
+
+    /// <summary>(posicao 1-based da ocorrencia selecionada ou 0, total).</summary>
+    public (int Index, int Count) MatchInfo(string query, bool matchCase)
+    {
+        if (query.Length == 0) return (0, 0);
+        string text = Content;
+        var cmp = Cmp(matchCase);
+        var (a, b) = Selection;
+        int count = 0, index = 0;
+        for (int i = text.IndexOf(query, cmp); i >= 0; i = text.IndexOf(query, i + query.Length, cmp))
+        {
+            count++;
+            if (i == a && b - a == query.Length) index = count;
+        }
+        return (index, count);
+    }
+
+    public bool ReplaceCurrent(string query, string replacement, bool matchCase)
+    {
+        if (query.Length == 0) return false;
+        if (string.Equals(SelectedText, query, Cmp(matchCase))) ReplaceSelection(replacement);
+        return FindNext(query, matchCase);
+    }
+
+    public int ReplaceAll(string query, string replacement, bool matchCase)
+    {
+        if (query.Length == 0) return 0;
+        string text = Content;
+        var cmp = Cmp(matchCase);
+        var sb = new StringBuilder();
+        int count = 0, last = 0;
+        for (int i = text.IndexOf(query, cmp); i >= 0; i = text.IndexOf(query, i + query.Length, cmp))
+        {
+            sb.Append(text, last, i - last).Append(replacement);
+            last = i + query.Length;
+            count++;
+        }
+        if (count == 0) return 0;
+        sb.Append(text, last, text.Length - last);
+        BeginEdit();
+        SetContent(sb.ToString());
+        _caretLine = Math.Min(_caretLine, _lines.Length - 1);
+        _caretColumn = Math.Min(_caretColumn, _lines[_caretLine].Length);
+        _selectionStart = -1;
+        EndEdit();
+        return count;
+    }
+
+    // ───────────────────────── teclado ─────────────────────────
     protected override void OnKeyPress(KeyPressEventArgs e)
     {
         base.OnKeyPress(e);
-        if (char.IsControl(e.KeyChar)) return;
+        if (char.IsControl(e.KeyChar) || (ModifierKeys & (Keys.Control | Keys.Alt)) == Keys.Control) return;
         ReplaceSelection(e.KeyChar.ToString());
         e.Handled = true;
     }
@@ -327,83 +721,172 @@ public sealed class CodeView : Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Control && e.KeyCode == Keys.Z) Undo();
-        else if (e.Control && e.KeyCode == Keys.Y) Redo();
-        else if (e.Control && e.KeyCode == Keys.A)
+        if (e.Handled) return;
+        bool shift = e.Shift, ctrl = e.Control, alt = e.Alt;
+        string line = _lines[_caretLine];
+        switch (e.KeyCode)
         {
-            _selectionStart = 0;
-            _caretLine = _lines.Length - 1;
-            _caretColumn = _lines[^1].Length;
-        }
-        else if (e.KeyCode == Keys.Back)
-        {
-            if (_selectionStart < 0 && FlatCaret > 0) _selectionStart = FlatCaret - 1;
-            ReplaceSelection("");
-        }
-        else if (e.KeyCode == Keys.Delete)
-        {
-            if (_selectionStart < 0 && FlatCaret < SourceText.Length) _selectionStart = FlatCaret + 1;
-            ReplaceSelection("");
-        }
-        else if (e.KeyCode == Keys.Enter) ReplaceSelection("\n");
-        else if (e.KeyCode == Keys.Tab) ReplaceSelection("    ");
-        else if (e.Control && e.KeyCode == Keys.V)
-        {
-            if (Clipboard.ContainsText()) ReplaceSelection(Clipboard.GetText());
-        }
-        else if (e.Control && e.KeyCode == Keys.C)
-        {
-            var (a, b) = Selection;
-            if (b > a) Clipboard.SetText(SourceText.Replace("\r\n", "\n")[a..b]);
-        }
-        else if (e.Control && e.KeyCode == Keys.X)
-        {
-            var (a, b) = Selection;
-            if (b > a) { Clipboard.SetText(SourceText.Replace("\r\n", "\n")[a..b]); ReplaceSelection(""); }
-        }
-        else if (e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home or Keys.End)
-        {
-            if (!e.Shift) _selectionStart = -1;
-            switch (e.KeyCode)
+            case Keys.Z when ctrl && shift:
+            case Keys.Y when ctrl: Redo(); break;
+            case Keys.Z when ctrl: Undo(); break;
+            case Keys.A when ctrl:
+                _selectionStart = 0;
+                _caretLine = _lines.Length - 1;
+                _caretColumn = _lines[^1].Length;
+                if (_selectionStart == FlatCaret) _selectionStart = -1;
+                CaretMoved?.Invoke();
+                Invalidate();
+                break;
+            case Keys.L when ctrl: // seleciona a linha (repetir estende)
             {
-                case Keys.Left: if (_caretColumn > 0) _caretColumn--; else if (_caretLine > 0) { _caretLine--; _caretColumn = _lines[_caretLine].Length; } break;
-                case Keys.Right: if (_caretColumn < _lines[_caretLine].Length) _caretColumn++; else if (_caretLine < _lines.Length - 1) { _caretLine++; _caretColumn = 0; } break;
-                case Keys.Up: _caretLine = Math.Max(0, _caretLine - 1); _caretColumn = Math.Min(_caretColumn, _lines[_caretLine].Length); break;
-                case Keys.Down: _caretLine = Math.Min(_lines.Length - 1, _caretLine + 1); _caretColumn = Math.Min(_caretColumn, _lines[_caretLine].Length); break;
-                case Keys.Home: _caretColumn = 0; break;
-                case Keys.End: _caretColumn = _lines[_caretLine].Length; break;
+                var (first, last) = SelectedLines();
+                if (HasSelection) last++;
+                _selectionStart = Flat(first, 0);
+                if (last + 1 < _lines.Length) { _caretLine = last + 1; _caretColumn = 0; }
+                else { _caretLine = _lines.Length - 1; _caretColumn = _lines[^1].Length; }
+                EnsureCaretVisible();
+                CaretMoved?.Invoke();
+                Invalidate();
+                break;
             }
+            case Keys.D when ctrl: DuplicateLines(); break;
+            case Keys.K when ctrl && shift: DeleteLines(); break;
+            case Keys.Up when alt: MoveLines(-1); break;
+            case Keys.Down when alt: MoveLines(1); break;
+            case Keys.OemQuestion when ctrl:
+            case Keys.Divide when ctrl:
+            case (Keys)0xC1 when ctrl: // tecla "/" do ABNT2
+                ToggleComment();
+                break;
+            case Keys.Back:
+                if (HasSelection) { ReplaceSelection(""); break; }
+                if (ctrl)
+                {
+                    var w = WordLeft(_caretLine, _caretColumn);
+                    _selectionStart = Flat(w.Line, w.Col);
+                }
+                else if (!_useTabs && _caretColumn > 0 && line[.._caretColumn].All(ch => ch == ' '))
+                {
+                    int n = (_caretColumn - 1) % TabSize + 1; // volta ate a parada de tab anterior
+                    _selectionStart = FlatCaret - n;
+                }
+                else if (FlatCaret > 0) _selectionStart = FlatCaret - 1;
+                if (_selectionStart >= 0) ReplaceSelection("");
+                break;
+            case Keys.Delete:
+                if (HasSelection) { ReplaceSelection(""); break; }
+                if (ctrl)
+                {
+                    var w = WordRight(_caretLine, _caretColumn);
+                    _selectionStart = Flat(w.Line, w.Col);
+                }
+                else if (FlatCaret < Content.Length) _selectionStart = FlatCaret + 1;
+                if (_selectionStart >= 0) ReplaceSelection("");
+                break;
+            case Keys.Enter: NewLineWithIndent(); break;
+            case Keys.Tab:
+            {
+                var (first, last) = SelectedLines();
+                if (shift) UnindentLines(first, last);
+                else if (HasSelection && last > first) IndentLines(first, last);
+                else ReplaceSelection(IndentUnit(VisualCol(line, _caretColumn)));
+                break;
+            }
+            case Keys.Escape:
+                if (!HasSelection) return;
+                _selectionStart = -1;
+                CaretMoved?.Invoke();
+                Invalidate();
+                break;
+            case Keys.V when ctrl:
+                if (Clipboard.ContainsText()) ReplaceSelection(Clipboard.GetText());
+                break;
+            case Keys.C when ctrl:
+            case Keys.X when ctrl:
+            {
+                bool cut = e.KeyCode == Keys.X;
+                if (HasSelection)
+                {
+                    Clipboard.SetText(SelectedText.Replace("\n", Environment.NewLine));
+                    if (cut) ReplaceSelection("");
+                }
+                else
+                {
+                    // sem selecao: a linha inteira
+                    Clipboard.SetText(line + Environment.NewLine);
+                    if (cut) DeleteLines();
+                }
+                break;
+            }
+            case Keys.Left:
+                if (HasSelection && !shift) { var p = Pos(Selection.Start); MoveCaret(p.Line, p.Col, false); break; }
+                if (ctrl) { var w = WordLeft(_caretLine, _caretColumn); MoveCaret(w.Line, w.Col, shift); }
+                else if (_caretColumn > 0) MoveCaret(_caretLine, _caretColumn - 1, shift);
+                else if (_caretLine > 0) MoveCaret(_caretLine - 1, _lines[_caretLine - 1].Length, shift);
+                else MoveCaret(0, 0, shift);
+                break;
+            case Keys.Right:
+                if (HasSelection && !shift) { var p = Pos(Selection.End); MoveCaret(p.Line, p.Col, false); break; }
+                if (ctrl) { var w = WordRight(_caretLine, _caretColumn); MoveCaret(w.Line, w.Col, shift); }
+                else if (_caretColumn < line.Length) MoveCaret(_caretLine, _caretColumn + 1, shift);
+                else if (_caretLine < _lines.Length - 1) MoveCaret(_caretLine + 1, 0, shift);
+                else MoveCaret(_caretLine, _caretColumn, shift);
+                break;
+            case Keys.Up:
+            case Keys.Down:
+            case Keys.PageUp:
+            case Keys.PageDown:
+            {
+                if (ctrl && e.KeyCode is Keys.Up or Keys.Down) { _vbar.Value += e.KeyCode == Keys.Up ? -1 : 1; Invalidate(); break; }
+                int step = e.KeyCode is Keys.Up or Keys.Down ? 1 : Math.Max(1, VisibleLines - 1);
+                int target = _caretLine + (e.KeyCode is Keys.Up or Keys.PageUp ? -step : step);
+                if (_desiredVCol < 0) _desiredVCol = VisualCol(line, _caretColumn);
+                if (target < 0) { MoveCaret(0, 0, shift); break; }
+                if (target > _lines.Length - 1) { MoveCaret(_lines.Length - 1, _lines[^1].Length, shift); break; }
+                if (e.KeyCode is Keys.PageUp or Keys.PageDown) _vbar.Value += target - _caretLine;
+                MoveCaret(target, RawCol(_lines[target], _desiredVCol), shift, keepDesired: true);
+                break;
+            }
+            case Keys.Home:
+                if (ctrl) { MoveCaret(0, 0, shift); break; }
+                // primeiro o inicio do texto, depois a coluna 0
+                int indent = line.Length - line.TrimStart().Length;
+                MoveCaret(_caretLine, _caretColumn == indent ? 0 : indent, shift);
+                break;
+            case Keys.End:
+                if (ctrl) MoveCaret(_lines.Length - 1, _lines[^1].Length, shift);
+                else MoveCaret(_caretLine, line.Length, shift);
+                break;
+            default:
+                return;
         }
-        else return;
+        e.Handled = true;
         e.SuppressKeyPress = true;
-        ScrollTo(_caretLine + 1);
-        Invalidate();
     }
 
+    // ───────────────────────── mouse ─────────────────────────
     protected override void OnMouseDown(MouseEventArgs e)
     {
         Focus();
         int line = LineAt(e.Y);
         if (line < 1 || line > _lines.Length) return;
         if (e.Button == MouseButtons.Left && e.X < GutterWidth) { BreakpointToggled?.Invoke(line); return; }
+        if (e.Button != MouseButtons.Left) return;
         var pos = PositionAt(e.X, e.Y);
-        _caretLine = pos.Line;
-        _caretColumn = pos.Column;
-        _selectionStart = (ModifierKeys & Keys.Shift) != 0 ? (_selectionStart < 0 ? FlatCaret : _selectionStart) : -1;
+        MoveCaret(pos.Line, pos.Column, (ModifierKeys & Keys.Shift) != 0);
         _dragSelecting = true;
         Capture = true;
-        Invalidate();
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         if (_dragSelecting && e.Button == MouseButtons.Left)
         {
-            if (_selectionStart < 0) _selectionStart = FlatCaret;
-            var pos = PositionAt(e.X, e.Y);
-            _caretLine = pos.Line;
-            _caretColumn = pos.Column;
-            Invalidate();
+            // arrastar para fora rola o texto
+            if (e.Y < 0) _vbar.Value -= 1;
+            else if (e.Y > TextBottom) _vbar.Value += 1;
+            var pos = PositionAt(e.X, Math.Clamp(e.Y, 0, Math.Max(0, TextBottom - 1)));
+            MoveCaret(pos.Line, pos.Column, true);
         }
         bool gutter = e.X < GutterWidth;
         Cursor = gutter ? Cursors.Hand : Cursors.IBeam;
@@ -428,16 +911,21 @@ public sealed class CodeView : Control
     {
         int line = LineAt(e.Y);
         if (line < 1 || line > _lines.Length || e.X < GutterWidth) return;
-        int col = (int)((e.X - GutterWidth - Theme.S(4)) / _charW) + _hbar.Value;
-        string text = _lines[line - 1].Replace("\t", "    ");
-        if (col < 0 || col >= text.Length) return;
+        string text = _lines[line - 1];
+        int col = RawCol(text, (e.X - TextLeft) / (double)_charW + _hbar.Value);
+        if (col >= text.Length || !IsWordChar(text[col])) return;
         int a = col, b = col;
-        static bool W(char c) => char.IsLetterOrDigit(c) || c is '_' or '.' or '@' or '$';
-        while (a > 0 && W(text[a - 1])) a--;
-        while (b < text.Length && W(text[b])) b++;
-        if (b > a) WordActivated?.Invoke(text[a..b]);
+        while (a > 0 && IsWordChar(text[a - 1])) a--;
+        while (b < text.Length && IsWordChar(text[b])) b++;
+        _dragSelecting = false;
+        Select(line, a, b - a);
+        WordActivated?.Invoke(text[a..b]);
     }
 
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+    // ───────────────────────── pintura ─────────────────────────
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
@@ -452,12 +940,19 @@ public sealed class CodeView : Control
         int numRight = BpCol + NumCol - Theme.S(10);
         int textY = (_lineH - Font.Height) / 2;
         var (selStart, selEnd) = Selection;
+        int flatStart = first < _lines.Length ? Flat(first, 0) : 0;
+        var searchCmp = Cmp(_searchCase);
+        using var hitBrush = new SolidBrush(Theme.Alpha(Theme.Num, 0.22));
+        using var hitPen = new Pen(Theme.Alpha(Theme.Num, 0.6));
         for (int k = 0; k < count; k++)
         {
             int idx = first + k;
             if (idx >= _lines.Length) break;
             int line = idx + 1;
             int y = k * _lineH;
+            string raw = _lines[idx];
+            int rowFlat = flatStart;
+            flatStart += raw.Length + 1;
             if (y > e.ClipRectangle.Bottom) break;
             if (y + _lineH < e.ClipRectangle.Top) continue;
             var rowRect = new Rectangle(0, y, right, _lineH);
@@ -471,7 +966,8 @@ public sealed class CodeView : Control
             // numero da linha
             string num = line.ToString(CultureInfo.InvariantCulture);
             int nw = TextRenderer.MeasureText(g, num, Font, Size.Empty, flags).Width;
-            TextRenderer.DrawText(g, num, Font, new Point(numRight - nw, y + textY), line == CurrentLine ? Theme.Ink : Theme.Dim, flags);
+            Color numColor = line == CurrentLine ? Theme.Ink : Focused && idx == _caretLine ? Theme.Mut : Theme.Dim;
+            TextRenderer.DrawText(g, num, Font, new Point(numRight - nw, y + textY), numColor, flags);
             // margem de breakpoints: bolinha vermelha com brilho; pontinho = linha executavel
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float d = Theme.Sf(9), cx = BpCol / 2f, cy = y + _lineH / 2f;
@@ -514,22 +1010,44 @@ public sealed class CodeView : Control
                 else g.FillPolygon(b, [new PointF(mx + Theme.Sf(2), cy + s), new PointF(mx + Theme.Sf(2) + 2 * s, cy + s), new PointF(mx + Theme.Sf(2) + s, cy - s)]);
             }
             g.SmoothingMode = SmoothingMode.None;
-            int codeX = gw + Theme.S(4) - (int)(_hbar.Value * _charW);
-            int lo = 0, hi = 0;
-            if (selEnd > selStart)
-            {
-                int flatStart = _lines.Take(idx).Sum(s => s.Length + 1);
-                lo = Math.Max(selStart, flatStart) - flatStart;
-                hi = Math.Min(selEnd, flatStart + _lines[idx].Length) - flatStart;
-            }
+            int codeX = TextLeft - (int)(_hbar.Value * _charW);
             var oldClip = g.Clip;
             g.SetClip(new Rectangle(gw, y, right - gw, _lineH));
-            if (hi > lo)
+            // ocorrencias da busca
+            if (_search != null)
             {
-                using var selectionBrush = new SolidBrush(Theme.Alpha(Theme.Acc2, 0.28));
-                g.FillRectangle(selectionBrush, codeX + (int)(lo * _charW), y + 1, (int)Math.Ceiling((hi - lo) * _charW), _lineH - 2);
+                for (int i = raw.IndexOf(_search, searchCmp); i >= 0; i = raw.IndexOf(_search, i + _search.Length, searchCmp))
+                {
+                    int v0 = VisualCol(raw, i), v1 = VisualCol(raw, i + _search.Length);
+                    var hr = new Rectangle(codeX + (int)(v0 * _charW), y + 1, Math.Max(2, (int)Math.Ceiling((v1 - v0) * _charW)), _lineH - 3);
+                    bool current = rowFlat + i == selStart && selEnd - selStart == _search.Length;
+                    if (current)
+                    {
+                        using var cb = new SolidBrush(Theme.Alpha(Theme.Num, 0.45));
+                        using var cp = new Pen(Theme.Num, Theme.Sf(1.5));
+                        g.FillRectangle(cb, hr);
+                        g.DrawRectangle(cp, hr);
+                        continue;
+                    }
+                    g.FillRectangle(hitBrush, hr);
+                    g.DrawRectangle(hitPen, hr);
+                }
             }
-            string shown = _lines[idx].Replace("\t", "    ");
+            // selecao (a quebra de linha selecionada aparece como meio caractere)
+            if (selEnd > selStart)
+            {
+                int lo = Math.Max(selStart, rowFlat) - rowFlat;
+                int hi = Math.Min(selEnd, rowFlat + raw.Length) - rowFlat;
+                bool eol = selEnd > rowFlat + raw.Length && selStart <= rowFlat + raw.Length;
+                if (hi > lo || (eol && lo <= raw.Length))
+                {
+                    int v0 = VisualCol(raw, Math.Max(0, lo)), v1 = VisualCol(raw, Math.Max(0, hi));
+                    float w = Math.Max(0, v1 - v0) * _charW + (eol ? _charW * 0.6f : 0);
+                    using var selectionBrush = new SolidBrush(Theme.Alpha(Theme.Acc2, Focused ? 0.28 : 0.16));
+                    g.FillRectangle(selectionBrush, codeX + (int)(v0 * _charW), y + 1, (int)Math.Ceiling(w), _lineH - 2);
+                }
+            }
+            string shown = ExpandTabs(raw);
             DrawCode(g, shown, codeX, y + textY, flags);
             if (fl != null)
             {
@@ -547,8 +1065,8 @@ public sealed class CodeView : Control
             }
             if (Focused && idx == _caretLine)
             {
-                int cx2 = codeX + (int)Math.Round(_caretColumn * _charW);
-                using var caretPen = new Pen(Theme.Ink);
+                int cx2 = codeX + (int)Math.Round(VisualCol(raw, _caretColumn) * _charW);
+                using var caretPen = new Pen(Theme.Ink, Theme.Sf(1.5));
                 g.DrawLine(caretPen, cx2, y + Theme.S(3), cx2, y + _lineH - Theme.S(3));
             }
             g.Clip = oldClip;

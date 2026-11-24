@@ -1,0 +1,278 @@
+using System.Reflection;
+using AsmdbgUI;
+
+namespace AsmdbgUI.Tests;
+
+/// <summary>Testes da edicao do CodeView: as teclas entram pelo OnKeyDown/OnKeyPress com os modificadores
+/// no KeyData (como o WinForms entrega), sem janela nem area de transferencia.</summary>
+internal static class Program
+{
+    private static int _failed, _passed;
+    private static readonly MethodInfo KeyDown = typeof(Control).GetMethod("OnKeyDown", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    private static readonly MethodInfo KeyPress = typeof(Control).GetMethod("OnKeyPress", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+    [STAThread]
+    private static int Main()
+    {
+        using (var g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Init(g.DpiX);
+        foreach (var m in typeof(Program).GetMethods(BindingFlags.NonPublic | BindingFlags.Static).Where(m => m.Name.StartsWith("Test", StringComparison.Ordinal)))
+        {
+            try { m.Invoke(null, null); _passed++; }
+            catch (TargetInvocationException ex) { _failed++; Console.WriteLine($"FALHOU {m.Name}: {ex.InnerException?.Message}"); }
+        }
+        Console.WriteLine($"{_passed} ok, {_failed} falharam");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    // ───────────── utilitarios ─────────────
+    private static CodeView View(string text, string path = "t.asm")
+    {
+        var v = new CodeView { Size = new Size(800, 600) };
+        v.SetText(path, text, []);
+        return v;
+    }
+
+    private static void K(CodeView v, Keys key, int times = 1)
+    {
+        for (int i = 0; i < times; i++)
+        {
+            var e = new KeyEventArgs(key);
+            KeyDown.Invoke(v, [e]);
+        }
+    }
+
+    private static void Type(CodeView v, string s)
+    {
+        foreach (char c in s)
+        {
+            if (c == '\n') { K(v, Keys.Enter); continue; }
+            KeyPress.Invoke(v, [new KeyPressEventArgs(c)]);
+        }
+    }
+
+    /// <summary>Texto com "|" no cursor (digita o marcador e desfaz).</summary>
+    private static string Caret(CodeView v)
+    {
+        Type(v, "|");
+        string t = v.SourceText;
+        K(v, Keys.Control | Keys.Z);
+        return t;
+    }
+
+    private static void Eq(string expected, string actual, string what)
+    {
+        if (expected != actual) throw new Exception($"{what}: esperado {Show(expected)}, veio {Show(actual)}");
+    }
+
+    private static string Show(string s) => "\"" + s.Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t") + "\"";
+
+    // ───────────── testes ─────────────
+    private static void TestTypingKeepsFinalNewline()
+    {
+        var v = View("a\n");
+        Type(v, "b");
+        Eq("ba\n", v.SourceText, "quebra final nao pode dobrar");
+        Type(v, "\n");
+        Eq("b\na\n", v.SourceText, "Enter");
+    }
+
+    private static void TestCrlfPreserved()
+    {
+        var v = View("x\r\ny\r\n");
+        K(v, Keys.End);
+        Type(v, "1");
+        Eq("x1\r\ny\r\n", v.SourceText, "CRLF");
+    }
+
+    private static void TestShiftArrowSelectAndDelete()
+    {
+        var v = View("abcd\n");
+        K(v, Keys.End);
+        K(v, Keys.Shift | Keys.Left, 2);
+        Eq("cd", v.SelectedText, "Shift+Left");
+        K(v, Keys.Delete);
+        Eq("ab\n", v.SourceText, "Delete na selecao");
+    }
+
+    private static void TestShiftDownSelectsLinesAndBackspace()
+    {
+        var v = View("l1\nl2\nl3\nl4\n");
+        K(v, Keys.Down);
+        K(v, Keys.Shift | Keys.Down, 2);
+        Eq("l2\nl3\n", v.SelectedText, "Shift+Down");
+        K(v, Keys.Back);
+        Eq("l1\nl4\n", v.SourceText, "Backspace apaga as linhas");
+    }
+
+    private static void TestShiftEndAndHome()
+    {
+        var v = View("    mov rax, 1\n");
+        K(v, Keys.Home);
+        Eq("    |mov rax, 1\n", Caret(v), "Home vai ao inicio do texto");
+        K(v, Keys.Home);
+        Eq("|    mov rax, 1\n", Caret(v), "Home de novo vai a coluna 0");
+        K(v, Keys.Shift | Keys.End);
+        Eq("    mov rax, 1", v.SelectedText, "Shift+End");
+    }
+
+    private static void TestTabIndentsSelectedLinesAndShiftTabUndoes()
+    {
+        var v = View("a\nb\nc\n");
+        K(v, Keys.Shift | Keys.Down, 2);
+        K(v, Keys.Tab);
+        Eq("    a\n    b\nc\n", v.SourceText, "Tab em 2 linhas");
+        Eq("    a\n    b\n", v.SelectedText, "selecao continua nas linhas");
+        K(v, Keys.Shift | Keys.Tab);
+        Eq("a\nb\nc\n", v.SourceText, "Shift+Tab");
+    }
+
+    private static void TestShiftTabWithoutSelection()
+    {
+        var v = View("      x\n");
+        K(v, Keys.End);
+        K(v, Keys.Shift | Keys.Tab);
+        Eq("  x\n", v.SourceText, "remove ate 4 espacos");
+        K(v, Keys.Shift | Keys.Tab);
+        Eq("x\n", v.SourceText, "remove o resto");
+        Eq("x|\n", Caret(v), "cursor acompanha");
+    }
+
+    private static void TestTabGoesToNextStop()
+    {
+        var v = View("ab\n");
+        K(v, Keys.End);
+        K(v, Keys.Tab);
+        Eq("ab  \n", v.SourceText, "Tab completa ate a coluna 4");
+    }
+
+    private static void TestTabFileUsesTabs()
+    {
+        var v = View("\ta\n\tb\nc\n");
+        K(v, Keys.Down, 2);
+        K(v, Keys.Tab);
+        Eq("\ta\n\tb\n\tc\n", v.SourceText, "arquivo com tabs indenta com tab");
+        K(v, Keys.Shift | Keys.Tab);
+        Eq("\ta\n\tb\nc\n", v.SourceText, "Shift+Tab tira o tab");
+    }
+
+    private static void TestEnterKeepsIndent()
+    {
+        var v = View("    mov rax, 1\n");
+        K(v, Keys.End);
+        Type(v, "\nret");
+        Eq("    mov rax, 1\n    ret\n", v.SourceText, "Enter mantem a indentacao");
+    }
+
+    private static void TestBackspaceInIndentGoesToTabStop()
+    {
+        var v = View("      x\n");
+        K(v, Keys.Home);
+        K(v, Keys.Back);
+        Eq("    x\n", v.SourceText, "volta 2 (de 6 para 4)");
+        K(v, Keys.Back);
+        Eq("x\n", v.SourceText, "volta 4");
+    }
+
+    private static void TestDuplicateDeleteMoveLines()
+    {
+        var v = View("a\nb\nc\n");
+        K(v, Keys.Down);
+        K(v, Keys.Control | Keys.D);
+        Eq("a\nb\nb\nc\n", v.SourceText, "Ctrl+D");
+        K(v, Keys.Control | Keys.Shift | Keys.K);
+        Eq("a\nb\nc\n", v.SourceText, "Ctrl+Shift+K");
+        K(v, Keys.Alt | Keys.Up);
+        Eq("a\nc\nb\n", v.SourceText, "Alt+Up (cursor ficou em c)");
+        K(v, Keys.Alt | Keys.Up, 2);
+        Eq("c\na\nb\n", v.SourceText, "Alt+Up para no topo");
+        K(v, Keys.Alt | Keys.Down);
+        Eq("a\nc\nb\n", v.SourceText, "Alt+Down");
+    }
+
+    private static void TestToggleCommentAsmAndC()
+    {
+        var v = View("    mov rax, 1\n    ret\n");
+        K(v, Keys.Control | Keys.A);
+        K(v, Keys.Control | Keys.OemQuestion);
+        Eq("    ; mov rax, 1\n    ; ret\n", v.SourceText, "comentar asm");
+        K(v, Keys.Control | Keys.OemQuestion);
+        Eq("    mov rax, 1\n    ret\n", v.SourceText, "descomentar asm");
+        var c = View("int x;\n", "t.c");
+        K(c, Keys.Control | Keys.OemQuestion);
+        Eq("// int x;\n", c.SourceText, "comentar C");
+    }
+
+    private static void TestWordMoves()
+    {
+        var v = View("mov rax, [balls + 8]\n");
+        K(v, Keys.Control | Keys.Right, 2);
+        Eq("mov rax|, [balls + 8]\n", Caret(v), "Ctrl+Right");
+        K(v, Keys.Control | Keys.Shift | Keys.Left);
+        Eq("rax", v.SelectedText, "Ctrl+Shift+Left");
+        K(v, Keys.Control | Keys.Back);
+        Eq("mov , [balls + 8]\n", v.SourceText, "apaga a selecao");
+    }
+
+    private static void TestUpDownKeepColumn()
+    {
+        var v = View("abcdef\nx\nabcdef\n");
+        K(v, Keys.Right, 4);
+        K(v, Keys.Down, 2);
+        Eq("abcdef\nx\nabcd|ef\n", Caret(v), "coluna lembrada ao passar por linha curta");
+    }
+
+    private static void TestTabsVisualColumns()
+    {
+        Eq("    x", CodeView.ExpandTabs("\tx"), "tab expandido");
+        Eq("ab  x", CodeView.ExpandTabs("ab\tx"), "tab ate a parada");
+        if (CodeView.VisualCol("ab\tx", 3) != 4) throw new Exception("VisualCol");
+    }
+
+    private static void TestFindReplaceAndUndo()
+    {
+        var v = View("mov rax, 1\nMOV rbx, 2\nmov rcx, 3\n");
+        if (!v.FindNext("mov", matchCase: false)) throw new Exception("nao achou");
+        Eq("mov", v.SelectedText, "primeira ocorrencia");
+        Eq("1/3", string.Join("/", new[] { v.MatchInfo("mov", false).Index, v.MatchInfo("mov", false).Count }), "contagem");
+        v.FindNext("mov", matchCase: false);
+        Eq("MOV", v.SelectedText, "sem diferenciar maiusculas");
+        Eq("2", v.MatchInfo("mov", true).Count.ToString(), "diferenciando maiusculas");
+        v.FindNext("mov", false, backward: true);
+        Eq("mov", v.SelectedText, "anterior");
+        int n = v.ReplaceAll("mov", "lea", matchCase: true);
+        Eq("2", n.ToString(), "substituir todas");
+        Eq("lea rax, 1\nMOV rbx, 2\nlea rcx, 3\n", v.SourceText, "texto substituido");
+        K(v, Keys.Control | Keys.Z);
+        Eq("mov rax, 1\nMOV rbx, 2\nmov rcx, 3\n", v.SourceText, "um Ctrl+Z desfaz tudo");
+    }
+
+    private static void TestReplaceCurrentAdvances()
+    {
+        var v = View("a a a\n");
+        v.FindNext("a", true);
+        v.ReplaceCurrent("a", "b", true);
+        Eq("b a a\n", v.SourceText, "substitui a atual");
+        Eq("a", v.SelectedText, "seleciona a proxima");
+    }
+
+    private static void TestSelectLineAndGoTo()
+    {
+        var v = View("l1\nl2\nl3\n");
+        v.GoToLine(2);
+        K(v, Keys.Control | Keys.L);
+        Eq("l2\n", v.SelectedText, "Ctrl+L");
+        K(v, Keys.Control | Keys.L);
+        Eq("l2\nl3", v.SelectedText, "Ctrl+L de novo estende");
+    }
+
+    private static void TestEscapeClearsSelectionAndArrowCollapses()
+    {
+        var v = View("abc\n");
+        K(v, Keys.Shift | Keys.End);
+        K(v, Keys.Left);
+        Eq("|abc\n", Caret(v), "Left com selecao vai ao inicio dela");
+        K(v, Keys.Shift | Keys.End);
+        K(v, Keys.Escape);
+        Eq("", v.SelectedText, "Esc limpa a selecao");
+    }
+}

@@ -13,6 +13,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="AsmdbgUI.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Fontes OFL embutidas (licencas em Fonts/*OFL*) -->
     <EmbeddedResource Include="Fonts\*.ttf" LogicalName="Fonts.%(Filename)%(Extension)" />
     <None Include="Fonts\*OFL*" CopyToOutputDirectory="PreserveNewest" />
