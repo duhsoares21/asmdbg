@@ -72,6 +72,8 @@ class Server:
             if cmd == "interrupt":
                 self._handle(req)
             else:
+                if cmd == "kill":
+                    self._urgent_kill()
                 self.jobs.put(req)
         else:  # fim da entrada: termina o que ja foi pedido
             done = threading.Event()
@@ -281,7 +283,8 @@ class Server:
             what = "cont"
         if s.state == "exited":
             raise ValueError("o programa terminou; use Executar para reiniciar")
-        fn = {"cont": s.cont, "run": s.cont, "step": lambda: s.step_line(True), "next": lambda: s.step_line(False),
+        # continuar nao tem limite de tempo: um jogo pode rodar por horas ate o breakpoint ou o Parar
+        fn = {"cont": lambda: s.cont(None), "run": lambda: s.cont(None), "step": lambda: s.step_line(True), "next": lambda: s.step_line(False),
               "stepi": s.stepi, "nexti": s.nexti, "finish": s.finish_asm}[what]
         return self._after_stop(fn())
 
@@ -317,6 +320,23 @@ class Server:
         if self.session is not None:
             self.session.interrupt()
         return {}
+
+    def _urgent_kill(self) -> None:
+        """'Parar' com o programa rodando: a thread de trabalho pode estar presa esperando a parada.
+        Pede a interrupcao e, se o gdb nao parar o alvo logo, encerra o processo do programa;
+        assim o comando em curso volta e o kill da fila fecha a sessao."""
+        s = self.session
+        if s is None or s.state != "running":
+            return
+        try:
+            s.interrupt()
+        except Exception:  # noqa: BLE001 - gdb sem modo assincrono ou ocupado
+            pass
+        for _ in range(20):
+            if s.state != "running":
+                return
+            threading.Event().wait(0.05)
+        s.terminate_inferior()
 
     def cmd_kill(self) -> dict:
         self._close_session()

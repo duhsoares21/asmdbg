@@ -935,8 +935,14 @@ public sealed class MainForm : Form
         if (_backend == null) return;
         if (cmd == "kill")
         {
-            if (_busy) await _backend.Call("interrupt");
-            await _backend.Call("kill");
+            // a parada que o interrupt provoca chega antes do kill: nao pode reabrir o estado
+            _killing = true;
+            try
+            {
+                if (_busy) await _backend.Call("interrupt");
+                await _backend.Call("kill");
+            }
+            finally { _killing = false; }
             Stopped(null);
             SetState("processo encerrado");
             _toast.Show("PROCESSO ENCERRADO");
@@ -975,9 +981,11 @@ public sealed class MainForm : Form
         if (_backend != null) await _backend.Call("interrupt");
     }
 
+    private bool _killing;
+
     private void HandleStop(JsonObject? res)
     {
-        if (res == null) return;
+        if (res == null || _killing) return;
         string reason = res["reason"]?.GetValue<string>() ?? "?";
         bool exited = res["exited"]?.GetValue<bool>() ?? false;
         if (exited)
@@ -995,12 +1003,14 @@ public sealed class MainForm : Form
             "breakpoint-hit" => "parado no breakpoint",
             "end-stepping-range" => "parado (passo)",
             "function-finished" => "saiu da função",
+            "signal-received" when res["crashed"]?.GetValue<bool>() != true => "pausado",
             "signal-received" => $"sinal {res["signal"]} ({res["meaning"]})",
             "watchpoint-trigger" => "watchpoint disparou",
             _ => "parado: " + reason,
         };
         SetState(what);
-        bool crash = reason == "signal-received" || res["explanation"] is JsonObject;
+        // SIGINT/SIGTRAP do Pausar nao sao crash: vale o "crashed" do backend
+        bool crash = res["crashed"]?.GetValue<bool>() == true || res["explanation"] is JsonObject;
         SetRun(crash ? RunState.Crash : RunState.Stopped);
         if (res["state"] is JsonObject st) ShowState(st, reason == "breakpoint-hit");
         if (res["explanation"] is JsonObject ex)
@@ -1018,6 +1028,7 @@ public sealed class MainForm : Form
         else if (reason == "breakpoint-hit") _toast.Show($"BREAKPOINT · {LocationText()}");
         else if (reason == "watchpoint-trigger") _toast.Show($"WATCHPOINT · {LocationText()}");
         else if (reason == "function-finished") _toast.Show($"SAIU DA FUNÇÃO · {LocationText()}");
+        else if (reason == "signal-received") _toast.Show("PAUSADO");
     }
 
     private string LocationText() => _curFile != null ? $"{Path.GetFileName(_curFile)}:{_curLine}" : "";
@@ -1052,7 +1063,16 @@ public sealed class MainForm : Form
         _lastXmm = null;
         _curFile = null;
         _curLine = 0;
-        _statusView.Set(rsp: "", rspBad: false);
+        _statusView.Set(rsp: "", rspBad: false, loc: "");
+        // paineis de execucao voltam ao estado "sem processo" (antes ficava a ultima parada)
+        _registers.Clear();
+        _tower.SetCells([]);
+        _frames.Clear();
+        _stack.Clear();
+        _disasm.Clear();
+        _paneStack.Note = "";
+        _prevEflags = null;
+        _prevXmm.Clear();
         UpdateButtons();
     }
 
@@ -1422,7 +1442,8 @@ public sealed class MainForm : Form
             Keys.O when e.Control => OpenProjectDialog,
             _ => null,
         };
-        if (act != null && !_busy)
+        // Shift+F5 (parar) tem de funcionar justamente com o programa rodando
+        if (act != null && (!_busy || e.KeyCode == Keys.F5 && e.Shift))
         {
             e.Handled = true;
             await Guard(act);

@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.18 (2026-11-24)
+Versão do documento: 1.19 (2026-11-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -853,3 +853,25 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   (`powershell -File ui/make_icon.ps1 -OutIco ui/AsmdbgUI/asmdbg.ico`). Vai no .exe
   (`ApplicationIcon`) e na janela (recurso embutido). Conferido: ícone na barra de título e no
   executável.
+
+### Sessão 9 (cont.) — 2026-11-24 — correção: Parar/Pausar com o programa rodando
+- Relato do usuário: executando o jogo sem breakpoint, "Parar" não funcionava e o jogo continuava.
+- Causa (reproduzida com um programa em laço): o gdb rodava em modo síncrono, então com o alvo
+  rodando não lia o `-exec-interrupt` (30 s sem resposta); o `kill` ficava na fila atrás do `run`
+  pendente e nunca executava. Segundo problema no mesmo caminho: `cont` tinha timeout de 120 s,
+  depois disso a UI mostrava "parado: timeout" com o jogo ainda rodando.
+- Correção:
+  - `gdb/session.py`: `-gdb-set mi-async on`; PID do programa guardado (`thread-group-started`);
+    `terminate_inferior()` (TerminateProcess pelo sistema).
+  - `gdb/mi.py`: `wait_event(timeout=None)` = sem limite (volta também se o gdb sair).
+  - `ui/server.py`: executar/continuar pela UI sem limite de tempo; `kill` com o alvo rodando pede
+    interrupção na hora e, se o alvo não parar em 1 s, encerra o processo pelo PID, destravando o
+    `run` pendente.
+  - UI: crash só quando o backend diz `crashed` (o SIGINT do Pausar aparece como "pausado", sem
+    explicação de crash); Shift+F5 funciona com o programa rodando; a parada que o interrupt
+    provoca no meio do Parar é ignorada; ao encerrar, registradores, pilha, torre, disassembly e
+    local voltam a "sem processo".
+- Verificado: `tests/test_server_stop.py` (2 testes com gdb real: pausar e depois parar; parar sem
+  pausar) — falhavam antes da correção pelo mesmo motivo do relato; `pytest` inteiro 880 passed
+  (os testes de gdb existentes continuam verdes com o modo assíncrono); UI real com o programa em
+  laço: F5, Pausar → PARADO "pausado" (sol normal), F5, Parar → SEM PROCESSO e o processo some.

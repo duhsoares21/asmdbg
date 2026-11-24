@@ -73,6 +73,16 @@ public sealed class RegisterView : ScrollPainted
         if (Visible && Theme.Time - _changedAt < 1.25) Invalidate();
     }
 
+    /// <summary>Sem processo: volta ao aviso "F5 para executar".</summary>
+    public void Clear()
+    {
+        _empty = true;
+        _regs = [];
+        _xmm = [];
+        _rsp = null;
+        Invalidate();
+    }
+
     private static int TileH => Theme.S(42);
 
     protected override void OnPaint(PaintEventArgs e)

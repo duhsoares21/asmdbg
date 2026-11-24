@@ -3,7 +3,9 @@ registradores, memoria, pilha de chamadas, disassembly e DLLs carregadas."""
 
 from __future__ import annotations
 
+import os
 import re
+import signal
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,10 +81,13 @@ class Session:
         self.stdout: list[str] = []
         self.state = "idle"
         self.last_stop: Stop | None = None
+        self.pid: int | None = None  # processo do programa (para encerrar mesmo com o gdb ocupado)
         self.on_event = None  # callback(Record) para a UI
         self._lock = threading.Lock()
         self.mi.listeners.append(self._listen)
-        for c in ("-gdb-set disassembly-flavor intel", "-gdb-set print pretty off", "-gdb-set confirm off",
+        # mi-async: com o alvo rodando o gdb continua lendo comandos (-exec-interrupt, kill);
+        # sem isso o "Parar"/"Pausar" da UI ficava sem efeito ate o programa parar sozinho
+        for c in ("-gdb-set mi-async on", "-gdb-set disassembly-flavor intel", "-gdb-set print pretty off", "-gdb-set confirm off",
                   "-gdb-set pagination off", "-gdb-set width 0"):
             try:
                 self.mi.command(c)
@@ -118,6 +123,8 @@ class Session:
             self.stdout.append(rec.text)
         elif rec.kind == "exec" and rec.cls == "running":
             self.state = "running"
+        elif rec.kind == "notify" and rec.cls == "thread-group-started":
+            self.pid = _int(rec.data.get("pid"))
         cb = self.on_event
         if cb is not None:
             cb(rec)
@@ -137,7 +144,7 @@ class Session:
         self.last_stop = st
         return st
 
-    def wait_stop(self, timeout: float = 60.0) -> Stop:
+    def wait_stop(self, timeout: float | None = 60.0) -> Stop:
         rec = self.mi.wait_event(lambda r: r.kind == "exec" and r.cls == "stopped", timeout)
         return self._stop_from(rec)
 
@@ -163,11 +170,11 @@ class Session:
             return st
         return self.cont(timeout)
 
-    def _exec(self, cmd: str, timeout: float) -> Stop:
+    def _exec(self, cmd: str, timeout: float | None) -> Stop:
         self.mi.command(cmd)
         return self.wait_stop(timeout)
 
-    def cont(self, timeout: float = 120.0) -> Stop:
+    def cont(self, timeout: float | None = 120.0) -> Stop:
         return self._exec("-exec-continue", timeout)
 
     def step(self, timeout: float = 30.0) -> Stop:
@@ -187,6 +194,16 @@ class Session:
 
     def interrupt(self) -> None:
         self.mi.command("-exec-interrupt")
+
+    def terminate_inferior(self) -> bool:
+        """Encerra o processo do programa pelo sistema (sem passar pelo gdb, que pode estar ocupado)."""
+        if self.pid is None:
+            return False
+        try:
+            os.kill(self.pid, signal.SIGTERM)  # no Windows: TerminateProcess
+            return True
+        except OSError:
+            return False
 
     def kill(self) -> None:
         try:

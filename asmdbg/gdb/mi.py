@@ -231,11 +231,12 @@ class GdbMI:
         time.sleep(0.02)
         return "".join(self.console[start:])
 
-    def wait_event(self, pred, timeout: float = 60.0) -> Record | None:
-        end = time.monotonic() + timeout
+    def wait_event(self, pred, timeout: float | None = 60.0) -> Record | None:
+        """Espera um evento que satisfaca pred; timeout None = sem limite (volta tambem se o gdb sair)."""
+        end = None if timeout is None else time.monotonic() + timeout
         while True:
-            left = end - time.monotonic()
-            if left <= 0:
+            left = None if end is None else end - time.monotonic()
+            if left is not None and left <= 0:
                 return None
             try:
                 rec = self.events.get(timeout=left)
