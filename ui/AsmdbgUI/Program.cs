@@ -9,6 +9,7 @@ internal static class Program
         Application.ThreadException += (_, e) => Report(e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Report(e.ExceptionObject as Exception);
         ApplicationConfiguration.Initialize();
+        using (var g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Init(g.DpiX);
         Application.Run(new MainForm(args));
     }
 

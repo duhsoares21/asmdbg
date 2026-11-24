@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 using System.Text.Json.Nodes;
 
@@ -12,39 +13,50 @@ public sealed class MainForm : Form
     private string? _program;
     private bool _busy;
     private bool _stopped;
-    private readonly Dictionary<string, (TabPage Page, CodeView View)> _editors = new(StringComparer.OrdinalIgnoreCase);
+    private RunState _run = RunState.None;
+    private int _steps;
+    private readonly Dictionary<string, (TabItem Page, CodeView View)> _editors = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (long Ticks, long Length)> _fileStates = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string, int), string> _bpIds = new();
     private List<JsonObject> _findings = [];
+    private readonly List<(string Name, string Path, int Line)> _functionList = [];
+    private string? _curFile;
+    private int _curLine;
+    private long? _prevEflags;
+    private readonly Dictionary<string, double[]> _prevXmm = [];
+    private BootOverlay? _boot;
+    private string _backendStatus = "não iniciado";
 
-    // layout
-    private readonly ToolStrip _tools = new() { GripStyle = ToolStripGripStyle.Hidden, ImageScalingSize = new Size(16, 16) };
-    private readonly StatusStrip _status = new();
-    private readonly ToolStripStatusLabel _stateLabel = new() { Text = "sem projeto", AutoSize = true, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 3, 24, 2) };
-    private readonly ToolStripStatusLabel _locLabel = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly ToolStripStatusLabel _rspLabel = new() { AutoSize = true };
-    private readonly TreeView _files = new() { Dock = DockStyle.Fill, HideSelection = false, Font = new Font("Segoe UI", 9f) };
-    private readonly ListView _functions = MakeList();
-    private readonly TabControl _editorTabs = new() { Dock = DockStyle.Fill };
-    private readonly ListView _registers = MakeList();
-    private readonly ListView _xmm = MakeList();
-    private readonly ListView _frames = MakeList();
-    private readonly ListView _findingsList = MakeList();
-    private readonly TextBox _findingDetail = MakeText(readOnly: true);
+    // moldura (direcao E · Outrun+Vetor)
+    private readonly TopBar _top = new();
+    private readonly StatusView _statusView = new();
+    private readonly Toast _toast = new();
+    private readonly ShellLayout _shell;
+    private readonly Pane _paneSide = new() { Header = false }, _paneCode = new() { Title = "Código" }, _paneRegs = new() { Title = "Registradores", Note = "mudou = destaque" };
+    private readonly Pane _paneFrames = new() { Title = "Pilha de chamadas", Note = "atravessa asm" }, _paneStack = new() { Title = "Pilha · RSP" }, _paneBottom = new() { Header = false };
+
+    // conteudo
+    private readonly FileTree _files = new() { Dock = DockStyle.Fill };
+    private readonly NeonGrid _functions = new() { Dock = DockStyle.Fill };
+    private readonly NeonTabs _editorTabs = new() { Dock = DockStyle.Fill };
+    private readonly RegisterView _registers = new() { Dock = DockStyle.Fill };
+    private readonly NeonGrid _frames = new() { Dock = DockStyle.Fill };
+    private readonly StackTower _tower = new() { Dock = DockStyle.Fill };
+    private readonly NeonGrid _findingsList = new();
+    private readonly DocView _findingDetail = new();
     private readonly TextBox _output = MakeText(readOnly: true);
-    private readonly ListView _disasm = MakeList();
-    private readonly ListView _stack = MakeList();
-    private readonly TextBox _memAddr = new() { Width = 260, Font = new Font("Consolas", 10f) };
+    private readonly NeonGrid _disasm = new();
+    private readonly NeonGrid _stack = new();
+    private readonly TextBox _memAddr = new() { Width = 300 };
     private readonly TextBox _memory = MakeText(readOnly: true);
     private readonly TextBox _console = MakeText(readOnly: true);
-    private readonly TextBox _consoleInput = new() { Dock = DockStyle.Bottom, Font = new Font("Consolas", 10f) };
-    private readonly ListView _libs = MakeList();
-    private readonly TextBox _explain = MakeText(readOnly: true);
-    private readonly ListView _align = MakeList();
-    private readonly TabControl _bottomTabs = new() { Dock = DockStyle.Fill };
-    private readonly TabPage _tabFindings = new("Achados do analisador");
-    private readonly TabPage _tabExplain = new("Explicação do crash");
-    private readonly ToolStripButton _btnRun, _btnCont, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish, _btnRebuild;
+    private readonly TextBox _consoleInput = new();
+    private readonly NeonGrid _libs = new();
+    private readonly DocView _explain = new();
+    private readonly NeonGrid _align = new();
+    private readonly NeonTabs _bottomTabs = new() { Dock = DockStyle.Fill };
+    private readonly TabItem _tabFindings, _tabExplain, _tabMemory, _tabAlign;
+    private readonly BarButton _btnRun, _btnRestart, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish, _btnRebuild;
 
     public MainForm(string[] args)
     {
@@ -55,176 +67,182 @@ public sealed class MainForm : Form
         WindowState = FormWindowState.Maximized;
         KeyPreview = true;
         Icon = SystemIcons.Application;
+        BackColor = Theme.Bg;
+        ForeColor = Theme.Ink;
+        Font = Theme.Ui;
         Activated += async (_, _) => await Guard(RefreshOpenFiles);
+        Resize += (_, _) => Theme.SetPaused(WindowState == FormWindowState.Minimized);
 
-        ToolStripButton B(string text, string tip, Func<Task> act)
-        {
-            var b = new ToolStripButton(text) { ToolTipText = tip };
-            b.Click += async (_, _) => await Guard(act);
-            return b;
-        }
-        var open = B("Abrir projeto…", "Pasta do projeto (CLion/CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog);
-        var openExe = B("Executável…", "Escolher o executável a depurar", OpenExeDialog);
-        var check = B("Analisar", "Rodar o analisador estático (asmdbg check)", RunCheck);
-        var save = B("Salvar", "Salvar arquivo atual (Ctrl+S)", SaveCurrentFile);
-        _btnRebuild = B("Limpar e compilar", "Limpa os artefatos do CMake e recompila o projeto", RebuildProject);
-        _btnRun = B("▶ Executar", "Iniciar do começo (F5 sem processo)", () => Exec("run"));
-        _btnCont = B("⏵ Continuar", "Continuar (F5)", () => Exec("cont"));
-        _btnPause = B("⏸ Pausar", "Interromper o programa", Pause);
-        _btnStop = B("⏹ Parar", "Encerrar o processo (Shift+F5)", () => Exec("kill"));
-        _btnStep = B("Entrar", "Step into (F11)", () => Exec("step"));
-        _btnNext = B("Passar", "Step over (F10)", () => Exec("next"));
-        _btnStepI = B("Instr. ↓", "Uma instrução, entrando em calls (F7)", () => Exec("stepi"));
-        _btnNextI = B("Instr. →", "Uma instrução, sem entrar em calls (F8)", () => Exec("nexti"));
-        _btnFinish = B("Sair da função", "Step out (Shift+F11)", () => Exec("finish"));
-        var alignBtn = B("Verificar alinhamento", "Executa com breakpoints silenciosos conferindo RSP mod 16 em cada função e call externo", RunAlignCheck);
-        var attach = B("Anexar…", "Anexar a um processo em execução (PID)", AttachDialog);
-        var clion = B("Abrir no CLion", "Abre o arquivo/linha atual no CLion", OpenInClion);
-        _tools.Items.AddRange([open, openExe, new ToolStripSeparator(), check, save, _btnRebuild, new ToolStripSeparator(), _btnRun, _btnCont, _btnPause,
-            _btnStop, new ToolStripSeparator(), _btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI, new ToolStripSeparator(),
-            alignBtn, attach, new ToolStripSeparator(), clion]);
+        // barra superior: grupos de botoes como no mockup (rotulos somem quando falta espaco)
+        BarButton B(string icon, string label, string tip, Func<Task> act, string kbd = "", int pri = 1, bool prime = false) =>
+            new(icon, label, tip, act, kbd, pri, prime);
+        var open = B("⌂", "Projeto", "Abrir projeto: pasta (CLion/CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog, "", 5);
+        var openExe = B("▣", "Executável", "Escolher o executável a depurar", OpenExeDialog, "", 0);
+        var check = B("◎", "Analisar", "Rodar o analisador estático (asmdbg check)", RunCheck, "", 5);
+        var save = B("⤓", "Salvar", "Salvar arquivo atual (Ctrl+S)", SaveCurrentFile, "", 1);
+        _btnRebuild = B("⟳", "Compilar", "Limpar e compilar: limpa os artefatos do CMake e recompila o projeto", RebuildProject, "", 1);
+        _btnRun = B("▶", "Executar", "Executar / continuar (F5)", () => Exec(_stopped ? "cont" : "run"), "F5", 6, prime: true);
+        _btnRestart = B("↻", "Reiniciar", "Iniciar do começo", () => Exec("run"), "", 0);
+        _btnPause = B("❚❚", "Pausar", "Interromper o programa", Pause, "", 0);
+        _btnStop = B("■", "Parar", "Encerrar o processo (Shift+F5)", () => Exec("kill"), "", 0);
+        _btnStep = B("↓", "Entrar", "Step into (F11)", () => Exec("step"), "F11", 4);
+        _btnNext = B("↷", "Passar", "Step over (F10)", () => Exec("next"), "F10", 4);
+        _btnFinish = B("↑", "Sair", "Sair da função / step out (Shift+F11)", () => Exec("finish"), "⇧F11", 4);
+        _btnStepI = B("⇣", "Instr", "Uma instrução, entrando em calls (F7)", () => Exec("stepi"), "F7", 3);
+        _btnNextI = B("⇢", "Instr →", "Uma instrução, sem entrar em calls (F8)", () => Exec("nexti"), "F8", 0);
+        var alignBtn = B("⌖", "Alinhamento", "Verificar alinhamento: executa com breakpoints silenciosos conferindo RSP mod 16 em cada função e call externo", RunAlignCheck, "", 3);
+        var attach = B("⎆", "Anexar", "Anexar a um processo em execução (PID)", AttachDialog, "", 1);
+        var clion = B("⧉", "CLion", "Abre o arquivo/linha atual no CLion", OpenInClion, "", 2);
+        _top.SetGroups([
+            [open, openExe, check, save, _btnRebuild],
+            [_btnRun, _btnRestart, _btnPause, _btnStop],
+            [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI],
+            [alignBtn, attach, clion],
+        ]);
+        _top.ButtonClicked += async b => await Guard(b.Action);
 
-        _status.Items.AddRange([_stateLabel, _locLabel, _rspLabel]);
-
-        // esquerda: projeto
-        var leftTabs = new TabControl { Dock = DockStyle.Fill };
-        var tFiles = new TabPage("Arquivos");
-        tFiles.Controls.Add(_files);
-        var tFuncs = new TabPage("Funções");
-        _functions.Columns.Add("Função", 170);
-        _functions.Columns.Add("Arquivo:linha", 140);
-        tFuncs.Controls.Add(_functions);
-        leftTabs.TabPages.AddRange([tFiles, tFuncs]);
-        _files.NodeMouseDoubleClick += async (_, e) => { if (e.Node?.Tag is string p) await Guard(() => OpenFile(p, 0)); };
+        // esquerda: arquivos | funcoes
+        var leftTabs = new NeonTabs { Dock = DockStyle.Fill };
+        leftTabs.Add("Arquivos", _files);
+        _functions.AddColumn("Função", 150, flex: true);
+        _functions.AddColumn("Linha", 110);
+        leftTabs.Add("Funções", _functions);
+        _paneSide.Controls.Add(leftTabs);
+        _files.FileActivated += async p => await Guard(() => OpenFile(p, 0));
         _functions.ItemActivate += async (_, _) =>
         {
-            if (_functions.SelectedItems.Count == 1 && _functions.SelectedItems[0].Tag is (string p, int l)) await Guard(() => OpenFile(p, l));
+            if (_functions.SelectedRow?.Tag is (string p, int l)) await Guard(() => OpenFile(p, l));
         };
 
-        // direita: registradores, xmm, pilha de chamadas
-        _registers.Columns.Add("Reg.", 55);
-        _registers.Columns.Add("Hex", 150);
-        _registers.Columns.Add("Decimal / obs.", 160);
-        _xmm.Columns.Add("XMM", 50);
-        _xmm.Columns.Add("float[0..3]", 300);
-        _frames.Columns.Add("#", 30);
-        _frames.Columns.Add("Função", 140);
-        _frames.Columns.Add("Onde", 150);
-        _frames.Columns.Add("Endereço", 150);
+        // centro: editores
+        _paneCode.Controls.Add(_editorTabs);
+        _editorTabs.SelectedChanged += UpdateCodeHeader;
+
+        // direita: registradores em blocos; pilha de chamadas; torre RSP
+        _paneRegs.Controls.Add(_registers);
+        _frames.AddColumn("#", 28);
+        _frames.AddColumn("Função", 120, flex: true);
+        _frames.AddColumn("Onde", 108);
+        _frames.AddColumn("Endereço", 120);
         _frames.ItemActivate += async (_, _) =>
         {
-            if (_frames.SelectedItems.Count == 1 && _frames.SelectedItems[0].Tag is (string p, int l)) await Guard(() => OpenFile(p, l, mark: true));
+            if (_frames.SelectedRow?.Tag is (string p, int l)) await Guard(() => OpenFile(p, l, mark: true));
         };
-        var rightSplit = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 6 };
-        var regGroup = new GroupBox { Text = "Registradores (vermelho = mudou)", Dock = DockStyle.Fill };
-        var regInner = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 4 };
-        regInner.Panel1.Controls.Add(_registers);
-        regInner.Panel2.Controls.Add(_xmm);
-        regGroup.Controls.Add(regInner);
-        var frameGroup = new GroupBox { Text = "Pilha de chamadas (atravessa funções asm)", Dock = DockStyle.Fill };
-        frameGroup.Controls.Add(_frames);
-        rightSplit.Panel1.Controls.Add(regGroup);
-        rightSplit.Panel2.Controls.Add(frameGroup);
+        _paneFrames.Controls.Add(_frames);
+        _paneStack.Controls.Add(_tower);
 
         // baixo: abas
-        _findingsList.Columns.Add("Sev.", 60);
-        _findingsList.Columns.Add("ID", 70);
-        _findingsList.Columns.Add("Arquivo:linha", 170);
-        _findingsList.Columns.Add("Função", 160);
-        _findingsList.Columns.Add("Mensagem", 700);
+        _findingsList.AddColumn("Sev.", 66);
+        _findingsList.AddColumn("ID", 82);
+        _findingsList.AddColumn("Arquivo:linha", 200);
+        _findingsList.AddColumn("Função", 140);
+        _findingsList.AddColumn("Mensagem", 300, flex: true);
         _findingsList.SelectedIndexChanged += (_, _) => ShowFindingDetail();
         _findingsList.ItemActivate += async (_, _) => await Guard(JumpToFinding);
-        var fSplit = new SplitContainer { Dock = DockStyle.Fill, SplitterWidth = 5 };
-        fSplit.Panel1.Controls.Add(_findingsList);
-        fSplit.Panel2.Controls.Add(_findingDetail);
-        _tabFindings.Controls.Add(fSplit);
-        var tOut = new TabPage("Saída");
-        tOut.Controls.Add(_output);
-        _disasm.Columns.Add("", 20);
-        _disasm.Columns.Add("Endereço", 140);
-        _disasm.Columns.Add("Instrução", 360);
-        _disasm.Columns.Add("Fonte", 160);
-        var tDis = new TabPage("Disassembly");
-        tDis.Controls.Add(_disasm);
-        _stack.Columns.Add("Endereço", 140);
-        _stack.Columns.Add("Valor", 170);
-        _stack.Columns.Add("RSP+", 60);
-        _stack.Columns.Add("Alinh.", 70);
-        _stack.Columns.Add("Frame", 160);
-        _stack.Columns.Add("Observação", 420);
-        var tStack = new TabPage("Pilha (memória)");
-        tStack.Controls.Add(_stack);
-        var tMem = new TabPage("Memória");
-        var memBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
-        var memRead = new Button { Text = "Ler", AutoSize = true };
-        var memWatch = new Button { Text = "Watchpoint (escrita)", AutoSize = true };
-        memRead.Click += async (_, _) => await Guard(ReadMemory);
-        memWatch.Click += async (_, _) => await Guard(WatchSymbol);
-        _memAddr.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await Guard(ReadMemory); } };
-        memBar.Controls.AddRange([new Label { Text = "Símbolo (ex.: balls@BallDefinition), endereço ou expressão:", AutoSize = true, Margin = new Padding(3, 7, 3, 0) },
-            _memAddr, memRead, memWatch]);
-        tMem.Controls.Add(_memory);
-        tMem.Controls.Add(memBar);
-        var tConsole = new TabPage("Console gdb");
-        tConsole.Controls.Add(_console);
-        tConsole.Controls.Add(_consoleInput);
-        _consoleInput.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await Guard(ConsoleCommand); } };
-        _libs.Columns.Add("DLL / biblioteca carregada", 700);
-        _libs.Columns.Add("Origem", 220);
-        var tLibs = new TabPage("DLLs");
-        tLibs.Controls.Add(_libs);
-        _tabExplain.Controls.Add(_explain);
-        _align.Columns.Add("Tipo", 70);
-        _align.Columns.Add("Arquivo:linha", 170);
-        _align.Columns.Add("Função", 150);
-        _align.Columns.Add("RSP mod 16", 90);
-        _align.Columns.Add("Destino / pilha", 600);
+        _tabFindings = _bottomTabs.Add("Achados", new SideBySide(_findingsList, _findingDetail, 380, "findings_detail"));
+        _bottomTabs.Add("Saída", Padded(_output));
+        _disasm.AddColumn("", 24);
+        _disasm.AddColumn("Endereço", 140);
+        _disasm.AddColumn("Instrução", 360, flex: true);
+        _disasm.AddColumn("Fonte", 170);
+        _disasm.Painter = PaintAsmCell;
+        _bottomTabs.Add("Disassembly", _disasm);
+        _stack.AddColumn("Endereço", 150);
+        _stack.AddColumn("Valor", 170);
+        _stack.AddColumn("RSP+", 64);
+        _stack.AddColumn("Alinh.", 70);
+        _stack.AddColumn("Frame", 170);
+        _stack.AddColumn("Observação", 300, flex: true);
+        _bottomTabs.Add("Pilha (memória)", _stack);
+        _tabMemory = _bottomTabs.Add("Memória", BuildMemoryTab());
+        _bottomTabs.Add("Console gdb", BuildConsoleTab());
+        _libs.AddColumn("DLL / biblioteca carregada", 600, flex: true);
+        _libs.AddColumn("Origem", 230);
+        _bottomTabs.Add("DLLs", _libs);
+        _tabExplain = _bottomTabs.Add("Explicação do crash", _explain);
+        _explain.SetBlocks([new DocBlock("Nenhum crash nesta sessão. Quando o programa quebrar, a explicação (instrução que falhou, alinhamento, origem do ponteiro e achados estáticos da cadeia) aparece aqui.", Theme.Ui, Theme.Mut)]);
+        _align.AddColumn("Tipo", 80);
+        _align.AddColumn("Arquivo:linha", 170);
+        _align.AddColumn("Função", 150);
+        _align.AddColumn("RSP mod 16", 100);
+        _align.AddColumn("Destino / pilha", 300, flex: true);
         _align.ItemActivate += async (_, _) =>
         {
-            if (_align.SelectedItems.Count == 1 && _align.SelectedItems[0].Tag is (string p, int l)) await Guard(() => OpenFile(p, l, mark: true));
+            if (_align.SelectedRow?.Tag is (string p, int l)) await Guard(() => OpenFile(p, l, mark: true));
         };
-        var tAlign = new TabPage("Alinhamento (runtime)");
-        tAlign.Controls.Add(_align);
-        _bottomTabs.TabPages.AddRange([_tabFindings, tOut, tDis, tStack, tMem, tConsole, tLibs, _tabExplain, tAlign]);
+        _tabAlign = _bottomTabs.Add("Alinhamento", _align);
+        _tabAlign.Tip = "Alinhamento (runtime): violações de RSP mod 16 achadas executando o programa";
+        _paneBottom.Controls.Add(_bottomTabs);
 
         // montagem
-        var center = new SplitContainer { Dock = DockStyle.Fill, SplitterWidth = 6, FixedPanel = FixedPanel.Panel2 };
-        center.Panel1.Controls.Add(_editorTabs);
-        center.Panel2.Controls.Add(rightSplit);
-        var mainV = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 6, FixedPanel = FixedPanel.Panel2 };
-        mainV.Panel1.Controls.Add(center);
-        mainV.Panel2.Controls.Add(_bottomTabs);
-        var outer = new SplitContainer { Dock = DockStyle.Fill, SplitterWidth = 6, FixedPanel = FixedPanel.Panel1 };
-        outer.Panel1.Controls.Add(leftTabs);
-        outer.Panel2.Controls.Add(mainV);
-        Controls.Add(outer);
-        Controls.Add(_tools);
-        Controls.Add(_status);
-        Shown += (_, _) =>
-        {
-            outer.SplitterDistance = 280;
-            mainV.SplitterDistance = Math.Max(200, mainV.Height - 290);
-            center.SplitterDistance = Math.Max(300, center.Width - 470);
-            rightSplit.SplitterDistance = Math.Max(150, rightSplit.Height * 58 / 100);
-            regInner.SplitterDistance = Math.Max(100, regInner.Height - 120);
-            fSplit.SplitterDistance = Math.Max(300, fSplit.Width * 68 / 100);
-        };
+        _shell = new ShellLayout(_top, _statusView, _paneSide, _paneCode, _paneRegs, _paneFrames, _paneStack, _paneBottom) { Dock = DockStyle.Fill };
+        _shell.Controls.Add(_toast);
+        _toast.BringToFront();
+        Controls.Add(_shell);
+        _statusView.Set(state: "sem projeto");
+        SetRun(RunState.None);
         UpdateButtons();
-        HandleCreated += (_, _) => StartBackend(args);
+        HandleCreated += (_, _) => { Theme.DarkTitleBar(this); StartBackend(args); };
+        Shown += (_, _) => ShowBoot(args);
     }
 
     // ───────────────────────── util ─────────────────────────
-    private static ListView MakeList() => new()
+    private static TextBox MakeText(bool readOnly)
     {
-        Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, GridLines = true, HideSelection = false,
-        MultiSelect = false, Font = new Font("Consolas", 9.5f),
-    };
+        var t = new TextBox
+        {
+            Dock = DockStyle.Fill, Multiline = true, ReadOnly = readOnly, ScrollBars = ScrollBars.Both, WordWrap = false,
+            Font = Theme.Data,
+        };
+        Theme.DarkNative(t);
+        return t;
+    }
 
-    private static TextBox MakeText(bool readOnly) => new()
+    /// <summary>TextBox sem borda dentro de um painel com respiro (.console do mockup).</summary>
+    private static Control Padded(Control inner)
     {
-        Dock = DockStyle.Fill, Multiline = true, ReadOnly = readOnly, ScrollBars = ScrollBars.Both, WordWrap = false,
-        Font = new Font("Consolas", 9.5f), BackColor = Color.White,
-    };
+        var p = new Panel { BackColor = Theme.Panel, Padding = new Padding(Theme.S(12), Theme.S(8), Theme.S(4), Theme.S(4)) };
+        inner.Dock = DockStyle.Fill;
+        p.Controls.Add(inner);
+        return p;
+    }
+
+    private Control BuildMemoryTab()
+    {
+        var host = new Panel { BackColor = Theme.Panel };
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Panel, Padding = new Padding(Theme.S(8), Theme.S(6), Theme.S(8), Theme.S(2)), WrapContents = false };
+        var memRead = new NeonButton("◎", "Ler");
+        var memWatch = new NeonButton("⌖", "Watchpoint (escrita)");
+        memRead.Click += async (_, _) => await Guard(ReadMemory);
+        memWatch.Click += async (_, _) => await Guard(WatchSymbol);
+        _memAddr.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await Guard(ReadMemory); } };
+        bar.Controls.AddRange([new Label { Text = "Símbolo (ex.: balls@BallDefinition), endereço ou expressão:", AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall, Margin = new Padding(Theme.S(3), Theme.S(9), Theme.S(6), 0) },
+            new Field(_memAddr, Theme.S(320)), memRead, memWatch]);
+        var body = Padded(_memory);
+        body.Dock = DockStyle.Fill;
+        host.Controls.Add(body);
+        host.Controls.Add(bar);
+        return host;
+    }
+
+    private Control BuildConsoleTab()
+    {
+        var host = new Panel { BackColor = Theme.Panel };
+        var row = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(36), BackColor = Theme.Panel, Padding = new Padding(Theme.S(12), Theme.S(5), Theme.S(12), Theme.S(5)) };
+        row.Paint += (_, e) => { using var pen = new Pen(Theme.Line); e.Graphics.DrawLine(pen, 0, 0, row.Width, 0); };
+        var prompt = new Label { Text = "(gdb)", AutoSize = false, Dock = DockStyle.Left, Width = Theme.S(54), ForeColor = Theme.Acc, Font = Theme.Value, TextAlign = ContentAlignment.MiddleLeft };
+        var field = new Field(_consoleInput, 0) { Dock = DockStyle.Fill };
+        row.Controls.Add(field);
+        row.Controls.Add(prompt);
+        _consoleInput.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await Guard(ConsoleCommand); } };
+        var body = Padded(_console);
+        body.Dock = DockStyle.Fill;
+        host.Controls.Add(body);
+        host.Controls.Add(row);
+        return host;
+    }
+
+    private CodeView? CurrentView => _editorTabs.Selected?.Content as CodeView;
 
     private async Task Guard(Func<Task> act)
     {
@@ -238,26 +256,78 @@ public sealed class MainForm : Form
         _output.AppendText(text.Replace("\n", Environment.NewLine) + (text.EndsWith('\n') ? "" : Environment.NewLine));
     }
 
-    private void SetState(string s) => _stateLabel.Text = s;
+    private void SetState(string s) => _statusView.Set(state: s);
+
+    private void SetRun(RunState s)
+    {
+        _run = s;
+        _top.State = s;
+    }
 
     private void UpdateButtons()
     {
         bool has = _backend != null && !_busy;
-        _btnRun.Enabled = has && _program != null;
+        _btnRun.Enabled = has && (_stopped || _program != null);
+        _btnRun.Label = _stopped ? "Continuar" : "Executar";
+        _btnRestart.Enabled = has && _program != null;
         _btnRebuild.Enabled = has && _root != null;
-        _btnCont.Enabled = has && _stopped;
         _btnPause.Enabled = _busy;
         _btnStop.Enabled = _stopped || _busy;
         foreach (var b in new[] { _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish }) b.Enabled = has && (_stopped || _program != null);
+        _top.Refresh(relayout: true);
     }
 
     private static string Hex(long v) => "0x" + v.ToString("x16");
+    private static string Hex12(long v) => "0x" + v.ToString("x12");
 
     private static long ToLong(JsonNode? n)
     {
         if (n == null) return 0;
         try { return n.GetValue<long>(); }
         catch (Exception) { return (long)n.GetValue<double>(); }
+    }
+
+    private void UpdateCodeHeader()
+    {
+        var view = CurrentView;
+        if (view == null) { _paneCode.Title = "Código"; _paneCode.Note = ""; _files.ActivePath = null; return; }
+        string path = view.FilePath;
+        _paneCode.Title = _root != null && path.StartsWith(_root, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(_root, path).Replace('\\', '/') : Path.GetFileName(path);
+        int line = string.Equals(path, _curFile, StringComparison.OrdinalIgnoreCase) && _curLine > 0 ? _curLine : view.MarkedLine > 0 ? view.MarkedLine : view.CaretLine;
+        _paneCode.Note = FunctionAt(path, line) ?? "";
+        _files.ActivePath = path;
+    }
+
+    private string? FunctionAt(string path, int line)
+    {
+        string? best = null;
+        int bestLine = 0;
+        foreach (var (name, p, l) in _functionList)
+            if (l <= line && l > bestLine && string.Equals(Path.GetFullPath(p), path, StringComparison.OrdinalIgnoreCase)) { best = name; bestLine = l; }
+        return best;
+    }
+
+    private void ShowBoot(string[] args)
+    {
+        if (!Theme.Decoration || !Theme.Motion) return;
+        string target = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal)) is string t ? Path.GetFileName(t.TrimEnd('\\', '/')) : "nenhum";
+        _boot = new BootOverlay([
+            "",
+            "        ▄▀█ █▀ █▀▄▀█ █▀▄ █▄▄ █▀▀",
+            "        █▀█ ▄█ █░▀░█ █▄▀ █▄█ █▄█",
+            "",
+            "   ── NASM + C · x86-64 · gdb/mi ──",
+            "",
+            $"   versão .................... {BootOverlay.Version}",
+            $"   projeto ................... {target}",
+            $"   backend python ............ {_backendStatus}",
+            "",
+            "   >>> PRONTO PARA CORRER",
+        ]);
+        _boot.Finished += () => _boot = null;
+        Controls.Add(_boot);
+        _boot.BringToFront();
+        _boot.Start();
     }
 
     // ───────────────────────── backend ─────────────────────────
@@ -269,9 +339,12 @@ public sealed class MainForm : Form
             _backend.EventReceived += ev => BeginInvoke(() => OnEvent(ev));
             _backend.Log += line => BeginInvoke(() => Log("[python] " + line));
             Log($"backend: {_backend.PythonPath} (repo {_backend.RepoRoot})");
+            _backendStatus = "ok";
+            UpdateButtons();
         }
         catch (Exception ex)
         {
+            _backendStatus = "erro";
             MessageBox.Show(this, "Não consegui iniciar o backend Python: " + ex.Message, "asmdbg");
             return;
         }
@@ -306,13 +379,12 @@ public sealed class MainForm : Form
             {
                 string p = ev["path"]?.GetValue<string>() ?? "?";
                 bool sys = p.Contains("\\windows\\", StringComparison.OrdinalIgnoreCase);
-                var it = new ListViewItem([p, sys ? "sistema" : "fora do sistema (confira)"]);
-                if (!sys) it.ForeColor = Color.DarkOrange;
-                _libs.Items.Add(it);
+                _libs.AddRow(new GridRow(p, sys ? "sistema" : "fora do sistema (confira)") { CellFore = [null, sys ? Theme.Mut : Theme.Warn] });
                 break;
             }
             case "running":
                 SetState("executando…");
+                SetRun(RunState.Running);
                 break;
             case "log":
                 Log(ev["text"]?.GetValue<string>() ?? "");
@@ -353,34 +425,33 @@ public sealed class MainForm : Form
         _program = res["program"]?.GetValue<string>() ?? _program;
         foreach (var n in res["notes"]?.AsArray() ?? []) Log(n?.GetValue<string>() ?? "");
         Text = $"asmdbg — {(_root ?? _program ?? "")}";
-        _files.Nodes.Clear();
-        foreach (var page in _editors.Values) _editorTabs.TabPages.Remove(page.Page);
+        foreach (var page in _editors.Values) _editorTabs.Remove(page.Page);
         _editors.Clear();
         _bpIds.Clear();
-        var byDir = new Dictionary<string, TreeNode>(StringComparer.OrdinalIgnoreCase);
+        var files = new List<(string, string)>();
         foreach (var f in res["files"]?.AsArray() ?? [])
         {
             string path = f!.GetValue<string>();
             string dir = Path.GetDirectoryName(path) ?? "";
             string label = _root != null && dir.StartsWith(_root, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(_root, dir) : dir;
-            if (!byDir.TryGetValue(dir, out var node))
-            {
-                node = new TreeNode(label == "." ? Path.GetFileName(_root ?? dir) : label);
-                byDir[dir] = node;
-                _files.Nodes.Add(node);
-            }
-            node.Nodes.Add(new TreeNode(Path.GetFileName(path)) { Tag = path });
+            files.Add((label == "." ? Path.GetFileName(_root ?? dir) : label.Replace('\\', '/'), path));
         }
-        _files.ExpandAll();
-        _functions.Items.Clear();
+        _files.SetFiles(files);
+        _functionList.Clear();
+        var rows = new List<GridRow>();
         foreach (var fn in res["functions"]?.AsArray() ?? [])
         {
             string p = fn!["file"]!.GetValue<string>();
             int l = fn["line"]!.GetValue<int>();
-            _functions.Items.Add(new ListViewItem([fn["name"]!.GetValue<string>(), $"{Path.GetFileName(p)}:{l}"]) { Tag = (p, l) });
+            string name = fn["name"]!.GetValue<string>();
+            _functionList.Add((name, p, l));
+            rows.Add(new GridRow(name, $"{Path.GetFileName(p)}:{l}") { Tag = (p, l), CellFore = [null, Theme.Dim] });
         }
+        _functions.SetRows(rows);
         SetState(_program != null ? "pronto" : "projeto aberto (escolha o executável)");
         _stopped = false;
+        SetRun(RunState.None);
+        _statusView.Set(right: "gdb/mi · " + (_root != null ? Path.GetFileName(_root) : Path.GetFileName(_program ?? "")));
         UpdateButtons();
         if (_root != null) await RunCheck();
         var first = res["files"]?.AsArray().FirstOrDefault()?.GetValue<string>();
@@ -391,24 +462,34 @@ public sealed class MainForm : Form
     {
         if (_backend == null) return;
         SetState("analisando…");
-        var res = await _backend.Call("check") as JsonObject;
+        _bottomTabs.Select(_tabFindings);
+        _bottomTabs.Scanning = true;
+        JsonObject? res;
+        try { res = await _backend.Call("check") as JsonObject; }
+        finally { _bottomTabs.Scanning = false; }
         _findings = res?["findings"]?.AsArray().Select(n => n!.AsObject()).ToList() ?? [];
-        _findingsList.BeginUpdate();
-        _findingsList.Items.Clear();
+        var rows = new List<GridRow>();
         foreach (var f in _findings)
         {
             string sev = f["severity"]!.GetValue<string>();
-            var it = new ListViewItem([sev == "error" ? "erro" : "aviso", f["id"]!.GetValue<string>(),
+            rows.Add(new GridRow(sev == "error" ? "erro" : "aviso", f["id"]!.GetValue<string>(),
                 $"{f["location"]!["file"]!.GetValue<string>()}:{f["location"]!["line"]!.GetValue<int>()}",
-                f["function"]?.GetValue<string>() ?? "", f["message"]!.GetValue<string>()]) { Tag = f };
-            it.ForeColor = sev == "error" ? Color.Firebrick : Color.DarkOrange;
-            _findingsList.Items.Add(it);
+                f["function"]?.GetValue<string>() ?? "", f["message"]!.GetValue<string>())
+            { Tag = f, Severity = sev, CellFore = [null, Theme.Ink, Theme.Ink, Theme.Mut, Theme.Ink] });
         }
-        _findingsList.EndUpdate();
+        _findingsList.SetRows(rows);
         int errors = _findings.Count(f => f["severity"]!.GetValue<string>() == "error");
-        _tabFindings.Text = $"Achados do analisador ({_findings.Count}; {errors} erro{(errors == 1 ? "" : "s")})";
+        _tabFindings.Badge = _findings.Count.ToString(CultureInfo.InvariantCulture);
+        _tabFindings.BadgeColor = Theme.Acc;
+        _tabFindings.Tip = $"Achados do analisador: {_findings.Count} ({errors} erro{(errors == 1 ? "" : "s")})";
+        _bottomTabs.Refresh(_tabFindings);
+        _files.SetBadges(_findings.Select(f => (Path.GetFullPath(f["path"]!.GetValue<string>()), f["severity"]!.GetValue<string>())));
         foreach (var (path, ed) in _editors) ApplyFindings(path, ed.View);
+        if (rows.Count > 0) _findingsList.SelectedIndex = 0;
+        else _findingDetail.SetBlocks([new DocBlock("Nenhum achado.", Theme.Ui, Theme.Ok)]);
         SetState("análise concluída");
+        int warns = _findings.Count - errors;
+        _toast.Show($"ANÁLISE COMPLETA · {errors} ERRO{(errors == 1 ? "" : "S")} · {warns} AVISO{(warns == 1 ? "" : "S")}", 2400);
     }
 
     private void ApplyFindings(string path, CodeView view)
@@ -429,25 +510,30 @@ public sealed class MainForm : Form
 
     private void ShowFindingDetail()
     {
-        if (_findingsList.SelectedItems.Count != 1 || _findingsList.SelectedItems[0].Tag is not JsonObject f) return;
-        var lines = new List<string>
+        if (_findingsList.SelectedRow?.Tag is not JsonObject f) return;
+        var blocks = new List<DocBlock>
         {
-            $"{f["id"]} — {f["title"]}",
-            $"{f["location"]!["file"]}:{f["location"]!["line"]}  ({f["severity"]})",
-            "",
-            f["message"]!.GetValue<string>(),
+            new($"{f["id"]} · {f["title"]}", Theme.UiBold, Theme.Ink),
+            new($"{f["location"]!["file"]}:{f["location"]!["line"]}" + (f["function"] != null ? $" · {f["function"]}" : "") + $" · {(f["severity"]?.GetValue<string>() == "error" ? "erro" : "aviso")}", Theme.UiSmall, Theme.Mut),
+            new(f["message"]!.GetValue<string>(), Theme.Ui, Theme.Ink, SpaceBefore: 6),
         };
-        if (f["function"] != null) lines.Add($"função: {f["function"]}");
         var chain = f["chain"]?.AsArray();
-        if (chain != null && chain.Count > 0) lines.Add("cadeia: " + string.Join(" → ", chain.Select(c => c!.GetValue<string>())));
-        if (f["origin"] is JsonObject o) lines.Add($"origem: {o["file"]}:{o["line"]} (call onde o desalinhamento entrou)");
-        foreach (var r in f["related"]?.AsArray() ?? []) lines.Add($"relacionado: {r!["file"]}:{r["line"]}");
-        _findingDetail.Text = string.Join(Environment.NewLine, lines);
+        if (chain != null && chain.Count > 0)
+        {
+            blocks.Add(new DocBlock("cadeia", Theme.TitleSmall, Theme.Acc2, SpaceBefore: 6));
+            int k = 1;
+            foreach (var c in chain) blocks.Add(new DocBlock($"{k++}. {c!.GetValue<string>()}", Theme.UiSmall, Theme.Mut, Indent: 6));
+        }
+        if (f["origin"] is JsonObject o) blocks.Add(new DocBlock($"origem: {o["file"]}:{o["line"]} (call onde o desalinhamento entrou)", Theme.UiSmall, Theme.Mut, SpaceBefore: 4));
+        foreach (var r in f["related"]?.AsArray() ?? []) blocks.Add(new DocBlock($"relacionado: {r!["file"]}:{r["line"]}", Theme.UiSmall, Theme.Mut));
+        string? hint = f["hint"]?.GetValue<string>();
+        if (!string.IsNullOrEmpty(hint)) blocks.Add(new DocBlock(hint, Theme.UiSmall, Theme.Mut, SpaceBefore: 8, Boxed: true, BoxTitle: "Como corrigir"));
+        _findingDetail.SetBlocks(blocks);
     }
 
     private async Task JumpToFinding()
     {
-        if (_findingsList.SelectedItems.Count != 1 || _findingsList.SelectedItems[0].Tag is not JsonObject f) return;
+        if (_findingsList.SelectedRow?.Tag is not JsonObject f) return;
         await OpenFile(f["path"]!.GetValue<string>(), f["location"]!["line"]!.GetValue<int>(), mark: true);
     }
 
@@ -463,12 +549,13 @@ public sealed class MainForm : Form
             var view = new CodeView { Dock = DockStyle.Fill };
             view.SetText(path, res["text"]!.GetValue<string>(), res["code_lines"]!.AsArray().Select(n => n!.GetValue<int>()));
             view.BreakpointToggled += async l => await Guard(() => ToggleBreakpoint(view, l));
-            view.WordActivated += async w => { _memAddr.Text = w; _bottomTabs.SelectedTab = _bottomTabs.TabPages[4]; await Guard(ReadMemory); };
+            view.WordActivated += async w => { _memAddr.Text = w; _bottomTabs.Select(_tabMemory); await Guard(ReadMemory); };
             foreach (var ((p, l), _) in _bpIds) if (string.Equals(p, path, StringComparison.OrdinalIgnoreCase)) view.Breakpoints.Add(l);
-            var page = new TabPage(Path.GetFileName(path)) { ToolTipText = path };
-            view.ContentChanged += () => page.Text = Path.GetFileName(path) + " *";
-            page.Controls.Add(view);
-            _editorTabs.TabPages.Add(page);
+            if (_lastGp != null) view.SetRegisterValues(_lastGp, _lastXmm);
+            var page = _editorTabs.Add(Path.GetFileName(path), view);
+            page.Tip = path;
+            view.ContentChanged += () => { page.Text = Path.GetFileName(path) + " *"; _editorTabs.Refresh(page); };
+            view.MouseUp += (_, _) => UpdateCodeHeader();
             ed = (page, view);
             _editors[path] = ed;
             RememberFileState(path);
@@ -488,12 +575,13 @@ public sealed class MainForm : Form
                 RememberFileState(path);
             }
         }
-        _editorTabs.SelectedTab = ed.Page;
+        _editorTabs.Select(ed.Page);
         if (line > 0)
         {
             if (mark) ed.View.MarkLine(line);
             else ed.View.ScrollTo(line);
         }
+        UpdateCodeHeader();
         return ed.View;
     }
 
@@ -530,11 +618,13 @@ public sealed class MainForm : Form
 
     private async Task SaveCurrentFile()
     {
-        if (_editorTabs.SelectedTab?.Controls.OfType<CodeView>().FirstOrDefault() is not CodeView view || !view.IsDirty) return;
+        if (CurrentView is not CodeView view || !view.IsDirty) return;
         File.WriteAllText(view.FilePath, view.SourceText);
         RememberFileState(view.FilePath);
         view.MarkSaved();
-        _editorTabs.SelectedTab.Text = Path.GetFileName(view.FilePath);
+        var page = _editorTabs.Selected!;
+        page.Text = Path.GetFileName(view.FilePath);
+        _editorTabs.Refresh(page);
         SetState("arquivo salvo; atualizando análise…");
         if (_root != null) await RunCheck();
         else SetState($"salvo: {view.FilePath}");
@@ -543,7 +633,7 @@ public sealed class MainForm : Form
     private async Task RebuildProject()
     {
         if (_root == null) return;
-        if (_editorTabs.SelectedTab?.Controls.OfType<CodeView>().FirstOrDefault() is CodeView activeView && activeView.IsDirty)
+        if (CurrentView is CodeView activeView && activeView.IsDirty)
             await SaveCurrentFile();
         var buildDirs = new List<string>();
         if (_program != null && Directory.Exists(Path.GetDirectoryName(_program)))
@@ -706,13 +796,24 @@ public sealed class MainForm : Form
             await _backend.Call("kill");
             Stopped(null);
             SetState("processo encerrado");
+            _toast.Show("PROCESSO ENCERRADO");
             return;
         }
         _busy = true;
         _stopped = false;
+        SetRun(RunState.Running);
         UpdateButtons();
         SetState(cmd == "run" ? "iniciando…" : "executando…");
-        if (cmd == "run") { _libs.Items.Clear(); _explain.Clear(); }
+        if (cmd == "run")
+        {
+            _libs.Clear();
+            _explain.SetBlocks([new DocBlock("Nenhum crash nesta execução.", Theme.Ui, Theme.Mut)]);
+            _tabExplain.Text = "Explicação do crash";
+            _bottomTabs.Refresh(_tabExplain);
+            _steps = 0;
+        }
+        if (cmd is "step" or "next" or "stepi" or "nexti" or "finish") _steps++;
+        _statusView.Set(steps: _steps);
         try
         {
             var res = await _backend.Call(cmd) as JsonObject;
@@ -721,6 +822,7 @@ public sealed class MainForm : Form
         finally
         {
             _busy = false;
+            if (_run == RunState.Running) SetRun(_stopped ? RunState.Stopped : RunState.None);
             UpdateButtons();
         }
     }
@@ -741,6 +843,7 @@ public sealed class MainForm : Form
             string sig = res["signal"]?.GetValue<string>() ?? "";
             SetState(reason == "exited-signalled" ? $"terminou por {sig}" : $"terminou (código {res["exit_code"]})");
             Log($"[asmdbg] programa terminou: {reason} {sig}");
+            _toast.Show(reason == "exited-signalled" ? $"TERMINOU POR {sig}" : $"TERMINOU · CÓDIGO {res["exit_code"]}");
             return;
         }
         _stopped = true;
@@ -754,107 +857,184 @@ public sealed class MainForm : Form
             _ => "parado: " + reason,
         };
         SetState(what);
-        if (res["state"] is JsonObject st) ShowState(st);
+        bool crash = reason == "signal-received" || res["explanation"] is JsonObject;
+        SetRun(crash ? RunState.Crash : RunState.Stopped);
+        if (res["state"] is JsonObject st) ShowState(st, reason == "breakpoint-hit");
         if (res["explanation"] is JsonObject ex)
         {
-            _explain.Text = ex["text"]!.GetValue<string>().Replace("\n", Environment.NewLine);
-            _bottomTabs.SelectedTab = _tabExplain;
+            ShowExplanation(ex["text"]!.GetValue<string>());
+            _bottomTabs.Select(_tabExplain);
             _tabExplain.Text = "Explicação do crash ●";
+            _bottomTabs.Refresh(_tabExplain);
         }
+        if (crash)
+        {
+            _shell.Glitch();
+            _toast.Show("CRASH DETECTADO · VER EXPLICAÇÃO", 2200);
+        }
+        else if (reason == "breakpoint-hit") _toast.Show($"BREAKPOINT · {LocationText()}");
+        else if (reason == "watchpoint-trigger") _toast.Show($"WATCHPOINT · {LocationText()}");
+        else if (reason == "function-finished") _toast.Show($"SAIU DA FUNÇÃO · {LocationText()}");
+    }
+
+    private string LocationText() => _curFile != null ? $"{Path.GetFileName(_curFile)}:{_curLine}" : "";
+
+    /// <summary>Explicacao do gdb/explain.py: primeira linha como titulo, o resto como texto.</summary>
+    private void ShowExplanation(string text)
+    {
+        var lines = text.Replace("\r\n", "\n").Split('\n');
+        var blocks = new List<DocBlock>();
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string l = lines[i];
+            if (i == 0)
+            {
+                // titulo em Orbitron; o endereco fica em monoespacada (0x... legivel)
+                int at = l.IndexOf(" em 0x", StringComparison.Ordinal);
+                blocks.Add(new DocBlock((at > 0 ? l[..at] : l).ToUpperInvariant(), Theme.TitleBig, Theme.Err));
+                if (at > 0) blocks.Add(new DocBlock(l[(at + 1)..], Theme.UiBold, Theme.Err));
+            }
+            else if (l.Trim().Length == 0) blocks.Add(new DocBlock("", Theme.UiTiny, Theme.Mut));
+            else blocks.Add(new DocBlock(l, Theme.Ui, l.StartsWith("  ", StringComparison.Ordinal) ? Theme.Mut : Theme.Ink, SpaceBefore: i == 1 ? 6 : 0));
+        }
+        _explain.SetBlocks(blocks);
     }
 
     private void Stopped(JsonObject? _)
     {
         _stopped = false;
-        foreach (var ed in _editors.Values) ed.View.SetCurrentLine(-1, false);
-        _rspLabel.Text = "";
+        SetRun(RunState.None);
+        foreach (var ed in _editors.Values) { ed.View.SetCurrentLine(-1, false); ed.View.SetRegisterValues(null, null); }
+        _lastGp = null;
+        _lastXmm = null;
+        _curFile = null;
+        _curLine = 0;
+        _statusView.Set(rsp: "", rspBad: false);
         UpdateButtons();
     }
 
-    private async void ShowState(JsonObject st)
+    private Dictionary<string, long>? _lastGp;
+    private Dictionary<string, double>? _lastXmm;
+
+    private async void ShowState(JsonObject st, bool hit = false)
     {
-        // registradores
-        _registers.BeginUpdate();
-        _registers.Items.Clear();
+        // registradores em blocos
+        var regs = new List<RegisterView.Reg>();
+        long? eflags = null;
+        var gp = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        string ripExtra = "";
+        if (st["location"] is JsonObject l0 && l0["file"] != null) ripExtra = $"{Path.GetFileName(l0["file"]!.GetValue<string>())}:{l0["line"]}";
         foreach (var r in st["registers"]?.AsArray() ?? [])
         {
             string name = r!["name"]!.GetValue<string>();
             long v = ToLong(r["value"]);
-            string extra = name == "rsp" ? $"mod 16 = {v & 15}" : name == "eflags" ? Flags(v) : v.ToString(CultureInfo.InvariantCulture);
-            var it = new ListViewItem([name, Hex(v), extra]);
-            if (r["changed"]?.GetValue<bool>() == true) { it.ForeColor = Color.Red; it.Font = new Font(_registers.Font, FontStyle.Bold); }
-            if (name == "rsp") it.BackColor = Color.FromArgb(235, 245, 255);
-            _registers.Items.Add(it);
+            gp[name] = v;
+            string extra = name switch
+            {
+                "rsp" => $"mod16 = {v & 15}",
+                "eflags" => Flags(v),
+                "rip" => ripExtra,
+                _ => v is >= 0 and < 0x10000 ? v.ToString(CultureInfo.InvariantCulture) : "",
+            };
+            if (name == "eflags") eflags = v;
+            regs.Add(new RegisterView.Reg(name, v, extra, r["changed"]?.GetValue<bool>() == true));
         }
-        _registers.EndUpdate();
-        _xmm.BeginUpdate();
-        _xmm.Items.Clear();
+        var xmm = new List<RegisterView.Xmm>();
+        var xmm0 = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         foreach (var x in st["xmm"]?.AsArray() ?? [])
-            _xmm.Items.Add(new ListViewItem([x!["name"]!.GetValue<string>(),
-                string.Join("  ", x["floats"]!.AsArray().Select(f => f!.GetValue<double>().ToString("G7", CultureInfo.InvariantCulture)))]));
-        _xmm.EndUpdate();
+        {
+            string name = x!["name"]!.GetValue<string>();
+            double[] fl = x["floats"]!.AsArray().Select(f => f!.GetValue<double>()).ToArray();
+            bool changed = _prevXmm.TryGetValue(name, out var old) && !old.SequenceEqual(fl);
+            _prevXmm[name] = fl;
+            if (fl.Length > 0) xmm0[name] = fl[0];
+            xmm.Add(new RegisterView.Xmm(name, fl, changed));
+        }
         long? rsp = st["rsp"] == null ? null : ToLong(st["rsp"]);
+        bool misaligned = st["misaligned"]?.GetValue<bool>() == true;
+        _registers.SetState(regs, xmm, eflags, _prevEflags, rsp, misaligned);
+        _prevEflags = eflags;
+        _lastGp = gp;
+        _lastXmm = xmm0;
+        foreach (var ed in _editors.Values) ed.View.SetRegisterValues(gp, xmm0);
         if (rsp != null)
         {
             long m = rsp.Value & 15;
-            _rspLabel.Text = $"RSP mod 16 = {m}";
-            bool misaligned = st["misaligned"]?.GetValue<bool>() == true;
-            _rspLabel.ForeColor = misaligned || (m != 0 && m != 8) ? Color.Red : SystemColors.ControlText;
+            _statusView.Set(rsp: $"RSP mod 16 = {m}", rspBad: misaligned || (m != 0 && m != 8));
+            _paneStack.Note = Hex12(rsp.Value);
         }
         // pilha de chamadas
-        _frames.BeginUpdate();
-        _frames.Items.Clear();
+        var frames = new List<GridRow>();
         foreach (var f in st["frames"]?.AsArray() ?? [])
         {
-            var it = new ListViewItem([f!["level"]!.ToString(), f["func"]?.GetValue<string>() ?? "??", f["where"]?.GetValue<string>() ?? "",
-                Hex(ToLong(f["addr"]))]);
-            if (f["file"] != null && f["line"] != null) it.Tag = (f["file"]!.GetValue<string>(), f["line"]!.GetValue<int>());
-            _frames.Items.Add(it);
+            var row = new GridRow(f!["level"]!.ToString(), f["func"]?.GetValue<string>() ?? "??", f["where"]?.GetValue<string>() ?? "", Hex12(ToLong(f["addr"])))
+            {
+                CellFore = [null, null, Theme.Mut, Theme.Dim],
+                Current = frames.Count == 0,
+            };
+            if (f["file"] != null && f["line"] != null) row.Tag = (f["file"]!.GetValue<string>(), f["line"]!.GetValue<int>());
+            frames.Add(row);
         }
-        _frames.EndUpdate();
+        _frames.SetRows(frames);
         // disassembly
-        _disasm.BeginUpdate();
-        _disasm.Items.Clear();
+        var dis = new List<GridRow>();
         foreach (var d in st["disassembly"]?.AsArray() ?? [])
         {
             bool cur = d!["current"]?.GetValue<bool>() == true;
-            var it = new ListViewItem([cur ? "▶" : "", Hex(ToLong(d["addr"])), d["text"]!.GetValue<string>(), d["src"]?.GetValue<string>() ?? ""]);
-            if (cur) it.BackColor = Color.FromArgb(255, 241, 168);
-            _disasm.Items.Add(it);
+            dis.Add(new GridRow(cur ? "▶" : "", Hex12(ToLong(d["addr"])), d["text"]!.GetValue<string>(), d["src"]?.GetValue<string>() ?? "")
+            { Current = cur, CellFore = [Theme.Acc, Theme.Mut, null, Theme.Dim] });
         }
-        _disasm.EndUpdate();
-        // pilha em memoria
-        _stack.BeginUpdate();
-        _stack.Items.Clear();
+        _disasm.SetRows(dis);
+        int curIdx = dis.FindIndex(r => r.Current);
+        if (curIdx >= 0) _disasm.EnsureVisible(Math.Min(dis.Count - 1, curIdx + 4));
+        // pilha em memoria + torre
+        var stack = new List<GridRow>();
+        var cells = new List<StackTower.Cell>();
         foreach (var q in st["stack"]?.AsArray() ?? [])
         {
             long a = ToLong(q!["addr"]);
             bool al = q["aligned16"]?.GetValue<bool>() == true;
-            var it = new ListViewItem([Hex(a), Hex(ToLong(q["value"])), $"+{a - (rsp ?? a)}", al ? "16 ✓" : "",
-                q["frame"]?.GetValue<string>() ?? "", q["note"]?.GetValue<string>() ?? ""]);
-            if (!string.IsNullOrEmpty(q["note"]?.GetValue<string>())) it.ForeColor = Color.DarkBlue;
-            if (al) it.BackColor = Color.FromArgb(240, 250, 240);
-            _stack.Items.Add(it);
+            string note = q["note"]?.GetValue<string>() ?? "";
+            string frame = q["frame"]?.GetValue<string>() ?? "";
+            long off = a - (rsp ?? a);
+            stack.Add(new GridRow(Hex12(a), Hex(ToLong(q["value"])), $"+{off}", al ? "16 ✓" : "", frame, note)
+            {
+                Current = off == 0,
+                CellFore = [Theme.Mut, null, null, Theme.Ok, null, note.StartsWith("retorno", StringComparison.Ordinal) ? Theme.Warn : Theme.Mut],
+            });
+            cells.Add(new StackTower.Cell(off, ToLong(q["value"]), note, frame, al));
         }
-        _stack.EndUpdate();
-        // linha atual
-        foreach (var ed in _editors.Values) ed.View.SetCurrentLine(-1, false);
+        _stack.SetRows(stack);
+        _tower.SetCells(cells);
+        // linha atual (o editor do local atual nao e zerado: guarda a linha anterior para os valores)
+        string? locFile = st["location"] is JsonObject lf && lf["file"] != null ? Path.GetFullPath(lf["file"]!.GetValue<string>()) : null;
+        foreach (var (p, ed) in _editors)
+            if (!string.Equals(p, locFile, StringComparison.OrdinalIgnoreCase)) ed.View.SetCurrentLine(-1, false);
         if (st["location"] is JsonObject loc && loc["file"] != null)
         {
             string file = loc["file"]!.GetValue<string>();
             int line = loc["line"]!.GetValue<int>();
-            _locLabel.Text = $"{Path.GetFileName(file)}:{line}" + (loc["text"] != null ? $"   {loc["text"]}" : "");
+            _curFile = Path.GetFullPath(file);
+            _curLine = line;
+            _statusView.Set(loc: $"{Path.GetFileName(file)}:{line}" + (loc["text"] != null ? $"   {loc["text"]}" : ""));
             if (File.Exists(file))
             {
                 try
                 {
                     var view = await OpenFile(file, 0);
                     view?.SetCurrentLine(line);
+                    if (hit) view?.FlashHit();
+                    UpdateCodeHeader();
                 }
                 catch (Exception ex) { Log("erro: " + ex.Message); }
             }
         }
-        else _locLabel.Text = st["pc"] != null ? Hex(ToLong(st["pc"])) : "";
+        else
+        {
+            _curFile = null;
+            _curLine = 0;
+            _statusView.Set(loc: st["pc"] != null ? Hex(ToLong(st["pc"])) : "");
+        }
     }
 
     private static string Flags(long v)
@@ -866,6 +1046,38 @@ public sealed class MainForm : Form
         if ((v & 0x800) != 0) parts.Add("OF");
         if ((v & 0x4) != 0) parts.Add("PF");
         return string.Join(" ", parts);
+    }
+
+    private static readonly Regex AsmTok = new(@"(?<sp>\s+)|(?<num>\b(?:0x[0-9a-fA-F]+|\d+)\b)|(?<id>[A-Za-z_.$@?][\w.$@?]*)|(?<o>.)", RegexOptions.Compiled);
+    private static readonly Regex AsmReg = new(@"^(r[a-d]x|r[sd]i|r[sb]p|rip|r\d{1,2}[dwb]?|e[a-d]x|e[sd]i|e[sb]p|[a-d][xlh]|[sd]il|[sb]pl|[sd]i|[sb]p|[xy]mm\d{1,2})$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>Coluna "Instrução" do disassembly com o mesmo realce do editor.</summary>
+    private static bool PaintAsmCell(Graphics g, Rectangle r, GridRow row, int col, Color fore)
+    {
+        if (col != 2) return false;
+        string text = row.Cells[col];
+        int cw = Theme.Measure("MMMMMMMMMM", Theme.Data).Width / 10;
+        int x = r.X, y = r.Y + (r.Height - Theme.Data.Height) / 2;
+        bool first = true;
+        int col0 = 0;
+        foreach (Match m in AsmTok.Matches(text))
+        {
+            if (x + col0 * cw > r.Right) break;
+            Color c = Theme.Ink;
+            if (m.Groups["sp"].Success) { col0 += m.Length; continue; }
+            if (m.Groups["num"].Success) c = Theme.Num;
+            else if (m.Groups["id"].Success)
+            {
+                if (first) c = Theme.Acc2;
+                else if (AsmReg.IsMatch(m.Value)) c = Theme.Acc;
+                else if (m.Value is "PTR" or "QWORD" or "DWORD" or "WORD" or "BYTE" or "XMMWORD" or "ptr" or "qword" or "dword" or "word" or "byte") c = Theme.Mut;
+                first = false;
+            }
+            else if (m.Value is "[" or "]") c = Theme.Mut;
+            TextRenderer.DrawText(g, m.Value, first || c != Theme.Acc2 ? Theme.Data : Theme.Data, new Point(x + col0 * cw, y), c, Theme.TextFlags);
+            col0 += m.Length;
+        }
+        return true;
     }
 
     // ───────────────────────── extras ─────────────────────────
@@ -939,29 +1151,35 @@ public sealed class MainForm : Form
     {
         if (_backend == null) return;
         _busy = true;
+        SetRun(RunState.Running);
         UpdateButtons();
         SetState("verificando alinhamento em runtime…");
         try
         {
             var res = await _backend.Call("align_check") as JsonObject;
-            _align.Items.Clear();
+            var rows = new List<GridRow>();
             foreach (var v in res?["violations"]?.AsArray() ?? [])
             {
                 string kind = v!["kind"]!.GetValue<string>() == "entry" ? "entrada" : "call";
                 string dest = v["target"]?.GetValue<string>() ?? "";
                 string chain = string.Join(" ← ", v["chain"]!.AsArray().Select(c => c!.GetValue<string>()));
-                var it = new ListViewItem([kind, $"{v["file"]}:{v["line"]}", v["func"]!.GetValue<string>(), v["rsp_mod16"]!.ToString(),
-                    (dest.Length > 0 ? dest + "   " : "") + chain]) { Tag = (v["path"]!.GetValue<string>(), v["line"]!.GetValue<int>()) };
-                it.ForeColor = Color.Firebrick;
-                _align.Items.Add(it);
+                rows.Add(new GridRow(kind, $"{v["file"]}:{v["line"]}", v["func"]!.GetValue<string>(), v["rsp_mod16"]!.ToString(),
+                    (dest.Length > 0 ? dest + "   " : "") + chain)
+                { Tag = (v["path"]!.GetValue<string>(), v["line"]!.GetValue<int>()), CellFore = [null, null, Theme.Mut, Theme.Err, null] });
             }
+            _align.SetRows(rows);
+            _tabAlign.Badge = rows.Count > 0 ? rows.Count.ToString(CultureInfo.InvariantCulture) : null;
+            _tabAlign.BadgeColor = Theme.Err;
+            _bottomTabs.Refresh(_tabAlign);
             Log(res?["report"]?.GetValue<string>() ?? "");
-            _bottomTabs.SelectedIndex = _bottomTabs.TabPages.Count - 1;
+            _bottomTabs.Select(_tabAlign);
+            _toast.Show(rows.Count == 0 ? "ALINHAMENTO · NENHUMA VIOLAÇÃO" : $"ALINHAMENTO · {rows.Count} VIOLAÇ{(rows.Count == 1 ? "ÃO" : "ÕES")}", 2200);
             HandleStop(res);
         }
         finally
         {
             _busy = false;
+            if (_run == RunState.Running) SetRun(_stopped ? RunState.Stopped : RunState.None);
             UpdateButtons();
         }
     }
@@ -978,19 +1196,33 @@ public sealed class MainForm : Form
 
     private string? Prompt(string title, string label)
     {
-        using var f = new Form { Text = title, Width = 340, Height = 140, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false };
-        var tb = new TextBox { Left = 12, Top = 32, Width = 300 };
-        var ok = new Button { Text = "OK", Left = 156, Top = 62, DialogResult = DialogResult.OK };
-        var cancel = new Button { Text = "Cancelar", Left = 237, Top = 62, DialogResult = DialogResult.Cancel };
-        f.Controls.AddRange([new Label { Text = label, Left = 12, Top = 10, AutoSize = true }, tb, ok, cancel]);
-        f.AcceptButton = ok;
-        f.CancelButton = cancel;
+        using var f = new Form
+        {
+            Text = title, Width = Theme.S(360), Height = Theme.S(160), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false, MaximizeBox = false, BackColor = Theme.Panel, ForeColor = Theme.Ink, Font = Theme.Ui,
+        };
+        f.HandleCreated += (_, _) => Theme.DarkTitleBar(f);
+        var tb = new TextBox();
+        var field = new Field(tb, Theme.S(316)) { Left = Theme.S(14), Top = Theme.S(36) };
+        var ok = new NeonButton("", "OK") { Left = Theme.S(196), Top = Theme.S(74) };
+        var cancel = new NeonButton("", "Cancelar") { Top = Theme.S(74) };
+        cancel.Left = field.Right - cancel.Width;
+        ok.Left = cancel.Left - ok.Width - Theme.S(8);
+        ok.Click += (_, _) => { f.DialogResult = DialogResult.OK; f.Close(); };
+        cancel.Click += (_, _) => { f.DialogResult = DialogResult.Cancel; f.Close(); };
+        tb.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; f.DialogResult = DialogResult.OK; f.Close(); }
+            else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; f.DialogResult = DialogResult.Cancel; f.Close(); }
+        };
+        f.Controls.AddRange([new Label { Text = label, Left = Theme.S(14), Top = Theme.S(12), AutoSize = true, ForeColor = Theme.Mut }, field, ok, cancel]);
+        f.Shown += (_, _) => tb.Focus();
         return f.ShowDialog(this) == DialogResult.OK ? tb.Text : null;
     }
 
     private Task OpenInClion()
     {
-        if (_editorTabs.SelectedTab?.Controls.OfType<CodeView>().FirstOrDefault() is not CodeView view) return Task.CompletedTask;
+        if (CurrentView is not CodeView view) return Task.CompletedTask;
         int line = view.CurrentLine > 0 ? view.CurrentLine : Math.Max(1, view.MarkedLine);
         var exe = FindClion();
         if (exe == null) { MessageBox.Show(this, "CLion não encontrado em Program Files\\JetBrains.", "asmdbg"); return Task.CompletedTask; }
@@ -1009,6 +1241,12 @@ public sealed class MainForm : Form
 
     protected override async void OnKeyDown(KeyEventArgs e)
     {
+        if (_boot != null)
+        {
+            e.Handled = e.SuppressKeyPress = true;
+            _boot.Close();
+            return;
+        }
         base.OnKeyDown(e);
         Func<Task>? act = e.KeyCode switch
         {
@@ -1034,5 +1272,39 @@ public sealed class MainForm : Form
     {
         _backend?.Dispose();
         base.OnFormClosing(e);
+    }
+}
+
+/// <summary>Campo de texto com borda arredondada --line (hospeda um TextBox sem borda).</summary>
+internal sealed class Field : Panel
+{
+    private readonly TextBox _box;
+
+    public Field(TextBox box, int width)
+    {
+        _box = box;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = Theme.Panel;
+        box.Font = Theme.Value;
+        Theme.DarkNative(box);
+        box.BackColor = Theme.Panel2;
+        Height = Theme.S(28);
+        if (width > 0) Width = width;
+        Margin = new Padding(Theme.S(3));
+        Padding = new Padding(Theme.S(8), (Height - box.PreferredHeight) / 2, Theme.S(8), 0);
+        box.Dock = DockStyle.Fill;
+        Controls.Add(box);
+        box.GotFocus += (_, _) => Invalidate();
+        box.LostFocus += (_, _) => Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? Theme.Panel);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+        Theme.FillRound(g, Theme.Panel2, r, Theme.S(5));
+        Theme.DrawRound(g, _box.Focused ? Theme.Acc2 : Theme.Line, r, Theme.S(5));
     }
 }

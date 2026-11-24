@@ -137,29 +137,43 @@ Especificação completa (definição, onde reporta, o que não reporta, supress
 
 ## Interface desktop
 
-- Esquerda: arquivos e funções do projeto. Centro: código com breakpoints na margem (clique),
-  linha atual, achados do analisador marcados (passe o mouse para ver a mensagem e a cadeia).
-- Direita: registradores (vermelho = mudou; RSP com o resto mod 16), XMM como floats, pilha de
-  chamadas que atravessa funções asm (o gdb sozinho para no primeiro frame asm).
-- Abaixo: achados, saída do programa, disassembly, pilha em memória (por frame, com
-  alinhamento e endereços de retorno), memória tipada (`simbolo` ou `simbolo@Struc`), console
-  gdb, DLLs carregadas (as de fora do sistema em laranja), explicação do crash e verificação de
-  alinhamento em runtime.
+Visual synthwave "Outrun + Vetor" (mockup em `docs/design/asmdbg Synthwave Layouts v2.html`,
+direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
+`ui/AsmdbgUI/Fonts/`).
+
+- Topo: sol listrado que reage ao estado (parado / executando / crash / sem processo), botões em
+  grupos (os rótulos viram só ícone quando falta largura; a dica mostra o nome e o atalho) e a
+  pílula de estado.
+- Esquerda: arquivos (com o número de achados de cada um) e funções do projeto. Centro: código
+  com breakpoints na margem (clique), linha atual, achados do analisador marcados (passe o mouse
+  para ver a mensagem e a cadeia) e, na linha atual e na anterior, o valor dos registradores
+  citados (`ecx = 0x3a`).
+- Direita: registradores em blocos (destaque magenta = mudou; RSP com o resto mod 16), flags, XMM
+  como floats, anel de RSP mod 16, pilha de chamadas que atravessa funções asm (o gdb sozinho
+  para no primeiro frame asm) e a coluna "Pilha · RSP" (torre por frame, com endereços de
+  retorno e células alinhadas em 16).
+- Abaixo: achados (com "como corrigir"), saída do programa, disassembly, pilha em memória (por
+  frame, com alinhamento e endereços de retorno), memória tipada (`simbolo` ou
+  `simbolo@Struc`), console gdb, DLLs carregadas (as de fora do sistema em laranja), explicação
+  do crash e verificação de alinhamento em runtime.
+- Os vãos entre os painéis são arrastáveis (o tamanho fica salvo). Na barra de status,
+  `decoração` liga/desliga sol, grade, estrelas, horizonte e a tela de abertura, e `movimento`
+  liga/desliga as animações (preferências em `%LOCALAPPDATA%\asmdbg\ui-settings.json`).
 - Teclas: F5 executar/continuar, Shift+F5 parar, F10 passar, F11 entrar, Shift+F11 sair da
-  função, F7/F8 uma instrução (entrando/sem entrar), Ctrl+O abrir projeto. Duplo clique numa
-  palavra abre a memória do símbolo.
+  função, F7/F8 uma instrução (entrando/sem entrar), Ctrl+O abrir projeto, Ctrl+S salvar.
+  Duplo clique numa palavra abre a memória do símbolo.
 - No Windows o NASM só gera CodeView, que o gdb não lê: o CLion não para em linhas `.asm`.
   O asmdbg monta o mapa endereço ↔ linha sozinho, então breakpoints e passos por linha `.asm`
   funcionam.
 
 ### Junto do CLion
 
-- **Abrir o projeto do CLion**: `Abrir projeto…` e escolher a pasta aberta no CLion.
+- **Abrir o projeto do CLion**: botão `Projeto` e escolher a pasta aberta no CLion.
 - **Do CLion para o asmdbg** (Settings → Tools → External Tools → `+`):
   Program `asmdbg`, Arguments `ui "$ProjectFileDir$" --line "$FilePath$:$LineNumber$"`.
   (Se o `asmdbg` não estiver no PATH, use o `AsmdbgUI.exe` instalado com os mesmos argumentos.)
-- **Do asmdbg para o CLion**: botão `Abrir no CLion` abre o arquivo/linha atual.
-- **Processo já rodando** (aberto pelo CLion ou fora dele): `Anexar…` com o PID.
+- **Do asmdbg para o CLion**: botão `CLion` abre o arquivo/linha atual.
+- **Processo já rodando** (aberto pelo CLion ou fora dele): botão `Anexar` com o PID.
 
 ## Exemplo
 

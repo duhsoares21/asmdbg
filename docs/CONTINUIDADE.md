@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.15 (2026-11-24)
+Versão do documento: 1.16 (2026-11-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -32,7 +32,7 @@ Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplata
 | Ambiente de dev | venv em `.venv` (Python 3.14 do host) com pytest; sem dependências de runtime na F0 |
 | Contrato do analisador | `asmdbg.api.check(ProjectConfig) -> list[Finding]` (ver "Contrato") |
 | Testes de detecção | corpus com marcadores no fonte; comparação exata (sem achado a mais nem a menos) |
-| Visual da UI | Aprovado pelo usuário na sessão 7: direção "E · Outrun+Vetor" do mockup `docs/design/asmdbg Synthwave Layouts v2.html` (synthwave retro-futurista). Pele Outrun (sol listrado animado, logo cromado com reflexo, grade em perspectiva sob o código, linha do horizonte com pulso, linha atual em gradiente magenta→ciano com rastro a cada passo) + registradores em blocos de 2 colunas e coluna própria "Pilha · RSP" em torre por frame, ambos vindos da direção Vetor. Sol reage ao estado (parado / executando / crash / sem processo). Decoração e movimento desligáveis. Ainda não implementado no WinForms (fase U1) |
+| Visual da UI | Aprovado pelo usuário na sessão 7: direção "E · Outrun+Vetor" do mockup `docs/design/asmdbg Synthwave Layouts v2.html` (synthwave retro-futurista). Pele Outrun (sol listrado animado, logo cromado com reflexo, grade em perspectiva sob o código, linha do horizonte com pulso, linha atual em gradiente magenta→ciano com rastro a cada passo) + registradores em blocos de 2 colunas e coluna própria "Pilha · RSP" em torre por frame, ambos vindos da direção Vetor. Sol reage ao estado (parado / executando / crash / sem processo). Decoração e movimento desligáveis. Implementado no WinForms na U1 (sessão 8) |
 
 ## Ambiente verificado
 
@@ -80,7 +80,14 @@ asmdbg/
     cprotos/      # F3: leitura de protótipos C via libclang
     report/       # texto, JSON, SARIF
     gdb/          # F5–F6: sessão MI, explicar crash, checagem em runtime
-    ui/           # F7–F8: servidor local + front-end web
+    ui/           # F7–F8: servidor JSON (asmdbg serve), autodetect, launcher
+  ui/AsmdbgUI/    # F7–F8 + U1: UI desktop C#/WinForms .NET 10 (visual synthwave)
+    Theme.cs      # tokens do mockup, fontes embutidas, escala DPI, preferências, relógio das animações
+    Controls.cs   # NeonScrollBar, Pane, NeonTabs, NeonButton, SideBySide
+    Grid.cs       # NeonGrid (tabelas), FileTree
+    Panels.cs     # RegisterView (blocos, flags, xmm, anel RSP), StackTower, DocView
+    Chrome.cs     # TopBar (sol, logo, botões, estado), StatusView, Toast, BootOverlay, ShellLayout
+    CodeView.cs, MainForm.cs, Backend.cs, Fonts/ (Orbitron, JetBrains Mono, OFL)
   tests/
     conftest.py, corpus_lib.py
     test_corpus_integrity.py   # verde: corpus bem formado e montável
@@ -348,7 +355,7 @@ Nada foi alterado no Brick Smash.
 | F9 | Empacotamento (pip/pipx), documentação de uso, validação em outro projeto | Instalação limpa em outra máquina/projeto | Concluída (2026-11-21) nesta máquina: venv limpo + `pip install .` + UI publicada fora do repositório; outra máquina fica com o usuário |
 | R1 | Revisão das regras existentes (sem regras novas): falsos positivos/negativos, especificação única, corpus completo, base de regressão congelada | Todo ID com caso bad/good; FPs e FNs da revisão cobertos por teste; docs sincronizados por teste | Concluída (2026-11-24) |
 | R2 | Regras novas genéricas a partir dos problemas reais do Brick Smash; orientação de correção em toda regra | Cada regra com caso bad/good; achados no Brick Smash vivo e na cópia conferidos no fonte, sem falso positivo conhecido | Concluída (2026-11-24) |
-| U1 | Aplicar o visual aprovado ("E · Outrun+Vetor", ver Decisões fechadas) ao WinForms `ui/AsmdbgUI`: tokens de cor/fonte, controles com pintura própria, registradores em blocos, torre da pilha RSP, animações (timer) desligáveis | UI real fiel ao mockup v2 nas capturas, sem perder nenhuma função da F7/F8 | Não iniciada (aguardando pedido do usuário; não implementar antes) |
+| U1 | Aplicar o visual aprovado ("E · Outrun+Vetor", ver Decisões fechadas) ao WinForms `ui/AsmdbgUI`: tokens de cor/fonte, controles com pintura própria, registradores em blocos, torre da pilha RSP, animações (timer) desligáveis | UI real fiel ao mockup v2 nas capturas, sem perder nenhuma função da F7/F8 | Concluída (2026-11-24; conferida por capturas e entrada simulada, clique humano pendente, ver Dúvidas 9) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
 F7–F9 só valem se a UI própria trouxer o que o CLion não oferece para assembly (pilha
@@ -404,7 +411,7 @@ ausência de falso positivo das famílias já implementadas.
    palavra (abre a memória tipada do símbolo), "Abrir no CLion". Testei por protocolo e por
    captura de tela, não por cliques reais.
 
-## Estado: fases F0–F9 e revisões R1–R2 concluídas; U1 (visual) aprovada no mockup, não iniciada
+## Estado: fases F0–F9, revisões R1–R2 e U1 (visual synthwave) concluídas
 
 Próximos passos dependem das respostas em "Dúvidas abertas". Sugestões de continuação:
 build do Brick Smash fora da árvore para validar o `asmdbg run` no crash do UpdateHiScore;
@@ -766,3 +773,45 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
 - Notas para a U1: fontes do mockup (Orbitron, JetBrains Mono) são OFL e precisam ir embutidas
   (PrivateFontCollection); ListView/TreeView com pintura própria; animações por timer, com
   opção de desligar; mapear cada token CSS para uma cor do tema C#.
+
+### Sessão 8 — 2026-11-24 — U1 (visual synthwave no WinForms) — concluída
+- Pedido do usuário: "Iniciar Fase U1" (aplicar a direção E aprovada na sessão 7).
+- Feito (só `ui/AsmdbgUI`, nenhum código Python mudou):
+  - `Theme.cs`: tokens do CSS do mockup (bg/panel/ink/mut/dim/line/acc/acc2/ok/warn/err, cur/sel),
+    escala por DPI (todos os tamanhos em px do mockup passam por `Theme.S`), fontes OFL embutidas
+    como recurso (Orbitron Bold/Black da League of Moveable Type, JetBrains Mono 2.304; carregadas
+    com `PrivateFontCollection` + `AddFontMemResourceEx` para GDI+ e TextRenderer), preferências
+    `decoração`/`movimento` e tamanhos dos painéis em `%LOCALAPPDATA%/asmdbg/ui-settings.json`,
+    um único timer de 30 fps para todas as animações (parado com movimento desligado ou janela
+    minimizada).
+  - Controles com pintura própria no lugar de ToolStrip/TabControl/ListView/TreeView/SplitContainer:
+    barra superior (sol listrado com faixas descendo e brilho pulsando conforme o estado, logo
+    cromado com reflexo a cada 7 s, grupos de botões que viram só ícone quando falta largura,
+    pílula PARADO/EXECUTANDO/CRASH/SEM PROCESSO, horizonte com pulso), painéis arredondados com
+    cabeçalho Orbitron, abas com contador e barra de varredura durante a análise, tabelas,
+    árvore de arquivos com selo de achados, registradores em blocos de 2 colunas (flash ao mudar),
+    flags, XMM, anel RSP mod 16, torre "Pilha · RSP" por frame, detalhe do achado com "Como
+    corrigir", explicação do crash com título, aviso passageiro (BREAKPOINT / ANÁLISE COMPLETA /
+    CRASH), tremida no crash, tela de abertura, barra de status com os dois interruptores.
+  - Editor: grade em perspectiva no rodapé, linha atual em gradiente com rastro a cada passo,
+    clarão no breakpoint, valores dos registradores citados na linha atual e na anterior
+    (`ecx = 0`), realce de sintaxe com as cores do mockup; edição, desfazer, salvar inalterados.
+  - Layout da direção E: 4 colunas com vãos de 8 px arrastáveis (lateral, código, direita, torre;
+    altura das abas de baixo; divisão registradores/pilha de chamadas).
+  - Funções da F7/F8 todas mantidas; "Executar/Continuar" virou um botão só (F5) e "Reiniciar"
+    ficou como botão de ícone (antes eram "Executar" e "Continuar").
+- Verificado (UI compilada sem avisos e executada de verdade, entrada simulada por mensagens do
+  Windows e capturas com PrintWindow revisadas): crashdemo aberto (achado STK001 na lista, selo
+  na árvore, detalhe com "Como corrigir"), clique na margem cria breakpoint, F5 para nele com o
+  aviso BREAKPOINT, F10/F11 andam e mostram `ecx = 0`, F5 até o crash (pílula CRASH, sol vermelho,
+  explicação, pilha Render → Step → GameLoop → main, torre com os retornos), disassembly, pilha
+  em memória, memória tipada (`current`), console gdb (`info registers rsp`), DLLs, verificação
+  de alinhamento (1 violação), duplo clique no achado abre game.asm:36, aba Funções, arraste do
+  vão salvo, janela 1280×760 (rótulos encolhem sem sobrepor), Brick Smash aberto pela pasta
+  (62 achados, 16 .asm). Tela de abertura capturada. CPU com animações: ≈ 5 % de um núcleo sem
+  processo e ≈ 10 % parado (sol animado); com movimento desligado, 0 %. `pytest` inteiro verde
+  (877 passed). Brick Smash
+  não foi alterado (só lido e aberto pela UI).
+- Pendências: clique humano de conferência (Dúvidas 9); comentário de bloco `/* */` em C não é
+  reconhecido pelo realce (já era assim antes da U1); textos vindos do backend (explain.py,
+  mensagens das regras) continuam sem acento.
