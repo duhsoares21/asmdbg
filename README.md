@@ -139,7 +139,7 @@ Especificação completa (definição, onde reporta, o que não reporta, supress
 
 Visual synthwave "Outrun + Vetor" (mockup em `docs/design/asmdbg Synthwave Layouts v2.html`,
 direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
-`ui/AsmdbgUI/Fonts/`).
+`ui/AsmdbgUI/Fonts/`). Ícone: `ui/AsmdbgUI/asmdbg.ico`, gerado por `ui/make_icon.ps1`.
 
 - Topo: sol listrado que reage ao estado (parado / executando / crash / sem processo), botões em
   grupos (os rótulos viram só ícone quando falta largura; a dica mostra o nome e o atalho) e a

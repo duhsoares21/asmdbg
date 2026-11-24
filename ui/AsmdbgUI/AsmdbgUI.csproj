@@ -10,6 +10,7 @@
     <AssemblyTitle>asmdbg - depurador NASM + C</AssemblyTitle>
     <RootNamespace>AsmdbgUI</RootNamespace>
     <Version>0.1.0</Version>
+    <ApplicationIcon>asmdbg.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -20,6 +21,7 @@
     <!-- Fontes OFL embutidas (licencas em Fonts/*OFL*) -->
     <EmbeddedResource Include="Fonts\*.ttf" LogicalName="Fonts.%(Filename)%(Extension)" />
     <None Include="Fonts\*OFL*" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="asmdbg.ico" LogicalName="asmdbg.ico" />
   </ItemGroup>
 
 </Project>

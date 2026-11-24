@@ -74,7 +74,8 @@ public sealed class MainForm : Form
         Size = new Size((int)(area.Width * 0.9), (int)(area.Height * 0.88));
         WindowState = FormWindowState.Maximized;
         KeyPreview = true;
-        Icon = SystemIcons.Application;
+        using (var ico = typeof(MainForm).Assembly.GetManifestResourceStream("asmdbg.ico"))
+            Icon = ico != null ? new Icon(ico) : SystemIcons.Application;
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
         Font = Theme.Ui;

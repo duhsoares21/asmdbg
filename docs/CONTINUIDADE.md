@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.17 (2026-11-24)
+Versão do documento: 1.18 (2026-11-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -848,3 +848,8 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   exigiriam a janela em primeiro plano). Brick Smash não foi alterado.
 - Pendências: conferência manual dos atalhos pelo usuário; comentário de bloco `/* */` em C
   continua sem realce.
+- Adendo (mesma sessão): ícone da aplicação `ui/AsmdbgUI/asmdbg.ico` (sol synthwave listrado,
+  horizonte ciano e grade magenta; 16 a 256 px), gerado por `ui/make_icon.ps1`
+  (`powershell -File ui/make_icon.ps1 -OutIco ui/AsmdbgUI/asmdbg.ico`). Vai no .exe
+  (`ApplicationIcon`) e na janela (recurso embutido). Conferido: ícone na barra de título e no
+  executável.
