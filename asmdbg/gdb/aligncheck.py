@@ -3,8 +3,8 @@
 Breakpoints silenciosos (o programa continua sozinho) em:
 - entrada de cada funcao asm: RSP tem de ser 8 mod 16 (o call acabou de empilhar o retorno);
 - cada call para destino externo/indireto: RSP tem de ser 0 mod 16.
-Cada ponto e desarmado apos a primeira violacao ou depois de N passagens corretas, para
-manter o programa rapido o bastante (modo diagnostico).
+Cada ponto e desarmado apos a primeira violacao ou depois de tres passagens corretas.
+Isso limita a amostragem de cada local e evita interromper repetidamente loops quentes.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ class Violation:
 
 
 class AlignmentChecker:
-    def __init__(self, s: Session, max_good_hits: int = 20):
+    def __init__(self, s: Session, max_good_hits: int = 3):
         if s.srcmap is None:
             raise MIError("--check-alignment precisa do asmdbg.toml do projeto (--config)")
         self.s = s
@@ -105,7 +105,10 @@ class AlignmentChecker:
             self.hits += 1
             p = self.probes[st.bkpt]
             p.hits += 1
-            rsp = self.s.registers().get("rsp")
+            try:
+                rsp = int(self.s.evaluate("$rsp"), 0)
+            except (MIError, ValueError):
+                rsp = None
             ok = rsp is not None and (rsp % 16 == (8 if p.kind == "entry" else 0))
             if not ok and rsp is not None:
                 site = self.s.srcmap.units[p.unit].lines  # type: ignore[union-attr]
@@ -127,7 +130,8 @@ class AlignmentChecker:
 
     def report(self) -> str:
         lines = [v.text() for v in self.violations]
-        lines.append(f"verificador de alinhamento: {len(self.probes)} pontos, {self.hits} passagens, "
+        lines.append(f"verificador de alinhamento: {len(self.probes)} pontos, ate {self.max_good} passagens corretas por ponto, "
+                     f"{self.hits} passagens observadas, "
                      f"{len(self.violations)} violacao(oes)")
         return "\n".join(lines) + "\n"
 

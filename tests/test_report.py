@@ -29,13 +29,14 @@ def bs_all():
 @needs_bricksmash
 def test_bricksmash_full_check(bs_all):
     counts = Counter(f.id for f in bs_all)
-    assert counts == {"STK001": 3, "STK002": 6, "STK004": 11, "ABI001": 2, "ABI002": 2, "MEM004": 40,
-                      "HYG001": 9, "HYG003": 27}
+    assert counts == {"STK001": 4, "STK002": 5, "STK004": 11, "ABI001": 3, "ABI002": 2, "ABI004": 1, "PRT004": 1,
+                      "MEM001": 1, "MEM002": 4, "MEM004": 40, "HYG001": 7, "HYG002": 1, "HYG003": 30, "HYG004": 3,
+                      "HYG005": 1}
     keys = {f.key() for f in bs_all}
-    for k in [("HYG001", "src/render.asm", 32), ("HYG003", "src/render.asm", 24), ("HYG003", "src/HUD.asm", 19),
-              ("MEM004", "src/game.asm", 281), ("MEM004", "src/ball_animation.asm", 49), ("HYG001", "src/window.asm", 83)]:
+    for k in [("HYG001", "src/render.asm", 27), ("HYG003", "src/HUD.asm", 12), ("HYG001", "src/HUD.asm", 16),
+              ("MEM004", "src/game.asm", 273), ("MEM004", "src/ball_animation.asm", 49), ("HYG001", "src/window.asm", 82),
+              ("HYG004", "src/audio.asm", 62), ("HYG005", "src/ball.asm", 230), ("MEM001", "src/score.asm", 16)]:
         assert k in keys, k
-
 
 @needs_nasm
 @needs_bricksmash
@@ -43,8 +44,12 @@ def test_bricksmash_suppress(bs_all):
     cfg = ProjectConfig.load(ROOT / "asmdbg.toml", root=BRICK_SMASH)
     cfg.suppress = {"src/ball.asm:Ball_Paddle_Collision": "STK004", "src/game.asm:*": "MEM004,HYG003"}
     got = api.check(cfg)
-    assert len(got) == len(bs_all) - 7 - 3 - sum(1 for f in bs_all if f.key()[:2] == ("HYG003", "src/game.asm"))
-
+    gone = [f for f in bs_all if (f.id == "STK004" and f.function == "Ball_Paddle_Collision")
+            or (f.location.file == "src/game.asm" and f.id in ("MEM004", "HYG003"))]
+    assert len(gone) == 7 + 3 + 1
+    assert len(got) == len(bs_all) - len(gone)
+    cfg.suppress = {"src/ball.asm:Continue": "STK004"}  # pelo label alvo: os 11 saltos para Continue
+    assert not [f for f in api.check(cfg) if f.id == "STK004"]
 
 @needs_nasm
 def test_cli_exit_codes_and_formats(tmp_path, capsys):

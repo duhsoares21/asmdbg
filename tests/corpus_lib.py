@@ -15,7 +15,7 @@ from pathlib import Path
 from asmdbg.config import ProjectConfig
 
 CORPUS = Path(__file__).parent / "corpus"
-MARKER = re.compile(r";\s*EXPECT:\s*(?P<ids>[A-Z]{3}\d{3}(?:\s*,\s*[A-Z]{3}\d{3})*)\s*(?:@(?P<label>[\w-]+))?")
+MARKER = re.compile(r";\s*EXPECT:\s*(?P<ids>[A-Z]+\d{3}(?:\s*,\s*[A-Z]+\d{3})*)\s*(?:@(?P<label>[\w-]+))?")
 LABEL = re.compile(r"(?:^|\s)@([\w-]+)\s*$")
 
 

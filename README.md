@@ -7,7 +7,7 @@ tamanho que o NASM monta como byte.
 
 Três peças:
 
-- `asmdbg check` — análise estática (24 regras: pilha, ABI, protótipos C, memória, higiene).
+- `asmdbg check` — análise estática (30 regras: pilha, flags, ABI, protótipos C, memória, higiene).
 - `asmdbg run` — executa sob o gdb e explica o crash (instrução, alinhamento, cadeia de chamadas
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
 - `asmdbg ui` — interface desktop (Windows) que trabalha junto do CLion: abre a pasta do projeto
@@ -22,7 +22,7 @@ Requisitos: Python 3.11+, NASM no PATH, gdb (o do CLion serve: é encontrado soz
 git clone <repositorio> asmdbg
 cd asmdbg
 pipx install .            # ou: python -m pip install .
-asmdbg ui --build         # compila e instala a UI em %LOCALAPPDATA%\asmdbg\ui (uma vez)
+python -m asmdbg ui --build # compila e instala a UI em %LOCALAPPDATA%\asmdbg\ui (uma vez)
 ```
 
 Variáveis opcionais: `ASMDBG_GDB` (gdb), `ASMDBG_UI` (executável da UI), `ASMDBG_PYTHON`
@@ -47,6 +47,10 @@ c_include_dirs = ["external/SDL/include"]
 known_externs = ["printf"]
 program = "cmake-build-debug/BrickSmash.exe"
 
+[[abi_rule]]                     # vale para externos e para funções asm do projeto
+match = "main"                   # main é chamada pela CRT: ABI da plataforma
+abi = "win64"
+
 [[abi_rule]]
 match = "*_sysv"
 abi = "sysv"
@@ -54,9 +58,14 @@ abi = "sysv"
 [types]                          # tipo C do conteúdo de um símbolo, quando a inferência não basta
 # ScoreValueOutput = "TTF_Text*"
 
-[suppress]                       # "arquivo:função" (ou "arquivo:*") = "ID[,ID]"
-# "src/ball.asm:Ball_Paddle_Collision" = "STK004"
+[suppress]                       # "arquivo:alvo" = "ID[,ID]"; alvo = * | linha | função | objeto
+# "src/ball.asm:Continue" = "STK004"   # todos os saltos para o label Continue
+# "src/render.asm:212" = "MEM007"      # acesso parcial intencional nesta linha
+# "src/*.asm:printf" = "HYG003"        # arquivo aceita glob
 ```
+
+O objeto de um achado (registrador, extern, label, campo/array) aparece na especificação de
+cada regra. Chave de `[suppress]` sem `:` ou com ID inexistente é erro de configuração (exit 2).
 
 O `asmdbg.toml` deste repositório é o do Brick Smash (`--root` aponta para a pasta dele).
 
@@ -74,19 +83,41 @@ Viewer) e no CLion (plugin Qodana/SARIF).
 
 ### Regras
 
-| ID | O que acha |
-|---|---|
-| STK001 | call para C/biblioteca com RSP desalinhado (com a cadeia desde o entry point e o call de origem) |
-| STK002 | call alinhado por acaso (a função entra desalinhada e o ajuste local compensa) |
-| STK003 | profundidade de pilha diferente entre caminhos, `ret`/tail call com bytes empilhados |
-| STK004 | salto para label que pertence a outra função |
-| STK005 | call Win64 sem os 32 bytes de shadow space |
-| STK006 | análise de pilha inconclusiva (salto indireto, RSP por registrador) |
-| ABI001 | callee-saved (rbx, rbp, r12–r15) alterado e não restaurado |
-| ABI002 | caller-saved lido depois de um call que o destrói |
-| PRT001–PRT004 | argumento ponteiro/inteiro trocado, nível de ponteiro errado, float no registrador errado, retorno testado com largura errada |
-| MEM001–MEM004 | leitura/escrita maior que o símbolo, offset além do fim, operando sem tamanho (o NASM 3 assume byte) |
-| HYG001–HYG003 | extern sem definição, `%define` para símbolo inexistente, extern sem uso |
+Especificação completa (definição, onde reporta, o que não reporta, supressão, corpus):
+`docs/REGRAS.md`.
+
+| ID | Sev. | Título |
+|---|---|---|
+| STK001 | erro | call com RSP desalinhado |
+| STK002 | aviso | alinhamento correto por acaso (dois erros se anulam) |
+| STK003 | erro | profundidade de pilha diferente entre caminhos |
+| STK004 | aviso | salto para label de outra função |
+| STK005 | erro | call Win64 sem shadow space de 32 bytes |
+| STK006 | aviso | análise de pilha inconclusiva (salto indireto ou RSP dinâmico) |
+| STK007 | erro | escrita sobrescreve endereço de retorno salvo |
+| STK008 | aviso | escrita abaixo da área de pilha reservada |
+| FLAGS001 | aviso | salto condicional usa flags sobrescritas |
+| ABI001 | erro | callee-saved alterado sem restaurar |
+| ABI002 | erro | caller-saved usado após call como se preservado |
+| ABI003 | erro | direction flag ativo em call ou retorno |
+| ABI004 | erro | XMM6-XMM15 não preservado pela função Win64 |
+| PRT001 | erro | argumento com valor de outro parâmetro/tipo incompatível |
+| PRT002 | erro | nível de ponteiro trocado (valor vs endereço) |
+| PRT003 | erro | int/float no banco de registradores errado |
+| PRT004 | erro | retorno testado com largura errada |
+| MEM001 | erro | escrita maior que o símbolo |
+| MEM002 | erro | leitura maior que o símbolo |
+| MEM003 | erro | acesso com offset constante fora do símbolo |
+| MEM004 | erro | operando de memória sem tamanho: NASM assume byte |
+| MEM006 | erro | acesso ultrapassa campo de estrutura ou elemento de array |
+| MEM007 | aviso | acesso parcial a campo de estrutura |
+| MEM008 | erro | acesso SIMD alinhado com endereço desalinhado |
+| MEM010 | aviso | acesso usa registrador diferente do índice escalado |
+| HYG001 | erro | extern sem definição no projeto nem em bibliotecas |
+| HYG002 | aviso | %define apontando para símbolo não declarado |
+| HYG003 | aviso | extern não usado |
+| HYG004 | aviso | global sem definição correspondente |
+| HYG005 | aviso | label NASM sem dois-pontos |
 
 ## Interface desktop
 

@@ -64,17 +64,19 @@ def bs_values():
 EXPECTED_VALUES = {
     ("ABI001", "src/ball_animation.asm", 32),  # ebx
     ("ABI001", "src/brick.asm", 78),  # r12
-    ("ABI002", "src/ball.asm", 811),  # rdx depois de AddScore (.reduce_hits)
-    ("ABI002", "src/ball.asm", 871),  # rdx depois de AddScore (destroy_brick)
+    ("ABI001", "src/main.asm", 18),  # main (Win64): rsi/rdi destruidos pelo codigo SysV de create_window
+    ("ABI004", "src/main.asm", 18),  # idem xmm6-15
+    ("ABI002", "src/ball.asm", 808),  # rdx (destruido por PlayAudio) passado a UpdateHiScore
+    ("ABI002", "src/HUD.asm", 94),  # 'xor rsi, rax' le rsi depois de SDL_GetError
+    ("PRT004", "src/HUD.asm", 76),  # ponteiro de TTF_OpenFont testado so em AL
 }
-
 
 @needs_nasm
 @needs_bricksmash
 def test_bricksmash_value_findings(bs_values):
     va, findings = bs_values
     assert {f.key() for f in findings} == EXPECTED_VALUES
-    assert "TTF_SetTextString_sysv" in va.protos.funcs  # wrapper real lido
+    assert "TTF_OpenFont_sysv" in va.protos.funcs  # wrapper real lido
 
 
 @needs_nasm

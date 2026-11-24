@@ -1,0 +1,13 @@
+id = "MEM007"
+title = "acesso parcial potencialmente intencional a campo"
+origin = "Caso sintético genérico de campo dword acessado como byte."
+notes = "Acesso parcial é aviso e pode ser suprimido por arquivo/função em [suppress]."
+
+[project]
+default_abi = "win64"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

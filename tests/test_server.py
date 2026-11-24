@@ -13,7 +13,7 @@ import pytest
 from asmdbg.gdb.mi import find_gdb
 from asmdbg.ui.project import autodetect
 from asmdbg.ui.server import Server
-from test_frontend import BRICK_SMASH, needs_bricksmash
+from test_frontend import BRICK_SMASH, BRICK_SMASH_LIVE, needs_bricksmash, needs_bricksmash_live
 from test_parser import needs_nasm
 
 DEMO = Path(__file__).resolve().parents[1] / "examples" / "crashdemo"
@@ -85,9 +85,9 @@ def test_server_debug_session(tmp_path):
     assert any(m.get("event") == "library" for m in msgs)
 
 
-@needs_bricksmash
+@needs_bricksmash_live
 def test_autodetect_clion_project():
-    det = autodetect(BRICK_SMASH)
+    det = autodetect(BRICK_SMASH_LIVE)
     cfg = det["cfg"]
     assert det["program"].endswith("BrickSmash.exe")
     assert len(cfg.sources) == 16 and cfg.defines == ["WIN32"] and cfg.internal_abi == "sysv"

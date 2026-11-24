@@ -17,8 +17,13 @@ from corpus_lib import all_variants
 
 NASM = shutil.which("nasm")
 needs_nasm = pytest.mark.skipif(NASM is None, reason="nasm nao encontrado no PATH")
-BRICK_SMASH = Path(os.environ.get("ASMDBG_BRICKSMASH", "C:/Users/edusc/Documents/ASM/Brick Smash"))
+# Copia congelada do Brick Smash (commit c524549, antes das correcoes do usuario): base de
+# regressao estavel. O projeto vivo muda e hoje nao tem achados; so os testes que precisam do
+# executavel compilado (autodetect) usam BRICK_SMASH_LIVE.
+BRICK_SMASH = Path(os.environ.get("ASMDBG_BRICKSMASH", Path(__file__).parent / "fixtures" / "bricksmash_c524549"))
 needs_bricksmash = pytest.mark.skipif(not (BRICK_SMASH / "src").is_dir(), reason="Brick Smash ausente")
+BRICK_SMASH_LIVE = Path(os.environ.get("ASMDBG_BRICKSMASH_LIVE", "C:/Users/edusc/Documents/ASM/Brick Smash"))
+needs_bricksmash_live = pytest.mark.skipif(not (BRICK_SMASH_LIVE / "src").is_dir(), reason="Brick Smash ausente")
 
 # Macros embutidas do NASM cuja expansao e marcada com a linha da chamada.
 BUILTIN_MACROS = {"struc", "endstruc", "istruc", "at", "iend", "align", "alignb", "sectalign"}

@@ -132,6 +132,14 @@ def explain(s: Session, stop: Stop) -> Explanation:
         ex.lines.append(f"  #{f.level} {f.addr:#x} {f.func or '??'} em {f.where()}")
     odd = [lib.path for lib in s.libraries if not any(d in lib.path.lower().replace("/", "\\") or d in lib.path for d in SYSTEM_DIRS)]
     ex.libraries = [lib.path for lib in s.libraries]
+    by_name: dict[str, list[str]] = {}
+    for path in ex.libraries:
+        by_name.setdefault(os.path.basename(path).lower(), []).append(path)
+    duplicates = [paths for paths in by_name.values() if len(set(paths)) > 1]
+    if duplicates:
+        ex.lines.append("DLLs com mesmo nome carregadas de caminhos diferentes:")
+        for paths in duplicates:
+            ex.lines.append(f"  {os.path.basename(paths[0])}: " + " | ".join(sorted(set(paths))))
     if odd:
         ex.lines.append("DLLs fora das pastas do sistema (confira se vieram de onde deviam):")
         for p in odd:

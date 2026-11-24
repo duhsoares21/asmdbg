@@ -4,6 +4,8 @@ default rel
 
 global Ball_Wall_Collision
 global Ball_Brick_Collision
+global Ball_Paddle_Collision
+global Bounce
 
 section .data
     ball_x dd 0.0
@@ -29,4 +31,14 @@ Ball_Brick_Collision:
     mov [destroyed_bricks], eax
 
     .done:
+        ret
+
+Ball_Paddle_Collision:
+    test eax, eax
+    jz Bounce                           ; inicio de funcao: tail call, nao STK004
+    ret
+
+Bounce:
+    inc eax
+    .skip:
         ret

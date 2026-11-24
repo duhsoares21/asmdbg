@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.12 (2026-11-21)
+Versão do documento: 1.13 (2026-11-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -73,7 +73,7 @@ asmdbg/
       expr.py         # expressoes NASM: tokens, arvore, avaliacao (int | Addr)
       parser.py       # PPLine -> Statement (label + Instruction/Data/Reserve/Equ/Directive/Unknown)
       symbols.py      # SymbolTable: secoes, offsets, tamanhos, struc; load_unit(unit)
-    analysis/     # F2–F4: CFG, pilha, ABI, protótipos, largura, higiene
+    analysis/     # F2–F4: CFG, pilha, ABI, protótipos, largura, higiene; flow_rules.py (FLAGS001, ABI003)
     abi/          # modelos SysV e Win64; regras por destino de chamada
     cprotos/      # F3: leitura de protótipos C via libclang
     report/       # texto, JSON, SARIF
@@ -86,8 +86,12 @@ asmdbg/
     test_frontend.py, test_parser.py   # F1
     objsyms.py, symcheck.py    # leitura COFF/ELF64 e conferencia da tabela de simbolos
     corpus/       # um caso por ID (variantes bad/good) + _shared/
+    fixtures/bricksmash_c524549/  # copia congelada do Brick Smash (base de regressao real)
+    test_rule_hardening.py        # R1: supressao, agrupamento, deduplicacao, regressoes
+    test_docs_sync.py             # REGRAS.md/README/corpus == catalog.py
   docs/
     CONTINUIDADE.md
+    REGRAS.md     # especificacao das regras (fonte unica; ver secao "Catalogo")
   asmdbg.toml     # exemplo de configuração (Brick Smash)
   pyproject.toml
 ```
@@ -118,10 +122,13 @@ senão o TOML as coloca dentro da regra.
 
 - `default_abi`: ABI de calls para símbolos externos sem regra (Brick Smash: `win64`).
 - `internal_abi`: convenção das funções asm do próprio projeto (Brick Smash: `sysv`).
-- `[[abi_rule]] match/abi`: padrão fnmatch sobre o símbolo chamado (`*_sysv` → `sysv`).
-- `known_externs`: símbolos de bibliotecas sem protótipo disponível (resolvem HYG001).
+- `[[abi_rule]] match/abi`: padrão fnmatch sobre o símbolo chamado (`*_sysv` → `sysv`) e, desde
+  a R1, também sobre a definição de funções asm (`main` → `win64`: chamada pela CRT).
+- `known_externs`: símbolos de bibliotecas sem protótipo disponível (resolvem HYG001; aceita
+  curinga fnmatch desde a R1).
 - `[types]`: tipo C do conteúdo de símbolos de dados, quando a inferência não basta.
-- `[suppress]`: `"arquivo:símbolo" = "ID"`.
+- `[suppress]`: `"arquivo:alvo" = "ID[,ID]"`; alvo = `*`, linha, função ou objeto do achado
+  (registrador, extern, label, campo); arquivo aceita glob. ID desconhecido = erro (R1).
 - `format` (opcional): `-f` do NASM para fontes fora do compile_commands; padrão `win64`
   se `default_abi = "win64"`, senão `elf64`. `nasm` (opcional): executável do NASM.
 - Com `build_dir`, `defines`/`include_dirs` do toml são somados às flags de cada entrada do
@@ -185,56 +192,16 @@ vazio), `table.constant(nome)`.
   Confere: conjunto de símbolos, seção, valor (dados/bss/abs; código só seção), tamanho das
   seções, tamanhos pela regra acima, globals, externs usados.
 
-## Catálogo de detecções (especificação final)
+## Catálogo de detecções
 
-Modelo de pilha usado pelas regras STK: `e` = RSP mod 16 na entrada da função (depois do
-call empurrar o retorno); o correto é `e = 8`. `d` = bytes empilhados desde a entrada
-(push/sub/add/pop/leave/`mov rsp, rbp`). Antes de um call, `r = (e - d) mod 16`; o call
-está alinhado se `r = 0`, e o callee entra com `e' = (r - 8) mod 16`. Entry points entram
-com `e = 8`; funções não alcançáveis por eles são analisadas com `e = 8`.
+A especificação das regras (modelos de pilha/função/ABI/valores, definição de cada ID, onde
+reporta, o que não reporta, supressão e tabela do corpus) está em `docs/REGRAS.md`, que é a fonte
+única desde a R1. `tests/test_docs_sync.py` garante que `REGRAS.md`, o README e o corpus listam
+exatamente os IDs, títulos e severidades de `asmdbg/catalog.py`; mudar uma regra exige atualizar
+os quatro no mesmo commit (procedimento no topo do `REGRAS.md`).
 
-Função: label não-local que é alvo de `call`, declarado `global`, entry point, ou label
-"órfão" (a instrução anterior não cai nele por fluxo e a função anterior não salta para
-ele). Corpo = instruções alcançáveis a partir do início. Dono de um label não-local que
-não é início de função = função cujo início o precede no fonte. Salto para o início de
-outra função com `d = 0` é tail call.
-
-Destino externo = símbolo não definido em nenhum .asm do projeto (C do projeto ou
-biblioteca). A ABI do destino vem de `abi_rule` → `default_abi`; funções asm do projeto
-seguem `internal_abi`.
-
-| ID | Sev. | Definição | Onde reporta | Exemplo real (Brick Smash) |
-|---|---|---|---|---|
-| STK001 | erro | call para destino externo com `r ≠ 0` em algum contexto de chamada | o call externo; `chain` = funções do entry point ao destino; `origin` = subindo a cadeia, o primeiro call feito por uma função que entrou com `e = 8` | antigo: GameLoop → Process_Ball → Ball_Brick_Collision → AddScore → … → TTF (crash no harfbuzz) |
-| STK002 | aviso | call com `r = 0` só porque a função entrou com `e = 0` (com `e = 8` ficaria desalinhado): dois erros se anulam | o call alinhado por acaso; `related` = call que causou a entrada desalinhada | atual: ball.asm `.reduce_hits` → PlayAudio (audio.asm); GameLoop → Process_Ball |
-| STK003 | erro | ponto de junção com valores de `d` diferentes, ou `ret` com `d ≠ 0`, ou tail call com `d ≠ 0` | primeira instrução do ponto de junção / o `ret` / o `jmp` | — (sintético) |
-| STK004 | aviso | jmp/jcc de uma função para label não-local cujo dono é outra função (e que não é início de função) | o salto | atual: ball.asm `Continue` |
-| STK005 | erro | call para destino Win64 com menos de 32 bytes reservados por `sub rsp` desde o último push | o call | — (sintético) |
-| ABI001 | erro | rbx, rbp, r12–r15 com valor diferente do de entrada em algum `ret` (salvar por push/pop ou cópia conta) | primeira escrita do registrador | atual: brick.asm `Brick` (r12), ball_animation.asm (ebx) |
-| ABI002 | erro | leitura de caller-saved definido antes de um call e não reescrito depois. Callee externo destrói todos os caller-saved da sua ABI; callee interno destrói o conjunto transitivo que escreve. rax/xmm0 (retorno) são definidos pelo call | a leitura; `related` = o call | atual: ball.asm `destroy_brick` / `.reduce_hits` (rdx após AddScore) |
-| PRT001 | erro | argumento incompatível com o tipo do parâmetro (ponteiro ↔ inteiro), inclusive o mesmo valor passado em dois parâmetros de tipos incompatíveis. Parâmetros variádicos não são checados | o call; `related` = instrução que definiu o valor | antigo: HUD.asm UpdateText `mov rdx, rsi` |
-| PRT002 | erro | nível de ponteiro trocado: `lea [s]` = endereço de s (nível +1), `mov r, [s]` = conteúdo. Tipo do conteúdo de `s` inferido pelos usos (lea passado em `T**`, `mov [s], rax` após call que retorna `T*`) ou por `[types]`. Parâmetro repassado intacto por função asm herda o tipo e o achado vai para quem a chamou | o call que recebe o valor errado | `mov rdi, [renderer]` para `SDL_Renderer**`; antigo: `lea rdi, [ScoreValueOutput]` para `TTF_Text*` |
-| PRT003 | erro | parâmetro float/double sem o xmm correspondente definido, ou valor float (símbolo com literal float, ex. `dd 16.0`) em registrador inteiro de argumento. Win64: posição única por argumento | o call | — (sintético sobre LoadFont) |
-| PRT004 | erro | retorno testado com largura errada: bool testado além de AL; ponteiro/inteiro de 64 bits testado só em parte (al/ax/eax) | a instrução que testa | antigo: HUD.asm LoadFont `test al, al` após TTF_OpenFont |
-| MEM001 | erro | escrita com offset 0 e largura maior que o símbolo | a escrita | antigo: `mov [textColor], rdx` em `resb 4` |
-| MEM002 | erro | leitura com offset 0 e largura maior que o símbolo | a leitura | antigo: `mov rax, [score]` / `cmp rax, [hiscore]` em `dd` |
-| MEM003 | erro | acesso com offset constante > 0 e offset + largura > tamanho | o acesso | antigo: `mov r8d, [textColor + SDL_Color.a]` |
-| MEM004 | erro | instrução inteira com operando de memória sem `byte/word/dword/qword` e sem outro operando que defina o tamanho (o outro é imediato, ou não há: `inc/dec/not/neg`, shift por imediato): o NASM 3 assume byte sem avisar. Não reporta se o alvo é provadamente de 1 byte (símbolo `db`/`resb`, campo de struc `resb 1`); base em registrador sem símbolo/campo conhecido reporta. Fora: `push/pop/call/jmp [mem]` (64 bits), `lea`, SSE | a instrução | atual: game.asm `mov [current_level], 1`, `inc [current_level]`, `mov [total_balls], 0`; ball_animation.asm `mov [ball_counter], 0`, `mov [ball_animation_time], 0`; ball.asm `cmp [r9 + rax], 0/1` (bricks_hits) |
-| HYG001 | erro | extern não resolvido por: global de outro .asm, definição/declaração em `c_sources`/`c_include_dirs`, `known_externs` | linha do extern | atual: render.asm `extern ScoreValueTexture` |
-| HYG002 | aviso | `%define A B` (ramo `%if` ativo) em que B parece símbolo e não é extern, global nem label | linha do %define | antigo: HUD.asm `TTF_CloseFont_sysv` com extern `TTF_CloseFont_syv` |
-| STK006 | aviso | análise de pilha inconclusiva: salto indireto, ou call/ret/tail call em que RSP ficou desconhecido (alterado por registrador, `and` sem restauração) | o salto / o call / o ret; `related` = instrução que tornou RSP desconhecido | — (sintético) |
-| HYG003 | aviso | extern sem nenhuma referência depois do pré-processamento | linha do extern | atual: render.asm `IntToString`; HUD.asm `TTF_UpdateText_sysv`, `TTF_GetTextSize_sysv` |
-
-Tamanho de símbolo de dados: bytes até o próximo label da mesma seção (cobre `resb N`,
-`dd a, b`, macros como `SDL_FRECT`, `istruc`). Acessos com registrador de índice ou base
-que não é símbolo ficam fora das regras MEM. Saltos indiretos e RSP alterado por valor
-dinâmico tornam a análise daquele caminho inconclusiva (aviso, não erro; ID a definir na F2).
-
-Para C: integrar clang-tidy/cppcheck/sanitizers quando disponíveis, com a saída unificada
-no mesmo formato de relatório.
-
-Saídas: texto legível (com a cadeia de chamadas explicada), JSON e SARIF (para marcações
-no CLion/VS Code).
+Planos ainda abertos: integrar clang-tidy/cppcheck/sanitizers para C quando disponíveis, com a
+saída unificada no mesmo formato de relatório.
 
 ## Corpus de testes
 
@@ -257,29 +224,34 @@ tests/corpus/_shared/wrapper_sysv.c    protótipos do wrapper real, sem headers 
   catálogo; `bad` tem o próprio ID; `good` não tem marcador; rótulos de `detail` existem;
   caminhos existem; cada variante monta com NASM em win64 e elf64.
 
-| Caso | Arquivos | Achados esperados na variante bad |
-|---|---|---|
-| STK001 | game/ball/score/hud | STK001 ×2 (IntToString e TTF_SetTextString_sysv, com chain e origin), STK002 (Process_Ball) |
-| STK002 | 1 | STK002 (PlayAudio → MIX_PlayTrack_sysv) |
-| STK003 | 1 | STK003 (ret de UpdateLives) |
-| STK004 | 1 | STK004 ×2 (jae/jmp Continue) |
-| STK005 | 1 | STK005 (SDL_Log direto) |
-| STK006 | 1 | STK006 ×2 (call com RSP dinâmico, jmp por tabela) |
-| ABI001 | 1 | ABI001 (r12 em Brick) |
-| ABI002 | 1 | ABI002 (edx após AddScore) |
-| PRT001 | 1 | PRT001 (UpdateText) |
-| PRT002 | 1 | PRT002 ×2 (renderer; ScoreValueOutput via UpdateText) |
-| PRT003 | 1 | PRT003 (ptsize em esi) |
-| PRT004 | 1 | PRT004 ×2 (ponteiro em AL, bool em EAX) |
-| MEM001 | 1 | MEM001 |
-| MEM002 | 1 | MEM002 ×2 |
-| MEM003 | 1 | MEM003 |
-| MEM004 | 1 | MEM004 ×4 (`inc`/`mov` em `dd`, `cmp` com base em registrador); sem achado em `cmp` com reg, `db` e campo `resb 1` |
-| HYG001 | render/score | HYG001 (ScoreValueTexture) |
-| HYG002 | 1 | HYG002 + HYG001 + HYG003 (extern com typo) |
-| HYG003 | 1 | HYG003 (IntToString) |
+A tabela de casos (achados esperados na variante bad e o que a good protege) está em
+`docs/REGRAS.md`, seção "Corpus"; o teste de sincronia confere as contagens com os marcadores.
 
-## Achados conhecidos no Brick Smash atual (leitura manual, a confirmar pela ferramenta)
+Base de regressão em projeto real: `tests/fixtures/bricksmash_c524549` (src, includes, wrapper e
+CMakeLists do commit c524549 do Brick Smash, copiados com `git archive`, sem escrever nada no
+Brick Smash). O Brick Smash vivo mudou e hoje não tem achados, então os testes de lista exata
+(`test_stack.py`, `test_values.py`, `test_report.py`, mapeamento/parser) usam a cópia
+(`ASMDBG_BRICKSMASH` troca a pasta); só o autodetect com executável usa o projeto vivo
+(`ASMDBG_BRICKSMASH_LIVE`).
+
+## Achados conhecidos no Brick Smash
+
+Estado em 2026-11-24 (R1): o Brick Smash vivo (commit 0d7955b + alterações locais do usuário) dá
+**0 achados** com o `asmdbg.toml` antigo; com a regra nova `main = win64` dá 2, ambos em
+`src/main.asm:18` (`call create_window`): ABI001 (rsi, rdi) e ABI004 (xmm6–xmm15). `main` é
+chamada pela CRT na ABI Win64, que exige preservar esses registradores, e o código SysV chamado
+por ela os destrói. Correção sugerida ao usuário: salvar/restaurar rsi, rdi e xmm6–15 em `main`
+(push/pop e movdqu em slots de pilha) antes de `call create_window`.
+
+A cópia congelada (c524549) dá 114 achados, todos conferidos no fonte na R1 (lista fixada nos
+testes). Além dos já conhecidos: HUD.asm:94 `xor rsi, rax` depois de SDL_GetError (deveria ser
+`mov`; ABI002), HUD.asm:76 ponteiro de TTF_OpenFont testado em AL (PRT004), score.asm:16
+`add [score], rdi` em `dd` (MEM001), HYG004 em audio.asm (LoadWAV/FreeWAV) e ball.asm
+(`ball_active_collision`, definido só em game.asm), HYG005 em ball.asm:230.
+
+Histórico abaixo: levantamentos das fases F2–F4 sobre o estado do Brick Smash daquela época
+(números de linha daquele estado, não da cópia c524549).
+
 
 Visto pela F7 (mapa de DLLs do `asmdbg run`/UI no BrickSmash.exe): **o `harfbuzz.dll`
 carregado vem de `C:/Program Files/gstreamer/1.0/msvc_x86_64/bin/`** (junto com
@@ -359,7 +331,7 @@ Nada foi alterado no Brick Smash.
 |---|---|---|---|
 | F0 | Esqueleto do repo, especificação final do catálogo, corpus de testes (um caso mínimo por ID com exemplo real) e resultado esperado de cada um | `pytest` roda; corpus montado; testes esperados falham (RED) | Concluída (2026-11-21) |
 | F1 | Front-end NASM: leitura do compile_commands.json, `nasm -E` com os mesmos -D/-I, parser de instruções, labels (locais `.x`), seções, símbolos de dados com tamanho, struc/endstruc | Brick Smash inteiro parseado sem erro; tabela de símbolos confere com listagem `nasm -l` | Concluída (2026-11-21; conferência feita com a tabela de símbolos do objeto, ver "Parser e tabela de símbolos") |
-| F2 | CFG por função, rastreio do deslocamento de RSP (push/pop/sub/add/and/leave/mov rsp,rbp), propagação interprocedural a partir dos entry points; STK001–STK005 | Detecta a cadeia do crash do Brick Smash em uma cópia do estado antigo do código (corpus) | Concluída (2026-11-21) |
+| F2 | CFG por função, rastreio do deslocamento de RSP (push/pop/sub/add/and/leave/mov rsp,rbp), propagação interprocedural a partir dos entry points; STK001–STK007 | Detecta a cadeia do crash do Brick Smash em uma cópia do estado antigo do código (corpus) | Concluída (2026-11-21; STK007 acrescentada depois) |
 | F3 | Protótipos C via libclang; modelos SysV/Win64; regras por símbolo; PRT001–PRT004, ABI001–ABI002 | Casos PRT do corpus detectados; sem falsos positivos no Brick Smash atual além dos conhecidos | Concluída (2026-11-21) |
 | F4 | MEM001–MEM004, HYG001–HYG003; CLI `asmdbg check`; relatórios texto/JSON/SARIF; asmdbg.toml; supressões | Rodar no Brick Smash e em um segundo projeto; SARIF abre no CLion/VS Code | Concluída (2026-11-21; segundo projeto = `examples/crashdemo`; abrir o SARIF no CLion/VS Code fica para o usuário conferir, ver Dúvidas) |
 | F5 | Backend gdb MI: sessão, breakpoints, step, leitura de registradores/memória/bt; "explicar crash" (instrução que falhou, movaps desalinhado, origem do ponteiro); mapa de DLLs carregadas e de onde vieram | `asmdbg run` reproduz e explica o crash antigo do harfbuzz | Concluída (2026-11-21) com o `examples/crashdemo` (mesma classe de crash); o build do Brick Smash antigo fica pendente (ver Dúvidas) |
@@ -367,6 +339,7 @@ Nada foi alterado no Brick Smash.
 | F7 | UI desktop MVP (referência: MonitorVGA): código asm/C com breakpoints na margem, disassembly, step/continue, registradores com destaque de mudança e RSP mod 16, bt clicável; abrir projeto (asmdbg.toml/CMake do CLion) ou executável | Depurar o Brick Smash só pela UI | Concluída (2026-11-21): breakpoint em window.asm, passo por linha .asm, pilha até main/CRT no BrickSmash.exe real; clique humano pendente de conferência do usuário |
 | F8 | UI avançada: pilha visual por frame com alinhamento, memória tipada por símbolos/struc, xmm como float, achados do analisador no código, console gdb | — | Concluída (2026-11-21) |
 | F9 | Empacotamento (pip/pipx), documentação de uso, validação em outro projeto | Instalação limpa em outra máquina/projeto | Concluída (2026-11-21) nesta máquina: venv limpo + `pip install .` + UI publicada fora do repositório; outra máquina fica com o usuário |
+| R1 | Revisão das regras existentes (sem regras novas): falsos positivos/negativos, especificação única, corpus completo, base de regressão congelada | Todo ID com caso bad/good; FPs e FNs da revisão cobertos por teste; docs sincronizados por teste | Concluída (2026-11-24) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
 F7–F9 só valem se a UI própria trouxer o que o CLion não oferece para assembly (pilha
@@ -395,8 +368,8 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Dúvidas abertas (para o usuário responder)
 
-1. (F2) STK004 no Brick Smash: o `Continue` compartilhado gera 11 avisos. Manter como aviso,
-   ou suprimir por padrão quando o label alvo termina em `ret` sem mexer na pilha?
+1. (F2, resolvida na R1) STK004 do `Continue` compartilhado: continua aviso (um por salto); o
+   objeto do achado é o label, então `"src/ball.asm:Continue" = "STK004"` suprime os 11 de uma vez.
 2. (F2) `call` indireto (`call rax`/`call [x]`) é tratado como destino externo com
    `default_abi` (alinhamento checado). Ok?
 3. (F3) O leitor de protótipos é próprio (sem libclang, nenhuma dependência nova); cobre o
@@ -406,8 +379,7 @@ ausência de falso positivo das famílias já implementadas.
    não dá para conferir daqui: gere com `asmdbg check ... --format sarif -o asmdbg.sarif`
    e confira se as marcações aparecem. Existe um segundo projeto NASM real para validar,
    além do `examples/crashdemo`?
-5. (F4) audio.asm tem `global LoadWAV` sem o label: criar uma regra (HYG004 "global sem
-   definição")?
+5. (F4, resolvida) HYG004 "global sem definição" existe e acusa `global LoadWAV`.
 6. (F5) O critério original era reproduzir o crash antigo do harfbuzz no Brick Smash. O
    código antigo não existe como commit (o corpus é reconstruído) e não posso compilar
    dentro do Brick Smash. Usei o `examples/crashdemo` (mesma classe). Quer que eu monte um
@@ -423,7 +395,7 @@ ausência de falso positivo das famílias já implementadas.
    palavra (abre a memória tipada do símbolo), "Abrir no CLion". Testei por protocolo e por
    captura de tela, não por cliques reais.
 
-## Estado: todas as fases concluídas (F0–F9)
+## Estado: fases F0–F9 e revisão R1 concluídas
 
 Próximos passos dependem das respostas em "Dúvidas abertas". Sugestões de continuação:
 build do Brick Smash fora da árvore para validar o `asmdbg run` no crash do UpdateHiScore;
@@ -676,3 +648,59 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   instalado: abriu o crashdemo, F5, crash explicado na tela. `pytest` 395 passed.
 - Pendências: instalação em outra máquina; validação manual da UI com cliques; respostas
   das Dúvidas abertas.
+
+### Sessão 5 — 2026-11-24 — R1 (revisão das regras existentes) — concluída
+- Pedido do usuário: análise das regras existentes (sem regras novas) e depois todas as
+  correções, com especificação sempre atualizada.
+- Feito (base):
+  - `Finding.subject` (objeto do achado) e `dedup_key()`: dois registradores na mesma linha são
+    dois achados; supressão por nome.
+  - `[suppress]`: alvo = `*`, linha, função ou objeto; arquivo com glob; chave sem `:` ou ID
+    desconhecido = erro. `load_units` sem fontes = erro (antes dava "0 achados" com caminho errado).
+  - `Program.function_abi`: `[[abi_rule]]` vale para a definição de funções (main = win64);
+    asmdbg.toml de exemplo e autodetect da UI ganharam a regra de `main`.
+  - `Program.jump_targets` e `MemoryRules.window`: heurísticas de array só olham o bloco que
+    domina o acesso (para em label alvo de salto, jmp, call, ret).
+- Feito (regras):
+  - STK001: tail call indireto (`jmp rax`/`jmp [ptr]` com pilha vazia) checado como externo;
+    mensagem conta as outras cadeias que chegam ao mesmo call (antes só a primeira aparecia).
+  - STK002: um achado por função (antes um por call), `related` = causa + outros calls.
+  - STK004: inclui label local de outra função (`Outra.x`) e outra unidade; objeto = label.
+  - STK006: só tabela de saltos ou salto indireto com pilha não vazia.
+  - STK007/STK008: escrita classificada por `writes_memory`; STK008 acusa escrita que cruza RSP.
+  - FLAGS001: comparação consumida (Jcc/setcc/cmovcc/adc) não gera achado em `dec; jnz`
+    seguinte (falso positivo confirmado); inc/dec preservam CF; lista de escritores completa
+    (bsf/popcnt/shld/xadd/cmpxchg/BMI/ptest...); `related` = instrução intermediária.
+  - ABI001/ABI004: salvar/restaurar por `mov`/`movdqu` em slot de pilha conta (falsos
+    positivos confirmados no prólogo Win64 e em todo save de xmm6); callee de outra ABI que
+    destrói callee-saved da função é acusado no call; um achado por local, com os registradores.
+  - ABI003: tail call; `popf` deixa DF desconhecido; call limpa DF.
+  - PRT003: xmm de parâmetro float nunca definido (e que não é argumento da função).
+  - PRT004: retorno copiado para outro registrador (inclusive cópia de 32 bits); int32 testado
+    em 64 bits.
+  - Fluxo de valores: função sem ponto fixo não gera achados (antes: resultado parcial em silêncio).
+  - MEM: larguras SSE/AVX por tabela + registrador vetorial (ymm = 32); MEM008 com tabela única
+    (legacy SSE de 128 bits exceto os não alinhados; VEX vmovaps/vmovdqa/vmovnt*); MEM006 com
+    offset dentro do campo (`[r + S.campo + 12]`); MEM007 compara com o elemento do campo
+    (campo-array `resb 16` não é parcial) e só com tamanho explícito (como o plano previa);
+    MEM003 com offset negativo; leitura/escrita por `writes_memory` (mul/div [mem] = leitura,
+    xchg = escrita); MEM010 reconhece escala por shl/lea; `equality_only_index_guard` (código
+    morto sem ID) removido.
+  - HYG: known_externs com curinga; HYG004 também para global + extern do mesmo nome.
+  - Catálogo: títulos com acentuação, fase "pós-F9" nas regras criadas depois da F9.
+- Feito (testes e documentação):
+  - Corpus para STK007, STK008, FLAGS001, ABI003, ABI004, MEM008, MEM010 (o teste "toda regra
+    tem caso" estava vermelho) e regressões em STK004, STK006, PRT004; marcador `EXPECT` aceita
+    IDs com mais de 3 letras (FLAGS001).
+  - `tests/test_rule_hardening.py` (11 testes), `tests/test_docs_sync.py` (3).
+  - Cópia congelada do Brick Smash c524549 em `tests/fixtures/`; listas de achados refixadas e
+    conferidas no fonte (114 achados).
+  - `docs/REGRAS.md` = especificação única; README com tabela completa (30 regras) e sintaxe
+    nova de `[suppress]`.
+- Verificado: `pytest` inteiro verde (599 passed); `asmdbg check` no Brick Smash vivo
+  (2 achados reais em main.asm, ver "Achados conhecidos") e no crashdemo. Brick Smash não foi
+  alterado (só leitura e `git archive` para stdout).
+- Pendências: usuário decidir a correção de `main` no Brick Smash; MEM008 para símbolos de dados
+  exigiria modelar o alinhamento de seção (não feito); ABI002 continua tratando registrador
+  escrito por função asm interna como saída dela (decisão da F3 mantida; anotação explícita de
+  saídas seria funcionalidade nova).

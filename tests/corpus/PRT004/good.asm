@@ -6,6 +6,7 @@ default rel
 
 global LoadFont
 global RenderText
+global KeepFont
 extern TTF_OpenFont_sysv
 extern TTF_DrawRendererText_sysv
 
@@ -55,4 +56,19 @@ RenderText:
 
     .error:
         mov dword [text_failed], 1
+        ret
+
+KeepFont:
+    sub rsp, 8
+        lea rdi, [arialFont]
+        movss xmm0, [defaultFontSize]
+        call TTF_OpenFont_sysv
+    add rsp, 8
+    mov rcx, rax
+    test rcx, rcx
+    jz .error
+    mov [defaultFontFace], rcx
+    ret
+
+    .error:
         ret

@@ -41,6 +41,7 @@ def to_dict(f: Finding) -> dict:
         "message": f.message,
         "location": _loc(f.location.file, f.location.line),
         "function": f.function,
+        "subject": f.subject,
         "chain": f.chain,
         "origin": _loc(f.origin.file, f.origin.line) if f.origin else None,
         "related": [_loc(r.file, r.line) for r in f.related],

@@ -16,6 +16,10 @@ c_sources = ["wrapper/wrapper_sysv.c"]   # prototipos/definicoes a cruzar com os
 c_include_dirs = ["external/SDL/include", "external/SDL_ttf/include"]
 known_externs = ["printf"]               # simbolos de bibliotecas sem prototipo disponivel
 
+[[abi_rule]]                             # main e chamada pela CRT na ABI da plataforma (Win64):
+match = "main"                           # tem de preservar rsi/rdi/xmm6-15, que o codigo SysV destroi
+abi = "win64"
+
 [[abi_rule]]                             # regra por padrao de simbolo (fnmatch)
 match = "*_sysv"
 abi = "sysv"

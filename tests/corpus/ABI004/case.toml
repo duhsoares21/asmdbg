@@ -1,0 +1,14 @@
+id = "ABI004"
+title = "XMM6-XMM15 nao preservado pela funcao Win64"
+origin = """Caso sintetico: funcao Win64 usa xmm6 como temporario."""
+notes = """XMM6-15 so podem ser salvos pela memoria (movdqu/movaps [rsp+k]); salvar e restaurar assim conta. O good tambem cobre rbx salvo no home area ([rsp+8]) por mov."""
+
+[project]
+default_abi = "win64"
+internal_abi = "win64"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

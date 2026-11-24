@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import re
 
 from asmdbg.analysis.program import Program
@@ -54,14 +55,14 @@ class HygieneRules:
     def __init__(self, prog: Program, protos: CProtos):
         self.p = prog
         self.protos = protos
-        self.known = set(prog.cfg.known_externs)
+        self.known = list(prog.cfg.known_externs)  # aceita curinga fnmatch (ex.: "SDL_*")
 
     def resolved(self, name: str) -> bool:
         return (
             name in self.p.global_defs
             or name in self.protos.funcs
             or name in self.protos.variables
-            or name in self.known
+            or any(fnmatch.fnmatchcase(name, k) for k in self.known)
         )
 
     def run(self) -> list[Finding]:
@@ -69,6 +70,18 @@ class HygieneRules:
         used_at: dict[SrcPos, bool] = {}
         extern_names: dict[SrcPos, str] = {}
         for u in self.p.units:
+            for st in u.table.statements:
+                if st.label is not None and not st.label.colon and st.op is None:
+                    f = Finding("HYG005", self.p.location(st.site),
+                                f"label {st.label.name} sem ':'; o NASM aceita a forma, mas use dois-pontos para deixar a definicao explicita",
+                                subject=st.label.name)
+                    out.setdefault(f.dedup_key(), f)
+            for name, site in u.table.globals.items():
+                sym = u.table.symbols.get(name)
+                if sym is None or sym.kind == "extern":
+                    f = Finding("HYG004", self.p.location(site), f"global {name} declarado sem label ou definicao correspondente",
+                                subject=name)
+                    out.setdefault(f.dedup_key(), f)
             refs = set()
             for st in u.table.statements:
                 refs.update(_expr_symbols(st.op))
@@ -79,13 +92,13 @@ class HygieneRules:
             loc = self.p.location(site)
             if not self.resolved(name):
                 f = Finding("HYG001", loc, f"extern {name} nao e definido em nenhum .asm (global), nos fontes/headers C "
-                            "nem em known_externs")
-                out.setdefault(f.key(), f)
+                            "nem em known_externs", subject=name)
+                out.setdefault(f.dedup_key(), f)
             if not used_at[site]:
-                f = Finding("HYG003", loc, f"extern {name} declarado e nunca usado")
-                out.setdefault(f.key(), f)
+                f = Finding("HYG003", loc, f"extern {name} declarado e nunca usado", subject=name)
+                out.setdefault(f.dedup_key(), f)
         for f in self.defines():
-            out.setdefault(f.key(), f)
+            out.setdefault(f.dedup_key(), f)
         return list(out.values())
 
     def defines(self) -> list[Finding]:
@@ -115,7 +128,8 @@ class HygieneRules:
                     continue
                 seen.add((d.pos.file, d.pos.line))
                 out.append(Finding("HYG002", self.p.location(d.pos),
-                                   f"%define {parts[0]} aponta para {value}, que nao e extern, global nem label"))
+                                   f"%define {parts[0]} aponta para {value}, que nao e extern, global nem label",
+                                   subject=parts[0]))
         return out
 
 

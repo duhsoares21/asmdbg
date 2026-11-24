@@ -4,6 +4,8 @@ default rel
 
 global Ball_Wall_Collision
 global Ball_Brick_Collision
+global Ball_Paddle_Collision
+global Bounce
 
 section .data
     ball_x dd 0.0
@@ -27,3 +29,13 @@ Ball_Brick_Collision:
     mov [destroyed_bricks], eax
 Continue:
     ret
+
+Ball_Paddle_Collision:
+    test eax, eax
+    jz Bounce.skip                      ; EXPECT: STK004
+    ret
+
+Bounce:
+    inc eax
+    .skip:
+        ret

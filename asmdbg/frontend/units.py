@@ -171,4 +171,7 @@ def load_units(cfg: ProjectConfig) -> list[NasmUnit]:
                 nasm=_nasm_executable(cfg.nasm),
             )
         )
+    if not units:
+        # Sem fontes o check diria "0 achados" para um caminho errado: tem de ser erro.
+        raise ValueError(f"nenhum fonte .asm encontrado (sources/build_dir) a partir de {cfg.root}")
     return units

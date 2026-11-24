@@ -157,12 +157,37 @@ class Program:
 
     def abi_of(self, name: str | None, internal: bool) -> str:
         if internal:
-            return self.cfg.internal_abi
+            return self.function_abi(name)
         if name is not None:
             for r in self.cfg.abi_rules:
                 if fnmatch.fnmatchcase(name, r.match):
                     return r.abi
         return self.cfg.default_abi
+
+    def function_abi(self, name: str | None) -> str:
+        """ABI de uma funcao asm do projeto: [[abi_rule]] que case com o nome dela (ex.: main,
+        chamada pela CRT na ABI da plataforma), senao internal_abi."""
+        if name is not None:
+            for r in self.cfg.abi_rules:
+                if fnmatch.fnmatchcase(name, r.match):
+                    return r.abi
+        return self.cfg.internal_abi
+
+    def jump_targets(self, unit: int) -> set[int]:
+        """Instrucoes (statement) alvo de jmp/jcc nesta unidade."""
+        cache = self.__dict__.setdefault("_jt_cache", {})
+        if unit not in cache:
+            out: set[int] = set()
+            view = self.units[unit]
+            for sec in view.order.values():
+                for i in sec:
+                    op = view.st(i).op
+                    if isinstance(op, Instruction) and op.mnemonic != "call" and (op.mnemonic == "jmp" or op.mnemonic in JCC):
+                        t = self.target(unit, op)
+                        if t.unit == unit and t.index is not None:
+                            out.add(t.index)
+            cache[unit] = out
+        return cache[unit]
 
     def target(self, unit: int, ins: Instruction) -> Target:
         name = branch_symbol(ins)

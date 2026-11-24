@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 
 from asmdbg.abi.models import ABIS, RETURN_REGS, Abi
 from asmdbg.analysis.program import JCC, RETS, STOPS, Function, Program, Target
+from asmdbg.analysis.memory import access_width
 from asmdbg.analysis.regs import effects, family
 from asmdbg.cprotos.cparse import CFunc, CProtos, CType, load_protos
 from asmdbg.findings import Finding
@@ -34,6 +35,7 @@ class Val:
     kind: str  # entry | imm | addr | load | ret | out | clob | unk
     data: object = None
     site: Site | None = None
+    bits: int = 64  # ret copiado por registrador menor (mov ebx, eax): so os bits baixos sobrevivem
 
 
 UNK = Val("unk")
@@ -94,6 +96,7 @@ class FuncResult:
     func: Function
     states: dict[int, RState] = field(default_factory=dict)  # estado de entrada por instrucao
     rets: list[tuple[int, RState]] = field(default_factory=list)
+    converged: bool = True  # False = limite de iteracoes atingido: achados da funcao nao sao confiaveis
 
 
 class ValueAnalysis:
@@ -106,6 +109,8 @@ class ValueAnalysis:
         self.results: dict = {}
         self.content: dict[SymKey, CType] = {}
         self.inherited: dict = {}  # FuncKey -> {registrador: CType}
+        self.abi: Abi = self.internal_abi  # ABI da funcao sendo analisada (function_abi)
+        self.unconverged: set = set()  # FuncKey sem ponto fixo (achados omitidos)
         for name, t in cfg.types.items():
             ct = self.protos.ctype(t)
             for u in prog.units:
@@ -166,10 +171,14 @@ class ValueAnalysis:
         abi = ABIS[self.p.abi_of(name, False)]
         return CalleeEffect(frozenset(abi.caller_saved - RETURN_REGS), frozenset())
 
+    def func_abi(self, f: Function) -> Abi:
+        return ABIS[self.p.function_abi(f.name)]
+
     # ------------------------------------------------------------ ponto fixo
     def run(self) -> list[Finding]:
         funcs = sorted(self.p.functions.values(), key=lambda f: (f.key.unit, f.label_index))
-        for _ in range(10):
+        changed = True
+        for _ in range(30):
             changed = False
             for f in funcs:
                 res = self.analyze(f)
@@ -180,13 +189,20 @@ class ValueAnalysis:
                     changed = True
             if not changed:
                 break
-        for _ in range(10):
+        if changed:  # efeitos entre funcoes nao estabilizaram: nada e confiavel
+            self.unconverged |= {f.key for f in funcs}
+        for _ in range(30):
             if not self.collect_evidence(funcs):
                 break
         out: dict = {}
         for f in funcs:
-            for fd in self.check(self.results[f.key]):
-                out.setdefault(fd.key(), fd)
+            res = self.results[f.key]
+            if not res.converged:
+                self.unconverged.add(f.key)
+            if f.key in self.unconverged:
+                continue
+            for fd in self.check(res):
+                out.setdefault(fd.dedup_key(), fd)
         return list(out.values())
 
     def entry_state(self) -> RState:
@@ -197,6 +213,7 @@ class ValueAnalysis:
         res = FuncResult(f)
         if f.entry is None:
             return res
+        self.abi = self.func_abi(f)
         unit = f.key.unit
         view = self.p.units[unit]
         work = [(f.entry, self.entry_state())]
@@ -209,7 +226,8 @@ class ValueAnalysis:
                 if new.key() == old.key():
                     continue
                 visits[i] = visits.get(i, 0) + 1
-                if visits[i] > 20:
+                if visits[i] > 50:
+                    res.converged = False
                     continue
                 s = new
             res.states[i] = s
@@ -244,7 +262,7 @@ class ValueAnalysis:
         def setv(r: str, v: Val) -> None:
             ns.regs[r] = v
             ns.defs[r] = site
-            if r in self.internal_abi.callee_saved and r not in ns.first and v != Val("entry", r):
+            if r in self.abi.callee_saved and r not in ns.first and v != Val("entry", r):
                 ns.first[r] = site
 
         if m == "call":
@@ -254,6 +272,10 @@ class ValueAnalysis:
                 if r in ns.regs:
                     ns.regs[r] = Val("clob", name, site)
                     ns.defs[r] = site
+                    # callee com outra ABI destroi um registrador que ESTA funcao tem de preservar
+                    # (ex.: main Win64 chamando codigo SysV, que destroi rsi/rdi/xmm6-15)
+                    if r in self.abi.callee_saved and r not in ns.first:
+                        ns.first[r] = site
             for r in eff.outputs:
                 ns.regs[r] = Val("out", (name, r), site)
                 ns.defs[r] = site
@@ -276,7 +298,7 @@ class ValueAnalysis:
             if r and r != "rsp":
                 ns.regs[r] = v
                 ns.defs[r] = site
-                if r in self.internal_abi.callee_saved and v != Val("entry", r) and r not in ns.first:
+                if r in self.abi.callee_saved and v != Val("entry", r) and r not in ns.first:
                     ns.first[r] = site
             return ns
         if m == "leave":
@@ -300,12 +322,29 @@ class ValueAnalysis:
             ns.fpd = ns.d
             setv("rbp", UNK)
             return ns
+        slot = self.stack_slot(unit, ns, dst) if isinstance(dst, Mem) else None
+        if slot is not None:
+            width = access_width(ins, dst) or 16
+            # escrita em [entrada - slot, +width) invalida slots que ela sobrepoe
+            ns.slots = {k: v for k, v in ns.slots.items()
+                        if not (-k < -slot + width and -slot < -k + _slot_width(v))}
+            if len(ops) == 2 and isinstance(ops[1], Reg) and self._full_move(m, ops[1]):
+                ns.slots[slot] = ns.regs.get(family(ops[1]) or "", UNK)  # salva registrador na pilha
+                return ns
+        src0 = ops[1] if len(ops) > 1 else None
+        if isinstance(dst, Reg) and isinstance(src0, Mem) and self._full_move(m, dst):
+            sl = self.stack_slot(unit, ns, src0)
+            if sl is not None and family(dst):
+                setv(family(dst) or "", ns.slots.get(sl, UNK))  # restaura (ou le) slot da pilha
+                return ns
         e = effects(ins)
         src = ops[1] if len(ops) > 1 else None
         r = family(dst)
         if r is not None and m in ("mov", "movss", "movsd", "movd", "movq", "movaps", "movups", "lea") and len(ops) == 2:
             if isinstance(src, Reg) and family(src):
                 v = ns.regs.get(family(src) or "", UNK)
+                if v.kind == "ret" and isinstance(dst, Reg) and dst.reg.bank == "gpr" and dst.reg.width < v.bits:
+                    v = Val(v.kind, v.data, v.site, dst.reg.width)
                 setv(r, v)
                 return ns
             if isinstance(src, Imm) and m == "mov":
@@ -324,11 +363,38 @@ class ValueAnalysis:
                 setv(w, Val("unk", None, site))
         return ns
 
+    def stack_slot(self, unit: int, s: RState, mem: Mem) -> int | None:
+        """Chave do slot de pilha (mesma escala de 'd' do push) para [rsp+k] / [rbp+k]."""
+        if mem.index is not None or mem.base is None or mem.base.family not in ("rsp", "rbp"):
+            return None
+        k = 0
+        if mem.disp is not None:
+            try:
+                v = evaluate(mem.disp.node, self.p.units[unit].table.lookup)
+            except (Unresolved, ExprError):
+                return None
+            if not isinstance(v, int):
+                return None
+            k = v
+        depth = s.d if mem.base.family == "rsp" else s.fpd
+        return None if depth is None else depth - k
+
+    @staticmethod
+    def _full_move(m: str, reg: Reg) -> bool:
+        """mov de registrador inteiro (64 bits) ou xmm completo (128 bits) de/para a memoria."""
+        if reg.reg.bank == "gpr":
+            return m == "mov" and reg.reg.width == 64
+        if reg.reg.bank == "xmm":
+            return m in ("movdqu", "movdqa", "movups", "movaps", "movupd", "movapd",
+                         "vmovdqu", "vmovdqa", "vmovups", "vmovaps", "vmovupd", "vmovapd")
+        return False
+
     def summarize(self, res: FuncResult) -> CalleeEffect:
         destroyed: set[str] = set()
         defined: set[str] = set()
+        abi = self.func_abi(res.func)
         for _i, s in res.rets:
-            for r in self.internal_abi.caller_saved | {"rax", "xmm0"}:
+            for r in abi.caller_saved | {"rax", "xmm0"}:
                 v = s.regs.get(r, UNK)
                 if v == Val("entry", r):
                     continue
@@ -399,7 +465,8 @@ class ValueAnalysis:
                         if v.kind == "addr" and ty.is_ptr and v.data not in self.content:
                             self.content[v.data] = self.deref(ty)  # type: ignore[index]
                             changed = True
-                        if v.kind == "entry" and v.data in self.internal_abi.int_args + self.internal_abi.float_args:
+                        fabi = self.func_abi(f)
+                        if v.kind == "entry" and v.data in fabi.int_args + fabi.float_args:
                             inh = self.inherited.setdefault(f.key, {})
                             if v.data not in inh:
                                 inh[v.data] = ty  # type: ignore[index]
@@ -421,10 +488,12 @@ class ValueAnalysis:
         unit = f.key.unit
         view = self.p.units[unit]
 
-        def fd(id_: str, i: int, msg: str, related: list[Site] | None = None) -> None:
+        fabi = self.func_abi(f)
+
+        def fd(id_: str, i: int, msg: str, related: list[Site] | None = None, subject: str | None = None) -> None:
             owner = self.p.owner(unit, i) or f
             out.append(Finding(id_, self.p.location(self.p.site(unit, i)), msg, owner.name,
-                               related=[self.p.location(self.p.site(*r)) for r in related or []]))
+                               related=[self.p.location(self.p.site(*r)) for r in related or []], subject=subject))
 
         for i, s in sorted(res.states.items()):
             ins = view.instr(i)
@@ -435,40 +504,58 @@ class ValueAnalysis:
                 for r in sorted(e.reads):
                     v = s.regs.get(r)
                     if v is not None and v.kind == "clob" and v.site is not None:
-                        fd("ABI002", i, f"{r} lido depois de call {v.data or '(indireto)'}, que o destroi", [v.site])
+                        fd("ABI002", i, f"{r} lido depois de call {v.data or '(indireto)'}, que o destroi "
+                           "(em pelo menos um caminho)", [v.site], subject=r)
             if m in ("test", "cmp"):
                 self._prt004(fd, i, ins, s)
             if m == "call":
-                self._call_checks(fd, unit, i, ins, s)
+                self._call_checks(fd, unit, i, ins, s, fabi)
+        # um achado por (regra, local da primeira escrita), com todos os registradores e rets
+        groups: dict[tuple[str, Site], tuple[set[str], set[Site]]] = {}
         for i, s in res.rets:
-            for r in sorted(self.internal_abi.callee_saved):
+            for r in sorted(fabi.callee_saved):
                 v = s.regs.get(r, UNK)
                 if v != Val("entry", r) and r in s.first:
-                    fu, fi = s.first[r]
-                    owner = self.p.owner(fu, fi) or f
-                    out.append(Finding("ABI001", self.p.location(self.p.site(fu, fi)),
-                                       f"{r} (callee-saved) alterado e nao restaurado antes do ret", owner.name,
-                                       related=[self.p.location(self.p.site(unit, i))]))
+                    rule = "ABI004" if fabi.name == "win64" and r.startswith("xmm") else "ABI001"
+                    regs, rets = groups.setdefault((rule, s.first[r]), (set(), set()))
+                    regs.add(r)
+                    rets.add((unit, i))
+        for (rule, (fu, fi)), (regs, rets) in sorted(groups.items()):
+            owner = self.p.owner(fu, fi) or f
+            names = sorted(regs, key=lambda r: (len(r), r))
+            kind = "callee-saved Win64" if rule == "ABI004" else "callee-saved"
+            ins = self.p.units[fu].instr(fi)
+            how = f" pelo call {self.p.target(fu, ins).name or '(indireto)'}" if ins.mnemonic == "call" else ""
+            out.append(Finding(rule, self.p.location(self.p.site(fu, fi)),
+                               f"{', '.join(names)} ({kind}) alterado(s){how} e nao restaurado(s) antes do ret",
+                               owner.name, related=[self.p.location(self.p.site(*r)) for r in sorted(rets)],
+                               subject=",".join(names)))
         return out
 
     def _prt004(self, fd, i: int, ins: Instruction, s: RState) -> None:
+        """Retorno (em rax ou copiado para outro registrador) testado com largura errada."""
         for op in ins.operands:
-            if not (isinstance(op, Reg) and op.reg.family == "rax" and op.reg.bank == "gpr"):
+            if not (isinstance(op, Reg) and op.reg.bank == "gpr"):
                 continue
-            v = s.regs.get("rax", UNK)
+            v = s.regs.get(op.reg.family, UNK)
             if v.kind != "ret":
-                return
-            cls, ct = self.vtype(v)
+                continue
+            _cls, ct = self.vtype(v)
             if ct is None:
-                return
-            w = op.reg.width
-            if ct.kind == "bool" and w > 8:
-                fd("PRT004", i, f"retorno bool de {v.data} testado em {op.reg.name} (so AL e definido)")
+                continue
+            w = min(op.reg.width, v.bits)
+            via = op.reg.name if v.bits >= op.reg.width else f"{op.reg.name} (copia de {v.bits} bits)"
+            if ct.kind == "bool" and op.reg.width > 8:
+                fd("PRT004", i, f"retorno bool de {v.data} testado em {op.reg.name} (so AL e definido)",
+                   subject=op.reg.family)
             elif (ct.kind == "ptr" or (ct.kind == "int" and ct.bits == 64)) and w < 64:
-                fd("PRT004", i, f"retorno de 64 bits ({ct}) de {v.data} testado so em {op.reg.name}")
+                fd("PRT004", i, f"retorno de 64 bits ({ct}) de {v.data} testado so em {via}", subject=op.reg.family)
+            elif ct.kind == "int" and ct.bits == 32 and op.reg.width == 64 and v.bits == 64:
+                fd("PRT004", i, f"retorno de 32 bits ({ct}) de {v.data} testado em {op.reg.name}: "
+                   "os bits 32-63 nao sao definidos pela ABI", subject=op.reg.family)
             return
 
-    def _call_checks(self, fd, unit: int, i: int, ins: Instruction, s: RState) -> None:
+    def _call_checks(self, fd, unit: int, i: int, ins: Instruction, s: RState, fabi: Abi) -> None:
         t, name, internal = self.callee(unit, ins)
         params, abi, fn = self.signature(unit, t, name, internal)
         if not params and fn is None:
@@ -482,7 +569,11 @@ class ValueAnalysis:
             rel = [v.site] if v.site else []
             if ty.kind == "float":
                 if cls == "clob":
-                    fd("PRT003", i, f"parametro float de {label} em {reg}, destruido por call anterior", rel)
+                    fd("PRT003", i, f"parametro float de {label} em {reg}, destruido por call anterior", rel,
+                       subject=reg)
+                elif v.kind == "entry" and v.data not in fabi.float_args:
+                    fd("PRT003", i, f"parametro float de {label} em {reg}, que nao foi definido nesta funcao "
+                       "(nem e argumento dela)", subject=reg)
                 continue
             if cls == "float":
                 fd("PRT003", i, f"valor float em {reg}, parametro inteiro/ponteiro ({ty}) de {label}", rel)
@@ -513,6 +604,12 @@ class ValueAnalysis:
             v = s.regs.get(reg, UNK)
             if v.kind == "load" and self.is_float_symbol(v.data) and v.site is not None:  # type: ignore[arg-type]
                 fd("PRT003", i, f"valor float em {reg} (registrador inteiro) na chamada de {label}", [v.site])
+
+
+def _slot_width(v: Val) -> int:
+    """Bytes ocupados por um valor salvo na pilha (xmm = 16, resto = 8)."""
+    reg = v.data if v.kind == "entry" else None
+    return 16 if isinstance(reg, str) and reg.startswith("xmm") else 8
 
 
 def _cls(t: CType) -> str:

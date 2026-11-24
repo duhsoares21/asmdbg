@@ -25,6 +25,9 @@ class Finding:
     chain: list[str] = field(default_factory=list)
     # STK001: call onde o desalinhamento foi introduzido sem compensacao.
     origin: Location | None = None
+    # Objeto do achado (registrador, extern, label, simbolo): distingue achados do mesmo ID
+    # na mesma linha e permite suprimir por nome em [suppress] ("arquivo:nome").
+    subject: str | None = None
 
     @property
     def severity(self) -> Severity:
@@ -32,3 +35,7 @@ class Finding:
 
     def key(self) -> tuple[str, str, int]:
         return (self.id, self.location.file, self.location.line)
+
+    def dedup_key(self) -> tuple[str, str, int, str | None]:
+        """Identidade usada para eliminar duplicatas (mesmo ID, linha e objeto)."""
+        return (*self.key(), self.subject)

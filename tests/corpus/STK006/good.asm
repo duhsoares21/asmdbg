@@ -4,7 +4,11 @@ default rel
 
 global Grow
 global Dispatch
+global Thunk
 extern consume
+
+section .data
+    handler dq Grow
 
 section .text
 
@@ -24,3 +28,7 @@ Dispatch:
     test rdi, rdi
     jz Grow
     jmp Grow
+
+Thunk:
+    mov rax, [handler]
+    jmp rax                             ; tail call indireto, RSP alinhado: analisavel

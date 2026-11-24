@@ -79,6 +79,9 @@ def autodetect(folder: Path) -> dict:
                 data["abi_rule"].append({"match": name, "abi": "sysv"})
         notes.append("wrappers sysv_abi encontrados: ABI interna = sysv, regra *_sysv"
                      + (f" + {len(data['abi_rule']) - 1} funcao(oes) sysv sem o sufixo" if len(data["abi_rule"]) > 1 else ""))
+        if data["default_abi"] != "sysv":
+            # main e chamada pela CRT na ABI da plataforma, nao na ABI interna
+            data["abi_rule"].insert(0, {"match": "main", "abi": data["default_abi"]})
     else:
         data["internal_abi"] = data["default_abi"]
     data["known_externs"] = ["printf", "puts", "putchar", "sprintf", "snprintf", "malloc", "calloc", "realloc", "free",

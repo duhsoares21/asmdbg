@@ -2,21 +2,44 @@
 
 from __future__ import annotations
 
+import fnmatch
+
+from asmdbg.catalog import RULES
 from asmdbg.config import ProjectConfig
 from asmdbg.findings import Finding
 
 
 def _suppressed(cfg: ProjectConfig, f: Finding) -> bool:
-    """[suppress] "arquivo:simbolo" = "ID" (ou "ID1,ID2"); simbolo = funcao do achado ou '*'."""
+    """[suppress] "arquivo:alvo" = "ID" (ou "ID1,ID2").
+
+    arquivo: caminho relativo a raiz (aceita glob fnmatch). alvo: '*', numero de linha, funcao
+    do achado ou objeto do achado (registrador, extern, label, simbolo: Finding.subject; quando o
+    achado agrupa varios, como ABI001 'rsi,rdi', basta um deles).
+    """
     for key, ids in cfg.suppress.items():
-        file, _, sym = key.rpartition(":")
-        if file != f.location.file:
+        file, _, target = key.rpartition(":")
+        if not fnmatch.fnmatchcase(f.location.file, file):
             continue
-        if sym not in ("*", f.function or ""):
+        subjects = (f.subject or "").split(",")
+        if target != "*" and target != str(f.location.line) and target != f.function and target not in subjects:
             continue
-        if f.id in {s.strip() for s in str(ids).split(",")}:
+        if f.id in _ids(ids):
             return True
     return False
+
+
+def _ids(value) -> set[str]:
+    return {s.strip() for s in str(value).split(",") if s.strip()}
+
+
+def validate_suppress(cfg: ProjectConfig) -> None:
+    """Supressao com ID inexistente ou chave sem ':' nao suprime nada em silencio: e erro."""
+    for key, ids in cfg.suppress.items():
+        if ":" not in key:
+            raise ValueError(f"[suppress] chave invalida {key!r}: use \"arquivo:alvo\"")
+        unknown = _ids(ids) - set(RULES)
+        if unknown:
+            raise ValueError(f"[suppress] {key!r}: ID desconhecido {sorted(unknown)}")
 
 
 def check(config: ProjectConfig) -> list[Finding]:
@@ -26,11 +49,15 @@ def check(config: ProjectConfig) -> list[Finding]:
     from asmdbg.analysis.hygiene import check_hygiene
     from asmdbg.analysis.memory import check_memory
     from asmdbg.analysis.values import check_values, project_protos
+    from asmdbg.analysis.flow_rules import check_flags, check_direction_flag
 
     prog = Program(config)
+    validate_suppress(config)
     protos = project_protos(prog)
     findings: list[Finding] = []
     findings += check_stack(prog)
+    findings += check_flags(prog)
+    findings += check_direction_flag(prog)
     findings += check_values(prog, protos)
     findings += check_memory(prog)
     findings += check_hygiene(prog, protos)

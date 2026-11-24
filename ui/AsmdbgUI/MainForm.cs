@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Microsoft.Win32;
 using System.Text.Json.Nodes;
 
 namespace AsmdbgUI;
@@ -12,6 +13,7 @@ public sealed class MainForm : Form
     private bool _busy;
     private bool _stopped;
     private readonly Dictionary<string, (TabPage Page, CodeView View)> _editors = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (long Ticks, long Length)> _fileStates = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string, int), string> _bpIds = new();
     private List<JsonObject> _findings = [];
 
@@ -42,7 +44,7 @@ public sealed class MainForm : Form
     private readonly TabControl _bottomTabs = new() { Dock = DockStyle.Fill };
     private readonly TabPage _tabFindings = new("Achados do analisador");
     private readonly TabPage _tabExplain = new("Explicação do crash");
-    private readonly ToolStripButton _btnRun, _btnCont, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish;
+    private readonly ToolStripButton _btnRun, _btnCont, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish, _btnRebuild;
 
     public MainForm(string[] args)
     {
@@ -53,6 +55,7 @@ public sealed class MainForm : Form
         WindowState = FormWindowState.Maximized;
         KeyPreview = true;
         Icon = SystemIcons.Application;
+        Activated += async (_, _) => await Guard(RefreshOpenFiles);
 
         ToolStripButton B(string text, string tip, Func<Task> act)
         {
@@ -63,6 +66,8 @@ public sealed class MainForm : Form
         var open = B("Abrir projeto…", "Pasta do projeto (CLion/CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog);
         var openExe = B("Executável…", "Escolher o executável a depurar", OpenExeDialog);
         var check = B("Analisar", "Rodar o analisador estático (asmdbg check)", RunCheck);
+        var save = B("Salvar", "Salvar arquivo atual (Ctrl+S)", SaveCurrentFile);
+        _btnRebuild = B("Limpar e compilar", "Limpa os artefatos do CMake e recompila o projeto", RebuildProject);
         _btnRun = B("▶ Executar", "Iniciar do começo (F5 sem processo)", () => Exec("run"));
         _btnCont = B("⏵ Continuar", "Continuar (F5)", () => Exec("cont"));
         _btnPause = B("⏸ Pausar", "Interromper o programa", Pause);
@@ -75,7 +80,7 @@ public sealed class MainForm : Form
         var alignBtn = B("Verificar alinhamento", "Executa com breakpoints silenciosos conferindo RSP mod 16 em cada função e call externo", RunAlignCheck);
         var attach = B("Anexar…", "Anexar a um processo em execução (PID)", AttachDialog);
         var clion = B("Abrir no CLion", "Abre o arquivo/linha atual no CLion", OpenInClion);
-        _tools.Items.AddRange([open, openExe, new ToolStripSeparator(), check, new ToolStripSeparator(), _btnRun, _btnCont, _btnPause,
+        _tools.Items.AddRange([open, openExe, new ToolStripSeparator(), check, save, _btnRebuild, new ToolStripSeparator(), _btnRun, _btnCont, _btnPause,
             _btnStop, new ToolStripSeparator(), _btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI, new ToolStripSeparator(),
             alignBtn, attach, new ToolStripSeparator(), clion]);
 
@@ -239,6 +244,7 @@ public sealed class MainForm : Form
     {
         bool has = _backend != null && !_busy;
         _btnRun.Enabled = has && _program != null;
+        _btnRebuild.Enabled = has && _root != null;
         _btnCont.Enabled = has && _stopped;
         _btnPause.Enabled = _busy;
         _btnStop.Enabled = _stopped || _busy;
@@ -460,11 +466,27 @@ public sealed class MainForm : Form
             view.WordActivated += async w => { _memAddr.Text = w; _bottomTabs.SelectedTab = _bottomTabs.TabPages[4]; await Guard(ReadMemory); };
             foreach (var ((p, l), _) in _bpIds) if (string.Equals(p, path, StringComparison.OrdinalIgnoreCase)) view.Breakpoints.Add(l);
             var page = new TabPage(Path.GetFileName(path)) { ToolTipText = path };
+            view.ContentChanged += () => page.Text = Path.GetFileName(path) + " *";
             page.Controls.Add(view);
             _editorTabs.TabPages.Add(page);
             ed = (page, view);
             _editors[path] = ed;
+            RememberFileState(path);
             ApplyFindings(path, view);
+        }
+        else if (FileChangedExternally(path))
+        {
+            var res = await _backend.Call("source", new { path }) as JsonObject;
+            if (res != null)
+            {
+                string diskText = res["text"]!.GetValue<string>();
+                if (!string.Equals(ed.View.SourceText, diskText, StringComparison.Ordinal))
+                {
+                    ed.View.SetText(path, diskText, res["code_lines"]!.AsArray().Select(n => n!.GetValue<int>()));
+                    ApplyFindings(path, ed.View);
+                }
+                RememberFileState(path);
+            }
         }
         _editorTabs.SelectedTab = ed.Page;
         if (line > 0)
@@ -473,6 +495,187 @@ public sealed class MainForm : Form
             else ed.View.ScrollTo(line);
         }
         return ed.View;
+    }
+
+    private async Task RefreshOpenFiles()
+    {
+        if (_backend == null) return;
+        foreach (var (path, ed) in _editors.ToArray())
+        {
+            if (!FileChangedExternally(path)) continue;
+            var res = await _backend.Call("source", new { path }) as JsonObject;
+            if (res == null) continue;
+            string diskText = res["text"]!.GetValue<string>();
+            RememberFileState(path);
+            if (string.Equals(ed.View.SourceText, diskText, StringComparison.Ordinal)) continue;
+            ed.View.SetText(path, diskText, res["code_lines"]!.AsArray().Select(n => n!.GetValue<int>()));
+            ApplyFindings(path, ed.View);
+        }
+    }
+
+    private bool FileChangedExternally(string path)
+    {
+        if (!File.Exists(path)) return false;
+        var info = new FileInfo(path);
+        var state = (info.LastWriteTimeUtc.Ticks, info.Length);
+        return !_fileStates.TryGetValue(path, out var previous) || previous != state;
+    }
+
+    private void RememberFileState(string path)
+    {
+        if (!File.Exists(path)) return;
+        var info = new FileInfo(path);
+        _fileStates[path] = (info.LastWriteTimeUtc.Ticks, info.Length);
+    }
+
+    private async Task SaveCurrentFile()
+    {
+        if (_editorTabs.SelectedTab?.Controls.OfType<CodeView>().FirstOrDefault() is not CodeView view || !view.IsDirty) return;
+        File.WriteAllText(view.FilePath, view.SourceText);
+        RememberFileState(view.FilePath);
+        view.MarkSaved();
+        _editorTabs.SelectedTab.Text = Path.GetFileName(view.FilePath);
+        SetState("arquivo salvo; atualizando análise…");
+        if (_root != null) await RunCheck();
+        else SetState($"salvo: {view.FilePath}");
+    }
+
+    private async Task RebuildProject()
+    {
+        if (_root == null) return;
+        if (_editorTabs.SelectedTab?.Controls.OfType<CodeView>().FirstOrDefault() is CodeView activeView && activeView.IsDirty)
+            await SaveCurrentFile();
+        var buildDirs = new List<string>();
+        if (_program != null && Directory.Exists(Path.GetDirectoryName(_program)))
+            buildDirs.Add(Path.GetDirectoryName(_program)!);
+        buildDirs.AddRange(Directory.GetDirectories(_root, "cmake-build-*"));
+        string? buildDir = buildDirs.Distinct(StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault(d => File.Exists(Path.Combine(d, "CMakeCache.txt")));
+        if (buildDir == null)
+        {
+            MessageBox.Show(this, "Não encontrei uma pasta de build CMake configurada (CMakeCache.txt). Abra/configure o projeto no CLion primeiro.",
+                "Limpar e compilar", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        _busy = true;
+        bool buildSucceeded = false;
+        UpdateButtons();
+        SetState("limpando e compilando…");
+        Log($"[build] cmake --build {buildDir} --clean-first");
+        try
+        {
+            string? cmake = FindCMakeExecutable();
+            if (cmake == null)
+                throw new FileNotFoundException("Não encontrei cmake.exe no PATH nem na instalação do CLion.");
+            var start = new ProcessStartInfo(cmake)
+            {
+                WorkingDirectory = _root,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            start.ArgumentList.Add("--build");
+            start.ArgumentList.Add(buildDir);
+            start.ArgumentList.Add("--clean-first");
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("Não foi possível iniciar o CMake.");
+            Task stdout = ForwardBuildOutput(process.StandardOutput, "[build] ");
+            Task stderr = ForwardBuildOutput(process.StandardError, "[build] ");
+            await process.WaitForExitAsync();
+            await Task.WhenAll(stdout, stderr);
+            if (process.ExitCode != 0)
+            {
+                SetState($"build falhou (código {process.ExitCode})");
+                return;
+            }
+            if (_program == null || !File.Exists(_program))
+            {
+                string? exe = Directory.GetFiles(buildDir, "*.exe", SearchOption.TopDirectoryOnly)
+                    .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+                if (exe != null) _program = exe;
+            }
+            SetState("limpeza e compilação concluídas");
+            Log("[build] concluído; iniciando aplicação…");
+            buildSucceeded = true;
+            UpdateButtons();
+        }
+        finally
+        {
+            _busy = false;
+            UpdateButtons();
+        }
+        if (buildSucceeded) await Exec("run");
+    }
+
+    private async Task ForwardBuildOutput(StreamReader reader, string prefix)
+    {
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            Log(prefix + line);
+            SetState(line.Length > 70 ? "compilando… " + line[..70] : "compilando… " + line);
+        }
+    }
+
+    private static string? FindCMakeExecutable()
+    {
+        var candidates = new List<string>();
+        string? configured = Environment.GetEnvironmentVariable("CMAKE_EXECUTABLE");
+        if (!string.IsNullOrWhiteSpace(configured)) candidates.Add(configured);
+
+        foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            candidates.Add(Path.Combine(Environment.ExpandEnvironmentVariables(dir.Trim().Trim('"')), "cmake.exe"));
+
+        foreach (var hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
+        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+        {
+            try
+            {
+                using var root = RegistryKey.OpenBaseKey(hive, view);
+                using var appPath = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\cmake.exe");
+                if (appPath?.GetValue(null) is string appExe) candidates.Add(appExe);
+                using var uninstall = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
+                if (uninstall == null) continue;
+                foreach (string subkeyName in uninstall.GetSubKeyNames())
+                {
+                    using var app = uninstall.OpenSubKey(subkeyName);
+                    string display = app?.GetValue("DisplayName") as string ?? "";
+                    if (!display.Contains("CLion", StringComparison.OrdinalIgnoreCase) &&
+                        !display.Contains("CMake", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (app?.GetValue("InstallLocation") is string installDir && Directory.Exists(installDir))
+                    {
+                        candidates.AddRange(FindExecutables(Path.Combine(installDir, "bin"), "cmake.exe"));
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+            }
+        }
+        return candidates.Select(Path.GetFullPath).FirstOrDefault(File.Exists);
+    }
+
+    private static IEnumerable<string> FindExecutables(string root, string name)
+    {
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            string dir = pending.Pop();
+            IEnumerable<string> files;
+            IEnumerable<string> subdirs;
+            try
+            {
+                files = Directory.EnumerateFiles(dir, name, SearchOption.TopDirectoryOnly).ToArray();
+                subdirs = Directory.EnumerateDirectories(dir).ToArray();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                continue;
+            }
+            foreach (string file in files) yield return file;
+            foreach (string subdir in subdirs) pending.Push(subdir);
+        }
     }
 
     private async Task ToggleBreakpoint(CodeView view, int line)
@@ -809,6 +1012,7 @@ public sealed class MainForm : Form
         base.OnKeyDown(e);
         Func<Task>? act = e.KeyCode switch
         {
+            Keys.S when e.Control => SaveCurrentFile,
             Keys.F5 when e.Shift => () => Exec("kill"),
             Keys.F5 => () => Exec(_stopped ? "cont" : "run"),
             Keys.F10 => () => Exec("next"),
