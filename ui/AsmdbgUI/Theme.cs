@@ -28,7 +28,13 @@ internal static class Theme
     public static Color Alpha(Color c, double a) => Color.FromArgb((int)Math.Clamp(a * 255, 0, 255), c.R, c.G, c.B);
     public static Color Mix(Color a, Color b, float t) => Color.FromArgb(255,
         (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
-    public static Color SevColor(string? severity) => severity == "error" ? Err : Warn;
+    public static Color SevColor(string? severity) => severity switch
+    {
+        "error" => Err,
+        "warning" => Warn,
+        "info" or "note" or "hint" => Acc2,
+        _ => Lab,
+    };
 
     // ── escala (todos os tamanhos do mockup sao px a 96 dpi) ──
     public static float Scale { get; private set; } = 1f;

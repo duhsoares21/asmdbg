@@ -275,4 +275,62 @@ internal static class Program
         K(v, Keys.Escape);
         Eq("", v.SelectedText, "Esc limpa a selecao");
     }
+
+    private static void TestGridSortToggleKeepsSelection()
+    {
+        var g = new NeonGrid { Size = new Size(600, 300) };
+        g.AddColumn("Sev.", 66, sort: (a, b) => NeonGrid.SeverityRank(a.Severity).CompareTo(NeonGrid.SeverityRank(b.Severity)));
+        g.AddColumn("ID", 80, sort: (a, b) => string.CompareOrdinal(a.Cells[1], b.Cells[1]));
+        g.AddColumn("Texto", 200, flex: true);
+        g.SetRows([
+            new GridRow("aviso", "MEM010", "a") { Severity = "warning" },
+            new GridRow("erro", "STK001", "b") { Severity = "error" },
+            new GridRow("aviso", "ABI002", "c") { Severity = "warning" },
+            new GridRow("erro", "ABI001", "d") { Severity = "error" },
+        ]);
+        g.SelectedIndex = 2; // ABI002
+        g.SortBy(0, false);
+        Eq("STK001 ABI001 MEM010 ABI002", string.Join(" ", g.Rows.Select(r => r.Cells[1])), "por severidade, estavel");
+        Eq("ABI002", g.SelectedRow!.Cells[1], "selecao acompanha");
+        g.SortBy(1, true);
+        Eq("STK001 MEM010 ABI002 ABI001", string.Join(" ", g.Rows.Select(r => r.Cells[1])), "por ID decrescente");
+        g.SetRows([new GridRow("erro", "Z", "") { Severity = "error" }, new GridRow("erro", "A", "") { Severity = "error" }]);
+        Eq("Z A", string.Join(" ", g.Rows.Select(r => r.Cells[1])), "SetRows reaplica a ordem");
+        g.SortBy(2, false); // coluna sem ordenacao: ignora
+        Eq("1", g.SortOrder.Column.ToString(), "coluna sem Sort nao muda a ordem");
+    }
+
+    private static void TestSeverityNamesAndRank()
+    {
+        Eq("erro aviso info dica fatal", string.Join(" ", new[] { "error", "warning", "info", "hint", "fatal" }.Select(NeonGrid.SeverityLabel)), "nomes");
+        if (!(NeonGrid.SeverityRank("error") < NeonGrid.SeverityRank("warning") && NeonGrid.SeverityRank("warning") < NeonGrid.SeverityRank("fatal")))
+            throw new Exception("ordem erro < aviso < demais");
+    }
+
+    private static void TestChildDoesNotInheritResizeCursor()
+    {
+        var parent = new Panel { Cursor = Cursors.VSplit };
+        var pane = new Pane();
+        var grid = new NeonGrid();
+        parent.Controls.Add(pane);
+        pane.Controls.Add(grid);
+        if (pane.Cursor != Cursors.Default || grid.Cursor != Cursors.Default)
+            throw new Exception("filho herdou o cursor de redimensionar do pai");
+    }
+
+    private static readonly MethodInfo MouseDown = typeof(Control).GetMethod("OnMouseDown", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+    private static void TestGridHeaderClickAscendingThenDescending()
+    {
+        var g = new NeonGrid { Size = new Size(600, 300) };
+        g.AddColumn("Sev.", 66, sort: (a, b) => NeonGrid.SeverityRank(a.Severity).CompareTo(NeonGrid.SeverityRank(b.Severity)));
+        g.AddColumn("Texto", 200, flex: true);
+        g.SetRows([new GridRow("aviso", "a") { Severity = "warning" }, new GridRow("erro", "b") { Severity = "error" }]);
+        void Click() => MouseDown.Invoke(g, [new MouseEventArgs(MouseButtons.Left, 1, 20, 10, 0)]);
+        Click();
+        Eq("0 False", $"{g.SortOrder.Column} {g.SortOrder.Descending}", "primeiro clique: crescente");
+        Eq("b a", string.Join(" ", g.Rows.Select(r => r.Cells[1])), "erro primeiro");
+        Click();
+        Eq("0 True", $"{g.SortOrder.Column} {g.SortOrder.Descending}", "segundo clique: decrescente");
+    }
 }

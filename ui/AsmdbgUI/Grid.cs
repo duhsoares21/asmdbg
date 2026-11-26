@@ -7,6 +7,8 @@ public sealed class GridColumn
 {
     public GridColumn(string header, int width, bool flex) { Header = header; Width = width; Flex = flex; }
     public string Header { get; }
+    /// <summary>Comparacao para ordenar pela coluna (clique no cabecalho); null = nao ordena.</summary>
+    public Comparison<GridRow>? Sort { get; set; }
     public int Width { get; }
     public bool Flex { get; }
 }
@@ -38,6 +40,8 @@ public sealed class NeonGrid : NeonControl
     private readonly NeonScrollBar _v = new(true) { Dock = DockStyle.Right, Visible = false };
     private readonly ToolTip _tip = Theme.MakeToolTip();
     private string? _tipText;
+    private int _sortCol = -1;
+    private bool _sortDesc;
 
     public NeonGrid()
     {
@@ -71,11 +75,44 @@ public sealed class NeonGrid : NeonControl
         }
     }
 
-    public void AddColumn(string header, int width, bool flex = false) => _cols.Add(new GridColumn(header, width, flex));
+    public void AddColumn(string header, int width, bool flex = false, Comparison<GridRow>? sort = null) =>
+        _cols.Add(new GridColumn(header, width, flex) { Sort = sort });
+
+    /// <summary>Ordenacao atual (coluna, decrescente); muda pelo clique no cabecalho.</summary>
+    public event Action? SortChanged;
+    public (int Column, bool Descending) SortOrder => (_sortCol, _sortDesc);
+
+    public void SortBy(int col, bool descending)
+    {
+        if (col < 0 || col >= _cols.Count || _cols[col].Sort == null) return;
+        _sortCol = col;
+        _sortDesc = descending;
+        var keep = SelectedRow;
+        ApplySort();
+        _sel = keep == null ? -1 : _rows.IndexOf(keep);
+        EnsureVisible(_sel);
+        Invalidate();
+        SortChanged?.Invoke();
+    }
+
+    private void ApplySort()
+    {
+        if (_sortCol < 0 || _cols[_sortCol].Sort is not { } cmp) return;
+        // estavel: empata pela ordem original
+        var idx = _rows.Select((r, i) => (r, i)).ToList();
+        idx.Sort((a, b) =>
+        {
+            int c = cmp(a.r, b.r);
+            if (_sortDesc) c = -c;
+            return c != 0 ? c : a.i.CompareTo(b.i);
+        });
+        _rows = idx.Select(t => t.r).ToList();
+    }
 
     public void SetRows(IEnumerable<GridRow> rows)
     {
         _rows = rows.ToList();
+        ApplySort();
         _sel = -1;
         _hover = -1;
         UpdateScroll();
@@ -163,14 +200,41 @@ public sealed class NeonGrid : NeonControl
         int hy = (HeaderH - Theme.Measure("A", Theme.UiTiny).Height) / 2;
         for (int c = 0; c < _cols.Count; c++)
         {
-            Theme.Spaced(g, _cols[c].Header.ToUpperInvariant(), Theme.UiTiny, Theme.Mut, hx + pad, hy, 0.07, hx + widths[c] - Theme.S(4));
+            bool sorted = c == _sortCol;
+            int end = Theme.Spaced(g, _cols[c].Header.ToUpperInvariant(), Theme.UiTiny, sorted ? Theme.Acc2 : Theme.Mut, hx + pad, hy, 0.07, hx + widths[c] - Theme.S(14));
+            if (sorted) Theme.Text(g, _sortDesc ? "▼" : "▲", Theme.UiTiny, Theme.Acc2, end + Theme.S(5), hy);
             hx += widths[c];
         }
     }
 
+    /// <summary>Nome em portugues da severidade (as desconhecidas aparecem como vieram).</summary>
+    public static string SeverityLabel(string severity) => severity switch
+    {
+        "error" => "erro",
+        "warning" => "aviso",
+        "info" or "note" => "info",
+        "hint" => "dica",
+        _ => severity,
+    };
+
+    /// <summary>Ordem para ordenar: erro, aviso, demais.</summary>
+    public static int SeverityRank(string? severity) => severity switch { "error" => 0, "warning" => 1, "info" or "note" => 2, "hint" => 3, _ => 4 };
+
+    private int ColumnAt(int x)
+    {
+        var widths = ColumnWidths();
+        int cx = 0;
+        for (int c = 0; c < widths.Length; c++)
+        {
+            if (x >= cx && x < cx + widths[c]) return c;
+            cx += widths[c];
+        }
+        return -1;
+    }
+
     internal static void DrawSeverity(Graphics g, Rectangle cr, string severity)
     {
-        string text = severity == "error" ? "erro" : "aviso";
+        string text = SeverityLabel(severity);
         var r = new Rectangle(cr.X, cr.Y + (cr.Height - Theme.S(16)) / 2, Math.Max(Theme.S(44), Theme.Measure(text, Theme.Badge).Width + Theme.S(8)), Theme.S(16));
         var old = g.SmoothingMode;
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -190,6 +254,14 @@ public sealed class NeonGrid : NeonControl
     {
         int h = RowAt(e.Y);
         if (h != _hover) { _hover = h; Invalidate(); }
+        int hc = e.Y < HeaderH ? ColumnAt(e.X) : -1;
+        Cursor = hc >= 0 && _cols[hc].Sort != null ? Cursors.Hand : Cursors.Default;
+        if (hc >= 0 && _cols[hc].Sort != null)
+        {
+            string ht = "Ordenar por " + _cols[hc].Header.ToLowerInvariant() + " (clique de novo inverte)";
+            if (ht != _tipText) { _tipText = ht; _tip.SetToolTip(this, ht); }
+            return;
+        }
         // dica com o texto inteiro da celula quando ele nao cabe
         string? tip = null;
         if (h >= 0)
@@ -215,6 +287,13 @@ public sealed class NeonGrid : NeonControl
     protected override void OnMouseDown(MouseEventArgs e)
     {
         Focus();
+        if (e.Y < HeaderH && e.Button == MouseButtons.Left)
+        {
+            // clique no cabecalho: ordena; de novo na mesma coluna inverte
+            int c = ColumnAt(e.X);
+            if (c >= 0 && _cols[c].Sort != null) SortBy(c, c == _sortCol && !_sortDesc);
+            return;
+        }
         int i = RowAt(e.Y);
         if (i >= 0) SelectedIndex = i;
         base.OnMouseDown(e);

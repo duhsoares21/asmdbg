@@ -144,14 +144,21 @@ public sealed class MainForm : Form
         _paneStack.Controls.Add(_tower);
 
         // baixo: abas
-        _findingsList.AddColumn("Sev.", 66);
-        _findingsList.AddColumn("ID", 82);
-        _findingsList.AddColumn("Arquivo:linha", 200);
-        _findingsList.AddColumn("Função", 140);
-        _findingsList.AddColumn("Mensagem", 300, flex: true);
+        // ordenar: clique no cabecalho (de novo inverte); sem clique fica a ordem do analisador
+        static JsonObject F(GridRow r) => (JsonObject)r.Tag!;
+        static string Loc(GridRow r, string k) => F(r)["location"]?[k]?.ToString() ?? "";
+        _findingsList.AddColumn("Sev.", 66, sort: (a, b) => NeonGrid.SeverityRank(a.Severity).CompareTo(NeonGrid.SeverityRank(b.Severity)));
+        _findingsList.AddColumn("ID", 82, sort: (a, b) => string.CompareOrdinal(a.Cells[1], b.Cells[1]));
+        _findingsList.AddColumn("Arquivo:linha", 200, sort: (a, b) =>
+        {
+            int c = string.Compare(Loc(a, "file"), Loc(b, "file"), StringComparison.OrdinalIgnoreCase);
+            return c != 0 ? c : (F(a)["location"]?["line"]?.GetValue<int>() ?? 0).CompareTo(F(b)["location"]?["line"]?.GetValue<int>() ?? 0);
+        });
+        _findingsList.AddColumn("Função", 140, sort: (a, b) => string.Compare(a.Cells[3], b.Cells[3], StringComparison.OrdinalIgnoreCase));
+        _findingsList.AddColumn("Mensagem", 300, flex: true, sort: (a, b) => string.Compare(a.Cells[4], b.Cells[4], StringComparison.OrdinalIgnoreCase));
         _findingsList.SelectedIndexChanged += (_, _) => ShowFindingDetail();
         _findingsList.ItemActivate += async (_, _) => await Guard(JumpToFinding);
-        _tabFindings = _bottomTabs.Add("Achados", new SideBySide(_findingsList, _findingDetail, 380, "findings_detail"));
+        _tabFindings = _bottomTabs.Add("Achados", BuildFindingsTab());
         _tabOutput = _bottomTabs.Add("Saída", Padded(_output));
         _disasm.AddColumn("", 24);
         _disasm.AddColumn("Endereço", 140);
@@ -254,6 +261,74 @@ public sealed class MainForm : Form
         host.Controls.Add(body);
         host.Controls.Add(row);
         return host;
+    }
+
+    private readonly FlowLayoutPanel _sevBar = new()
+    {
+        Dock = DockStyle.Top, AutoSize = true, WrapContents = false, BackColor = Theme.Panel,
+        Padding = new Padding(Theme.S(8), Theme.S(4), Theme.S(8), Theme.S(2)),
+    };
+    private readonly HashSet<string> _hiddenSeverities = [];
+    private readonly Label _findingsInfo = new() { AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall };
+
+    private Control BuildFindingsTab()
+    {
+        var host = new Panel { BackColor = Theme.Panel };
+        var body = new SideBySide(_findingsList, _findingDetail, 380, "findings_detail") { Dock = DockStyle.Fill };
+        host.Controls.Add(body);
+        host.Controls.Add(_sevBar);
+        UpdateSeverityBar();
+        return host;
+    }
+
+    /// <summary>Um botao liga/desliga por severidade presente nos achados (erro, aviso e as que vierem).</summary>
+    private void UpdateSeverityBar()
+    {
+        _sevBar.SuspendLayout();
+        foreach (Control c in _sevBar.Controls.Cast<Control>().ToList()) { _sevBar.Controls.Remove(c); c.Dispose(); }
+        _sevBar.Controls.Add(new Label { Text = "Mostrar:", AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall, Margin = new Padding(Theme.S(3), Theme.S(9), Theme.S(4), 0) });
+        var counts = _findings.GroupBy(f => f["severity"]?.GetValue<string>() ?? "?")
+            .OrderBy(g => NeonGrid.SeverityRank(g.Key)).ThenBy(g => g.Key, StringComparer.Ordinal);
+        foreach (var g in counts)
+        {
+            string sev = g.Key;
+            var b = new NeonButton("", $"{NeonGrid.SeverityLabel(sev)} ({g.Count()})") { Active = !_hiddenSeverities.Contains(sev) };
+            b.Click += (_, _) =>
+            {
+                if (!_hiddenSeverities.Remove(sev)) _hiddenSeverities.Add(sev);
+                b.Active = !_hiddenSeverities.Contains(sev);
+                RebuildFindingRows();
+            };
+            _sevBar.Controls.Add(b);
+        }
+        _findingsInfo.Margin = new Padding(Theme.S(12), Theme.S(9), 0, 0);
+        _findingsInfo.Text = _findings.Count == 0 ? "" : "clique no cabeçalho de uma coluna para ordenar";
+        _sevBar.Controls.Add(_findingsInfo);
+        _sevBar.ResumeLayout();
+    }
+
+    /// <summary>Linhas da lista de achados conforme o filtro (a ordenacao fica com a tabela).</summary>
+    private void RebuildFindingRows()
+    {
+        var keep = _findingsList.SelectedRow?.Tag;
+        var rows = new List<GridRow>();
+        foreach (var f in _findings)
+        {
+            string sev = f["severity"]?.GetValue<string>() ?? "?";
+            if (_hiddenSeverities.Contains(sev)) continue;
+            rows.Add(new GridRow(NeonGrid.SeverityLabel(sev), f["id"]!.GetValue<string>(),
+                $"{f["location"]!["file"]!.GetValue<string>()}:{f["location"]!["line"]!.GetValue<int>()}",
+                f["function"]?.GetValue<string>() ?? "", f["message"]!.GetValue<string>())
+            { Tag = f, Severity = sev, CellFore = [null, Theme.Ink, Theme.Ink, Theme.Mut, Theme.Ink] });
+        }
+        _findingsList.SetRows(rows);
+        int idx = keep == null ? -1 : _findingsList.Rows.ToList().FindIndex(r => ReferenceEquals(r.Tag, keep));
+        if (idx < 0 && _findingsList.Rows.Count > 0) idx = 0;
+        if (idx >= 0) _findingsList.SelectedIndex = idx;
+        else _findingDetail.SetBlocks([new DocBlock(_findings.Count == 0 ? "Nenhum achado." : "Nenhum achado com esse filtro.", Theme.Ui, _findings.Count == 0 ? Theme.Ok : Theme.Mut)]);
+        int shown = rows.Count;
+        _tabFindings.Badge = shown == _findings.Count ? _findings.Count.ToString(CultureInfo.InvariantCulture) : $"{shown}/{_findings.Count}";
+        _bottomTabs.Refresh(_tabFindings);
     }
 
     private Control BuildSearchTab()
@@ -611,25 +686,16 @@ public sealed class MainForm : Form
         try { res = await _backend.Call("check") as JsonObject; }
         finally { _bottomTabs.Scanning = false; }
         _findings = res?["findings"]?.AsArray().Select(n => n!.AsObject()).ToList() ?? [];
-        var rows = new List<GridRow>();
-        foreach (var f in _findings)
-        {
-            string sev = f["severity"]!.GetValue<string>();
-            rows.Add(new GridRow(sev == "error" ? "erro" : "aviso", f["id"]!.GetValue<string>(),
-                $"{f["location"]!["file"]!.GetValue<string>()}:{f["location"]!["line"]!.GetValue<int>()}",
-                f["function"]?.GetValue<string>() ?? "", f["message"]!.GetValue<string>())
-            { Tag = f, Severity = sev, CellFore = [null, Theme.Ink, Theme.Ink, Theme.Mut, Theme.Ink] });
-        }
-        _findingsList.SetRows(rows);
+        // severidade que sumiu dos achados nao fica escondida para a proxima vez
+        _hiddenSeverities.IntersectWith(_findings.Select(f => f["severity"]?.GetValue<string>() ?? "?"));
+        UpdateSeverityBar();
+        RebuildFindingRows();
         int errors = _findings.Count(f => f["severity"]!.GetValue<string>() == "error");
-        _tabFindings.Badge = _findings.Count.ToString(CultureInfo.InvariantCulture);
         _tabFindings.BadgeColor = Theme.Acc;
         _tabFindings.Tip = $"Achados do analisador: {_findings.Count} ({errors} erro{(errors == 1 ? "" : "s")})";
         _bottomTabs.Refresh(_tabFindings);
         _files.SetBadges(_findings.Select(f => (Path.GetFullPath(f["path"]!.GetValue<string>()), f["severity"]!.GetValue<string>())));
         foreach (var (path, ed) in _editors) ApplyFindings(path, ed.View);
-        if (rows.Count > 0) _findingsList.SelectedIndex = 0;
-        else _findingDetail.SetBlocks([new DocBlock("Nenhum achado.", Theme.Ui, Theme.Ok)]);
         SetState("análise concluída");
         int warns = _findings.Count - errors;
         _toast.Show($"ANÁLISE COMPLETA · {errors} ERRO{(errors == 1 ? "" : "S")} · {warns} AVISO{(warns == 1 ? "" : "S")}", 2400);

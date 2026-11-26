@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.20 (2026-11-24)
+Versão do documento: 1.21 (2026-11-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -891,3 +891,19 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   UI real num projeto CMake + NASM de teste: erro de compilação → não executa; F5 → compila e
   executa; `.asm` alterado → recompila só ele e executa a versão nova; sem mudanças → "ninja: no
   work to do" e executa.
+
+### Sessão 9 (cont.) — cursor de redimensionar preso; filtro e ordenação nos achados
+- Cursor: a moldura (`ShellLayout`) e o divisor dos achados (`SideBySide`) trocavam o próprio
+  cursor para VSplit/HSplit nos vãos; os filhos sem cursor próprio herdam o do pai e, ao entrar
+  num painel, a moldura não recebia mais MouseMove para voltar à seta. Correção: `NeonControl` e
+  `Pane` com `Cursor = Default` explícito (não herdam) e as duas moldagens voltam à seta no
+  MouseLeave/MouseUp.
+- Achados: barra "Mostrar:" com um botão liga/desliga por severidade presente (contagem; montada
+  a partir dos achados, então severidade nova aparece sozinha; hoje o catálogo só tem
+  erro/aviso), selo da aba "mostrados/total"; ordenação pelo cabeçalho em qualquer coluna
+  (severidade erro→aviso→demais, ID, arquivo e linha numérica, função, mensagem; clique de novo
+  inverte; estável; a seleção acompanha). `NeonGrid` ganhou ordenação genérica
+  (`AddColumn(..., sort:)`, `SortBy`, seta ▲/▼).
+- Verificado: 4 testes novos em `ui/AsmdbgUI.Tests` (ordenação, clique no cabeçalho, nomes de
+  severidade, filho não herda o cursor) e suíte inteira verde; UI real com o Brick Smash: SEV. ▲
+  põe os 3 erros primeiro, desligar "aviso (59)" deixa 3/62, arquivo:linha ▼ ordena.

@@ -765,11 +765,23 @@ public sealed class ShellLayout : Control
         };
     }
 
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        if (_drag == null) Cursor = Cursors.Default;
+        base.OnMouseLeave(e);
+    }
+
     protected override void OnMouseUp(MouseEventArgs e)
     {
         if (_drag == null) return;
         _drag = null;
         Capture = false;
+        Cursor = HitGap(e.Location) switch
+        {
+            "side" or "right" or "stack" => Cursors.VSplit,
+            "bottom" or "regs" => Cursors.HSplit,
+            _ => Cursors.Default,
+        };
         Theme.SetLayoutValue("side", _sideW);
         Theme.SetLayoutValue("right", _rightW);
         Theme.SetLayoutValue("stack", _stackW);

@@ -13,6 +13,8 @@ public class NeonControl : Control
         BackColor = Theme.Panel;
         ForeColor = Theme.Ink;
         Font = Theme.Ui;
+        // cursor proprio: sem isso o controle herda o do pai (ex.: o de redimensionar da moldura)
+        Cursor = Cursors.Default;
     }
 }
 
@@ -130,6 +132,7 @@ public class Pane : Panel
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
                  ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
         BackColor = Color.Transparent;
+        Cursor = Cursors.Default; // nao herdar o de redimensionar da moldura
         UpdatePadding();
     }
 
@@ -493,11 +496,18 @@ public sealed class SideBySide : NeonControl
 
     protected override void OnMouseDown(MouseEventArgs e) { if (Math.Abs(e.X - SplitX) <= Theme.S(3)) { _drag = true; Capture = true; } }
 
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        if (!_drag) Cursor = Cursors.Default;
+        base.OnMouseLeave(e);
+    }
+
     protected override void OnMouseUp(MouseEventArgs e)
     {
         if (!_drag) return;
         _drag = false;
         Capture = false;
+        Cursor = Math.Abs(e.X - SplitX) <= Theme.S(3) ? Cursors.VSplit : Cursors.Default;
         Theme.SetLayoutValue(_key, (int)Math.Round(_rightW / Theme.Scale));
         Theme.SaveSettings();
     }

@@ -152,7 +152,8 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   como floats, anel de RSP mod 16, pilha de chamadas que atravessa funções asm (o gdb sozinho
   para no primeiro frame asm) e a coluna "Pilha · RSP" (torre por frame, com endereços de
   retorno e células alinhadas em 16).
-- Abaixo: achados (com "como corrigir"), saída do programa, disassembly, pilha em memória (por
+- Abaixo: achados (com "como corrigir"; filtro por severidade com a contagem de cada uma e
+  ordenação por severidade, ID, arquivo:linha, função ou mensagem clicando no cabeçalho), saída do programa, disassembly, pilha em memória (por
   frame, com alinhamento e endereços de retorno), memória tipada (`simbolo` ou
   `simbolo@Struc`), console gdb, DLLs carregadas (as de fora do sistema em laranja), explicação
   do crash e verificação de alinhamento em runtime.
