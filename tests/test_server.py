@@ -104,3 +104,28 @@ def test_autodetect_matches_handwritten_config():
     toml = ProjectConfig.load(Path(__file__).resolve().parents[1] / "asmdbg.toml", root=BRICK_SMASH)
     auto = autodetect(BRICK_SMASH)["cfg"]
     assert {f.key() for f in api.check(auto)} == {f.key() for f in api.check(toml)}
+
+
+def test_server_set_program_keeps_breakpoints(tmp_path):
+    """O build da UI pode criar o executavel depois do open: set_program troca so o programa."""
+    exe = tmp_path / "novo.exe"
+    msgs = _serve([
+        {"id": 1, "cmd": "break_set", "args": {"file": str(DEMO / "game.asm"), "line": 36}},
+        {"id": 2, "cmd": "set_program", "args": {"program": str(exe)}},
+        {"id": 3, "cmd": "break_list"},
+    ])
+    assert _resp(msgs, 2)["program"] == str(exe.resolve())
+    assert len(_resp(msgs, 3)["breakpoints"]) == 1
+
+
+def test_autodetect_ignores_build_files_without_exe(tmp_path):
+    """Pasta de build ainda sem executavel: .ninja_log/build.ninja nao podem virar o programa."""
+    (tmp_path / "a.asm").write_text("global f\nsection .text\nf:\n    ret\n")
+    b = tmp_path / "cmake-build-debug"
+    b.mkdir()
+    (b / "CMakeCache.txt").write_text("")
+    (b / ".ninja_log").write_text("# ninja log v7\n")
+    (b / "build.ninja").write_text("")
+    assert autodetect(tmp_path)["program"] is None
+    (b / "jogo.exe").write_bytes(b"MZ")
+    assert autodetect(tmp_path)["program"] == str(b / "jogo.exe")

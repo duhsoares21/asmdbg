@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.19 (2026-11-24)
+Versão do documento: 1.20 (2026-11-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -875,3 +875,19 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   pausar) — falhavam antes da correção pelo mesmo motivo do relato; `pytest` inteiro 880 passed
   (os testes de gdb existentes continuam verdes com o modo assíncrono); UI real com o programa em
   laço: F5, Pausar → PARADO "pausado" (sol normal), F5, Parar → SEM PROCESSO e o processo some.
+
+### Sessão 9 (cont.) — Executar compila antes, como o Debug do CLion
+- Pedido do usuário: "Executar" ia direto para o .exe; deve compilar antes se algo mudou.
+- Feito: `RunWithBuild` (Executar, Reiniciar, F5 sem programa parado) salva os editores
+  alterados, encerra a sessão em curso (o .exe em depuração fica travado para o linker), roda
+  `cmake --build <pasta>` (incremental) e só executa se a compilação passar; falha → aba Saída
+  e aviso "BUILD FALHOU". Sem pasta CMake configurada executa direto. `Compilar` usa o mesmo
+  `BuildAsync` com `--clean-first`. Continuar (programa parado) não compila.
+- Correções achadas no teste: (1) projeto aberto antes do primeiro build: o .exe criado depois
+  não chegava ao backend → comando novo `set_program` (troca o executável mantendo os
+  breakpoints); (2) `autodetect` no Windows escolhia `.ninja_log` como executável quando a pasta
+  de build ainda não tinha .exe (fallback de binário sem extensão, pensado para Linux).
+- Verificado: 2 testes novos em `tests/test_server.py` (o do autodetect falha sem a correção);
+  UI real num projeto CMake + NASM de teste: erro de compilação → não executa; F5 → compila e
+  executa; `.asm` alterado → recompila só ele e executa a versão nova; sem mudanças → "ninja: no
+  work to do" e executa.

@@ -159,6 +159,10 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
 - Os vãos entre os painéis são arrastáveis (o tamanho fica salvo). Na barra de status,
   `decoração` liga/desliga sol, grade, estrelas, horizonte e a tela de abertura, e `movimento`
   liga/desliga as animações (preferências em `%LOCALAPPDATA%\asmdbg\ui-settings.json`).
+- Executar (F5, e também Reiniciar) funciona como o Debug do CLion: salva os arquivos alterados,
+  roda `cmake --build` na pasta de build do CLion (só recompila o que mudou) e só então executa;
+  se a compilação falhar, mostra o erro em Saída e não executa. Sem pasta de build CMake
+  (`asmdbg.toml` ou só o executável) executa direto. `Compilar` continua sendo limpar e compilar.
 - Teclas: F5 executar/continuar, Shift+F5 parar, F10 passar, F11 entrar, Shift+F11 sair da
   função, F7/F8 uma instrução (entrando/sem entrar), Ctrl+O abrir projeto, Ctrl+S salvar.
   Duplo clique numa palavra seleciona e abre a memória do símbolo.

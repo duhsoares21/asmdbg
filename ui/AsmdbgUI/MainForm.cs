@@ -55,7 +55,7 @@ public sealed class MainForm : Form
     private readonly DocView _explain = new();
     private readonly NeonGrid _align = new();
     private readonly NeonTabs _bottomTabs = new() { Dock = DockStyle.Fill };
-    private readonly TabItem _tabFindings, _tabExplain, _tabMemory, _tabAlign, _tabSearch;
+    private readonly TabItem _tabOutput, _tabFindings, _tabExplain, _tabMemory, _tabAlign, _tabSearch;
     private readonly FindBar _findBar;
     private readonly TextBox _searchBox = new();
     private readonly NeonButton _searchCase = new("", "Aa");
@@ -90,8 +90,8 @@ public sealed class MainForm : Form
         var check = B("◎", "Analisar", "Rodar o analisador estático (asmdbg check)", RunCheck, "", 5);
         var save = B("⤓", "Salvar", "Salvar arquivo atual (Ctrl+S)", SaveCurrentFile, "", 1);
         _btnRebuild = B("⟳", "Compilar", "Limpar e compilar: limpa os artefatos do CMake e recompila o projeto", RebuildProject, "", 1);
-        _btnRun = B("▶", "Executar", "Executar / continuar (F5)", () => Exec(_stopped ? "cont" : "run"), "F5", 6, prime: true);
-        _btnRestart = B("↻", "Reiniciar", "Iniciar do começo", () => Exec("run"), "", 0);
+        _btnRun = B("▶", "Executar", "Executar (compila antes o que mudou) / continuar (F5)", () => _stopped ? Exec("cont") : RunWithBuild(), "F5", 6, prime: true);
+        _btnRestart = B("↻", "Reiniciar", "Compilar o que mudou e iniciar do começo", RunWithBuild, "", 0);
         _btnPause = B("❚❚", "Pausar", "Interromper o programa", Pause, "", 0);
         _btnStop = B("■", "Parar", "Encerrar o processo (Shift+F5)", () => Exec("kill"), "", 0);
         _btnStep = B("↓", "Entrar", "Step into (F11)", () => Exec("step"), "F11", 4);
@@ -152,7 +152,7 @@ public sealed class MainForm : Form
         _findingsList.SelectedIndexChanged += (_, _) => ShowFindingDetail();
         _findingsList.ItemActivate += async (_, _) => await Guard(JumpToFinding);
         _tabFindings = _bottomTabs.Add("Achados", new SideBySide(_findingsList, _findingDetail, 380, "findings_detail"));
-        _bottomTabs.Add("Saída", Padded(_output));
+        _tabOutput = _bottomTabs.Add("Saída", Padded(_output));
         _disasm.AddColumn("", 24);
         _disasm.AddColumn("Endereço", 140);
         _disasm.AddColumn("Instrução", 360, flex: true);
@@ -773,29 +773,40 @@ public sealed class MainForm : Form
         else SetState($"salvo: {view.FilePath}");
     }
 
-    private async Task RebuildProject()
+    /// <summary>Pasta de build CMake configurada (a do executavel ou cmake-build-*), ou null.</summary>
+    private string? FindBuildDir()
     {
-        if (_root == null) return;
-        if (CurrentView is CodeView activeView && activeView.IsDirty)
-            await SaveCurrentFile();
+        if (_root == null) return null;
         var buildDirs = new List<string>();
         if (_program != null && Directory.Exists(Path.GetDirectoryName(_program)))
             buildDirs.Add(Path.GetDirectoryName(_program)!);
         buildDirs.AddRange(Directory.GetDirectories(_root, "cmake-build-*"));
-        string? buildDir = buildDirs.Distinct(StringComparer.OrdinalIgnoreCase)
+        return buildDirs.Distinct(StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault(d => File.Exists(Path.Combine(d, "CMakeCache.txt")));
-        if (buildDir == null)
-        {
-            MessageBox.Show(this, "Não encontrei uma pasta de build CMake configurada (CMakeCache.txt). Abra/configure o projeto no CLion primeiro.",
-                "Limpar e compilar", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
+    }
 
+    /// <summary>Salva todos os editores com alteracao (como o CLion antes de compilar).</summary>
+    private void SaveAllDirty()
+    {
+        foreach (var (path, ed) in _editors)
+        {
+            if (!ed.View.IsDirty) continue;
+            File.WriteAllText(path, ed.View.SourceText);
+            RememberFileState(path);
+            ed.View.MarkSaved();
+            ed.Page.Text = Path.GetFileName(path);
+            _editorTabs.Refresh(ed.Page);
+            Log($"[build] salvo: {path}");
+        }
+    }
+
+    /// <summary>cmake --build (incremental: so recompila o que mudou; clean = --clean-first).</summary>
+    private async Task<bool> BuildAsync(string buildDir, bool clean)
+    {
         _busy = true;
-        bool buildSucceeded = false;
         UpdateButtons();
-        SetState("limpando e compilando…");
-        Log($"[build] cmake --build {buildDir} --clean-first");
+        SetState(clean ? "limpando e compilando…" : "compilando…");
+        Log($"[build] cmake --build {buildDir}{(clean ? " --clean-first" : "")}");
         try
         {
             string? cmake = FindCMakeExecutable();
@@ -811,7 +822,7 @@ public sealed class MainForm : Form
             };
             start.ArgumentList.Add("--build");
             start.ArgumentList.Add(buildDir);
-            start.ArgumentList.Add("--clean-first");
+            if (clean) start.ArgumentList.Add("--clean-first");
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Não foi possível iniciar o CMake.");
             Task stdout = ForwardBuildOutput(process.StandardOutput, "[build] ");
             Task stderr = ForwardBuildOutput(process.StandardError, "[build] ");
@@ -820,25 +831,67 @@ public sealed class MainForm : Form
             if (process.ExitCode != 0)
             {
                 SetState($"build falhou (código {process.ExitCode})");
-                return;
+                _bottomTabs.Select(_tabOutput);
+                _toast.Show("BUILD FALHOU · VER SAÍDA", 2400);
+                return false;
             }
             if (_program == null || !File.Exists(_program))
             {
                 string? exe = Directory.GetFiles(buildDir, "*.exe", SearchOption.TopDirectoryOnly)
                     .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
-                if (exe != null) _program = exe;
+                if (exe != null && _backend != null)
+                {
+                    // o executavel nasceu agora (projeto aberto antes do primeiro build): avisa o backend
+                    _program = exe;
+                    await _backend.Call("set_program", new { program = exe });
+                    Log($"[build] executável: {exe}");
+                }
             }
-            SetState("limpeza e compilação concluídas");
+            SetState(clean ? "limpeza e compilação concluídas" : "compilação concluída");
             Log("[build] concluído; iniciando aplicação…");
-            buildSucceeded = true;
-            UpdateButtons();
+            return true;
         }
         finally
         {
             _busy = false;
             UpdateButtons();
         }
-        if (buildSucceeded) await Exec("run");
+    }
+
+    private async Task RebuildProject()
+    {
+        if (_root == null) return;
+        string? buildDir = FindBuildDir();
+        if (buildDir == null)
+        {
+            MessageBox.Show(this, "Não encontrei uma pasta de build CMake configurada (CMakeCache.txt). Abra/configure o projeto no CLion primeiro.",
+                "Limpar e compilar", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        await StopSessionForBuild();
+        SaveAllDirty();
+        if (await BuildAsync(buildDir, clean: true)) await Exec("run");
+    }
+
+    /// <summary>Executar (como o Debug do CLion): salva, compila o que mudou e so entao executa.
+    /// Sem pasta de build CMake (asmdbg.toml, so executavel) executa direto, como antes.</summary>
+    private async Task RunWithBuild()
+    {
+        string? buildDir = FindBuildDir();
+        if (buildDir != null)
+        {
+            await StopSessionForBuild();
+            SaveAllDirty();
+            if (!await BuildAsync(buildDir, clean: false)) return;
+        }
+        await Exec("run");
+    }
+
+    /// <summary>O executavel em depuracao fica travado: o linker nao consegue sobrescreve-lo.</summary>
+    private async Task StopSessionForBuild()
+    {
+        if (_backend == null || (!_stopped && !_busy)) return;
+        await Exec("kill");
     }
 
     private async Task ForwardBuildOutput(StreamReader reader, string prefix)
@@ -1433,7 +1486,7 @@ public sealed class MainForm : Form
         {
             Keys.S when e.Control => SaveCurrentFile,
             Keys.F5 when e.Shift => () => Exec("kill"),
-            Keys.F5 => () => Exec(_stopped ? "cont" : "run"),
+            Keys.F5 => () => _stopped ? Exec("cont") : RunWithBuild(),
             Keys.F10 => () => Exec("next"),
             Keys.F11 when e.Shift => () => Exec("finish"),
             Keys.F11 => () => Exec("step"),

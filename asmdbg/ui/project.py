@@ -30,9 +30,11 @@ def autodetect(folder: Path) -> dict:
     builds = sorted((p for p in folder.glob("cmake-build-*") if p.is_dir()), key=lambda p: p.name != "cmake-build-debug")
     program = None
     for b in builds:
+        # sem .exe: binario sem extensao (Linux). No Windows os.X_OK vale para qualquer arquivo e
+        # arquivos ocultos (.ninja_log) nao tem sufixo para o pathlib, entao so conta fora do Windows.
         exes = sorted(b.glob("*.exe"), key=lambda p: p.stat().st_mtime, reverse=True) or sorted(
-            (p for p in b.iterdir() if p.is_file() and os.access(p, os.X_OK) and not p.suffix), key=lambda p: p.stat().st_mtime,
-            reverse=True)
+            (p for p in b.iterdir() if os.name != "nt" and p.is_file() and os.access(p, os.X_OK) and not p.suffix
+             and not p.name.startswith(".")), key=lambda p: p.stat().st_mtime, reverse=True)
         if exes:
             program = str(exes[0])
             break

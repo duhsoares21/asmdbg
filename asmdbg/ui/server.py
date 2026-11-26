@@ -130,6 +130,12 @@ class Server:
         self.findings = []
         return self._project_info(info)
 
+    def cmd_set_program(self, program: str) -> dict:
+        """Troca so o executavel (ex.: criado pelo build depois de abrir o projeto); breakpoints ficam."""
+        self._close_session()
+        self.program = Path(program).resolve()
+        return {"program": str(self.program)}
+
     def _project_info(self, info: dict) -> dict:
         files: list[str] = []
         functions = []
