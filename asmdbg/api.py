@@ -10,7 +10,13 @@ from asmdbg.findings import Finding
 
 
 def _suppressed(cfg: ProjectConfig, f: Finding) -> bool:
-    """[suppress] "arquivo:alvo" = "ID" (ou "ID1,ID2").
+    return suppression_of(cfg, f) is not None
+
+
+def suppression_of(cfg: ProjectConfig, f: Finding) -> str | None:
+    """Chave do [suppress] que suprime o achado, ou None.
+
+    [suppress] "arquivo:alvo" = "ID" (ou "ID1,ID2").
 
     arquivo: caminho relativo a raiz (aceita glob fnmatch). alvo: '*', numero de linha, funcao
     do achado ou objeto do achado (registrador, extern, label, simbolo: Finding.subject; quando o
@@ -24,8 +30,8 @@ def _suppressed(cfg: ProjectConfig, f: Finding) -> bool:
         if target != "*" and target != str(f.location.line) and target != f.function and target not in subjects:
             continue
         if f.id in _ids(ids):
-            return True
-    return False
+            return key
+    return None
 
 
 def _ids(value) -> set[str]:
@@ -42,8 +48,11 @@ def validate_suppress(cfg: ProjectConfig) -> None:
             raise ValueError(f"[suppress] {key!r}: ID desconhecido {sorted(unknown)}")
 
 
-def check(config: ProjectConfig) -> list[Finding]:
-    """Analisa o projeto e devolve os achados (ordem: arquivo, linha, id)."""
+def check(config: ProjectConfig, keep_suppressed: bool = False) -> list[Finding]:
+    """Analisa o projeto e devolve os achados (ordem: arquivo, linha, id).
+
+    keep_suppressed: devolve tambem os suprimidos, com Finding.suppressed = chave do [suppress].
+    """
     from asmdbg.analysis.program import Program
     from asmdbg.analysis.stack import check_stack
     from asmdbg.analysis.hygiene import check_hygiene
@@ -68,6 +77,9 @@ def check(config: ProjectConfig) -> list[Finding]:
     findings += check_resources(prog, protos)
     findings += check_memory(prog)
     findings += check_hygiene(prog, protos)
-    findings = [f for f in findings if not _suppressed(config, f)]
+    for f in findings:
+        f.suppressed = suppression_of(config, f)
+    if not keep_suppressed:
+        findings = [f for f in findings if f.suppressed is None]
     findings.sort(key=lambda f: (f.location.file, f.location.line, f.id))
     return findings

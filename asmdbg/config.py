@@ -8,6 +8,45 @@ from pathlib import Path
 
 ABIS = ("sysv", "win64")
 
+# Supressoes feitas pela UI (Achados > clique direito), no mesmo formato do [suppress] do asmdbg.toml.
+SUPPRESS_FILE = ".asmdbg/suppress.toml"
+
+
+def _ids(value) -> list[str]:
+    return [s.strip() for s in str(value).split(",") if s.strip()]
+
+
+def merge_suppress(*tables: dict[str, str]) -> dict[str, str]:
+    """Une tabelas [suppress]; a mesma chave junta os IDs (sem repetir)."""
+    out: dict[str, list[str]] = {}
+    for table in tables:
+        for key, ids in table.items():
+            cur = out.setdefault(key, [])
+            cur += [i for i in _ids(ids) if i not in cur]
+    return {k: ",".join(v) for k, v in out.items() if v}
+
+
+def read_local_suppress(root: Path) -> dict[str, str]:
+    p = Path(root) / SUPPRESS_FILE
+    if not p.is_file():
+        return {}
+    with p.open("rb") as f:
+        return {str(k): str(v) for k, v in tomllib.load(f).get("suppress", {}).items()}
+
+
+def _toml_str(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def write_local_suppress(root: Path, table: dict[str, str]) -> Path:
+    p = Path(root) / SUPPRESS_FILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["# Supressoes feitas pelo asmdbg (Achados > clique direito > Suprimir).",
+             "# Mesmo formato do [suppress] do asmdbg.toml: \"arquivo:alvo\" = \"ID[,ID]\".", "", "[suppress]"]
+    lines += [f"{_toml_str(k)} = {_toml_str(v)}" for k, v in sorted(table.items())]
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return p
+
 
 @dataclass(frozen=True)
 class AbiRule:
@@ -31,7 +70,9 @@ class ProjectConfig:
     c_include_dirs: list[Path] = field(default_factory=list)
     known_externs: list[str] = field(default_factory=list)
     types: dict[str, str] = field(default_factory=dict)  # simbolo -> tipo C do conteudo
-    suppress: dict[str, str] = field(default_factory=dict)
+    suppress: dict[str, str] = field(default_factory=dict)  # efetiva: asmdbg.toml + SUPPRESS_FILE
+    suppress_config: dict[str, str] = field(default_factory=dict)  # so a do asmdbg.toml (somente leitura na UI)
+    suppress_local: dict[str, str] = field(default_factory=dict)  # so a do SUPPRESS_FILE (editada pela UI)
     # Formato de saida do NASM (-f) para fontes sem compile_commands; None = deduz de default_abi.
     format: str | None = None
     nasm: str | None = None  # executavel do NASM; None = o do compile_commands ou o do PATH
@@ -60,6 +101,8 @@ class ProjectConfig:
             if abi not in ABIS:
                 raise ValueError(f"ABI desconhecida: {abi!r} (use {ABIS})")
         build_dir = data.get("build_dir")
+        sup_config = {str(k): str(v) for k, v in data.get("suppress", {}).items()}
+        sup_local = read_local_suppress(root)
         return cls(
             root=root.resolve(),
             build_dir=(root / build_dir).resolve() if build_dir else None,
@@ -74,7 +117,9 @@ class ProjectConfig:
             c_include_dirs=paths("c_include_dirs"),
             known_externs=list(data.get("known_externs", [])),
             types=dict(data.get("types", {})),
-            suppress=dict(data.get("suppress", {})),
+            suppress=merge_suppress(sup_config, sup_local),
+            suppress_config=sup_config,
+            suppress_local=sup_local,
             format=data.get("format"),
             nasm=data.get("nasm"),
             cwd=(root / data["cwd"]).resolve() if data.get("cwd") else None,

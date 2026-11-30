@@ -251,6 +251,10 @@ public sealed class NeonTabs : NeonControl
 
     private int CloseW => _closable ? Theme.S(20) : 0;
 
+    /// <summary>Espaco lateral do texto de cada aba em px do mockup (padrao 11; faixas estreitas usam menos).</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int TabPadding { get; set; } = 11;
+
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Note { get => _note; set { if (_note != value) { _note = value; Invalidate(new Rectangle(0, 0, Width, HeaderH)); } } }
 
@@ -310,7 +314,7 @@ public sealed class NeonTabs : NeonControl
 
     private void LayoutTabs()
     {
-        int padX = Theme.S(11), gap = Theme.S(2), x = Theme.S(6);
+        int padX = Theme.S(TabPadding), gap = Theme.S(2), x = Theme.S(6);
         int noteW = _note.Length > 0 ? Theme.SpacedWidth(_note.ToUpperInvariant(), Theme.UiTiny, 0.08) + Theme.S(20) : 0;
         int avail = Width - x - Theme.S(6) - noteW;
         var natural = _items.Select(it => Theme.Measure(it.Text, Theme.UiSmall).Width + 2 * padX + BadgeWidth(it) + CloseW).ToArray();
@@ -364,7 +368,7 @@ public sealed class NeonTabs : NeonControl
                 g.FillPath(b, p);
             }
             int bw = BadgeWidth(it);
-            var tr = new Rectangle(r.X + Theme.S(11), r.Y, r.Width - Theme.S(22) - bw - CloseW, r.Height);
+            var tr = new Rectangle(r.X + Theme.S(TabPadding), r.Y, r.Width - Theme.S(2 * TabPadding) - bw - CloseW, r.Height);
             Theme.Text(g, it.Text, Theme.UiSmall, sel ? Theme.Ink : Theme.Mut, tr);
             if (bw > 0)
             {

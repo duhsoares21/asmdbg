@@ -18,7 +18,8 @@ import threading
 import traceback
 from pathlib import Path
 
-from asmdbg.config import ProjectConfig
+from asmdbg.config import (SUPPRESS_FILE, ProjectConfig, merge_suppress, read_local_suppress,
+                           write_local_suppress)
 
 EXEC_CMDS = {"run", "start", "cont", "step", "next", "stepi", "nexti", "finish", "align_check"}
 
@@ -39,6 +40,7 @@ class Server:
         self.next_bp = 1
         self.prev_regs: dict[str, int] = {}
         self.findings = []
+        self._opened: dict | None = None
         self.jobs: queue.Queue = queue.Queue()
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
@@ -109,25 +111,46 @@ class Server:
     def cmd_open(self, config: str | None = None, root: str | None = None, program: str | None = None,
                  args: list[str] | None = None, folder: str | None = None) -> dict:
         """Abre um projeto: asmdbg.toml, pasta (CLion/CMake) ou so um executavel."""
-        from asmdbg.ui.project import autodetect
-
         self._close_session()
+        self._opened = {"config": config, "root": root, "program": program, "folder": folder}
         info = {"notes": []}
-        if folder and not config:
-            det = autodetect(Path(folder))
-            config, root = det.get("config"), det.get("root")
-            program = program or det.get("program")
-            info["notes"] += det.get("notes", [])
-            if det.get("cfg") is not None:
-                self.config = det["cfg"]
-        if config:
-            self.config = ProjectConfig.load(Path(config), root=Path(root) if root else None)
-        if not program and self.config is not None and self.config.program is not None:
-            program = str(self.config.program)
+        self.config, program = self._load_config(config, root, program, folder, info["notes"])
         self.program = Path(program).resolve() if program else None
         self.args = list(args or [])
         self.breakpoints.clear()
         self.findings = []
+        return self._project_info(info)
+
+    @staticmethod
+    def _load_config(config, root, program, folder, notes: list[str]):
+        from asmdbg.ui.project import autodetect
+
+        cfg = None
+        if folder and not config:
+            det = autodetect(Path(folder))
+            config, root = det.get("config"), det.get("root")
+            program = program or det.get("program")
+            notes += det.get("notes", [])
+            if det.get("cfg") is not None:
+                cfg = det["cfg"]
+        if config:
+            cfg = ProjectConfig.load(Path(config), root=Path(root) if root else None)
+        if not program and cfg is not None and cfg.program is not None:
+            program = str(cfg.program)
+        return cfg, program
+
+    def cmd_reload(self) -> dict:
+        """Refaz a deteccao/leitura do projeto aberto (arquivo criado, renomeado ou apagado).
+
+        Mantem a sessao do gdb, os breakpoints e o executavel escolhido."""
+        if not self._opened:
+            raise ValueError("nenhum projeto aberto")
+        o = self._opened
+        info = {"notes": []}
+        cfg, program = self._load_config(o["config"], o["root"], o["program"], o["folder"], info["notes"])
+        self.config = cfg
+        if self.program is None and program:
+            self.program = Path(program).resolve()
         return self._project_info(info)
 
     def cmd_set_program(self, program: str) -> dict:
@@ -172,13 +195,45 @@ class Server:
 
         if self.config is None:
             raise ValueError("abra um projeto (asmdbg.toml ou pasta) para analisar")
-        self.findings = api.check(self.config)
+        everything = api.check(self.config, keep_suppressed=True)
+        self.findings = [f for f in everything if f.suppressed is None]
         out = []
-        for f in self.findings:
+        for f in everything:
             d = to_dict(f)
             d["path"] = str((self.config.root / f.location.file).resolve())
+            d["suppressed"] = f.suppressed
+            # so a supressao do arquivo da UI pode ser removida pela UI; a do asmdbg.toml e editada la
+            d["suppressed_local"] = f.suppressed is not None and f.id in api._ids(
+                self.config.suppress_local.get(f.suppressed, ""))
             out.append(d)
-        return {"findings": out}
+        return {"findings": out, "suppress_file": str(self.config.root / SUPPRESS_FILE)}
+
+    def cmd_suppress(self, key: str, rule: str, remove: bool = False) -> dict:
+        """Acrescenta (ou remove) 'rule' na chave 'key' do .asmdbg/suppress.toml e reanalisa."""
+        from asmdbg import api
+        from asmdbg.catalog import RULES
+
+        if self.config is None:
+            raise ValueError("abra um projeto para suprimir achados")
+        if ":" not in key:
+            raise ValueError(f"chave de supressao invalida {key!r}: use \"arquivo:alvo\"")
+        if rule not in RULES:
+            raise ValueError(f"ID desconhecido: {rule}")
+        local = {k: list(api._ids(v)) for k, v in read_local_suppress(self.config.root).items()}
+        ids = local.setdefault(key, [])
+        if remove:
+            if rule not in ids:
+                if rule in api._ids(self.config.suppress_config.get(key, "")):
+                    raise ValueError(f"a supressao {key} = {rule} esta no asmdbg.toml; remova-a editando esse arquivo")
+                raise ValueError(f"nao ha supressao {key} = {rule}")
+            ids.remove(rule)
+        elif rule not in ids:
+            ids.append(rule)
+        table = {k: ",".join(v) for k, v in local.items() if v}
+        write_local_suppress(self.config.root, table)
+        self.config.suppress_local = table
+        self.config.suppress = merge_suppress(self.config.suppress_config, table)
+        return self.cmd_check()
 
     def cmd_source(self, path: str) -> dict:
         p = Path(path)

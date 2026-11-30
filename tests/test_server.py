@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from asmdbg.gdb.mi import find_gdb
-from asmdbg.ui.project import autodetect
+from asmdbg.ui.project import SKIP_DIRS, autodetect
 from asmdbg.ui.server import Server
 from test_frontend import BRICK_SMASH, BRICK_SMASH_LIVE, needs_bricksmash, needs_bricksmash_live
 from test_parser import needs_nasm
@@ -90,7 +90,11 @@ def test_autodetect_clion_project():
     det = autodetect(BRICK_SMASH_LIVE)
     cfg = det["cfg"]
     assert det["program"].endswith("BrickSmash.exe")
-    assert len(cfg.sources) == 16 and cfg.defines == ["WIN32"] and cfg.internal_abi == "sysv"
+    # o projeto vivo muda (o usuario cria .asm): compara com os .asm que existem fora das pastas ignoradas
+    live = [p for p in BRICK_SMASH_LIVE.rglob("*.asm")
+            if not any(part in SKIP_DIRS or part.startswith("cmake-build") for part in p.relative_to(BRICK_SMASH_LIVE).parts)]
+    assert len(live) >= 16 and sorted(cfg.sources) == sorted(p.resolve() for p in live)
+    assert cfg.defines == ["WIN32"] and cfg.internal_abi == "sysv"
     assert cfg.cwd is not None and cfg.cwd.name == "cmake-build-debug"
     assert any(r.match == "*_sysv" for r in cfg.abi_rules)
 

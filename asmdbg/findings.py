@@ -28,6 +28,8 @@ class Finding:
     # Objeto do achado (registrador, extern, label, simbolo): distingue achados do mesmo ID
     # na mesma linha e permite suprimir por nome em [suppress] ("arquivo:nome").
     subject: str | None = None
+    # Chave do [suppress] que pegou o achado (so com api.check(..., keep_suppressed=True)).
+    suppressed: str | None = None
 
     @property
     def severity(self) -> Severity:

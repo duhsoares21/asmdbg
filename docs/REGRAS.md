@@ -193,6 +193,11 @@ ou o objeto do achado (registrador, extern, label, campo/array — coluna "Onde 
 agrupado como `rsi,rdi` é suprimido por qualquer um dos nomes). Chave sem `:` ou ID que não
 existe no catálogo é erro de configuração (exit 2), para não suprimir nada em silêncio.
 
+Além do `[suppress]` do `asmdbg.toml`, vale o arquivo `.asmdbg/suppress.toml` da raiz do projeto
+(mesmo formato, tabela `[suppress]`), que é o que a UI escreve pelo botão direito nos achados. As
+duas tabelas se somam (a mesma chave junta os IDs). Caminhos com `[`, `*` ou `?` entram escapados
+(`[[]`, `[*]`, `[?]`), porque o arquivo da chave é um padrão fnmatch.
+
 ## Corpus
 
 Variantes podem ter `markers` (arquivos .inc/.c onde o achado sai, lidos só pelos marcadores

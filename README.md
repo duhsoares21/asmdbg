@@ -144,7 +144,15 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
 - Topo: sol listrado que reage ao estado (parado / executando / crash / sem processo), botões em
   grupos (os rótulos viram só ícone quando falta largura; a dica mostra o nome e o atalho) e a
   pílula de estado.
-- Esquerda: arquivos (com o número de achados de cada um) e funções do projeto. Centro: código
+- Esquerda: Arquivos (só o código, com o número de achados de cada um), Funções e Projeto (todas
+  as pastas e arquivos do disco; `.git` fica de fora). Na aba Projeto, clique abre o arquivo (o que
+  não é texto abre no programa padrão do Windows) e o botão direito tem novo arquivo, nova pasta,
+  renomear (F2, o nome é editado na própria linha), excluir (Del, vai para a Lixeira), copiar
+  caminho e mostrar no Explorer. Editores abertos e breakpoints acompanham o arquivo renomeado;
+  criar, renomear ou excluir código recarrega o projeto e refaz a análise. Se o `CMakeLists.txt` ou
+  o `asmdbg.toml` listar o arquivo pelo caminho antigo, a Saída avisa (a lista não é reescrita).
+  Na aba Arquivos o botão direito também renomeia, exclui e mostra o arquivo na aba Projeto.
+  Centro: código
   com breakpoints na margem (clique), linha atual, achados do analisador marcados (passe o mouse
   para ver a mensagem e a cadeia) e, na linha atual e na anterior, o valor dos registradores
   citados (`ecx = 0x3a`).
@@ -157,6 +165,13 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   frame, com alinhamento e endereços de retorno), memória tipada (`simbolo` ou
   `simbolo@Struc`), console gdb, DLLs carregadas (as de fora do sistema em laranja), explicação
   do crash e verificação de alinhamento em runtime.
+- Botão direito num achado: suprimir só aquela linha, o objeto do achado no arquivo (registrador,
+  extern, símbolo), a função, o arquivo inteiro ou a regra no projeto inteiro; copiar mensagem, ID
+  ou arquivo:linha. As supressões vão para `.asmdbg/suppress.toml` na raiz do projeto (mesmo
+  formato do `[suppress]`, vale também para `asmdbg check`; pode ser versionado). Os suprimidos
+  somem da lista e das marcas no código; o botão "suprimidos (n)" mostra os suprimidos
+  esmaecidos, e no botão direito de um deles fica "Remover supressão". Supressão escrita no
+  `asmdbg.toml` aparece, mas só se remove editando esse arquivo.
 - Os vãos entre os painéis são arrastáveis (o tamanho fica salvo). Na barra de status,
   `decoração` liga/desliga sol, grade, estrelas, horizonte e a tela de abertura, e `movimento`
   liga/desliga as animações (preferências em `%LOCALAPPDATA%\asmdbg\ui-settings.json`).

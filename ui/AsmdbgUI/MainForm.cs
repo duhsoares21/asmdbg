@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 
 namespace AsmdbgUI;
 
-public sealed class MainForm : Form
+public sealed partial class MainForm : Form
 {
     private Backend? _backend;
     private string? _root;
@@ -39,6 +39,9 @@ public sealed class MainForm : Form
 
     // conteudo
     private readonly FileTree _files = new() { Dock = DockStyle.Fill };
+    private readonly ProjectTree _project = new() { Dock = DockStyle.Fill };
+    private NeonTabs _leftTabs = null!;
+    private TabItem _tabProject = null!;
     private readonly NeonGrid _functions = new() { Dock = DockStyle.Fill };
     private readonly NeonTabs _editorTabs = new() { Dock = DockStyle.Fill };
     private readonly RegisterView _registers = new() { Dock = DockStyle.Fill };
@@ -81,7 +84,7 @@ public sealed class MainForm : Form
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
         Font = Theme.Ui;
-        Activated += async (_, _) => await Guard(RefreshOpenFiles);
+        Activated += async (_, _) => { _project.RefreshFromDisk(); await Guard(RefreshOpenFiles); };
         Resize += (_, _) => Theme.SetPaused(WindowState == FormWindowState.Minimized);
 
         // barra superior: grupos de botoes como no mockup (rotulos somem quando falta espaco)
@@ -113,12 +116,15 @@ public sealed class MainForm : Form
         _top.ButtonClicked += async b => await Guard(b.Action);
 
         // esquerda: arquivos | funcoes
-        var leftTabs = new NeonTabs { Dock = DockStyle.Fill };
-        leftTabs.Add("Arquivos", _files);
+        var leftTabs = _leftTabs = new NeonTabs { Dock = DockStyle.Fill, TabPadding = 6 };
+        leftTabs.Add("Arquivos", _files).Tip = "Código do projeto (.asm, .inc, .c); clique direito: renomear, excluir…";
         _functions.AddColumn("Função", 150, flex: true);
         _functions.AddColumn("Linha", 110);
         leftTabs.Add("Funções", _functions);
+        _tabProject = leftTabs.Add("Projeto", _project);
+        _tabProject.Tip = "Todas as pastas e arquivos do projeto; clique direito: novo arquivo/pasta, renomear (F2), excluir (Del)…";
         _paneSide.Controls.Add(leftTabs);
+        WireProjectTree();
         _files.FileActivated += async p => await Guard(() => OpenFile(p, 0));
         _functions.ItemActivate += async (_, _) =>
         {
@@ -162,6 +168,7 @@ public sealed class MainForm : Form
         _findingsList.AddColumn("Mensagem", 300, flex: true, sort: (a, b) => string.Compare(a.Cells[4], b.Cells[4], StringComparison.OrdinalIgnoreCase));
         _findingsList.SelectedIndexChanged += (_, _) => ShowFindingDetail();
         _findingsList.ItemActivate += async (_, _) => await Guard(JumpToFinding);
+        WireFindingsMenu();
         _tabFindings = _bottomTabs.Add("Achados", BuildFindingsTab());
         _tabOutput = _bottomTabs.Add("Saída", Padded(_output));
         _disasm.AddColumn("", 24);
@@ -291,7 +298,7 @@ public sealed class MainForm : Form
         _sevBar.SuspendLayout();
         foreach (Control c in _sevBar.Controls.Cast<Control>().ToList()) { _sevBar.Controls.Remove(c); c.Dispose(); }
         _sevBar.Controls.Add(new Label { Text = "Mostrar:", AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall, Margin = new Padding(Theme.S(3), Theme.S(9), Theme.S(4), 0) });
-        var counts = _findings.GroupBy(f => f["severity"]?.GetValue<string>() ?? "?")
+        var counts = ActiveFindings.GroupBy(f => f["severity"]?.GetValue<string>() ?? "?")
             .OrderBy(g => NeonGrid.SeverityRank(g.Key)).ThenBy(g => g.Key, StringComparer.Ordinal);
         foreach (var g in counts)
         {
@@ -305,8 +312,15 @@ public sealed class MainForm : Form
             };
             _sevBar.Controls.Add(b);
         }
+        int nSup = _findings.Count(IsSuppressed);
+        if (nSup > 0)
+        {
+            var sb = new NeonButton("", $"suprimidos ({nSup})") { Active = _showSuppressed };
+            sb.Click += (_, _) => { _showSuppressed = !_showSuppressed; sb.Active = _showSuppressed; RebuildFindingRows(); };
+            _sevBar.Controls.Add(sb);
+        }
         _findingsInfo.Margin = new Padding(Theme.S(12), Theme.S(9), 0, 0);
-        _findingsInfo.Text = _findings.Count == 0 ? "" : "clique no cabeçalho de uma coluna para ordenar";
+        _findingsInfo.Text = _findings.Count == 0 ? "" : "clique no cabeçalho para ordenar · botão direito no achado: suprimir, copiar…";
         _sevBar.Controls.Add(_findingsInfo);
         _sevBar.ResumeLayout();
     }
@@ -316,22 +330,28 @@ public sealed class MainForm : Form
     {
         var keep = _findingsList.SelectedRow?.Tag;
         var rows = new List<GridRow>();
+        int shown = 0, activeTotal = 0;
         foreach (var f in _findings)
         {
             string sev = f["severity"]?.GetValue<string>() ?? "?";
-            if (_hiddenSeverities.Contains(sev)) continue;
-            rows.Add(new GridRow(NeonGrid.SeverityLabel(sev), f["id"]!.GetValue<string>(),
-                $"{f["location"]!["file"]!.GetValue<string>()}:{f["location"]!["line"]!.GetValue<int>()}",
-                f["function"]?.GetValue<string>() ?? "", f["message"]!.GetValue<string>())
-            { Tag = f, Severity = sev, CellFore = [null, Theme.Ink, Theme.Ink, Theme.Mut, Theme.Ink] });
+            bool sup = IsSuppressed(f);
+            if (!sup) activeTotal++;
+            if (_hiddenSeverities.Contains(sev) || sup && !_showSuppressed) continue;
+            if (!sup) shown++;
+            string where = $"{f["location"]!["file"]!.GetValue<string>()}:{f["location"]!["line"]!.GetValue<int>()}";
+            rows.Add(sup
+                ? new GridRow("suprim.", f["id"]!.GetValue<string>(), where, f["function"]?.GetValue<string>() ?? "",
+                      $"[suprimido por {f["suppressed"]}] {f["message"]}") { Tag = f, Fore = Theme.Dim }
+                : new GridRow(NeonGrid.SeverityLabel(sev), f["id"]!.GetValue<string>(), where,
+                      f["function"]?.GetValue<string>() ?? "", f["message"]!.GetValue<string>())
+                  { Tag = f, Severity = sev, CellFore = [null, Theme.Ink, Theme.Ink, Theme.Mut, Theme.Ink] });
         }
         _findingsList.SetRows(rows);
         int idx = keep == null ? -1 : _findingsList.Rows.ToList().FindIndex(r => ReferenceEquals(r.Tag, keep));
         if (idx < 0 && _findingsList.Rows.Count > 0) idx = 0;
         if (idx >= 0) _findingsList.SelectedIndex = idx;
-        else _findingDetail.SetBlocks([new DocBlock(_findings.Count == 0 ? "Nenhum achado." : "Nenhum achado com esse filtro.", Theme.Ui, _findings.Count == 0 ? Theme.Ok : Theme.Mut)]);
-        int shown = rows.Count;
-        _tabFindings.Badge = shown == _findings.Count ? _findings.Count.ToString(CultureInfo.InvariantCulture) : $"{shown}/{_findings.Count}";
+        else _findingDetail.SetBlocks([new DocBlock(activeTotal == 0 ? "Nenhum achado." : "Nenhum achado com esse filtro.", Theme.Ui, activeTotal == 0 ? Theme.Ok : Theme.Mut)]);
+        _tabFindings.Badge = shown == activeTotal ? activeTotal.ToString(CultureInfo.InvariantCulture) : $"{shown}/{activeTotal}";
         _bottomTabs.Refresh(_tabFindings);
     }
 
@@ -510,12 +530,13 @@ public sealed class MainForm : Form
     private void UpdateCodeHeader()
     {
         var view = CurrentView;
-        if (view == null) { _paneCode.Title = "Código"; _paneCode.Note = ""; _files.ActivePath = null; return; }
+        if (view == null) { _paneCode.Title = "Código"; _paneCode.Note = ""; _files.ActivePath = null; _project.ActivePath = null; return; }
         string path = view.FilePath;
         _paneCode.Title = _root != null && path.StartsWith(_root, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(_root, path).Replace('\\', '/') : Path.GetFileName(path);
         int line = string.Equals(path, _curFile, StringComparison.OrdinalIgnoreCase) && _curLine > 0 ? _curLine : view.MarkedLine > 0 ? view.MarkedLine : view.CaretLine;
         _paneCode.Note = FunctionAt(path, line) ?? "";
         _files.ActivePath = path;
+        _project.ActivePath = path;
     }
 
     private string? FunctionAt(string path, int line)
@@ -648,6 +669,21 @@ public sealed class MainForm : Form
         foreach (var page in _editors.Values) _editorTabs.Remove(page.Page);
         _editors.Clear();
         _bpIds.Clear();
+        _project.SetRoot(_root ?? (_program != null ? Path.GetDirectoryName(_program) : null));
+        ApplyProjectInfo(res);
+        SetState(_program != null ? "pronto" : "projeto aberto (escolha o executável)");
+        _stopped = false;
+        SetRun(RunState.None);
+        _statusView.Set(right: "gdb/mi · " + (_root != null ? Path.GetFileName(_root) : Path.GetFileName(_program ?? "")));
+        UpdateButtons();
+        if (_root != null) await RunCheck();
+        var first = res["files"]?.AsArray().FirstOrDefault()?.GetValue<string>();
+        if (first != null) await OpenFile(first, 0);
+    }
+
+    /// <summary>Lista de codigo (aba Arquivos) e funcoes a partir da resposta de open/reload.</summary>
+    private void ApplyProjectInfo(JsonObject res)
+    {
         var files = new List<(string, string)>();
         _projectFiles.Clear();
         foreach (var f in res["files"]?.AsArray() ?? [])
@@ -670,14 +706,6 @@ public sealed class MainForm : Form
             rows.Add(new GridRow(name, $"{Path.GetFileName(p)}:{l}") { Tag = (p, l), CellFore = [null, Theme.Dim] });
         }
         _functions.SetRows(rows);
-        SetState(_program != null ? "pronto" : "projeto aberto (escolha o executável)");
-        _stopped = false;
-        SetRun(RunState.None);
-        _statusView.Set(right: "gdb/mi · " + (_root != null ? Path.GetFileName(_root) : Path.GetFileName(_program ?? "")));
-        UpdateButtons();
-        if (_root != null) await RunCheck();
-        var first = res["files"]?.AsArray().FirstOrDefault()?.GetValue<string>();
-        if (first != null) await OpenFile(first, 0);
     }
 
     private async Task RunCheck()
@@ -689,26 +717,37 @@ public sealed class MainForm : Form
         JsonObject? res;
         try { res = await _backend.Call("check") as JsonObject; }
         finally { _bottomTabs.Scanning = false; }
+        var (errors, warns, suppressed) = ApplyCheckResult(res);
+        SetState("análise concluída");
+        _toast.Show($"ANÁLISE COMPLETA · {errors} ERRO{(errors == 1 ? "" : "S")} · {warns} AVISO{(warns == 1 ? "" : "S")}"
+                    + (suppressed > 0 ? $" · {suppressed} SUPRIMIDO{(suppressed == 1 ? "" : "S")}" : ""), 2400);
+    }
+
+    /// <summary>Achados de check/suppress (inclui os suprimidos, marcados) para lista, arvore e editores.</summary>
+    private (int Errors, int Warnings, int Suppressed) ApplyCheckResult(JsonObject? res)
+    {
         _findings = res?["findings"]?.AsArray().Select(n => n!.AsObject()).ToList() ?? [];
+        _suppressFile = res?["suppress_file"]?.GetValue<string>();
+        var active = ActiveFindings.ToList();
         // severidade que sumiu dos achados nao fica escondida para a proxima vez
         _hiddenSeverities.IntersectWith(_findings.Select(f => f["severity"]?.GetValue<string>() ?? "?"));
         UpdateSeverityBar();
         RebuildFindingRows();
-        int errors = _findings.Count(f => f["severity"]!.GetValue<string>() == "error");
+        int errors = active.Count(f => f["severity"]!.GetValue<string>() == "error");
+        int suppressed = _findings.Count - active.Count;
         _tabFindings.BadgeColor = Theme.Acc;
-        _tabFindings.Tip = $"Achados do analisador: {_findings.Count} ({errors} erro{(errors == 1 ? "" : "s")})";
+        _tabFindings.Tip = $"Achados do analisador: {active.Count} ({errors} erro{(errors == 1 ? "" : "s")})"
+                           + (suppressed > 0 ? $"; {suppressed} suprimido{(suppressed == 1 ? "" : "s")}" : "");
         _bottomTabs.Refresh(_tabFindings);
-        _files.SetBadges(_findings.Select(f => (Path.GetFullPath(f["path"]!.GetValue<string>()), f["severity"]!.GetValue<string>())));
+        _files.SetBadges(active.Select(f => (Path.GetFullPath(f["path"]!.GetValue<string>()), f["severity"]!.GetValue<string>())));
         foreach (var (path, ed) in _editors) ApplyFindings(path, ed.View);
-        SetState("análise concluída");
-        int warns = _findings.Count - errors;
-        _toast.Show($"ANÁLISE COMPLETA · {errors} ERRO{(errors == 1 ? "" : "S")} · {warns} AVISO{(warns == 1 ? "" : "S")}", 2400);
+        return (errors, active.Count - errors, suppressed);
     }
 
     private void ApplyFindings(string path, CodeView view)
     {
         view.Findings.Clear();
-        foreach (var f in _findings)
+        foreach (var f in ActiveFindings)
         {
             if (!string.Equals(f["path"]?.GetValue<string>(), path, StringComparison.OrdinalIgnoreCase)) continue;
             int line = f["location"]!["line"]!.GetValue<int>();
@@ -741,6 +780,11 @@ public sealed class MainForm : Form
         foreach (var r in f["related"]?.AsArray() ?? []) blocks.Add(new DocBlock($"relacionado: {r!["file"]}:{r["line"]}", Theme.UiSmall, Theme.Mut));
         string? hint = f["hint"]?.GetValue<string>();
         if (!string.IsNullOrEmpty(hint)) blocks.Add(new DocBlock(hint, Theme.UiSmall, Theme.Mut, SpaceBefore: 8, Boxed: true, BoxTitle: "Como corrigir"));
+        if (IsSuppressed(f))
+            blocks.Insert(0, new DocBlock(f["suppressed_local"]?.GetValue<bool>() == true
+                ? $"Suprimido por \"{f["suppressed"]}\" em .asmdbg/suppress.toml (botão direito → Remover supressão)."
+                : $"Suprimido por \"{f["suppressed"]}\" no [suppress] do asmdbg.toml (remova editando esse arquivo).",
+                Theme.UiSmall, Theme.Warn, SpaceBefore: 0));
         _findingDetail.SetBlocks(blocks);
     }
 
@@ -773,7 +817,7 @@ public sealed class MainForm : Form
             if (_lastGp != null) view.SetRegisterValues(_lastGp, _lastXmm);
             var page = _editorTabs.Add(Path.GetFileName(path), view);
             page.Tip = path;
-            view.ContentChanged += () => { page.Text = Path.GetFileName(path) + " *"; _editorTabs.Refresh(page); };
+            view.ContentChanged += () => { page.Text = Path.GetFileName(view.FilePath) + " *"; _editorTabs.Refresh(page); };
             view.CaretMoved += UpdateCodeHeader;
             ed = (page, view);
             _editors[path] = ed;

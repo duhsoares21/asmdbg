@@ -217,6 +217,9 @@ public sealed class CodeView : Control
 
     public void MarkSaved() => _dirty = false;
 
+    /// <summary>Arquivo renomeado/movido no disco: o editor passa a gravar no caminho novo (texto e alteracoes ficam).</summary>
+    public void Rename(string path) { FilePath = path; Invalidate(); }
+
     public void SetCurrentLine(int line, bool scroll = true)
     {
         if (line != CurrentLine)

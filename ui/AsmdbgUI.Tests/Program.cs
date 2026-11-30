@@ -414,4 +414,185 @@ internal static class Program
         var only = single.Add("x.asm", new Panel());
         Eq("1,0,0,0,1", string.Join(",", single.BuildCloseMenu(only).Items.OfType<ToolStripMenuItem>().Select(m => m.Enabled ? "1" : "0")), "aba unica");
     }
+
+    // ───────────── aba Projeto ─────────────
+    private static string TempProject()
+    {
+        string d = Path.Combine(Path.GetTempPath(), "asmdbg-tree-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(Path.Combine(d, ".git"));
+        Directory.CreateDirectory(Path.Combine(d, "src"));
+        File.WriteAllText(Path.Combine(d, "src", "main.asm"), "");
+        File.WriteAllText(Path.Combine(d, "b.txt"), "");
+        File.WriteAllText(Path.Combine(d, "A.asm"), "");
+        File.WriteAllText(Path.Combine(d, ".gitignore"), "");
+        return d;
+    }
+
+    private static string Names(ProjectTree t) =>
+        string.Join(",", t.Rows.Select(r => new string(' ', r.Depth) + (r.IsNew ? "<novo>" : Path.GetFileName(r.Path)) + (r.IsDir ? "/" : "")));
+
+    private static ProjectTree Tree(string root)
+    {
+        var t = new ProjectTree { Size = new Size(400, 600) };
+        t.SetRoot(root);
+        return t;
+    }
+
+    private static void TestProjectTreeListsFoldersFirstAndHidesGit()
+    {
+        string d = TempProject();
+        try
+        {
+            var t = Tree(d);
+            Eq($"{Path.GetFileName(d)}/, src/, .gitignore, A.asm, b.txt", Names(t), "raiz");
+            t.Toggle(Path.Combine(d, "src"));
+            Eq($"{Path.GetFileName(d)}/, src/,  main.asm, .gitignore, A.asm, b.txt", Names(t), "src aberta");
+            File.WriteAllText(Path.Combine(d, "src", "novo.inc"), "");
+            t.Reload();
+            Eq($"{Path.GetFileName(d)}/, src/,  main.asm,  novo.inc, .gitignore, A.asm, b.txt", Names(t), "recarga mantem aberta");
+        }
+        finally { Directory.Delete(d, true); }
+    }
+
+    private static void TestProjectTreeCreateCommitsName()
+    {
+        string d = TempProject();
+        try
+        {
+            var t = Tree(d);
+            var got = new List<string>();
+            t.BeginCreate(Path.Combine(d, "src"), false, n => { got.Add(n); return null; });
+            if (t.EditBox == null) throw new Exception("sem caixa de nome");
+            Eq($"{Path.GetFileName(d)}/, src/,  <novo>,  main.asm, .gitignore, A.asm, b.txt", Names(t), "arquivo novo depois das subpastas, antes dos arquivos");
+            t.EditBox.Text = "util.asm";
+            t.CommitEdit();
+            Eq("util.asm", string.Join("|", got), "nome confirmado");
+            if (t.EditBox != null) throw new Exception("caixa continua aberta");
+            if (t.Rows.Any(r => r.IsNew)) throw new Exception("linha nova ficou");
+        }
+        finally { Directory.Delete(d, true); }
+    }
+
+    private static void TestProjectTreeNewFolderGoesBeforeSubfolders()
+    {
+        string d = TempProject();
+        try
+        {
+            var t = Tree(d);
+            t.BeginCreate(d, true, _ => null);
+            Eq($"{Path.GetFileName(d)}/, <novo>/, src/, .gitignore, A.asm, b.txt", Names(t), "pasta nova no topo");
+            t.CancelEdit();
+            Eq($"{Path.GetFileName(d)}/, src/, .gitignore, A.asm, b.txt", Names(t), "Esc tira a linha");
+        }
+        finally { Directory.Delete(d, true); }
+    }
+
+    private static void TestProjectTreeErrorKeepsTypedName()
+    {
+        string d = TempProject();
+        try
+        {
+            var t = Tree(d);
+            var errors = new List<string>();
+            t.ShowError = errors.Add;
+            int calls = 0;
+            t.BeginCreate(d, false, _ => { calls++; return "Já existe"; });
+            t.EditBox!.Text = "A.asm";
+            t.CommitEdit();
+            Eq("Já existe", string.Join("|", errors), "erro mostrado");
+            Eq("A.asm", t.EditBox?.Text ?? "(fechada)", "nome digitado volta para corrigir");
+            t.EditBox!.Text = "a:b";
+            t.CommitEdit();
+            Eq(1, calls, "nome invalido nao chega na operacao");
+            if (!errors[1].Contains("':'")) throw new Exception("mensagem de caractere invalido: " + errors[1]);
+            t.EditBox!.Text = "";
+            t.CommitEdit();
+            if (t.EditBox != null || t.Rows.Any(r => r.IsNew)) throw new Exception("nome vazio devia cancelar");
+        }
+        finally { Directory.Delete(d, true); }
+    }
+
+    private static void TestProjectTreeRenameSelectsNameWithoutExtension()
+    {
+        string d = TempProject();
+        try
+        {
+            var t = Tree(d);
+            string a = Path.Combine(d, "A.asm");
+            var got = new List<string>();
+            t.BeginRename(a, n => { got.Add(n); return null; });
+            Eq("A", t.EditBox!.SelectedText, "selecao sem extensao");
+            t.EditBox.Text = "A.asm";
+            t.CommitEdit();
+            Eq("", string.Join("|", got), "mesmo nome nao renomeia");
+            t.BeginRename(a, n => { got.Add(n); return null; });
+            t.EditBox!.Text = "ball.asm";
+            t.CommitEdit();
+            Eq("ball.asm", string.Join("|", got), "renomeado");
+        }
+        finally { Directory.Delete(d, true); }
+    }
+
+    private static void TestProjectTreeClickAndKeys()
+    {
+        string d = TempProject();
+        try
+        {
+            var t = Tree(d);
+            var log = new List<string>();
+            t.FileActivated += p => log.Add("abrir " + Path.GetFileName(p));
+            t.RenameRequested += p => log.Add("F2 " + Path.GetFileName(p));
+            t.DeleteRequested += p => log.Add("Del " + Path.GetFileName(p));
+            t.ContextRequested += (p, _) => log.Add("menu " + (p == null ? "-" : Path.GetFileName(p)));
+            string a = Path.Combine(d, "A.asm");
+            Click(t, MouseButtons.Left, Center(t.RowBounds(a)));
+            K2(t, Keys.F2);
+            K2(t, Keys.Delete);
+            Click(t, MouseButtons.Right, Center(t.RowBounds(Path.Combine(d, "b.txt"))));
+            Click(t, MouseButtons.Right, new Point(100, 590));
+            Click(t, MouseButtons.Left, Center(t.RowBounds(Path.Combine(d, "src"))));
+            Eq("abrir A.asm|F2 A.asm|Del A.asm|menu b.txt|menu -", string.Join("|", log), "eventos");
+            if (!t.IsExpanded(Path.Combine(d, "src"))) throw new Exception("clique na pasta devia abrir");
+            Click(t, MouseButtons.Left, Center(t.RowBounds(d)));
+            K2(t, Keys.F2);
+            K2(t, Keys.Delete);
+            Eq(5, log.Count, "raiz nao renomeia nem exclui");
+        }
+        finally { Directory.Delete(d, true); }
+    }
+
+    private static void K2(Control c, Keys key) => KeyDown.Invoke(c, [new KeyEventArgs(key)]);
+
+    private static void TestValidateName()
+    {
+        foreach (var bad in new[] { "", " a.asm", "a.asm ", "a/b", "a\\b", "a:b", "x?", "CON", "com1.asm", "nome." , ".."})
+            if (ProjectTree.ValidateName(bad) == null) throw new Exception($"devia recusar {Show(bad)}");
+        foreach (var ok in new[] { "a.asm", ".gitignore", "CMakeLists.txt", "con2.asm", "my file.inc" })
+            if (ProjectTree.ValidateName(ok) is string e) throw new Exception($"recusou {Show(ok)}: {e}");
+    }
+
+    private static void TestPathRemap()
+    {
+        Eq(@"C:\p\src\b.asm", PathOps.Remap(@"C:\p\src\a.asm", @"C:\p\src\a.asm", @"C:\p\src\b.asm") ?? "null", "arquivo");
+        Eq(@"C:\p\code\x\a.asm", PathOps.Remap(@"C:\p\src\x\a.asm", @"C:\p\src", @"C:\p\code") ?? "null", "dentro da pasta");
+        Eq("null", PathOps.Remap(@"C:\p\src2\a.asm", @"C:\p\src", @"C:\p\code") ?? "null", "prefixo parecido nao conta");
+        Eq("null", PathOps.Remap(@"C:\p\other.asm", @"C:\p\src", @"C:\p\code") ?? "null", "fora");
+        if (!PathOps.IsUnder(@"C:\P\SRC\a.asm", @"C:\p\src")) throw new Exception("IsUnder ignora caixa");
+        Eq("src/a[[]1].asm", PathOps.FnEscape("src/a[1].asm"), "escape [");
+        Eq("x[*][?]", PathOps.FnEscape("x*?"), "escape * ?");
+    }
+
+    private static void TestSuppressChoices()
+    {
+        string Keys(string? fn, string? subject) =>
+            string.Join("|", MainForm.SuppressChoices("HYG006", "src/a[1].asm", 5, fn, subject).Select(c => c.Key));
+        Eq("src/a[[]1].asm:5|src/a[[]1].asm:unused|src/a[[]1].asm:main|src/a[[]1].asm:*|*:*", Keys("main", "unused"), "todos os alcances");
+        Eq("src/a[[]1].asm:5|src/a[[]1].asm:*|*:*", Keys(null, "rsi,rdi"), "objeto agrupado e sem funcao");
+        Eq("src/a[[]1].asm:5|src/a[[]1].asm:main|src/a[[]1].asm:*|*:*", Keys("main", "main"), "objeto igual a funcao nao repete");
+    }
+
+    private static void Eq(int expected, int actual, string what)
+    {
+        if (expected != actual) throw new Exception($"{what}: esperado {expected}, veio {actual}");
+    }
 }

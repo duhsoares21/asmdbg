@@ -465,11 +465,20 @@ public sealed class FileTree : NeonControl
 
     protected override void OnMouseLeave(EventArgs e) { _hover = -1; Invalidate(); base.OnMouseLeave(e); }
 
+    /// <summary>Clique direito num arquivo (nao abre o arquivo).</summary>
+    public event Action<string, Point>? FileContextRequested;
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         int h = HitRow(e.Location);
         if (h < 0) return;
         var row = _rows[h];
+        if (e.Button == MouseButtons.Right)
+        {
+            if (!row.IsDir) FileContextRequested?.Invoke(row.Key, e.Location);
+            return;
+        }
+        if (e.Button != MouseButtons.Left) return;
         if (row.IsDir)
         {
             if (!_collapsed.Remove(row.Key)) _collapsed.Add(row.Key);

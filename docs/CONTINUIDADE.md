@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.22 (2026-11-25)
+Versão do documento: 1.23 (2026-11-25)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -363,7 +363,8 @@ Nada foi alterado no Brick Smash.
 | P1 | Ferramentas: provedor único (próprias ou CLion), download na primeira vez com progresso e SHA256, tela "Ferramentas" (o que foi achado/falta), configure feito pelo asmdbg (`cmake -G Ninja -B cmake-build-debug` com os caminhos do provedor), sem exigir CMakeCache do CLion | Numa conta sem CLion no PATH: baixa, configura e depura o `examples/crashdemo`; com a opção CLion marcada usa as do CLion | Planejada (~2 sessões) |
 | P2 | Novo projeto CLI: assistente (nome, pasta, plataformas, opções), modelos de CMakeLists com `file(GLOB ... CONFIGURE_DEPENDS)`, ramo Windows (win64, `-DWIN32`, wrapper SysV opcional) e Linux (elf64, PIE resolvido, `.note.GNU-stack`), `asmdbg.toml` coerente com a ABI | Cada combinação de opções: gerar, configurar, compilar, executar e parar num breakpoint `.asm` no Windows; o lado Linux compila e roda no WSL (archlinux) como verificação, teste pulado sem WSL | Planejada (~2 sessões) |
 | P3 | Projeto GUI SDL3: obtenção do SDL que funcione sozinha (Windows: pacote mingw oficial via FetchContent com hash, DLL copiada ao lado do exe; Linux: SDL3 do sistema, senão FetchContent do fonte), wrapper SysV com o mínimo para a janela em branco, sample asm | Projeto GUI recém-criado abre a janela no Windows pela UI do asmdbg e compila/roda no WSL; sem sample, arquivos vazios compilam | Planejada (~2 sessões) |
-| P4 | Arquivos na árvore: novo arquivo/pasta, renomear, apagar (com confirmação; editores abertos acompanham) | Testes do FileTree + conferência na UI real; arquivo novo entra no build sem editar o CMake | Planejada (~1 sessão) |
+| P4 | Arquivos na árvore: novo arquivo/pasta, renomear, apagar (com confirmação; editores abertos acompanham) | Testes do FileTree + conferência na UI real; arquivo novo entra no build sem editar o CMake | Feita antes da P1, como B1 (2026-11-25); "entra no build sem editar o CMake" depende do GLOB da P2 |
+| B1 | Recursos base: aba Projeto (árvore do disco com criar/renomear/excluir, editores e breakpoints acompanham, recarga do projeto) e supressão pelo botão direito nos achados (`.asmdbg/suppress.toml`, mostrar/remover suprimidos) | Testes Python (servidor/config) e do harness (árvore, nomes, caminhos, alcances); fluxos conferidos na UI real numa cópia do crashdemo | Concluída (2026-11-25) |
 | P5 | Distribuição: Python embutido, UI self-contained (runtime .NET dentro), instalador com atalho no Menu Iniciar; nenhum pré-requisito além do Windows | Instalação limpa numa conta/VM sem Python, .NET e CLion: cria projeto GUI e depura | Planejada (~2–3 sessões) |
 | E1 | Editor básico no CodeView: seleção por teclado, Tab/Shift+Tab em linhas, operações de linha, comentar, buscar/substituir no arquivo, buscar no projeto, ir para linha | Atalhos cobertos por teste automatizado; busca conferida na UI real | Concluída (2026-11-24) |
 
@@ -947,3 +948,32 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   crashdemo: duplo clique abre uma aba, menu com 5 opções e "à esquerda" desabilitado na
   primeira aba, clique do meio e X fecham. Não conferido na UI real: a pergunta de arquivo não
   salvo e o clique nas opções do menu (cobertos só pelo teste do harness).
+
+### Sessão 10 (cont.) — 2026-11-25 — B1 (aba Projeto e supressão pela UI) — concluída
+- Pedido do usuário antes da P1: acesso a toda a estrutura do projeto com operações de arquivo e
+  suprimir/remover supressão pelos achados. A aba Arquivos continua só com código.
+- Backend: `.asmdbg/suppress.toml` (constante `SUPPRESS_FILE` em `config.py`) somado ao
+  `[suppress]` do asmdbg.toml (`ProjectConfig.suppress` efetiva, `suppress_config`,
+  `suppress_local`); `api.check(..., keep_suppressed=True)` marca `Finding.suppressed` com a chave;
+  servidor: `check` devolve também os suprimidos (`suppressed`, `suppressed_local`),
+  `suppress(key, rule, remove)` edita o arquivo (recusa ID inexistente, chave sem `:` e remover o que
+  está no asmdbg.toml) e `reload` refaz a detecção mantendo sessão, breakpoints e executável.
+- UI: `ProjectTree.cs` (árvore lida sob demanda, edição de nome na linha, F2/Del, menu) e `PathOps`
+  (Remap, FnEscape, LooksLikeText); `MainForm.Files.cs` (criar/renomear/excluir para a Lixeira,
+  editores/breakpoints/estado remapeados, recarga + reanálise, aviso de CMakeLists/asmdbg.toml que
+  ainda cita o caminho antigo); `MainForm.Findings.cs` (menu do achado com 5 alcances de supressão,
+  copiar, mostrar suprimidos, remover supressão). `MainForm` virou partial. `NeonTabs.TabPadding`
+  (a lateral usa 6 para caber Arquivos/Funções/Projeto sem cortar). Na aba Arquivos o botão direito
+  não abre mais o arquivo.
+- Achados na conferência: a linha provisória de "novo arquivo" ficava na árvore depois de criar
+  (corrigido, coberto por teste); menu sem margem de ícone não desenha "checked" (o item virou
+  "Mostrar/Esconder suprimidos"); renomear `main.c` no crashdemo deixou o asmdbg.toml citando o nome
+  antigo (o aviso passou a olhar também o asmdbg.toml).
+- `tests/test_server.py::test_autodetect_clion_project` fixava 16 .asm no Brick Smash vivo; o usuário
+  criou `src/materials.asm` e o teste quebrou. Agora compara com os .asm que existem.
+- Verificado: pytest 898 ok (7 novos em `tests/test_suppress_ui.py`); harness 39 ok (9 novos). UI
+  real numa cópia do crashdemo no scratch: aba Projeto, F2 + nome na linha renomeia (aba do editor
+  acompanha, reanálise roda), menu da raiz com Renomear/Excluir desabilitados, Novo arquivo cria e
+  abre, Del + "Sim" manda para a Lixeira e fecha o editor, suprimir pela linha grava a chave e zera a
+  lista, "suprimidos (1)" mostra o esmaecido e "Remover supressão" volta o achado. Não conferido na
+  UI real: renomear pasta com arquivos abertos e com breakpoints (coberto só pelo Remap testado).
