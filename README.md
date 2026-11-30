@@ -7,7 +7,7 @@ tamanho que o NASM monta como byte.
 
 Três peças:
 
-- `asmdbg check` — análise estática (49 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções e montagem real).
+- `asmdbg check` — análise estática (50 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções e montagem real).
 - `asmdbg run` — executa sob o gdb e explica o crash (instrução, alinhamento, cadeia de chamadas
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
 - `asmdbg ui` — interface desktop (Windows) que trabalha junto do CLion: abre a pasta do projeto
@@ -133,6 +133,7 @@ Especificação completa (definição, onde reporta, o que não reporta, supress
 | HYG006 | aviso | dado definido e nunca referenciado | Remova o dado ou use-o onde ele deveria ser usado. |
 | HYG007 | aviso | dado escrito e nunca lido | Remova as escritas e o dado, ou leia-o onde o valor deveria ser usado. |
 | HYG008 | aviso | função do wrapper C nunca chamada | Remova a função do wrapper ou chame-a onde ela era necessária. |
+| HYG009 | aviso | label local com o nome de um global de outra unidade | Se é a mesma variável/função, apague a definição local e declare extern no arquivo; se é outra, renomeie. Com o mesmo nome, o arquivo usa a cópia local e quem declara extern usa a global: o que um grava o outro não vê. |
 | INC001 | aviso | include sem guarda incluído mais de uma vez | A correção é no próprio arquivo .inc acusado, não no .asm que faz o %include: envolva TODO o conteúdo do .inc numa guarda. Antes da primeira linha de código (comentários podem ficar acima) escreva %ifndef NOME_INC e, logo abaixo, %define NOME_INC; depois da última linha do arquivo escreva %endif. NOME_INC é só uma marca de “já incluído”: não precisa de valor nem é usado em outro lugar; use o nome do arquivo em maiúsculas (types.inc → TYPES_INC). Na primeira inclusão a marca é criada; nas seguintes o %ifndef é falso e o NASM pula o arquivo inteiro. |
 | INC002 | aviso | include com dados ou código em várias unidades | Defina o dado/código num único .asm (global) e deixe no include só extern, equ, struc e macros. |
 | SEC001 | aviso | seção desconhecida no win64 vira seção de código | Use section .rdata para constantes ou section .data para dados alteráveis (os dois nomes montam também no elf64); no win64 um nome que o NASM não conhece, como .rodata, vira seção de código executável. |

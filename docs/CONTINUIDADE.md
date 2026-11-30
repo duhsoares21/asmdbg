@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.26 (2026-11-30)
+Versão do documento: 1.27 (2026-11-30)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -753,7 +753,7 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   (índice sem limites), DIV001 (divisor sem teste), HYG006-HYG008 (dado/wrapper sem uso),
   INC001-INC002 (includes). ABI002 estendida: argumento de call destruído por call anterior;
   call `void` deixa rax/xmm0 como lixo.
-- Orientação de correção: `Rule.hint` para as 49 regras; sai no texto ("como corrigir"), no
+- Orientação de correção: `Rule.hint` para as 50 regras; sai no texto ("como corrigir"), no
   JSON (`hint`) e no SARIF (`help`); `REGRAS.md` e README ganharam a coluna "Como corrigir"
   (conferida por `test_docs_sync.py`).
 - Correções de frontend achadas no caminho: linhas dos protótipos C (cparse contava as quebras
@@ -1039,3 +1039,17 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
 - Pendências: o caso BLD001 depende da queda do NASM 3.02; se um NASM novo corrigir o `-F cv8`, a
   variante bad precisa de outro gatilho (anotado no case.toml). A condição exata da queda não foi
   isolada (depende da ordem de seções/arquivos); a mensagem só descreve a unidade.
+
+### Sessão 11 (cont.) — 2026-11-30 — S2 (HYG009: label local que esconde um global)
+- Pedido: `.draw_bricks_menu` (render.asm) não desenhava nada. Causa (lida no fonte): main_menu.asm
+  definia `level_brick_count`/`current_brick_count`/`current_brick_index` em `.bss` sem `global`;
+  game.asm exporta os três e render.asm faz `extern level_brick_count`. O MainMenu gravava a cópia
+  local, e o Render lia a de game.asm, que só o LoadLevel (estado IN_GAME) preenche: 0 tijolos. O
+  usuário corrigiu (extern no main_menu). Nenhuma regra acusava: o dado local é lido e escrito.
+- Feito: HYG009 (aviso) em `hygiene.py::shadowed_globals`: label (dado ou código) sem
+  global/extern na unidade, com o mesmo nome de um global de outra unidade; `related` = definição
+  global + externs das outras unidades. HYG001 ganhou dica quando o nome existe sem `global` em
+  alguma unidade ("falta global X lá"). Corpus HYG009; 3 testes em test_rule_hardening.
+- Verificado: pytest 991 ok. Na cópia de antes da correção (scratch) sai HYG009 em
+  main_menu.asm:23-25; no Brick Smash atual (já corrigido) nenhum HYG009.
+

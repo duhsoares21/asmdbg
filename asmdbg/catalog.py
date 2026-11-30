@@ -118,6 +118,8 @@ RULES: dict[str, Rule] = {
              "Remova as escritas e o dado, ou leia-o onde o valor deveria ser usado."),
         Rule("HYG008", "função do wrapper C nunca chamada", _W, "R2",
              "Remova a função do wrapper ou chame-a onde ela era necessária."),
+        Rule("HYG009", "label local com o nome de um global de outra unidade", _W, "S2",
+             "Se é a mesma variável/função, apague a definição local e declare extern no arquivo; se é outra, renomeie. Com o mesmo nome, o arquivo usa a cópia local e quem declara extern usa a global: o que um grava o outro não vê."),
         Rule("INC001", "include sem guarda incluído mais de uma vez", _W, "R2",
              "A correção é no próprio arquivo .inc acusado, não no .asm que faz o %include: envolva TODO o conteúdo do .inc numa guarda. Antes da primeira linha de código (comentários podem ficar acima) escreva %ifndef NOME_INC e, logo abaixo, %define NOME_INC; depois da última linha do arquivo escreva %endif. NOME_INC é só uma marca de “já incluído”: não precisa de valor nem é usado em outro lugar; use o nome do arquivo em maiúsculas (types.inc → TYPES_INC). Na primeira inclusão a marca é criada; nas seguintes o %ifndef é falso e o NASM pula o arquivo inteiro."),
         Rule("INC002", "include com dados ou código em várias unidades", _W, "R2",

@@ -94,13 +94,16 @@ class HygieneRules:
         for site, name in extern_names.items():
             loc = self.p.location(site)
             if not self.resolved(name):
+                local = self._local_defs(name)
+                hint = (f"; existe {name} sem global em {', '.join(sorted({p for p, _ in local}))}: falta global {name} la"
+                        if local else "")
                 f = Finding("HYG001", loc, f"extern {name} nao e definido em nenhum .asm (global), nos fontes/headers C "
-                            "nem em known_externs", subject=name)
+                            f"nem em known_externs{hint}", subject=name, related=[l for _, l in local])
                 out.setdefault(f.dedup_key(), f)
             if not used_at[site]:
                 f = Finding("HYG003", loc, f"extern {name} declarado e nunca usado", subject=name)
                 out.setdefault(f.dedup_key(), f)
-        for f in self.defines() + self.unused_data() + self.unused_wrappers() + self.includes():
+        for f in self.defines() + self.unused_data() + self.unused_wrappers() + self.includes() + self.shadowed_globals():
             out.setdefault(f.dedup_key(), f)
         return list(out.values())
 
@@ -160,6 +163,58 @@ class HygieneRules:
                 out.append(Finding("HYG006", self.p.location(site), f"{name} e definido e nunca referenciado",
                                    subject=name))
         return out
+
+    # ------------------------------------------------------------ HYG009
+    def _local_defs(self, name: str) -> list[tuple[str, Location]]:
+        """Definicoes de 'name' como label nao-global (arquivo, local), uma por linha de definicao."""
+        out: dict[Location, str] = {}
+        for u in self.p.units:
+            sym = u.table.symbols.get(name)
+            if sym is None or sym.kind != "label" or sym.local or sym.special or sym.section in (None, "*abs*"):
+                continue
+            if name in u.table.globals or name in u.table.externs:
+                continue
+            loc = self.p.location(sym.site)
+            out.setdefault(loc, Path(sym.site.file).name)
+        return [(f, loc) for loc, f in out.items()]
+
+    def shadowed_globals(self) -> list[Finding]:
+        """Label sem global com o mesmo nome de um global de outra unidade: as referencias do arquivo vao
+        para a copia local, enquanto quem declara extern usa a outra (a escrita de um nao chega no outro)."""
+        extern_sites: dict[str, list[tuple[int, SrcPos]]] = {}
+        for u in self.p.units:
+            for name, site in u.table.externs.items():
+                extern_sites.setdefault(name, []).append((u.index, site))
+        out: dict[SrcPos, Finding] = {}
+        for u in self.p.units:
+            for name, sym in u.table.symbols.items():
+                owner = self.p.global_defs.get(name)
+                if owner is None or owner == u.index or sym.kind != "label" or sym.local or sym.special:
+                    continue
+                if sym.section in (None, "*abs*") or name in u.table.globals or name in u.table.externs:
+                    continue
+                if name in u.table.strucs or "." in name and name.rsplit(".", 1)[0] in u.table.strucs:
+                    continue
+                if sym.site in out:
+                    continue
+                gsym = self.p.units[owner].table.symbols[name]
+                gfile = Path(self.p.units[owner].table.parsed.pp.unit.source).name
+                here = Path(sym.site.file).name
+                users = sorted({Path(self.p.units[i].table.parsed.pp.unit.source).name
+                                for i, _ in extern_sites.get(name, []) if i != u.index})
+                what = "codigo" if sym.section in u.code_sections else "dado"
+                via = (f"; {', '.join(users)} (extern {name}) {'usam' if len(users) > 1 else 'usa'} o de {gfile}, "
+                       f"entao o que {here} grava ou chama aqui nao chega {'neles' if len(users) > 1 else 'nele'}"
+                       ) if users else ""
+                out[sym.site] = Finding(
+                    "HYG009", self.p.location(sym.site),
+                    f"{name} ({what}) e definido em {here} sem global, mas {gfile} exporta outro {name} (global): as "
+                    f"referencias de {here} usam esta copia local{via}. Se e a mesma variavel/funcao, apague esta "
+                    f"definicao e declare extern {name}; se e outra, renomeie",
+                    subject=name,
+                    related=[self.p.location(gsym.site)] + [self.p.location(s) for i, s in extern_sites.get(name, [])
+                                                            if i != u.index])
+        return list(out.values())
 
     # ------------------------------------------------------------ HYG008
     def unused_wrappers(self) -> list[Finding]:

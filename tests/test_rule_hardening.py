@@ -391,3 +391,43 @@ target_compile_options(x PRIVATE
     assert cmake_nasm_flags(cmake, windows=False) == ["-g", "-Fdwarf"]
     assert cmake_nasm_flags('set(CMAKE_ASM_NASM_FLAGS_DEBUG "-g -F cv8")', windows=True) == ["-g", "-Fcv8"]
     assert cmake_nasm_flags("project(x C)", windows=True) == []
+
+
+# ------------------------------------------------------------ S2: HYG009 e dica no HYG001
+def _multi(tmp_path: Path, files: dict[str, str]):
+    for n, src in files.items():
+        (tmp_path / n).write_text(HDR + src, encoding="utf-8")
+    data = {"sources": sorted(files), "default_abi": "sysv", "internal_abi": "sysv"}
+    return api.check(ProjectConfig.from_dict(data, tmp_path))
+
+
+def test_hyg009_names_owner_and_extern_users(tmp_path):
+    got = _multi(tmp_path, {
+        "game.asm": "global count\nsection .bss\n    count resd 1\nsection .text\nglobal L\nL:\n    mov dword [count], 1\n    ret\n",
+        "menu.asm": "global M\nsection .bss\n    count resd 1\nsection .text\nM:\n    mov dword [count], 2\n    ret\n",
+        "render.asm": "extern count\nglobal R\nsection .text\nR:\n    mov eax, [count]\n    ret\n",
+    })
+    (f,) = [f for f in got if f.id == "HYG009"]
+    assert (f.location.file, f.location.line, f.subject) == ("menu.asm", 5, "count")
+    assert "game.asm exporta outro count" in f.message and "render.asm (extern count) usa o de game.asm" in f.message
+    assert {(r.file, r.line) for r in f.related} == {("game.asm", 5), ("render.asm", 3)}
+
+
+def test_hyg009_local_function_shadowing_global(tmp_path):
+    got = _multi(tmp_path, {
+        "a.asm": "global Helper\nsection .text\nHelper:\n    ret\n",
+        "b.asm": "global B\nsection .text\nB:\n    call Helper\n    ret\nHelper:\n    ret\n",
+    })
+    (f,) = [f for f in got if f.id == "HYG009"]
+    assert f.location.file == "b.asm" and "(codigo)" in f.message
+
+
+def test_hyg001_points_to_definition_missing_global(tmp_path):
+    got = _multi(tmp_path, {
+        "a.asm": "section .bss\n    count resd 1\nsection .text\nglobal A\nA:\n    mov dword [count], 1\n    ret\n",
+        "b.asm": "extern count\nglobal B\nsection .text\nB:\n    mov eax, [count]\n    ret\n",
+    })
+    (f,) = [f for f in got if f.id == "HYG001"]
+    assert "existe count sem global em a.asm: falta global count la" in f.message
+    assert [(r.file, r.line) for r in f.related] == [("a.asm", 4)]
+    assert not [f for f in got if f.id == "HYG009"]
