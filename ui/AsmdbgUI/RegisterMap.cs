@@ -9,7 +9,12 @@ public sealed class RegisterMapView : ScrollPainted
 {
     public sealed record Spot(Rectangle Bounds, string Key);
 
+    // itens que mudam com hover/selecao: a base e pintada sem estado; o estado e desenhado por cima
+    private enum ItemKind { Pill, Link, Button }
+    private sealed record Item(ItemKind Kind, Rectangle Bounds, string Key, string Label, Font Font, Color Color);
+
     private readonly List<Spot> _spots = [];
+    private readonly List<Item> _items = [];
     private string? _hover, _selected;
     private int _vecA, _vecB = 1;
     private int _contentH;
@@ -44,46 +49,77 @@ public sealed class RegisterMapView : ScrollPainted
     {
         var r = RegisterCatalog.Find(name);
         if (r == null) return;
+        int oldA = _vecA;
         if (r.Kind == RegKind.Vector)
         {
             int n = int.Parse(r.Parent[3..], CultureInfo.InvariantCulture);
             if (n != _vecA && n != _vecB) _vecA = n;
         }
         _selected = r.Name;
-        Redraw();
+        // a base so muda quando o numero do registrador vetorial muda (os nomes das barras mudam)
+        if (_vecA != oldA) { Render(null); Redraw(); } else Invalidate();
         SelectedChanged?.Invoke(r.Name);
     }
 
     /// <summary>Calcula as areas clicaveis sem pintar (testes e primeiro uso).</summary>
     public void LayoutNow() => Render(null);
 
-    // O conteudo inteiro e pintado num bitmap e so o trecho visivel e copiado: o TextRenderer ignora
-    // TranslateTransform, entao desenhar direto com deslocamento de rolagem separava texto e caixas.
-    private Bitmap? _buffer;
+    // O conteudo inteiro e pintado num buffer do tamanho do conteudo e so o trecho visivel e copiado
+    // (o TextRenderer ignora TranslateTransform, entao nao da para pintar direto deslocado). O buffer e
+    // um BufferedGraphics (DIB do GDI): num Bitmap cada chamada do TextRenderer converte a imagem
+    // inteira para HDC (~1,3 ms por texto, ~450 ms por hover); no DIB sao ~0,03 ms.
+    private readonly BufferedGraphicsContext _ctx = new();
+    private BufferedGraphics? _buf;
+    private Size _bufSize;
     private bool _dirty = true;
 
     private void Redraw() { _dirty = true; Invalidate(); }
 
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int rop);
+
     protected override void OnPaint(PaintEventArgs e)
     {
         if (_contentH == 0) Render(null);
-        int w = Math.Max(1, ContentWidth), h = Math.Max(1, _contentH);
-        if (_buffer == null || _buffer.Width != w || _buffer.Height != h) { _buffer?.Dispose(); _buffer = new Bitmap(w, h); _dirty = true; }
+        var size = new Size(Math.Max(1, ContentWidth), Math.Max(1, _contentH));
+        if (_buf == null || _bufSize != size)
+        {
+            _buf?.Dispose();
+            _ctx.MaximumBuffer = new Size(size.Width + 1, size.Height + 1);
+            _buf = _ctx.Allocate(e.Graphics, new Rectangle(Point.Empty, size));
+            _bufSize = size;
+            _dirty = true;
+        }
         if (_dirty)
         {
-            using var bg = Graphics.FromImage(_buffer);
+            var bg = _buf.Graphics;
             bg.Clear(Theme.Bg);
             bg.SmoothingMode = SmoothingMode.AntiAlias;
             Render(bg);
             _dirty = false;
         }
         e.Graphics.Clear(Theme.Bg);
-        e.Graphics.DrawImageUnscaled(_buffer, 0, -ScrollY);
+        int h = Math.Min(Height, size.Height - ScrollY);
+        if (h <= 0) return;
+        IntPtr dst = e.Graphics.GetHdc(), src = _buf.Graphics.GetHdc();
+        try { BitBlt(dst, 0, 0, size.Width, h, src, 0, ScrollY, 0x00CC0020); }
+        finally { _buf.Graphics.ReleaseHdc(src); e.Graphics.ReleaseHdc(dst); }
+        // estado (familia, hover, selecao) por cima da base, so nos itens afetados e visiveis
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        foreach (var it in _items)
+        {
+            int state = StateOf(it);
+            if (state == 0) continue;
+            var r = new Rectangle(it.Bounds.X, it.Bounds.Y - ScrollY, it.Bounds.Width, it.Bounds.Height);
+            if (r.Bottom < 0 || r.Y > Height) continue;
+            DrawItem(g, it, r, state);
+        }
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _buffer?.Dispose();
+        if (disposing) { _buf?.Dispose(); _ctx.Dispose(); }
         base.Dispose(disposing);
     }
 
@@ -94,6 +130,7 @@ public sealed class RegisterMapView : ScrollPainted
     {
         _g = g;
         _spots.Clear();
+        _items.Clear();
         int m = Theme.S(16), gap = Theme.S(12);
         int w = Math.Max(Theme.S(640), ContentWidth) - 2 * m;
         int y = Theme.S(12);
@@ -239,18 +276,52 @@ public sealed class RegisterMapView : ScrollPainted
     private void Pill(Rectangle r, string name, string? label = null, Font? font = null)
     {
         var info = RegisterCatalog.Find(name);
-        _spots.Add(new Spot(r, info?.Name ?? name));
-        var g = _g;
-        if (g == null) return;
+        string key = info?.Name ?? name;
         var c = info == null ? Theme.Acc2 : RegisterCatalog.ColorOf(info.Bits);
-        bool sel = info != null && info.Name == _selected;
-        bool fam = info != null && (info.Parent == FamilyOf(_hover) || info.Parent == FamilyOf(_selected));
-        bool hot = info != null && info.Name == _hover;
+        _spots.Add(new Spot(r, key));
+        _items.Add(new Item(ItemKind.Pill, r, key, label ?? name, font ?? FPill, c));
+        if (_g != null) DrawPill(_g, r, label ?? name, font ?? FPill, c, 0);
+    }
+
+    /// <summary>0 = normal, 1 = familia, 2 = sob o mouse, 3 = selecionado.</summary>
+    private int StateOf(Item it)
+    {
+        if (it.Kind == ItemKind.Button) return it.Key == _hover ? 2 : 0;
+        var info = RegisterCatalog.Find(it.Key);
+        if (info == null) return 0;
+        if (info.Name == _selected) return 3;
+        if (info.Name == _hover) return 2;
+        if (it.Kind == ItemKind.Pill && (info.Parent == FamilyOf(_hover) || info.Parent == FamilyOf(_selected))) return 1;
+        return 0;
+    }
+
+    private static void DrawPill(Graphics g, Rectangle r, string label, Font font, Color c, int state)
+    {
         float rad = r.Height / 2f;
-        if (sel && Theme.Decoration) Theme.Glow(g, c, r, rad, Theme.S(6), 0.5);
-        Theme.FillRound(g, Theme.Alpha(c, sel ? 0.5 : hot ? 0.38 : fam ? 0.24 : 0.1), r, rad);
-        Theme.DrawRound(g, sel || hot ? Color.White : c, r, rad, sel ? 2f : 1.4f);
-        Theme.Text(g, label ?? name, font ?? FPill, Theme.Ink, r, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        if (state > 0) Theme.FillRound(g, Theme.Panel, RectangleF.Inflate(r, 1, 1), rad + 1); // cobre a pilula da base
+        if (state == 3 && Theme.Decoration) Theme.Glow(g, c, r, rad, Theme.S(6), 0.5);
+        Theme.FillRound(g, Theme.Alpha(c, state switch { 3 => 0.5, 2 => 0.38, 1 => 0.24, _ => 0.1 }), r, rad);
+        Theme.DrawRound(g, state >= 2 ? Color.White : c, r, rad, state == 3 ? 2f : 1.4f);
+        Theme.Text(g, label, font, Theme.Ink, r, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+
+    private void DrawItem(Graphics g, Item it, Rectangle r, int state)
+    {
+        switch (it.Kind)
+        {
+            case ItemKind.Pill: DrawPill(g, r, it.Label, it.Font, it.Color, state); break;
+            case ItemKind.Link:
+                if (state == 0) return;
+                Theme.FillRound(g, Theme.Alpha(it.Color, 0.2), r, Theme.S(4));
+                break;
+            case ItemKind.Button:
+                if (state == 0) return;
+                Theme.FillRound(g, Theme.Panel, r, Theme.S(4));
+                Theme.FillRound(g, Theme.Alpha(Theme.Acc2, 0.35), r, Theme.S(4));
+                Theme.DrawRound(g, Theme.Acc2, r, Theme.S(4));
+                Theme.Text(g, it.Label, Theme.Icon, Theme.Ink, r, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                break;
+        }
     }
 
     private void Arrow(int x1, int x2, int y)
@@ -382,10 +453,8 @@ public sealed class RegisterMapView : ScrollPainted
     private void LinkText(Rectangle r, string text, string key, Color c)
     {
         _spots.Add(new Spot(r, key));
-        if (_g == null) return;
-        bool on = RegisterCatalog.Find(key) is { } i && (i.Name == _hover || i.Name == _selected);
-        if (on) Theme.FillRound(_g, Theme.Alpha(c, 0.2), r, Theme.S(4));
-        Theme.Text(_g, text, FTextBold, c, new Rectangle(r.X + Theme.S(2), r.Y, r.Width, r.Height));
+        _items.Add(new Item(ItemKind.Link, r, RegisterCatalog.Find(key)?.Name ?? key, text, FTextBold, c));
+        if (_g != null) Theme.Text(_g, text, FTextBold, c, new Rectangle(r.X + Theme.S(2), r.Y, r.Width, r.Height));
     }
 
     private void VectorBlock(Rectangle r, string which, int n, string titleFmt)
@@ -399,9 +468,9 @@ public sealed class RegisterMapView : ScrollPainted
         foreach (var (rect, glyph, key) in new[] { (minus, "◀", $"@{which}-"), (plus, "▶", $"@{which}+") })
         {
             _spots.Add(new Spot(rect, key));
+            _items.Add(new Item(ItemKind.Button, rect, key, glyph, Theme.Icon, Theme.Acc2));
             if (g == null) continue;
-            bool hot = _hover == key;
-            Theme.FillRound(g, Theme.Alpha(Theme.Acc2, hot ? 0.35 : 0.12), rect, Theme.S(4));
+            Theme.FillRound(g, Theme.Alpha(Theme.Acc2, 0.12), rect, Theme.S(4));
             Theme.DrawRound(g, Theme.Acc2, rect, Theme.S(4));
             Theme.Text(g, glyph, Theme.Icon, Theme.Ink, rect, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
@@ -582,10 +651,10 @@ public sealed class RegisterMapView : ScrollPainted
         Cursor = s != null ? Cursors.Hand : Cursors.Default;
         if (key == _hover) return;
         _hover = key;
-        Redraw();
+        Invalidate();
     }
 
-    protected override void OnMouseLeave(EventArgs e) { _hover = null; Redraw(); base.OnMouseLeave(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = null; Invalidate(); base.OnMouseLeave(e); }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
@@ -596,6 +665,8 @@ public sealed class RegisterMapView : ScrollPainted
             bool a = s.Key[1] == 'A';
             int d = s.Key[2] == '+' ? 1 : -1;
             if (a) _vecA = (_vecA + d + 32) % 32; else _vecB = (_vecB + d + 32) % 32;
+            Render(null);
+            Redraw();
             int n = a ? _vecA : _vecB;
             var cur = _selected == null ? null : RegisterCatalog.Find(_selected);
             Select(cur is { Kind: RegKind.Vector } ? cur.Name[..3] + n.ToString(CultureInfo.InvariantCulture) : $"XMM{n}");

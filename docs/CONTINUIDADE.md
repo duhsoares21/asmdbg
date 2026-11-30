@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.24 (2026-11-25)
+Versão do documento: 1.25 (2026-11-25)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -997,3 +997,15 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   seletor vetorial, layout estreito sem área fora da largura). UI real no crashdemo parado no crash:
   RAX = 8 com bytes 00…08, AH destaca o byte 15–8 e mostra 0x00, RFLAGS = 0x10216 com IF/AF/PF
   acesos; rolagem, legendas dos cartões e "Outros" sem vazamento.
+- Desempenho (pedido do usuário: "ficou um pouco lento"). Medido no harness: ~450 ms por hover e
+  ~540 ms na primeira pintura. Causa: o buffer era um Bitmap, e cada chamada do TextRenderer sobre
+  Graphics de Bitmap converte a imagem inteira para HDC (~1,3 ms por texto; 300 textos = 383 ms;
+  as pílulas custam 8 ms). Correção: buffer em `BufferedGraphics` (DIB do GDI, os mesmos 300 textos
+  em 8 ms) copiado com BitBlt deslocado pela rolagem, e duas camadas: a base é pintada sem estado e
+  só é refeita quando muda o tamanho ou o número do registrador vetorial; família, hover, seleção e
+  botões ◀ ▶ são desenhados por cima, só nos itens afetados. Resultado: primeira pintura ~50 ms,
+  hover ~1 ms. Testes novos: `TestRegisterMapPaintIsFast` (limites 300/40 ms) e
+  `TestRegisterMapHoverAndSelectionPaintOverBase` (pixels: hover acende RBX e EBX, RCX não muda;
+  XMM5 troca o vetorial da base). Na UI real: seleção alinhada antes e depois de rolar. O hover
+  não dá para conferir por mensagem sintética (o WinForms recebe WM_MOUSELEAVE porque o cursor real
+  não está em cima); ficou coberto pelo teste de pixels.

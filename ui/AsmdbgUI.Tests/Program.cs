@@ -646,4 +646,57 @@ internal static class Program
         foreach (var s in narrow.Spots)
             if (s.Bounds.Right > 800 || s.Bounds.Width <= 0) throw new Exception($"{s.Key} fora da largura: {s.Bounds}");
     }
+
+    /// <summary>Hover repinta o mapa inteiro: com o buffer em Bitmap eram ~450 ms (texto do GDI convertendo
+    /// a imagem a cada chamada); no BufferedGraphics fica em dezenas de ms. Limites folgados de proposito.</summary>
+    private static void TestRegisterMapPaintIsFast()
+    {
+        var map = new RegisterMapView { Size = new Size(1290, 900) };
+        map.LayoutNow();
+        using var ctx = new BufferedGraphicsContext();
+        using var screen = Graphics.FromHwnd(IntPtr.Zero);
+        using var target = ctx.Allocate(screen, new Rectangle(0, 0, 1290, 900));
+        var paint = typeof(Control).GetMethod("OnPaint", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var move = typeof(Control).GetMethod("OnMouseMove", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        void Paint() => paint.Invoke(map, [new PaintEventArgs(target.Graphics, new Rectangle(0, 0, 1290, 900))]);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        Paint();
+        long first = sw.ElapsedMilliseconds;
+        var spots = map.Spots.Where(s => !s.Key.StartsWith('@')).Take(30).ToList();
+        sw.Restart();
+        foreach (var s in spots)
+        {
+            move.Invoke(map, [new MouseEventArgs(MouseButtons.None, 0, s.Bounds.X + s.Bounds.Width / 2, s.Bounds.Y + s.Bounds.Height / 2, 0)]);
+            Paint();
+        }
+        long hover = sw.ElapsedMilliseconds / spots.Count;
+        if (first > 300 || hover > 40) throw new Exception($"mapa lento: primeira pintura {first} ms, hover {hover} ms");
+        Console.WriteLine($"mapa: primeira pintura {first} ms, hover {hover} ms");
+    }
+
+    private static void TestRegisterMapHoverAndSelectionPaintOverBase()
+    {
+        var map = new RegisterMapView { Size = new Size(1290, 900) };
+        map.LayoutNow();
+        var paint = typeof(Control).GetMethod("OnPaint", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var move = typeof(Control).GetMethod("OnMouseMove", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        Color At(Rectangle r)
+        {
+            using var bmp = new Bitmap(1290, 900);
+            using (var g = Graphics.FromImage(bmp)) paint.Invoke(map, [new PaintEventArgs(g, new Rectangle(0, 0, 1290, 900))]);
+            return bmp.GetPixel(r.X + Theme.S(5), r.Y + r.Height / 2);
+        }
+        int Lum(Color c) => c.R + c.G + c.B;
+        var rbx = map.Spots.First(s => s.Key == "RBX").Bounds;
+        var ebx = map.Spots.First(s => s.Key == "EBX").Bounds;
+        var rcx = map.Spots.First(s => s.Key == "RCX").Bounds;
+        int before = Lum(At(rbx)), famBefore = Lum(At(ebx)), other = Lum(At(rcx));
+        move.Invoke(map, [new MouseEventArgs(MouseButtons.None, 0, rbx.X + rbx.Width / 2, rbx.Y + rbx.Height / 2, 0)]);
+        int hot = Lum(At(rbx)), fam = Lum(At(ebx)), otherAfter = Lum(At(rcx));
+        if (hot <= before + 30) throw new Exception($"hover nao acendeu RBX: {before} -> {hot}");
+        if (fam <= famBefore + 15) throw new Exception($"familia (EBX) nao acendeu: {famBefore} -> {fam}");
+        if (otherAfter != other) throw new Exception($"RCX mudou sem ser da familia: {other} -> {otherAfter}");
+        map.Select("XMM5");
+        if (map.VectorA != 5 || !map.Spots.Any(s => s.Key == "ZMM5")) throw new Exception("selecionar XMM5 devia trocar o registrador vetorial da base");
+    }
 }
