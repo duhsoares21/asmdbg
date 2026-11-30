@@ -165,6 +165,13 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   frame, com alinhamento e endereços de retorno), memória tipada (`simbolo` ou
   `simbolo@Struc`), console gdb, DLLs carregadas (as de fora do sistema em laranja), explicação
   do crash e verificação de alinhamento em runtime.
+- Botão `Registradores` (barra de cima): mapa interativo dos registradores x86-64, com o conteúdo de
+  `docs/register-map.jpeg` (GPR e seus aliases de 32/16/8 bits, R8–R15, notas, SIMD XMM/YMM/ZMM com
+  seletor do registrador 0–31, K0–K7, MXCSR, RIP, RFLAGS, segmentos, CR, DR, x87, referência rápida,
+  comportamento e disponibilidade). Passar o mouse acende a família inteira (RAX/EAX/AX/AH/AL);
+  clicar mostra os bits que o nome ocupa, observações (zera/preserva, REX, uso implícito), o papel
+  na Win64 e na SysV e, com o programa parado, o valor atual fatiado (AH de RAX, flags do RFLAGS).
+  "Ir para" aceita rax, r10w, ah, xmm7, k1, st0, cr3. A janela fica aberta e acompanha as paradas.
 - Botão direito num achado: suprimir só aquela linha, o objeto do achado no arquivo (registrador,
   extern, símbolo), a função, o arquivo inteiro ou a regra no projeto inteiro; copiar mensagem, ID
   ou arquivo:linha. As supressões vão para `.asmdbg/suppress.toml` na raiz do projeto (mesmo

@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.23 (2026-11-25)
+Versão do documento: 1.24 (2026-11-25)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -977,3 +977,23 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   abre, Del + "Sim" manda para a Lixeira e fecha o editor, suprimir pela linha grava a chave e zera a
   lista, "suprimidos (1)" mostra o esmaecido e "Remover supressão" volta o achado. Não conferido na
   UI real: renomear pasta com arquivos abertos e com breakpoints (coberto só pelo Remap testado).
+
+### Sessão 10 (cont.) — mapa interativo de registradores
+- Pedido: botão que abre `docs/register-map.jpeg` como área interativa dentro do app, com todo o
+  conteúdo da imagem. Feito: `RegisterCatalog.cs` (dados: 68 nomes de GPR, ZMM/YMM/XMM 0–31, K0–K7,
+  MXCSR, RIP, RFLAGS, segmentos, CR, DR, ST(0)–ST(7); bits dentro do pai, família, notas, ABI
+  Win64/SysV, nome do valor no gdb) e `RegisterMap.cs` (`RegisterMapView` pintado em bitmap com
+  áreas clicáveis, `RegisterBits` com a família alinhada por bit, bytes do valor atual e células de
+  RFLAGS/MXCSR, `RegisterMapForm` com "Ir para"). Botão `Registradores` na barra; a janela é única e
+  recebe os registradores a cada parada (`SetValues`).
+- Textos da imagem traduzidos para português (a UI é toda em português). O "Vector Register 1" da
+  imagem diz ZMM0/YMM0/XMM1 (erro da imagem); no mapa os dois registradores vetoriais têm seletor e
+  os três nomes seguem o número escolhido.
+- Revisão dos fatos antes de fixar: R8L é a notação da Intel; R8–R15 também por VEX/EVEX; no MinGW o
+  long double é o de 80 bits do x87 (MSVC: = double); SIL sem REX = DH (DIL = BH, BPL = CH, SPL = AH).
+- Achado na conferência: o TextRenderer ignora `TranslateTransform`; com rolagem as caixas andavam e
+  os textos não. O mapa passou a pintar o conteúdo num bitmap e copiar o trecho visível.
+- Verificado: harness 41 ok (2 novos: catálogo/fatias/família/ABI e "todo nome tem área clicável",
+  seletor vetorial, layout estreito sem área fora da largura). UI real no crashdemo parado no crash:
+  RAX = 8 com bytes 00…08, AH destaca o byte 15–8 e mostra 0x00, RFLAGS = 0x10216 com IF/AF/PF
+  acesos; rolagem, legendas dos cartões e "Outros" sem vazamento.

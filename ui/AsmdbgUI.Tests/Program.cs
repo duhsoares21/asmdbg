@@ -595,4 +595,55 @@ internal static class Program
     {
         if (expected != actual) throw new Exception($"{what}: esperado {expected}, veio {actual}");
     }
+
+    // ───────────── mapa de registradores ─────────────
+    private static void TestRegisterCatalogAliases()
+    {
+        var ah = RegisterCatalog.Find("ah")!;
+        Eq("RAX 8 8 15", $"{ah.Parent} {ah.Bits} {ah.Lo} {ah.Hi}", "AH");
+        Eq("12", RegisterCatalog.Slice(ah, 0x1234).ToString("X"), "AH de 0x1234");
+        Eq("34", RegisterCatalog.Slice(RegisterCatalog.Find("AL")!, 0x1234).ToString("X"), "AL de 0x1234");
+        Eq("89ABCDEF", RegisterCatalog.Slice(RegisterCatalog.Find("eax")!, 0x0123456789ABCDEF).ToString("X"), "EAX");
+        Eq("RAX,EAX,AX,AH,AL", string.Join(",", RegisterCatalog.Family("al").Select(r => r.Name)), "familia de AL");
+        Eq("R10,R10D,R10W,R10B", string.Join(",", RegisterCatalog.Family("R10W").Select(r => r.Name)), "familia de R10W");
+        Eq("R9B", RegisterCatalog.Find("r9l")?.Name ?? "null", "nome Intel r9l");
+        Eq("ST(3)", RegisterCatalog.Find("st3")?.Name ?? "null", "st3");
+        Eq("RFLAGS", RegisterCatalog.Find("eflags")?.Name ?? "null", "eflags");
+        Eq("ZMM17 128", $"{RegisterCatalog.Find("xmm17")!.Parent} {RegisterCatalog.Find("xmm17")!.Bits}", "xmm17");
+        if (!RegisterCatalog.Find("xmm17")!.Notes.Any(n => n.Contains("AVX-512"))) throw new Exception("xmm17 devia avisar AVX-512");
+        if (!RegisterCatalog.Find("SIL")!.Notes.Any(n => n.Contains("DH"))) throw new Exception("SIL sem REX = DH");
+        Eq("null", RegisterCatalog.Find("rzz")?.Name ?? "null", "desconhecido");
+        Eq(68, RegisterCatalog.All.Values.Count(r => r.Kind == RegKind.Gpr), "16 GPR x 4 nomes + AH/BH/CH/DH");
+        Eq("rax", RegisterCatalog.GdbName(ah) ?? "null", "valor de AH vem de rax");
+        if (RegisterCatalog.AbiOf(RegisterCatalog.Find("ecx")!) is not var (win, sysv) || !win.StartsWith("1º") || !sysv.StartsWith("4º"))
+            throw new Exception("ABI de RCX");
+    }
+
+    private static void TestRegisterMapEveryNameIsClickable()
+    {
+        var map = new RegisterMapView { Size = new Size(1500, 900) };
+        map.LayoutNow();
+        var keys = map.Spots.Select(s => s.Key).ToHashSet();
+        foreach (var (q, d, w, b, h) in RegisterCatalog.Gprs)
+            foreach (var n in new[] { q, d, w, b, h }.Where(n => n != null))
+                if (!keys.Contains(n!)) throw new Exception($"{n} sem area clicavel");
+        foreach (var n in new[] { "ZMM0", "YMM0", "XMM0", "ZMM1", "XMM1", "K0", "K7", "MXCSR", "RIP", "RFLAGS", "CS", "GS", "CR3", "CR8", "DR7", "ST(0)", "ST(7)" })
+            if (!keys.Contains(n)) throw new Exception($"{n} sem area clicavel");
+        var picked = new List<string>();
+        map.SelectedChanged += picked.Add;
+        var ah = map.Spots.First(s => s.Key == "AH").Bounds;
+        Click(map, MouseButtons.Left, Center(ah));
+        Eq("AH", string.Join("|", picked), "clique em AH");
+        var plus = map.Spots.First(s => s.Key == "@A+").Bounds;
+        Click(map, MouseButtons.Left, Center(plus));
+        Eq(1, map.VectorA, "seletor do registrador vetorial");
+        Eq("AH|XMM1", string.Join("|", picked), "seletor escolhe o XMM do numero");
+        map.LayoutNow();
+        if (!map.Spots.Any(s => s.Key == "ZMM1")) throw new Exception("barras nao acompanharam o seletor");
+        var narrow = new RegisterMapView { Size = new Size(800, 900) };
+        narrow.LayoutNow();
+        if (narrow.Spots.Count != map.Spots.Count) throw new Exception($"janela estreita perdeu areas: {narrow.Spots.Count} vs {map.Spots.Count}");
+        foreach (var s in narrow.Spots)
+            if (s.Bounds.Right > 800 || s.Bounds.Width <= 0) throw new Exception($"{s.Key} fora da largura: {s.Bounds}");
+    }
 }

@@ -107,11 +107,12 @@ public sealed partial class MainForm : Form
         var alignBtn = B("⌖", "Alinhamento", "Verificar alinhamento: executa com breakpoints silenciosos conferindo RSP mod 16 em cada função e call externo", RunAlignCheck, "", 3);
         var attach = B("⎆", "Anexar", "Anexar a um processo em execução (PID)", AttachDialog, "", 1);
         var clion = B("⧉", "CLion", "Abre o arquivo/linha atual no CLion", OpenInClion, "", 2);
+        var regMap = B("▦", "Registradores", "Mapa interativo dos registradores x86-64: aliases, larguras, bits, ABI e o valor atual de cada um", OpenRegisterMap, "", 2);
         _top.SetGroups([
             [open, openExe, check, save, _btnRebuild],
             [_btnRun, _btnRestart, _btnPause, _btnStop],
             [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI],
-            [alignBtn, attach, clion],
+            [alignBtn, attach, clion, regMap],
         ]);
         _top.ButtonClicked += async b => await Guard(b.Action);
 
@@ -1272,6 +1273,7 @@ public sealed partial class MainForm : Form
         foreach (var ed in _editors.Values) { ed.View.SetCurrentLine(-1, false); ed.View.SetRegisterValues(null, null); }
         _lastGp = null;
         _lastXmm = null;
+        _regMap?.SetValues(null);
         _curFile = null;
         _curLine = 0;
         _statusView.Set(rsp: "", rspBad: false, loc: "");
@@ -1288,6 +1290,23 @@ public sealed partial class MainForm : Form
     }
 
     private Dictionary<string, long>? _lastGp;
+    private RegisterMapForm? _regMap;
+
+    /// <summary>Uma janela so (fica aberta ao lado do codigo; os valores acompanham as paradas).</summary>
+    private Task OpenRegisterMap()
+    {
+        if (_regMap == null || _regMap.IsDisposed)
+        {
+            _regMap = new RegisterMapForm(_lastGp);
+            _regMap.Show(this);
+        }
+        else
+        {
+            if (_regMap.WindowState == FormWindowState.Minimized) _regMap.WindowState = FormWindowState.Normal;
+            _regMap.Activate();
+        }
+        return Task.CompletedTask;
+    }
     private Dictionary<string, double>? _lastXmm;
 
     private async void ShowState(JsonObject st, bool hit = false)
@@ -1330,6 +1349,7 @@ public sealed partial class MainForm : Form
         _prevEflags = eflags;
         _lastGp = gp;
         _lastXmm = xmm0;
+        if (_regMap is { IsDisposed: false }) _regMap.SetValues(gp);
         foreach (var ed in _editors.Values) ed.View.SetRegisterValues(gp, xmm0);
         if (rsp != null)
         {
