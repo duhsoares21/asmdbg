@@ -308,6 +308,9 @@ internal static class Theme
     }
 
     /// <summary>Menu de contexto escuro (fonte da UI, desabilitado em --mut).</summary>
+    /// <summary>Fundo do item de menu sob o mouse (escuro, para o texto branco ter contraste alto).</summary>
+    public static readonly Color MenuHover = Mix(Panel2, Acc, 0.38f);
+
     public static ContextMenuStrip MakeMenu() =>
         new() { Renderer = new MenuRenderer(), BackColor = Panel2, ForeColor = Ink, Font = UiSmall, ShowImageMargin = false };
 
@@ -315,8 +318,19 @@ internal static class Theme
     {
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = e.Item.Enabled ? Ink : Alpha(Mut, 0.7);
+            e.TextColor = !e.Item.Enabled ? Alpha(Mut, 0.7) : e.Item.Selected ? Color.White : Ink;
             base.OnRenderItemText(e);
+        }
+
+        // fundo do item pintado aqui: o ProfessionalRenderer usa o gradiente claro do Windows no hover
+        // (179,215,243), que com o texto claro do tema ficava ilegivel
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (!e.Item.Selected || !e.Item.Enabled) return;
+            var r = new Rectangle(S(2), 0, e.Item.Width - S(4), e.Item.Height - 1);
+            using (var b = new SolidBrush(MenuHover)) e.Graphics.FillRectangle(b, r);
+            using var pen = new Pen(Acc);
+            e.Graphics.DrawRectangle(pen, r);
         }
 
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
