@@ -321,7 +321,7 @@ public sealed class DocView : ScrollPainted
 
     public DocView()
     {
-        var menu = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new DarkColors()), BackColor = Theme.Panel2, ForeColor = Theme.Ink };
+        var menu = Theme.MakeMenu();
         menu.Items.Add("Copiar texto", null, (_, _) => { string t = PlainText; if (t.Length > 0) Clipboard.SetText(t); });
         ContextMenuStrip = menu;
     }
@@ -367,16 +367,5 @@ public sealed class DocView : ScrollPainted
             }
         }
         SetContentHeight(y + ScrollY + Theme.S(12));
-    }
-
-    private sealed class DarkColors : ProfessionalColorTable
-    {
-        public override Color MenuItemSelected => Theme.Mix(Theme.Panel2, Theme.Acc2, 0.18f);
-        public override Color MenuItemBorder => Theme.Acc2;
-        public override Color MenuBorder => Theme.Line;
-        public override Color ToolStripDropDownBackground => Theme.Panel2;
-        public override Color ImageMarginGradientBegin => Theme.Panel2;
-        public override Color ImageMarginGradientMiddle => Theme.Panel2;
-        public override Color ImageMarginGradientEnd => Theme.Panel2;
     }
 }

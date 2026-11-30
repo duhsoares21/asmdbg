@@ -333,4 +333,85 @@ internal static class Program
         Click();
         Eq("0 True", $"{g.SortOrder.Column} {g.SortOrder.Descending}", "segundo clique: decrescente");
     }
+
+    // ───────────── abas que fecham ─────────────
+    private static (NeonTabs Tabs, TabItem[] Items, List<string> Closed) Tabs(int width = 1200, bool closable = true)
+    {
+        var tabs = new NeonTabs { Size = new Size(width, 300), Closable = closable };
+        var items = new[] { "a.asm", "b.asm", "c.asm", "d.asm" }.Select(n => tabs.Add(n, new Panel())).ToArray();
+        var closed = new List<string>();
+        tabs.CloseRequested += list => closed.Add(string.Join(",", list.Select(i => i.Text)));
+        return (tabs, items, closed);
+    }
+
+    private static void Click(Control c, MouseButtons b, Point p) => MouseDown.Invoke(c, [new MouseEventArgs(b, 1, p.X, p.Y, 0)]);
+
+    private static Point Center(Rectangle r) => new(r.X + r.Width / 2, r.Y + r.Height / 2);
+
+    private static void TestTabCloseSets()
+    {
+        var (tabs, it, _) = Tabs();
+        string S(TabCloseKind k, int i) => string.Join(",", tabs.CloseSet(it[i], k).Select(x => x.Text));
+        Eq("b.asm", S(TabCloseKind.This, 1), "esta");
+        Eq("a.asm,c.asm,d.asm", S(TabCloseKind.Others, 1), "outras");
+        Eq("c.asm,d.asm", S(TabCloseKind.Right, 1), "direita");
+        Eq("a.asm", S(TabCloseKind.Left, 1), "esquerda");
+        Eq("a.asm,b.asm,c.asm,d.asm", S(TabCloseKind.All, 1), "todas");
+        Eq("", S(TabCloseKind.Left, 0), "esquerda da primeira");
+        Eq("", S(TabCloseKind.Right, 3), "direita da ultima");
+    }
+
+    private static void TestTabMiddleClickClosesWithoutSelecting()
+    {
+        var (tabs, it, closed) = Tabs();
+        Click(tabs, MouseButtons.Middle, Center(tabs.TabBounds(it[2])));
+        Eq("c.asm", string.Join("|", closed), "fechadas");
+        Eq("a.asm", tabs.Selected?.Text ?? "", "selecao");
+    }
+
+    private static void TestTabCloseButton()
+    {
+        var (tabs, it, closed) = Tabs();
+        var tb = tabs.TabBounds(it[1]);
+        var x = tabs.CloseBounds(it[1]);
+        if (!tb.Contains(x)) throw new Exception($"X fora da aba: {x} em {tb}");
+        Click(tabs, MouseButtons.Left, Center(x));
+        Eq("b.asm", string.Join("|", closed), "X fecha");
+        Eq("a.asm", tabs.Selected?.Text ?? "", "X nao seleciona");
+        Click(tabs, MouseButtons.Left, new Point(tb.X + Theme.S(8), Center(tb).Y));
+        Eq("b.asm", tabs.Selected?.Text ?? "", "clique no texto seleciona");
+        Eq("b.asm", string.Join("|", closed), "clique no texto nao fecha");
+    }
+
+    private static void TestTabCloseButtonFitsWhenNarrow()
+    {
+        var (tabs, it, _) = Tabs(width: 220);
+        foreach (var i in it)
+            if (!tabs.TabBounds(i).Contains(tabs.CloseBounds(i))) throw new Exception($"X fora da aba estreita {i.Text}");
+    }
+
+    private static void TestTabNotClosableIgnoresMiddle()
+    {
+        var (tabs, it, closed) = Tabs(closable: false);
+        Click(tabs, MouseButtons.Middle, Center(tabs.TabBounds(it[2])));
+        Eq("", string.Join("|", closed), "sem Closable");
+        Eq("a.asm", tabs.Selected?.Text ?? "", "selecao");
+        Eq("{X=0,Y=0,Width=0,Height=0}", tabs.CloseBounds(it[0]).ToString(), "sem X");
+    }
+
+    private static void TestTabContextMenu()
+    {
+        var (tabs, it, closed) = Tabs();
+        string Enabled(TabItem i) => string.Join(",", tabs.BuildCloseMenu(i).Items.OfType<ToolStripMenuItem>().Select(m => m.Enabled ? "1" : "0"));
+        Eq("Fechar esta aba|Fechar outras abas|Fechar abas à direita|Fechar abas à esquerda|Fechar todas as abas",
+           string.Join("|", tabs.BuildCloseMenu(it[0]).Items.OfType<ToolStripMenuItem>().Select(m => m.Text)), "opcoes");
+        Eq("1,1,1,0,1", Enabled(it[0]), "primeira");
+        Eq("1,1,0,1,1", Enabled(it[3]), "ultima");
+        foreach (var (i, n) in new[] { (1, "Fechar abas à direita"), (2, "Fechar outras abas"), (2, "Fechar abas à esquerda") })
+            tabs.BuildCloseMenu(it[i]).Items.OfType<ToolStripMenuItem>().First(m => m.Text == n).PerformClick();
+        Eq("c.asm,d.asm|a.asm,b.asm,d.asm|a.asm,b.asm", string.Join("|", closed), "acoes do menu");
+        var single = new NeonTabs { Size = new Size(600, 300), Closable = true };
+        var only = single.Add("x.asm", new Panel());
+        Eq("1,0,0,0,1", string.Join(",", single.BuildCloseMenu(only).Items.OfType<ToolStripMenuItem>().Select(m => m.Enabled ? "1" : "0")), "aba unica");
+    }
 }

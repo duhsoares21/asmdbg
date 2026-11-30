@@ -307,6 +307,37 @@ internal static class Theme
         g.DrawPath(pen, p);
     }
 
+    /// <summary>Menu de contexto escuro (fonte da UI, desabilitado em --mut).</summary>
+    public static ContextMenuStrip MakeMenu() =>
+        new() { Renderer = new MenuRenderer(), BackColor = Panel2, ForeColor = Ink, Font = UiSmall, ShowImageMargin = false };
+
+    private sealed class MenuRenderer() : ToolStripProfessionalRenderer(new MenuColors())
+    {
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = e.Item.Enabled ? Ink : Alpha(Mut, 0.7);
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            int y = e.Item.Height / 2;
+            using var pen = new Pen(Line);
+            e.Graphics.DrawLine(pen, S(6), y, e.Item.Width - S(6), y);
+        }
+    }
+
+    private sealed class MenuColors : ProfessionalColorTable
+    {
+        public override Color MenuItemSelected => Mix(Panel2, Acc2, 0.18f);
+        public override Color MenuItemBorder => Acc2;
+        public override Color MenuBorder => Line;
+        public override Color ToolStripDropDownBackground => Panel2;
+        public override Color ImageMarginGradientBegin => Panel2;
+        public override Color ImageMarginGradientMiddle => Panel2;
+        public override Color ImageMarginGradientEnd => Panel2;
+    }
+
     /// <summary>ToolTip escuro (o padrao do Windows e claro).</summary>
     public static ToolTip MakeToolTip()
     {

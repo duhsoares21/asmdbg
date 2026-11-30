@@ -16,6 +16,8 @@ public sealed class MainForm : Form
     private RunState _run = RunState.None;
     private int _steps;
     private readonly Dictionary<string, (TabItem Page, CodeView View)> _editors = new(StringComparer.OrdinalIgnoreCase);
+    // arquivos sendo carregados (duplo clique = dois OpenFile seguidos; o segundo espera o primeiro)
+    private readonly Dictionary<string, Task> _opening = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (long Ticks, long Length)> _fileStates = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string, int), string> _bpIds = new();
     private List<JsonObject> _findings = [];
@@ -129,6 +131,8 @@ public sealed class MainForm : Form
         _paneCode.Controls.Add(_findBar);
         _editorTabs.SelectedChanged += UpdateCodeHeader;
         _editorTabs.SelectedChanged += _findBar.Retarget;
+        _editorTabs.Closable = true;
+        _editorTabs.CloseRequested += async pages => await Guard(() => CloseEditors(pages));
 
         // direita: registradores em blocos; pilha de chamadas; torre RSP
         _paneRegs.Controls.Add(_registers);
@@ -751,9 +755,15 @@ public sealed class MainForm : Form
     {
         if (_backend == null) return null;
         path = Path.GetFullPath(path);
+        while (_opening.TryGetValue(path, out var pending)) await pending;
         if (!_editors.TryGetValue(path, out var ed))
         {
-            var res = await _backend.Call("source", new { path }) as JsonObject;
+            // assincrono: quem espera so retoma depois deste OpenFile registrar o editor (sem await ate la)
+            var loading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _opening[path] = loading.Task;
+            JsonObject? res;
+            try { res = await _backend.Call("source", new { path }) as JsonObject; }
+            finally { _opening.Remove(path); loading.SetResult(); }
             if (res == null) return null;
             var view = new CodeView { Dock = DockStyle.Fill };
             view.SetText(path, res["text"]!.GetValue<string>(), res["code_lines"]!.AsArray().Select(n => n!.GetValue<int>()));
@@ -792,6 +802,44 @@ public sealed class MainForm : Form
         }
         UpdateCodeHeader();
         return ed.View;
+    }
+
+    /// <summary>Fecha abas do editor; com alteracoes nao salvas pergunta uma vez (salvar / descartar / cancelar).</summary>
+    private async Task CloseEditors(IReadOnlyList<TabItem> pages)
+    {
+        var closing = _editors.Where(kv => pages.Contains(kv.Value.Page)).ToList();
+        if (closing.Count == 0) return;
+        var dirty = closing.Where(kv => kv.Value.View.IsDirty).ToList();
+        bool saved = false;
+        if (dirty.Count > 0)
+        {
+            string names = string.Join(Environment.NewLine, dirty.Select(kv => "  " + Path.GetFileName(kv.Key)));
+            string msg = dirty.Count == 1
+                ? $"Salvar as alterações em {Path.GetFileName(dirty[0].Key)} antes de fechar?"
+                : $"{dirty.Count} arquivos têm alterações não salvas:{Environment.NewLine}{names}{Environment.NewLine}{Environment.NewLine}Salvar antes de fechar?";
+            var answer = MessageBox.Show(this, msg, "Fechar abas", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (answer == DialogResult.Cancel) return;
+            if (answer == DialogResult.Yes)
+                foreach (var (path, ed) in dirty)
+                {
+                    File.WriteAllText(path, ed.View.SourceText);
+                    RememberFileState(path);
+                    ed.View.MarkSaved();
+                    saved = true;
+                }
+        }
+        foreach (var (path, ed) in closing)
+        {
+            _editors.Remove(path);
+            _editorTabs.Remove(ed.Page);
+            ed.View.Dispose();
+        }
+        UpdateCodeHeader();
+        if (saved && _root != null)
+        {
+            SetState("arquivo salvo; atualizando análise…");
+            await RunCheck();
+        }
     }
 
     private async Task RefreshOpenFiles()

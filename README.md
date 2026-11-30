@@ -168,6 +168,9 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   função, F7/F8 uma instrução (entrando/sem entrar), Ctrl+O abrir projeto, Ctrl+S salvar.
   Duplo clique numa palavra seleciona e abre a memória do símbolo.
 - Editor:
+  - Abas: o X ou o clique do meio fecham a aba; o clique direito abre Fechar esta aba / outras abas /
+    abas à direita / abas à esquerda / todas as abas. Arquivo com alteração não salva pergunta antes
+    (Sim salva, Não descarta, Cancelar mantém tudo aberto); os breakpoints continuam valendo.
   - Seleção: Shift + setas/Home/End/PgUp/PgDn, Ctrl+Shift+←/→ por palavra, Ctrl+A tudo,
     Ctrl+L linha (repetir estende), arrastar com o mouse, Shift+clique. Home alterna entre o
     início do texto e a coluna 0; Ctrl+Home/End vão ao início/fim do arquivo.

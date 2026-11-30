@@ -123,6 +123,10 @@ Construtor = função externa com protótipo que devolve ponteiro e cujo nome (s
 verbo de criação (Create, Open, Load, New, Alloc, Dup, Clone; malloc/calloc/strdup/fopen...).
 Destrutor = função externa com verbo de liberação (Destroy, Close, Free, Delete, Release,
 Unload, Dispose; free/fclose) e um parâmetro ponteiro; o par é pelo tipo apontado.
+Encerramento de biblioteca documentado como destruidor de todos os objetos também libera os
+tipos que a documentação lista: `MIX_Quit` → MIX_Mixer, MIX_Track, MIX_Audio, MIX_Group,
+MIX_AudioDecoder (tabela `_TEARDOWN` em `analysis/resources.py`; só entra função com documentação
+explícita).
 
 ### Includes (INC001-INC002)
 
@@ -218,7 +222,7 @@ recurso que o trecho copiado não usa) ficam em `[project.suppress]` do caso, pe
 | RET001 | RET001 (caminho de erro termina com o lixo de um call void) | xor eax, eax no caminho de erro |
 | REG001 | REG001 (mov ecx, 3 sobrescrito sem uso) | rep stosb lendo rax/rcx/rdi implícitos |
 | RES001 | RES001 ×2 (ponteiro passado sem teste; ponteiro descartado) | test rax, rax / jz antes do uso |
-| RES002 | RES002 (Thing_Create sem Thing_Destroy no projeto) | função de liberação chamada |
+| RES002 | RES002 (Thing_Create sem Thing_Destroy no projeto) | função de liberação chamada; `good_teardown`: MIX_Quit libera mixer e track |
 | CFG001 | CFG001 (última instrução sem ret) | ret no fim |
 | CFG002 | CFG002 (Clamp cai em Reset) | ret antes da função seguinte |
 | CFG003 | CFG003 (instrução depois de jmp) | salto condicional; função alcançada só pelo endereço numa tabela |

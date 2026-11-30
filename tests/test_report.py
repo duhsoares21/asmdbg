@@ -33,7 +33,8 @@ def test_bricksmash_full_check(bs_all):
                       "MEM001": 1, "MEM002": 4, "MEM004": 40, "HYG001": 7, "HYG002": 1, "HYG003": 30, "HYG004": 3,
                       "HYG005": 1,
                       # regras R2, todas conferidas no fonte da copia
-                      "CFG003": 3, "CFG004": 3, "FLAGS002": 2, "REG001": 5, "RET001": 1, "RES001": 1, "RES002": 4,
+                      # RES002: so TTF_Font (TTF_Quit nao fecha fontes); MIX_Quit libera mixer/track/audio
+                      "CFG003": 3, "CFG004": 3, "FLAGS002": 2, "REG001": 5, "RET001": 1, "RES001": 1, "RES002": 1,
                       "MEM011": 3, "HYG006": 22, "HYG007": 1, "HYG008": 11, "INC001": 4, "INC002": 1}
     keys = {f.key() for f in bs_all}
     for k in [("HYG001", "src/render.asm", 27), ("HYG003", "src/HUD.asm", 12), ("HYG001", "src/HUD.asm", 16),

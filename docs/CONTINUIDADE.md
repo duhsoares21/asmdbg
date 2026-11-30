@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.21 (2026-11-24)
+Versão do documento: 1.22 (2026-11-25)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -32,6 +32,9 @@ Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplata
 | Ambiente de dev | venv em `.venv` (Python 3.14 do host) com pytest; sem dependências de runtime na F0 |
 | Contrato do analisador | `asmdbg.api.check(ProjectConfig) -> list[Finding]` (ver "Contrato") |
 | Testes de detecção | corpus com marcadores no fonte; comparação exata (sem achado a mais nem a menos) |
+| Ferramentas (P1) | asmdbg independente do CLion: por padrão usa ferramentas próprias (MinGW-w64/GCC, binutils, GDB, CMake, Ninja, NASM) baixadas na primeira vez que forem necessárias, de lançamentos oficiais com versão e SHA256 fixos, em `%LOCALAPPDATA%\asmdbg\toolchain`, com `licenses/` e link do fonte das versões GPL. Opção nas configurações "Usar as ferramentas do CLion" (só habilitada se o CLion for encontrado). Não copiar a pasta do CLion (o gdb dele é build da JetBrains) |
+| Novo projeto (P2–P3) | O asmdbg é responsável pela configuração: projeto em branco recém-criado compila no Windows e no Linux sem intervenção do dev. Plataforma: Windows, Linux ou os dois. Linux = só o CMake pronto (elf64, PIE, `.note.GNU-stack`); compilar/rodar no Linux (WSL ou nativo) é do dev; o asmdbg não depura Linux e a UI continua só Windows |
+| Opções do novo projeto | Caixas de seleção (decisão de implementação é do dev): tipo CLI ou GUI (SDL3), arquivo de wrapper C SysV (padrão do Brick Smash: asm em SysV, wrapper só no Windows), sample (GUI: janela em branco com as funções SDL básicas no wrapper; sem sample, só cria os arquivos vazios ligados no CMake), main em C ou asm, git init, `asmdbg.toml` |
 | Visual da UI | Aprovado pelo usuário na sessão 7: direção "E · Outrun+Vetor" do mockup `docs/design/asmdbg Synthwave Layouts v2.html` (synthwave retro-futurista). Pele Outrun (sol listrado animado, logo cromado com reflexo, grade em perspectiva sob o código, linha do horizonte com pulso, linha atual em gradiente magenta→ciano com rastro a cada passo) + registradores em blocos de 2 colunas e coluna própria "Pilha · RSP" em torre por frame, ambos vindos da direção Vetor. Sol reage ao estado (parado / executando / crash / sem processo). Decoração e movimento desligáveis. Implementado no WinForms na U1 (sessão 8) |
 
 ## Ambiente verificado
@@ -357,6 +360,11 @@ Nada foi alterado no Brick Smash.
 | R1 | Revisão das regras existentes (sem regras novas): falsos positivos/negativos, especificação única, corpus completo, base de regressão congelada | Todo ID com caso bad/good; FPs e FNs da revisão cobertos por teste; docs sincronizados por teste | Concluída (2026-11-24) |
 | R2 | Regras novas genéricas a partir dos problemas reais do Brick Smash; orientação de correção em toda regra | Cada regra com caso bad/good; achados no Brick Smash vivo e na cópia conferidos no fonte, sem falso positivo conhecido | Concluída (2026-11-24) |
 | U1 | Aplicar o visual aprovado ("E · Outrun+Vetor", ver Decisões fechadas) ao WinForms `ui/AsmdbgUI`: tokens de cor/fonte, controles com pintura própria, registradores em blocos, torre da pilha RSP, animações (timer) desligáveis | UI real fiel ao mockup v2 nas capturas, sem perder nenhuma função da F7/F8 | Concluída (2026-11-24; conferida por capturas e entrada simulada, clique humano pendente, ver Dúvidas 9) |
+| P1 | Ferramentas: provedor único (próprias ou CLion), download na primeira vez com progresso e SHA256, tela "Ferramentas" (o que foi achado/falta), configure feito pelo asmdbg (`cmake -G Ninja -B cmake-build-debug` com os caminhos do provedor), sem exigir CMakeCache do CLion | Numa conta sem CLion no PATH: baixa, configura e depura o `examples/crashdemo`; com a opção CLion marcada usa as do CLion | Planejada (~2 sessões) |
+| P2 | Novo projeto CLI: assistente (nome, pasta, plataformas, opções), modelos de CMakeLists com `file(GLOB ... CONFIGURE_DEPENDS)`, ramo Windows (win64, `-DWIN32`, wrapper SysV opcional) e Linux (elf64, PIE resolvido, `.note.GNU-stack`), `asmdbg.toml` coerente com a ABI | Cada combinação de opções: gerar, configurar, compilar, executar e parar num breakpoint `.asm` no Windows; o lado Linux compila e roda no WSL (archlinux) como verificação, teste pulado sem WSL | Planejada (~2 sessões) |
+| P3 | Projeto GUI SDL3: obtenção do SDL que funcione sozinha (Windows: pacote mingw oficial via FetchContent com hash, DLL copiada ao lado do exe; Linux: SDL3 do sistema, senão FetchContent do fonte), wrapper SysV com o mínimo para a janela em branco, sample asm | Projeto GUI recém-criado abre a janela no Windows pela UI do asmdbg e compila/roda no WSL; sem sample, arquivos vazios compilam | Planejada (~2 sessões) |
+| P4 | Arquivos na árvore: novo arquivo/pasta, renomear, apagar (com confirmação; editores abertos acompanham) | Testes do FileTree + conferência na UI real; arquivo novo entra no build sem editar o CMake | Planejada (~1 sessão) |
+| P5 | Distribuição: Python embutido, UI self-contained (runtime .NET dentro), instalador com atalho no Menu Iniciar; nenhum pré-requisito além do Windows | Instalação limpa numa conta/VM sem Python, .NET e CLion: cria projeto GUI e depura | Planejada (~2–3 sessões) |
 | E1 | Editor básico no CodeView: seleção por teclado, Tab/Shift+Tab em linhas, operações de linha, comentar, buscar/substituir no arquivo, buscar no projeto, ir para linha | Atalhos cobertos por teste automatizado; busca conferida na UI real | Concluída (2026-11-24) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
@@ -380,6 +388,11 @@ ausência de falso positivo das famílias já implementadas.
   shadow space corretas; o Brick Smash só exercita SysV via wrappers (STK005 é sintético).
 - HYG002 precisa do fonte antes do `nasm -E` (o pré-processador some com os `%define`);
   a F1 tem de guardar também as diretivas com o estado dos `%if`.
+- (P3) SDL3 no Linux compilado do fonte só tem vídeo se o sistema tiver os headers de
+  X11/Wayland; sem eles a janela falha em runtime. Conferir no WSL na P3 e, se for o caso,
+  a mensagem do configure deve dizer o pacote que falta (instalar é do dev, decisão 5a).
+- (P1) Tamanho do toolchain: no CLion são ~1,1 GB (mingw 604 MB, gdb 407 MB, cmake 142 MB);
+  o pacote próprio deve ser bem menor, mas isso não foi medido.
 - Os casos do corpus marcados "antigo" foram reconstruídos a partir do `git diff` atual do
   Brick Smash e do catálogo da sessão 0, com os nomes da API atual; não são cópias
   literais de um commit.
@@ -415,7 +428,8 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave) e E1 (editor básico) concluídas
 
-Próximos passos dependem das respostas em "Dúvidas abertas". Sugestões de continuação:
+Próxima fase planejada: P1 (ferramentas próprias, sem depender do CLion), depois P2–P5 na
+ordem da tabela (~9–10 sessões no total). Outras sugestões de continuação:
 build do Brick Smash fora da árvore para validar o `asmdbg run` no crash do UpdateHiScore;
 alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcional.
 
@@ -907,3 +921,24 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
 - Verificado: 4 testes novos em `ui/AsmdbgUI.Tests` (ordenação, clique no cabeçalho, nomes de
   severidade, filho não herda o cursor) e suíte inteira verde; UI real com o Brick Smash: SEV. ▲
   põe os 3 erros primeiro, desligar "aviso (59)" deixa 3/62, arquivo:linha ▼ ordena.
+
+### Sessão 10 — 2026-11-25 — RES002 com MIX_Quit, fechar abas, plano P1–P5
+- RES002: falso positivo relatado pelo usuário (MIX_CreateMixerDevice com MIX_Quit no Quit).
+  A wiki do SDL3_mixer diz que MIX_Quit destrói MIX_Mixer/Track/Audio/Group/AudioDecoder;
+  nova tabela `_TEARDOWN` em `analysis/resources.py` (só funções com documentação explícita;
+  TTF_Quit diz que NÃO fecha fontes, então TTF_Font continua sendo acusado). Corpus:
+  variante `good_teardown` do RES002 (RED antes da correção). Cópia congelada: RES002 4 → 1
+  (sobra TTF_Font em HUD.asm:73); Brick Smash vivo: 0.
+- Abas do editor: `NeonTabs.Closable` (X na aba, clique do meio fecha, clique direito com
+  Fechar esta/outras/à direita/à esquerda/todas, opções sem alvo desabilitadas);
+  `MainForm.CloseEditors` pergunta uma vez se houver alteração não salva. Menu escuro
+  centralizado em `Theme.MakeMenu()`. Corrigida corrida antiga: duplo clique na árvore abria
+  duas abas do mesmo arquivo (`_opening` com TCS de continuação assíncrona).
+- Plano decidido com o usuário (ver Decisões fechadas e fases P1–P5): asmdbg independente do
+  CLion com ferramentas baixadas na primeira vez, opção CLion nas configurações, novo projeto
+  com CMake pronto para Windows e Linux (Linux só compilação, responsabilidade do dev rodar),
+  wrapper SysV e sample SDL como opções.
+- Verificado: suíte Python 890 ok; `ui/AsmdbgUI.Tests` 30 ok (6 novos de abas); UI real no
+  crashdemo: duplo clique abre uma aba, menu com 5 opções e "à esquerda" desabilitado na
+  primeira aba, clique do meio e X fecham. Não conferido na UI real: a pergunta de arquivo não
+  salvo e o clique nas opções do menu (cobertos só pelo teste do harness).

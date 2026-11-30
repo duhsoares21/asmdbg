@@ -187,12 +187,17 @@ public sealed class TabItem
     internal Rectangle Bounds;
 }
 
+/// <summary>Quais abas o menu de contexto fecha, a partir da aba clicada.</summary>
+public enum TabCloseKind { This, Others, Right, Left, All }
+
 /// <summary>Faixa de abas pintada (.tabs) com o conteudo da aba ativa embaixo.</summary>
 public sealed class NeonTabs : NeonControl
 {
     private readonly List<TabItem> _items = [];
     private TabItem? _selected;
     private int _hover = -1;
+    private int _hoverClose = -1;
+    private bool _closable;
     private string _note = "";
     private bool _scanning;
     private readonly ToolTip _tip = Theme.MakeToolTip();
@@ -208,6 +213,43 @@ public sealed class NeonTabs : NeonControl
     public IReadOnlyList<TabItem> Items => _items;
     public TabItem? Selected => _selected;
     public event Action? SelectedChanged;
+
+    /// <summary>Pedido de fechar abas (X, clique do meio ou menu); quem usa decide e chama Remove.</summary>
+    public event Action<IReadOnlyList<TabItem>>? CloseRequested;
+
+    /// <summary>Abas com X, clique do meio fecha e menu de contexto Fechar/Fechar outras/... .</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Closable { get => _closable; set { _closable = value; Invalidate(); } }
+
+    /// <summary>Abas atingidas por cada opcao do menu, na ordem da faixa.</summary>
+    public IReadOnlyList<TabItem> CloseSet(TabItem target, TabCloseKind kind)
+    {
+        int idx = _items.IndexOf(target);
+        if (idx < 0) return [];
+        return kind switch
+        {
+            TabCloseKind.This => [target],
+            TabCloseKind.Others => _items.Where(it => it != target).ToList(),
+            TabCloseKind.Right => _items.Skip(idx + 1).ToList(),
+            TabCloseKind.Left => _items.Take(idx).ToList(),
+            _ => _items.ToList(),
+        };
+    }
+
+    /// <summary>Retangulo do X da aba (vazio sem Closable).</summary>
+    public Rectangle CloseBounds(TabItem it)
+    {
+        if (!_closable) return Rectangle.Empty;
+        LayoutTabs();
+        int sz = Theme.S(16);
+        var r = it.Bounds;
+        return new Rectangle(r.Right - Theme.S(6) - sz, r.Y + (r.Height - sz) / 2, sz, sz);
+    }
+
+    /// <summary>Area da aba na faixa (calculada sem pintar).</summary>
+    public Rectangle TabBounds(TabItem it) { LayoutTabs(); return it.Bounds; }
+
+    private int CloseW => _closable ? Theme.S(20) : 0;
 
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Note { get => _note; set { if (_note != value) { _note = value; Invalidate(new Rectangle(0, 0, Width, HeaderH)); } } }
@@ -266,18 +308,18 @@ public sealed class NeonTabs : NeonControl
         if (_scanning && Visible) Invalidate(new Rectangle(0, HeaderH - Theme.S(3), Width, Theme.S(4)));
     }
 
-    private void LayoutTabs(Graphics g)
+    private void LayoutTabs()
     {
         int padX = Theme.S(11), gap = Theme.S(2), x = Theme.S(6);
         int noteW = _note.Length > 0 ? Theme.SpacedWidth(_note.ToUpperInvariant(), Theme.UiTiny, 0.08) + Theme.S(20) : 0;
         int avail = Width - x - Theme.S(6) - noteW;
-        var natural = _items.Select(it => Theme.Measure(it.Text, Theme.UiSmall).Width + 2 * padX + BadgeWidth(it)).ToArray();
+        var natural = _items.Select(it => Theme.Measure(it.Text, Theme.UiSmall).Width + 2 * padX + BadgeWidth(it) + CloseW).ToArray();
         int room = avail - gap * Math.Max(0, _items.Count - 1);
         // sem espaco: corta primeiro as abas mais largas (teto comum), as curtas ficam inteiras
         int cap = natural.Length == 0 ? 0 : natural.Max();
         if (natural.Sum() > room && natural.Length > 0)
         {
-            int lo = Theme.S(28), hi = cap;
+            int lo = Theme.S(28) + CloseW, hi = cap;
             while (lo < hi)
             {
                 int mid = (lo + hi + 1) / 2;
@@ -301,7 +343,7 @@ public sealed class NeonTabs : NeonControl
     {
         var g = e.Graphics;
         g.Clear(Theme.Panel);
-        LayoutTabs(g);
+        LayoutTabs();
         g.SmoothingMode = SmoothingMode.AntiAlias;
         for (int i = 0; i < _items.Count; i++)
         {
@@ -322,7 +364,7 @@ public sealed class NeonTabs : NeonControl
                 g.FillPath(b, p);
             }
             int bw = BadgeWidth(it);
-            var tr = new Rectangle(r.X + Theme.S(11), r.Y, r.Width - Theme.S(22) - bw, r.Height);
+            var tr = new Rectangle(r.X + Theme.S(11), r.Y, r.Width - Theme.S(22) - bw - CloseW, r.Height);
             Theme.Text(g, it.Text, Theme.UiSmall, sel ? Theme.Ink : Theme.Mut, tr);
             if (bw > 0)
             {
@@ -331,6 +373,7 @@ public sealed class NeonTabs : NeonControl
                 Theme.FillRound(g, it.BadgeColor, br, Theme.S(7.5));
                 Theme.Text(g, it.Badge!, Theme.Badge, Theme.Bg, br, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
+            if (_closable) PaintClose(g, CloseBounds(it), i == _hoverClose, sel || i == _hover);
         }
         g.SmoothingMode = SmoothingMode.None;
         using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, 0, HeaderH - 1, Width, HeaderH - 1);
@@ -370,8 +413,23 @@ public sealed class NeonTabs : NeonControl
         return p;
     }
 
+    private static void PaintClose(Graphics g, Rectangle r, bool hot, bool lit)
+    {
+        if (hot)
+        {
+            using var b = new SolidBrush(Theme.Alpha(Theme.Acc, 0.22));
+            g.FillEllipse(b, r);
+        }
+        int k = Theme.S(4);
+        var c = new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+        using var pen = new Pen(hot ? Theme.Acc : lit ? Theme.Ink : Theme.Mut, Math.Max(1f, Theme.S(1.4)));
+        g.DrawLine(pen, c.X - k, c.Y - k, c.X + k, c.Y + k);
+        g.DrawLine(pen, c.X - k, c.Y + k, c.X + k, c.Y - k);
+    }
+
     private int HitTab(Point p)
     {
+        LayoutTabs();
         for (int i = 0; i < _items.Count; i++) if (_items[i].Bounds.Contains(p)) return i;
         return -1;
     }
@@ -379,17 +437,75 @@ public sealed class NeonTabs : NeonControl
     protected override void OnMouseMove(MouseEventArgs e)
     {
         int h = e.Y < HeaderH ? HitTab(e.Location) : -1;
-        if (h != _hover) { _hover = h; Invalidate(new Rectangle(0, 0, Width, HeaderH)); }
-        string? tip = h >= 0 ? (_items[h].Tip ?? _items[h].Text) : null;
+        int hc = h >= 0 && CloseBounds(_items[h]).Contains(e.Location) ? h : -1;
+        if (h != _hover || hc != _hoverClose) { _hover = h; _hoverClose = hc; Invalidate(new Rectangle(0, 0, Width, HeaderH)); }
+        string? tip = hc >= 0 ? "Fechar (clique do meio na aba também fecha)" : h >= 0 ? (_items[h].Tip ?? _items[h].Text) : null;
         if (tip != _tipText) { _tipText = tip; _tip.SetToolTip(this, tip); }
     }
 
-    protected override void OnMouseLeave(EventArgs e) { _hover = -1; Invalidate(new Rectangle(0, 0, Width, HeaderH)); base.OnMouseLeave(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = -1; _hoverClose = -1; Invalidate(new Rectangle(0, 0, Width, HeaderH)); base.OnMouseLeave(e); }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
         int h = HitTab(e.Location);
-        if (h >= 0) Select(_items[h]);
+        if (h < 0) return;
+        var it = _items[h];
+        if (!_closable) { if (e.Button == MouseButtons.Left) Select(it); return; }
+        switch (e.Button)
+        {
+            case MouseButtons.Middle:
+                RequestClose([it]);
+                break;
+            case MouseButtons.Left when CloseBounds(it).Contains(e.Location):
+                RequestClose([it]);
+                break;
+            case MouseButtons.Left:
+                Select(it);
+                break;
+            case MouseButtons.Right:
+                ShowCloseMenu(it, e.Location);
+                break;
+        }
+    }
+
+    private void RequestClose(IReadOnlyList<TabItem> items)
+    {
+        if (items.Count == 0) return;
+        _hover = _hoverClose = -1;
+        CloseRequested?.Invoke(items);
+    }
+
+    /// <summary>Opcoes do menu de contexto (texto, tipo); usado pelo menu e pelos testes.</summary>
+    public static readonly (string Text, TabCloseKind Kind)[] CloseMenuItems =
+    [
+        ("Fechar esta aba", TabCloseKind.This),
+        ("Fechar outras abas", TabCloseKind.Others),
+        ("Fechar abas à direita", TabCloseKind.Right),
+        ("Fechar abas à esquerda", TabCloseKind.Left),
+        ("Fechar todas as abas", TabCloseKind.All),
+    ];
+
+    /// <summary>Monta o menu da aba (opcoes sem aba para fechar ficam desabilitadas).</summary>
+    public ContextMenuStrip BuildCloseMenu(TabItem it)
+    {
+        var menu = Theme.MakeMenu();
+        foreach (var (text, kind) in CloseMenuItems)
+        {
+            var set = CloseSet(it, kind);
+            var mi = new ToolStripMenuItem(text) { Enabled = set.Count > 0 };
+            if (kind == TabCloseKind.This) mi.ShortcutKeyDisplayString = "clique do meio";
+            mi.Click += (_, _) => RequestClose(CloseSet(it, kind));
+            menu.Items.Add(mi);
+            if (kind == TabCloseKind.This) menu.Items.Add(new ToolStripSeparator());
+        }
+        return menu;
+    }
+
+    private void ShowCloseMenu(TabItem it, Point at)
+    {
+        var menu = BuildCloseMenu(it);
+        menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
+        menu.Show(this, at);
     }
 }
 

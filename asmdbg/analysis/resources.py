@@ -8,7 +8,9 @@ Delete, Release, Unload, Dispose; free/fclose) e um parametro T*.
 RES001: o ponteiro devolvido por um construtor (que pode ser NULL) e descartado, passado como
 argumento ponteiro de outra funcao externa ou usado como endereco ([rax+k]) sem antes passar
 por test/cmp. O valor e seguido por copias entre registradores e por mov para/de variavel global.
-RES002: um construtor de T* e chamado no projeto e nenhum destrutor de T* e chamado.
+RES002: um construtor de T* e chamado no projeto e nenhum destrutor de T* e chamado. Funcoes de
+encerramento de biblioteca documentadas como destruidoras de todos os objetos (_TEARDOWN, ex.:
+MIX_Quit) contam como destrutor de cada tipo listado.
 """
 
 from __future__ import annotations
@@ -31,6 +33,11 @@ _C_CTOR = {"malloc", "calloc", "realloc", "strdup", "strndup", "fopen", "SDL_mal
 _C_DTOR = {"free", "fclose", "SDL_free"}
 _PAIR = {"Create": "Destroy", "Open": "Close", "Load": "Destroy", "New": "Delete", "Alloc": "Free", "Dup": "Free",
          "Duplicate": "Free", "Clone": "Destroy"}
+# Encerramento de biblioteca que destroi os objetos ainda vivos (so com documentacao explicita).
+_TEARDOWN = {
+    # https://wiki.libsdl.org/SDL3_mixer/MIX_Quit
+    "MIX_Quit": {"MIX_Mixer", "MIX_Track", "MIX_Audio", "MIX_Group", "MIX_AudioDecoder"},
+}
 
 
 def _base_name(name: str) -> str:
@@ -51,6 +58,10 @@ def dtor_types(name: str, fn: CFunc | None) -> set[str]:
     if not (b in _C_DTOR or _DTOR.search(b)):
         return set()
     return {q.type.base or "void" for q in fn.params if q.type.kind == "ptr"}
+
+
+def teardown_types(name: str) -> set[str]:
+    return _TEARDOWN.get(_base_name(name), set())
 
 
 def _guess_dtor(name: str) -> str:
@@ -101,6 +112,8 @@ class ResourceRules:
             if is_ctor(name or "", fn):
                 ctors.setdefault(fn.ret.base or "void", []).append((unit, i, name or ""))
             released |= dtor_types(name or "", fn)
+            if name and not self.p.is_internal(name):
+                released |= teardown_types(name)
         out = []
         for t, sites in sorted(ctors.items()):
             if t in released or (t in ("void", "char") and "void" in released):
