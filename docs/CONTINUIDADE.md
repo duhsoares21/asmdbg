@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.25 (2026-11-25)
+Versão do documento: 1.26 (2026-11-30)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -753,7 +753,7 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   (índice sem limites), DIV001 (divisor sem teste), HYG006-HYG008 (dado/wrapper sem uso),
   INC001-INC002 (includes). ABI002 estendida: argumento de call destruído por call anterior;
   call `void` deixa rax/xmm0 como lixo.
-- Orientação de correção: `Rule.hint` para as 46 regras; sai no texto ("como corrigir"), no
+- Orientação de correção: `Rule.hint` para as 49 regras; sai no texto ("como corrigir"), no
   JSON (`hint`) e no SARIF (`help`); `REGRAS.md` e README ganharam a coluna "Como corrigir"
   (conferida por `test_docs_sync.py`).
 - Correções de frontend achadas no caminho: linhas dos protótipos C (cparse contava as quebras
@@ -1009,3 +1009,33 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   XMM5 troca o vetorial da base). Na UI real: seleção alinhada antes e depois de rolar. O hover
   não dá para conferir por mensagem sintética (o WinForms recebe WM_MOUSELEAVE porque o cursor real
   não está em cima); ficou coberto pelo teste de pixels.
+
+### Sessão 11 — 2026-11-30 — S1 (seções e montagem real: SEC001, SEC002, BLD001)
+- Pedido: incluir `level_1.inc` em `main_menu.asm` quebrava a compilação sem mensagem, e o asmdbg
+  não acusava nada. Causa (reproduzida numa cópia no scratch e reduzida por delta): o NASM 3.02
+  monta a unidade com `-f win64`, mas com as flags do CMakeLists (`-g -Fcv8`) cai com 0xC0000005
+  sem mensagem. Condições: `level_1.inc` não declara seção e é incluído antes de qualquer
+  `section`, então `level_1_bricks` cai na `.text`; e `section .rodata` não existe no COFF: o NASM
+  a cria com flags de código (0x60500020). Duas seções executáveis com linhas de arquivos
+  diferentes derrubam o gerador CodeView. Trocar `.rodata` por `.rdata` OU pôr `section .data` no
+  include resolve, cada um sozinho (conferido). O asmdbg não via porque só roda `nasm -E` e não
+  conhecia as flags de debug (compile_commands desatualizado, autodetect sem flags).
+- Feito: `NasmUnit.build_flags` (`-g`, `-F`, `-O` lidos do compile_commands; `nasm_flags` no
+  asmdbg.toml; autodetect via `cmake_nasm_flags` no CMakeLists) e `build_args()`. Regras novas em
+  `asmdbg/analysis/sections.py`: BLD001 (erro: monta cada unidade com as flags do build num
+  temporário; erro do NASM na linha indicada; queda na linha 1, com nova montagem sem `-g/-F` para
+  separar a geração de debug e as seções executáveis da unidade na mensagem), SEC001 (aviso: nome
+  de seção desconhecido no COFF, só com dados), SEC002 (aviso: dados na `.text` antes de qualquer
+  `section` escrita ou vindos de include sem seção; o `[section .text]` do `endstruc` é expansão e
+  não conta). Corpus SEC001/SEC002/BLD001 (o BLD001 bad cai de verdade com o NASM 3.02); STK005 e
+  PRT002 suprimem SEC001 pelo nome (`.rodata` é artefato do recorte). `asmdbg.toml` do repo ganhou
+  `nasm_flags = ["-g", "-Fcv8"]`.
+- Brick Smash vivo (só leitura): BLD001 em main_menu.asm:1, SEC001 ×5 (`.rodata` em audio, HUD,
+  main_menu, score, window), SEC002 ×4 (level_1..4.inc:15; level_1 em main_menu e game). Cópia
+  congelada: SEC001 ×6 fixados em test_report; sem SEC002 porque lá `materials.inc` declara
+  `section .data` antes dos levels.
+- Verificado: pytest 971 ok. `asmdbg check --config asmdbg.toml --root <Brick Smash>` mostra o
+  BLD001. Brick Smash sem nenhuma escrita (`find -newer`).
+- Pendências: o caso BLD001 depende da queda do NASM 3.02; se um NASM novo corrigir o `-F cv8`, a
+  variante bad precisa de outro gatilho (anotado no case.toml). A condição exata da queda não foi
+  isolada (depende da ordem de seções/arquivos); a mensagem só descreve a unidade.

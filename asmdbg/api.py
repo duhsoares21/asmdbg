@@ -62,6 +62,7 @@ def check(config: ProjectConfig, keep_suppressed: bool = False) -> list[Finding]
     from asmdbg.analysis.cfg_rules import check_cfg
     from asmdbg.analysis.liveness import check_liveness
     from asmdbg.analysis.resources import check_resources
+    from asmdbg.analysis.sections import check_sections
 
     prog = Program(config)
     validate_suppress(config)
@@ -77,6 +78,7 @@ def check(config: ProjectConfig, keep_suppressed: bool = False) -> list[Finding]
     findings += check_resources(prog, protos)
     findings += check_memory(prog)
     findings += check_hygiene(prog, protos)
+    findings += check_sections(prog)
     for f in findings:
         f.suppressed = suppression_of(config, f)
     if not keep_suppressed:

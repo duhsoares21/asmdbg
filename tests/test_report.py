@@ -35,14 +35,18 @@ def test_bricksmash_full_check(bs_all):
                       # regras R2, todas conferidas no fonte da copia
                       # RES002: so TTF_Font (TTF_Quit nao fecha fontes); MIX_Quit libera mixer/track/audio
                       "CFG003": 3, "CFG004": 3, "FLAGS002": 2, "REG001": 5, "RET001": 1, "RES001": 1, "RES002": 1,
-                      "MEM011": 3, "HYG006": 22, "HYG007": 1, "HYG008": 11, "INC001": 4, "INC002": 1}
+                      "MEM011": 3, "HYG006": 22, "HYG007": 1, "HYG008": 11, "INC001": 4, "INC002": 1,
+                      # S1: os 6 'section .rodata' (no win64 viram secao de codigo); os levels caem em .data
+                      # porque materials.inc declara section .data antes deles (sem SEC002)
+                      "SEC001": 6}
     keys = {f.key() for f in bs_all}
     for k in [("HYG001", "src/render.asm", 27), ("HYG003", "src/HUD.asm", 12), ("HYG001", "src/HUD.asm", 16),
               ("MEM004", "src/game.asm", 273), ("MEM004", "src/ball_animation.asm", 49), ("HYG001", "src/window.asm", 82),
               ("HYG004", "src/audio.asm", 62), ("HYG005", "src/ball.asm", 230), ("MEM001", "src/score.asm", 16),
               ("RET001", "src/audio.asm", 139), ("MEM011", "src/ball.asm", 851), ("FLAGS002", "src/ball.asm", 556),
               ("CFG003", "src/audio.asm", 155), ("RES001", "src/window.asm", 194), ("INC002", "includes/materials.inc", 8),
-              ("HYG008", "wrapper/wrapper_sysv.c", 87), ("REG001", "src/ball.asm", 106)]:
+              ("HYG008", "wrapper/wrapper_sysv.c", 87), ("REG001", "src/ball.asm", 106),
+              ("SEC001", "src/main_menu.asm", 8)]:
         assert k in keys, k
 
 @needs_nasm

@@ -59,7 +59,15 @@ def test_split_command_backslash_before_quote():
 
 def test_parse_nasm_args_separate_values():
     flags = parse_nasm_args(["nasm", "-I", "inc/", "-D", "X=1", "-felf64", "a.asm"])
-    assert flags == {"nasm": "nasm", "format": "elf64", "defines": ["X=1"], "include_dirs": ["inc/"]}
+    assert flags == {"nasm": "nasm", "format": "elf64", "defines": ["X=1"], "include_dirs": ["inc/"], "build_flags": []}
+
+
+def test_parse_nasm_args_build_flags():
+    # Flags de debug/otimizacao do build: o BLD001 monta com elas (-F junto ou separado).
+    flags = parse_nasm_args(["nasm", "-g", "-F", "cv8", "-Ox", "-fwin64", "-Iinc/", "a.asm"])
+    assert flags["build_flags"] == ["-g", "-Fcv8", "-Ox"]
+    assert flags["format"] == "win64" and flags["include_dirs"] == ["inc/"]
+    assert parse_nasm_args(["nasm", "-Fdwarf", "-felf64"])["build_flags"] == ["-Fdwarf"]
 
 
 def test_read_compile_commands(tmp_path):

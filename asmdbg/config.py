@@ -76,6 +76,9 @@ class ProjectConfig:
     # Formato de saida do NASM (-f) para fontes sem compile_commands; None = deduz de default_abi.
     format: str | None = None
     nasm: str | None = None  # executavel do NASM; None = o do compile_commands ou o do PATH
+    # Flags de montagem do build real (ex.: ["-g", "-Fcv8"]), somadas as do compile_commands.
+    # O BLD001 monta cada unidade com elas: so -f/-D/-I nao reproduz falhas da geracao de debug.
+    nasm_flags: list[str] = field(default_factory=list)
     cwd: Path | None = None  # diretorio de trabalho do NASM para 'sources' (padrao: root)
     program: Path | None = None  # executavel para depurar (asmdbg run/ui)
 
@@ -122,6 +125,7 @@ class ProjectConfig:
             suppress_local=sup_local,
             format=data.get("format"),
             nasm=data.get("nasm"),
+            nasm_flags=[str(f) for f in data.get("nasm_flags", [])],
             cwd=(root / data["cwd"]).resolve() if data.get("cwd") else None,
             program=(root / data["program"]).resolve() if data.get("program") else None,
         )

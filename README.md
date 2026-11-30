@@ -7,7 +7,7 @@ tamanho que o NASM monta como byte.
 
 Três peças:
 
-- `asmdbg check` — análise estática (46 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes).
+- `asmdbg check` — análise estática (49 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções e montagem real).
 - `asmdbg run` — executa sob o gdb e explica o crash (instrução, alinhamento, cadeia de chamadas
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
 - `asmdbg ui` — interface desktop (Windows) que trabalha junto do CLion: abre a pasta do projeto
@@ -37,6 +37,7 @@ do CMakeLists, wrappers `sysv_abi`, headers em `external/*/include`, executável
 ```toml
 sources = ["src/*.asm"]          # ou build_dir = "cmake-build-debug" (compile_commands.json)
 defines = ["WIN32"]
+nasm_flags = ["-g", "-Fcv8"]     # flags de debug do build; o BLD001 monta cada unidade com elas
 include_dirs = ["includes"]
 cwd = "cmake-build-debug"        # diretório de trabalho do NASM
 entry_points = ["main"]
@@ -134,6 +135,9 @@ Especificação completa (definição, onde reporta, o que não reporta, supress
 | HYG008 | aviso | função do wrapper C nunca chamada | Remova a função do wrapper ou chame-a onde ela era necessária. |
 | INC001 | aviso | include sem guarda incluído mais de uma vez | A correção é no próprio arquivo .inc acusado, não no .asm que faz o %include: envolva TODO o conteúdo do .inc numa guarda. Antes da primeira linha de código (comentários podem ficar acima) escreva %ifndef NOME_INC e, logo abaixo, %define NOME_INC; depois da última linha do arquivo escreva %endif. NOME_INC é só uma marca de “já incluído”: não precisa de valor nem é usado em outro lugar; use o nome do arquivo em maiúsculas (types.inc → TYPES_INC). Na primeira inclusão a marca é criada; nas seguintes o %ifndef é falso e o NASM pula o arquivo inteiro. |
 | INC002 | aviso | include com dados ou código em várias unidades | Defina o dado/código num único .asm (global) e deixe no include só extern, equ, struc e macros. |
+| SEC001 | aviso | seção desconhecida no win64 vira seção de código | Use section .rdata para constantes ou section .data para dados alteráveis (os dois nomes montam também no elf64); no win64 um nome que o NASM não conhece, como .rodata, vira seção de código executável. |
+| SEC002 | aviso | dados caem na .text por falta de diretiva section | Escreva section .data (ou .rdata para constantes, .bss para res*) logo antes dos dados; se eles vêm de um .inc, coloque a diretiva dentro do próprio .inc, para não depender da seção ativa no ponto do %include. |
+| BLD001 | erro | o NASM não monta a unidade com as flags do build | Corrija o erro apontado; se o NASM caiu sem mensagem só com -g/-F (debug), deixe a .text como única seção executável da unidade (SEC001) ou tire dela os dados que vêm de include (SEC002). |
 
 ## Interface desktop
 

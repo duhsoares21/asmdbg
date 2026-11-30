@@ -28,6 +28,8 @@ class NasmUnit:
     include_dirs: list[str] = field(default_factory=list)  # como no -I (prefixo literal)
     nasm: str = "nasm"
     origin: str = "config"  # "compile_commands" ou "config"
+    # Flags que so mudam a montagem (debug -g/-F, otimizacao -O), nao o pre-processamento.
+    build_flags: list[str] = field(default_factory=list)
 
     def include_prefixes(self) -> list[str]:
         """Prefixos do -I. O NASM concatena o prefixo ao nome; garantimos o separador."""
@@ -38,6 +40,10 @@ class NasmUnit:
         args += [f"-D{d}" for d in self.defines]
         args += [f"-I{p}" for p in self.include_prefixes()]
         return args
+
+    def build_args(self) -> list[str]:
+        """Argumentos da montagem real (nasm_args + flags de debug/otimizacao do build)."""
+        return self.nasm_args() + self.build_flags
 
 
 class CompileCommandsError(Exception):
@@ -90,11 +96,21 @@ def split_command(command: str, windows: bool | None = None) -> list[str]:
 
 
 def parse_nasm_args(argv: list[str]) -> dict:
-    """Extrai -f, -D, -I (-i) e o executavel de um argv do NASM."""
-    out: dict = {"nasm": argv[0] if argv else "nasm", "format": None, "defines": [], "include_dirs": []}
+    """Extrai -f, -D, -I (-i), flags de montagem (-g, -F, -O) e o executavel de um argv do NASM."""
+    out: dict = {"nasm": argv[0] if argv else "nasm", "format": None, "defines": [], "include_dirs": [],
+                 "build_flags": []}
     i = 1
     while i < len(argv):
         a = argv[i]
+        if a == "-g" or (a.startswith("-O") and len(a) > 2):
+            out["build_flags"].append(a)
+            i += 1
+            continue
+        if a.startswith("-F"):
+            value = a[2:] or (argv[i + 1] if i + 1 < len(argv) else "")
+            out["build_flags"].append("-F" + value)
+            i += 1 if a[2:] else 2
+            continue
         for flag, key in (("-D", "defines"), ("-d", "defines"), ("-I", "include_dirs"), ("-i", "include_dirs")):
             if a.startswith(flag):
                 value = a[len(flag):] or (argv[i + 1] if i + 1 < len(argv) else "")
@@ -136,6 +152,7 @@ def read_compile_commands(build_dir: Path) -> list[NasmUnit]:
                 include_dirs=flags["include_dirs"],
                 nasm=flags["nasm"],
                 origin="compile_commands",
+                build_flags=flags["build_flags"],
             )
         )
     return units
@@ -156,6 +173,7 @@ def load_units(cfg: ProjectConfig) -> list[NasmUnit]:
     for u in units:
         u.defines += [d for d in cfg.defines if d not in u.defines]
         u.include_dirs += [p for p in extra_inc if p not in u.include_dirs]
+        u.build_flags += [f for f in cfg.nasm_flags if f not in u.build_flags]
         u.nasm = _nasm_executable(cfg.nasm or u.nasm)
     known = {os.path.normcase(str(u.source)) for u in units}
     for src in cfg.sources:
@@ -169,6 +187,7 @@ def load_units(cfg: ProjectConfig) -> list[NasmUnit]:
                 defines=list(cfg.defines),
                 include_dirs=list(extra_inc),
                 nasm=_nasm_executable(cfg.nasm),
+                build_flags=list(cfg.nasm_flags),
             )
         )
     if not units:

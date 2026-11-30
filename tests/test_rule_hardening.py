@@ -308,3 +308,86 @@ def test_inc001_message_points_to_first_include_and_file_to_edit(tmp_path):
     assert "corrija em types.inc (nao neste %include)" in f[0].message
     assert "%ifndef TYPES_INC + %define TYPES_INC antes da primeira linha de codigo e %endif depois da ultima" in f[0].message
     assert [(r.file, r.line) for r in f[0].related] == [("a.asm", 3)]
+
+
+# ------------------------------------------------------------ S1: secoes e montagem real (BLD001)
+def test_bld001_reports_assembly_error_that_nasm_e_does_not_see(tmp_path):
+    # nasm -E so pre-processa: simbolo inexistente so falha na montagem.
+    got = _check(tmp_path, """global F
+section .text
+F:
+    mov eax, [nao_existe]
+    ret
+""")
+    bld = [f for f in got if f.id == "BLD001"]
+    assert [(f.location.file, f.location.line) for f in bld] == [("a.asm", 6)]
+    assert "nao monta a.asm" in bld[0].message and "nao_existe" in bld[0].message
+    assert "so aparece na compilacao" in bld[0].message
+
+
+def test_bld001_crash_message_names_debug_flags_and_sections(tmp_path):
+    (tmp_path / "d.inc").write_text("tabela:\n    dd 3\n", encoding="utf-8")
+    got = _check(tmp_path, """%include "d.inc"
+global F
+section .rodata
+    k dd 2
+section .text
+F:
+    mov eax, [tabela]
+    imul eax, [k]
+    ret
+""", format="win64", nasm_flags=["-g", "-Fcv8"], include_dirs=["."])
+    bld = [f for f in got if f.id == "BLD001"]
+    assert len(bld) == 1 and bld[0].location.line == 1
+    m = bld[0].message
+    assert "falha interna" in m and "-g -Fcv8" in m and "sem as flags de debug a unidade monta" in m
+    assert ".rodata: a.asm" in m and ".text: a.asm, d.inc" in m
+    assert {(r.file, r.line) for r in bld[0].related} >= {("a.asm", 5), ("d.inc", 2)}
+    # sem as flags de debug o mesmo fonte monta: so SEC001/SEC002
+    assert {f.id for f in _check(tmp_path, (tmp_path / "a.asm").read_text(encoding="utf-8")[len(HDR):],
+                                   format="win64", include_dirs=["."])} == {"SEC001", "SEC002"}
+
+
+def test_sec001_only_for_coff_and_data_sections(tmp_path):
+    src = """global F
+section .rodata
+    k dd 2
+section .text
+F:
+    mov eax, [k]
+    ret
+"""
+    assert [f.id for f in _check(tmp_path, src, format="win64")] == ["SEC001"]
+    assert _check(tmp_path, src, format="elf64") == []  # no elf64 .rodata e somente leitura
+    sec = _check(tmp_path, src, format="win64")[0]
+    assert "section .rdata" in sec.message and "%ifdef WIN32" in sec.message and sec.subject == ".rodata"
+    # secao de nome proprio com codigo e intencional
+    assert [f.id for f in _check(tmp_path, """global F
+section .text.init
+F:
+    ret
+""", format="win64")] == []
+
+
+def test_nasm_flags_reach_the_build_args(tmp_path):
+    from asmdbg.frontend.units import load_units
+
+    (tmp_path / "a.asm").write_text("ret\n", encoding="utf-8")
+    cfg = ProjectConfig.from_dict({"sources": ["a.asm"], "format": "win64", "nasm_flags": ["-g", "-Fcv8"]}, tmp_path)
+    (u,) = load_units(cfg)
+    assert u.build_args()[-2:] == ["-g", "-Fcv8"] and "-g" not in u.nasm_args()
+
+
+def test_autodetect_reads_debug_flags_from_cmakelists():
+    from asmdbg.ui.project import cmake_nasm_flags
+
+    cmake = """project(x C ASM_NASM)
+target_compile_options(x PRIVATE
+        $<$<COMPILE_LANGUAGE:ASM_NASM>:-g>
+        $<$<AND:$<COMPILE_LANGUAGE:ASM_NASM>,$<BOOL:${WIN32}>>:-Fcv8>
+        $<$<AND:$<COMPILE_LANGUAGE:ASM_NASM>,$<BOOL:${UNIX}>>:-Fdwarf>)
+"""
+    assert cmake_nasm_flags(cmake, windows=True) == ["-g", "-Fcv8"]
+    assert cmake_nasm_flags(cmake, windows=False) == ["-g", "-Fdwarf"]
+    assert cmake_nasm_flags('set(CMAKE_ASM_NASM_FLAGS_DEBUG "-g -F cv8")', windows=True) == ["-g", "-Fcv8"]
+    assert cmake_nasm_flags("project(x C)", windows=True) == []

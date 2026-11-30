@@ -27,3 +27,4 @@ files = ["good.asm"]
 "*bad.asm:TTF_TextEngine" = "RES002"
 "*good.asm:TTF_Text" = "RES002"
 "*good.asm:TTF_TextEngine" = "RES002"
+"*.asm:.rodata" = "SEC001"

@@ -22,6 +22,20 @@ def _walk(root: Path, suffixes: tuple[str, ...]) -> list[Path]:
     return sorted(out)
 
 
+def cmake_nasm_flags(cmake: str, windows: bool) -> list[str]:
+    """Flags de debug do NASM que o CMakeLists passa (-g + -F cv8 no Windows, -F dwarf fora dele).
+
+    Sem compile_commands.json atualizado e a unica fonte delas; o BLD001 precisa montar com as
+    mesmas flags do build, porque ha falhas que so aparecem na geracao de debug.
+    """
+    if "ASM_NASM" not in cmake:
+        return []
+    fmt = "cv8" if windows else "dwarf"
+    if not re.search(rf"-F\s*{fmt}\b", cmake):
+        return []
+    return ["-g", f"-F{fmt}"]
+
+
 def autodetect(folder: Path) -> dict:
     """Devolve {config, root, cfg, program, notes}. asmdbg.toml na pasta tem prioridade."""
     folder = folder.resolve()
@@ -67,6 +81,9 @@ def autodetect(folder: Path) -> dict:
         data["include_dirs"] = [str(d.relative_to(folder)).replace("\\", "/") for d in inc_dirs]
         if os.name == "nt" and re.search(r"-DWIN32|WIN32", cmake):
             data["defines"] = ["WIN32"]
+        flags = cmake_nasm_flags(cmake, os.name == "nt")
+        if flags:
+            data["nasm_flags"] = flags
         if builds:
             data["cwd"] = builds[0].name
     data["c_sources"] = [str(c.relative_to(folder)).replace("\\", "/") for c in c_src]

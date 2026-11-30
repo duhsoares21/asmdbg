@@ -17,3 +17,6 @@ files = ["bad.asm"]
 
 [variants.good]
 files = ["good.asm"]
+
+[project.suppress]  # artefato do recorte: section .rodata copiada do projeto de origem (SEC001 tem caso proprio)
+"*.asm:.rodata" = "SEC001"

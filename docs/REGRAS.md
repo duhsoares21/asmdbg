@@ -134,6 +134,29 @@ Usa os `%include` ativos de cada unidade (resolvidos como o NASM) e o local de o
 statement depois do `nasm -E`. Guarda reconhecida: primeira linha `%ifndef X`, segunda
 `%define X`, última `%endif`.
 
+### Seções e montagem real (SEC001-SEC002, BLD001)
+
+O resto da análise usa só o `nasm -E` (pré-processamento): erro de montagem (símbolo inexistente,
+operando inválido) e falhas da geração de debug não apareciam antes da compilação. O BLD001 monta
+cada unidade num diretório temporário com as flags do build: `-f`/`-D`/`-I` + `build_flags`
+(`-g`, `-F<formato>`, `-O<n>` do `compile_commands.json`, `nasm_flags` do asmdbg.toml ou, sem
+asmdbg.toml, `-g -Fcv8` / `-g -Fdwarf` quando o CMakeLists passa esse formato ao NASM). Saída 1 do
+NASM é erro com mensagem (reportado na linha que o NASM indica); sinal ou código NTSTATUS
+(≥ 0xC0000000) é queda: a unidade é montada de novo sem `-g`/`-F` para separar a geração de debug.
+
+Seções no COFF (win32/win64, conferido no objeto do NASM 3.02): só `.text` (código), `.data`,
+`.rdata`, `.bss`, `.pdata` e `.xdata` têm tipo próprio; qualquer outro nome sem atributo de tipo
+(`code`/`text`/`data`/`rdata`/`bss`/`info`) recebe as flags de código executável (0x60500020),
+inclusive `.rodata`, `.const` e `.data$x`. No elf64 um nome desconhecido é dado somente leitura.
+A unidade começa na `.text`; `struc`/`endstruc` voltam à seção corrente com um `[section]` de
+expansão de macro, que não conta como diretiva escrita.
+
+Queda conhecida (NASM 3.02, `-g -Fcv8`, código 0xC0000005 sem mensagem): duas seções executáveis
+com linhas de arquivos diferentes, como a `.text` com dados vindos de um include sem seção e uma
+`.rodata` do `.asm` (reduzido por delta a partir do Brick Smash). A condição exata depende da
+ordem das seções e dos arquivos, por isso a mensagem do BLD001 só descreve as seções da unidade
+e as correções que a desfazem (SEC001 ou SEC002).
+
 ## Regras
 
 | ID | Sev. | Título | Definição | Onde reporta | Não reporta / limites | Como corrigir |
@@ -184,6 +207,9 @@ statement depois do `nasm -E`. Guarda reconhecida: primeira linha `%ifndef X`, s
 | HYG008 | aviso | função do wrapper C nunca chamada | função definida em `c_sources` sem referência no asm (call, extern usado, endereço) e sem chamada no C | a linha da definição no .c; objeto = nome | funções `static` e `main` | Remova a função do wrapper ou chame-a onde ela era necessária. |
 | INC001 | aviso | include sem guarda incluído mais de uma vez | o mesmo arquivo chega duas vezes à unidade por `%include` (direto ou aninhado) sem guarda `%ifndef X / %define X / %endif` | o segundo `%include`; objeto = arquivo; mensagem sugere o nome da guarda | arquivo com guarda | A correção é no próprio arquivo .inc acusado, não no .asm que faz o %include: envolva TODO o conteúdo do .inc numa guarda. Antes da primeira linha de código (comentários podem ficar acima) escreva %ifndef NOME_INC e, logo abaixo, %define NOME_INC; depois da última linha do arquivo escreva %endif. NOME_INC é só uma marca de “já incluído”: não precisa de valor nem é usado em outro lugar; use o nome do arquivo em maiúsculas (types.inc → TYPES_INC). Na primeira inclusão a marca é criada; nas seguintes o %ifndef é falso e o NASM pula o arquivo inteiro. |
 | INC002 | aviso | include com dados ou código em várias unidades | include que define dados ou código (em seção real, não `struc`/`absolute`) e é incluído por duas ou mais unidades | o primeiro dado/código no include; `related` = os `%include` | include com só extern/equ/struc/macros | Defina o dado/código num único .asm (global) e deixe no include só extern, equ, struc e macros. |
+| SEC001 | aviso | seção desconhecida no win64 vira seção de código | formato COFF (win32/win64) e diretiva `section` escrita com nome fora de `.text/.data/.rdata/.bss/.pdata/.xdata`, sem atributo de tipo, numa seção que recebe dados e nenhuma instrução | a diretiva `section`; objeto = nome da seção; mensagem sugere `.rdata`/`.data` e a forma com `%ifdef WIN32` | elf64; seção com atributo (`section .rodata rdata`); seção com instruções (código intencional) | Use section .rdata para constantes ou section .data para dados alteráveis (os dois nomes montam também no elf64); no win64 um nome que o NASM não conhece, como .rodata, vira seção de código executável. |
+| SEC002 | aviso | dados caem na .text por falta de diretiva section | `d*`/`res*` na `.text` antes de qualquer diretiva `section` escrita na unidade, ou vindos de um include que não declara seção | o primeiro dado de cada trecho; objeto = arquivo do dado; o mesmo local em várias unidades vira um achado que lista as unidades | dado escrito no próprio .asm depois de `section .text` (tabela de saltos); `struc`/`absolute` | Escreva section .data (ou .rdata para constantes, .bss para res*) logo antes dos dados; se eles vêm de um .inc, coloque a diretiva dentro do próprio .inc, para não depender da seção ativa no ponto do %include. |
+| BLD001 | erro | o NASM não monta a unidade com as flags do build | o NASM, chamado com as flags do build (inclusive `-g`/`-F`), sai com erro ou cai | erro: a linha que o NASM indica; queda: linha 1 da unidade, `related` = diretivas das seções executáveis e o primeiro dado de include nelas; objeto = arquivo da unidade | `nasm -E` falhando (é erro de configuração, exit 2); só avisos do NASM | Corrija o erro apontado; se o NASM caiu sem mensagem só com -g/-F (debug), deixe a .text como única seção executável da unidade (SEC001) ou tire dela os dados que vêm de include (SEC002). |
 
 ## Supressão (`[suppress]`)
 
@@ -252,3 +278,6 @@ recurso que o trecho copiado não usa) ficam em `[project.suppress]` do caso, pe
 | HYG008 | HYG008 (função do wrapper sem chamada) | função static chamada só pelo C |
 | INC001 | INC001 (types.inc sem guarda incluído direto e por shapes.inc) | o mesmo arquivo com %ifndef/%define/%endif |
 | INC002 | INC002 (tabela de dados num include usado por duas unidades) | dado definido num .asm (global) e extern no include |
+| SEC001 | SEC001 (section .rodata com string no win64) | .rdata; %ifdef WIN32 .rdata / %else .rodata; section .rodata rdata |
+| SEC002 | SEC002 ×2 (dado no .asm antes de qualquer section; include sem section) | section .data antes dos dois; tabela de saltos depois de section .text no próprio .asm |
+| BLD001 | BLD001 (NASM 3.02 cai com -g -Fcv8), SEC001 (.rodata), SEC002 (dado do include na .text) | .rdata no .asm e section .data no include |

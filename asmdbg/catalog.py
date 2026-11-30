@@ -122,5 +122,11 @@ RULES: dict[str, Rule] = {
              "A correção é no próprio arquivo .inc acusado, não no .asm que faz o %include: envolva TODO o conteúdo do .inc numa guarda. Antes da primeira linha de código (comentários podem ficar acima) escreva %ifndef NOME_INC e, logo abaixo, %define NOME_INC; depois da última linha do arquivo escreva %endif. NOME_INC é só uma marca de “já incluído”: não precisa de valor nem é usado em outro lugar; use o nome do arquivo em maiúsculas (types.inc → TYPES_INC). Na primeira inclusão a marca é criada; nas seguintes o %ifndef é falso e o NASM pula o arquivo inteiro."),
         Rule("INC002", "include com dados ou código em várias unidades", _W, "R2",
              "Defina o dado/código num único .asm (global) e deixe no include só extern, equ, struc e macros."),
+        Rule("SEC001", "seção desconhecida no win64 vira seção de código", _W, "S1",
+             "Use section .rdata para constantes ou section .data para dados alteráveis (os dois nomes montam também no elf64); no win64 um nome que o NASM não conhece, como .rodata, vira seção de código executável."),
+        Rule("SEC002", "dados caem na .text por falta de diretiva section", _W, "S1",
+             "Escreva section .data (ou .rdata para constantes, .bss para res*) logo antes dos dados; se eles vêm de um .inc, coloque a diretiva dentro do próprio .inc, para não depender da seção ativa no ponto do %include."),
+        Rule("BLD001", "o NASM não monta a unidade com as flags do build", _E, "S1",
+             "Corrija o erro apontado; se o NASM caiu sem mensagem só com -g/-F (debug), deixe a .text como única seção executável da unidade (SEC001) ou tire dela os dados que vêm de include (SEC002)."),
     )
 }

@@ -7,6 +7,7 @@
 #                                        # esta desatualizado (11/10), por isso as fontes vao abaixo
 sources = ["src/*.asm"]                  # aceita glob
 defines = ["WIN32"]                      # como no CMakeLists.txt no Windows
+nasm_flags = ["-g", "-Fcv8"]             # debug do CMakeLists: o BLD001 monta com elas (ha falhas so com -F cv8)
 include_dirs = ["includes"]
 cwd = "cmake-build-debug"                # diretorio de trabalho do NASM (%include "../includes/...")
 entry_points = ["main"]                  # raizes da analise interprocedural
