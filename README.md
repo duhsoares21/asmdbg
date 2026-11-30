@@ -132,7 +132,7 @@ Especificação completa (definição, onde reporta, o que não reporta, supress
 | HYG006 | aviso | dado definido e nunca referenciado | Remova o dado ou use-o onde ele deveria ser usado. |
 | HYG007 | aviso | dado escrito e nunca lido | Remova as escritas e o dado, ou leia-o onde o valor deveria ser usado. |
 | HYG008 | aviso | função do wrapper C nunca chamada | Remova a função do wrapper ou chame-a onde ela era necessária. |
-| INC001 | aviso | include sem guarda incluído mais de uma vez | Envolva o arquivo em %ifndef NOME_INC / %define NOME_INC / %endif. |
+| INC001 | aviso | include sem guarda incluído mais de uma vez | A correção é no próprio arquivo .inc acusado, não no .asm que faz o %include: envolva TODO o conteúdo do .inc numa guarda. Antes da primeira linha de código (comentários podem ficar acima) escreva %ifndef NOME_INC e, logo abaixo, %define NOME_INC; depois da última linha do arquivo escreva %endif. NOME_INC é só uma marca de “já incluído”: não precisa de valor nem é usado em outro lugar; use o nome do arquivo em maiúsculas (types.inc → TYPES_INC). Na primeira inclusão a marca é criada; nas seguintes o %ifndef é falso e o NASM pula o arquivo inteiro. |
 | INC002 | aviso | include com dados ou código em várias unidades | Defina o dado/código num único .asm (global) e deixe no include só extern, equ, struc e macros. |
 
 ## Interface desktop

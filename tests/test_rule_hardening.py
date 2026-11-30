@@ -297,3 +297,14 @@ F:
     hint = RULES["REG001"].hint
     assert "como corrigir: " + hint in to_text(got)
     assert hint in to_json(got) and hint in to_sarif(got)
+
+
+def test_inc001_message_points_to_first_include_and_file_to_edit(tmp_path):
+    (tmp_path / "types.inc").write_text("NUM equ 3\n", encoding="utf-8")
+    f = [f for f in _check(tmp_path, '%include "types.inc"\n%include "types.inc"\nglobal main\nmain:\n    ret\n')
+         if f.id == "INC001"]
+    assert [(x.location.file, x.location.line) for x in f] == [("a.asm", 4)]
+    assert "1a vez em a.asm:3" in f[0].message
+    assert "corrija em types.inc (nao neste %include)" in f[0].message
+    assert "%ifndef TYPES_INC + %define TYPES_INC antes da primeira linha de codigo e %endif depois da ultima" in f[0].message
+    assert [(r.file, r.line) for r in f[0].related] == [("a.asm", 3)]

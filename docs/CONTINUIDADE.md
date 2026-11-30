@@ -934,6 +934,11 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   `MainForm.CloseEditors` pergunta uma vez se houver alteração não salva. Menu escuro
   centralizado em `Theme.MakeMenu()`. Corrigida corrida antiga: duplo clique na árvore abria
   duas abas do mesmo arquivo (`_opening` com TCS de continuação assíncrona).
+- INC001: dica e mensagem reescritas a pedido do usuário (não ficava claro qual arquivo editar,
+  onde vai o %ifndef nem para que serve o %define). Agora dizem que a correção é no próprio .inc
+  (não no .asm do %include), que a guarda envolve todo o conteúdo (comentários podem ficar acima),
+  que o nome só marca "já incluído" e a mensagem aponta a 1ª inclusão (também em `related`).
+  Teste em `tests/test_rule_hardening.py`.
 - Plano decidido com o usuário (ver Decisões fechadas e fases P1–P5): asmdbg independente do
   CLion com ferramentas baixadas na primeira vez, opção CLion nas configurações, novo projeto
   com CMake pronto para Windows e Linux (Linux só compilação, responsabilidade do dev rodar),

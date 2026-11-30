@@ -192,17 +192,24 @@ class HygieneRules:
         for u in self.p.units:
             scan = u.table.parsed.pp.scan
             seen: dict[Path, int] = {}
+            first: dict[Path, object] = {}
             for d in scan.directives:
                 if d.name != "include" or not d.active or d.target is None:
                     continue
                 t = d.target.resolve()
                 seen[t] = seen.get(t, 0) + 1
+                first.setdefault(t, d.pos)
                 inc_sites.setdefault(t, []).append(d.pos)
                 if seen[t] == 2 and not _guarded(t):
+                    g = _guard_name(t)
+                    prev = self.p.location(first[t])
                     out.append(Finding("INC001", self.p.location(d.pos),
-                                       f"{t.name} ja foi incluido nesta unidade e nao tem guarda: struc, equ e macros sao "
-                                       f"redefinidos; envolva o arquivo em %ifndef {_guard_name(t)} / %define "
-                                       f"{_guard_name(t)} / %endif", subject=t.name))
+                                       f"{t.name} e incluido de novo aqui (1a vez em {prev.file}:{prev.line}) e nao tem "
+                                       f"guarda, entao struc, equ e macros dele sao definidos duas vezes; corrija em "
+                                       f"{t.name} (nao neste %include): envolva todo o conteudo dele com %ifndef {g} + "
+                                       f"%define {g} antes da primeira linha de codigo e %endif depois da ultima "
+                                       f"({g} so marca que o arquivo ja foi incluido; nao e usado em outro lugar)",
+                                       related=[prev], subject=t.name))
             for i, st in enumerate(u.table.statements):
                 if not isinstance(st.op, (Instruction, Data, Reserve)):
                     continue
