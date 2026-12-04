@@ -401,6 +401,24 @@ public sealed class CodeView : Control
 
     public void GoToLine(int line) => Select(line, 0, 0);
 
+    /// <summary>Arquivo NASM (.asm/.inc/...) e nao C.</summary>
+    public bool IsAsm => _isAsm;
+
+    /// <summary>Palavra no cursor (ou a selecao de uma linha) para o F1; inclui o '%' de diretivas do
+    /// pre-processador. Null se o cursor nao estiver numa palavra.</summary>
+    public string? WordAtCaret()
+    {
+        if (_lines.Length == 0) return null;
+        string text = _lines[_caretLine];
+        int col = Math.Clamp(_caretColumn, 0, text.Length);
+        int a = col, b = col;
+        while (a > 0 && IsWordChar(text[a - 1])) a--;
+        while (b < text.Length && IsWordChar(text[b])) b++;
+        if (a == b) return null;
+        if (a > 0 && text[a - 1] == '%') a--;
+        return text[a..b];
+    }
+
     private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '.' or '@' or '$' or '?';
 
     private (int Line, int Col) WordLeft(int line, int col)
@@ -1166,35 +1184,46 @@ public sealed class CodeView : Control
 
     private void DrawCode(Graphics g, string text, int x, int y, TextFormatFlags flags)
     {
-        var rx = _isAsm ? Token : CToken;
+        foreach (var (index, token, c, style) in Colorize(text, _isAsm))
+        {
+            Font f = style switch { 1 => _italic, 2 => _semi, 3 => _bold, _ => Font };
+            TextRenderer.DrawText(g, token, f, new Point(x + (int)Math.Round(_charW * index), y), c, flags);
+        }
+    }
+
+    /// <summary>Destaque de uma linha (NASM ou C): tokens visiveis com cor e estilo
+    /// (0 normal, 1 italico, 2 semi, 3 negrito). Usado pelo editor e pelos blocos de codigo da documentacao.</summary>
+    public static IEnumerable<(int Index, string Text, Color Color, int Style)> Colorize(string text, bool asm)
+    {
+        var rx = asm ? Token : CToken;
         bool firstId = true;
         foreach (Match m in rx.Matches(text))
         {
             Color c = Theme.Ink;
-            Font f = Font;
-            if (m.Groups["com"].Success) { c = Theme.Dim; f = _italic; }
+            int style = 0;
+            if (m.Groups["com"].Success) { c = Theme.Dim; style = 1; }
             else if (m.Groups["str"].Success) c = Theme.Str;
             else if (m.Groups["num"].Success) c = Theme.Num;
             else if (m.Groups["id"].Success)
             {
                 string w = m.Value;
-                if (_isAsm)
+                if (asm)
                 {
                     bool isLabelDef = firstId && text[(m.Index + m.Length)..].TrimStart().StartsWith(':');
                     if (w.StartsWith('%')) c = Theme.Lab;
                     else if (Directives.Contains(w.ToLowerInvariant())) c = firstId ? Theme.Lab : Theme.Mut;
                     else if (Registers.Contains(w)) c = Theme.Acc;
-                    else if (isLabelDef) { c = Theme.Lab; f = _bold; }
-                    else if (firstId) { c = Theme.Acc2; f = _semi; }
+                    else if (isLabelDef) { c = Theme.Lab; style = 3; }
+                    else if (firstId) { c = Theme.Acc2; style = 2; }
                     else if (w.StartsWith('.')) c = Theme.Lab;
                     firstId = false;
                 }
                 else if (w.StartsWith('#')) c = Theme.Lab;
-                else if (CKeywords.Contains(w)) { c = Theme.Acc2; f = _semi; }
+                else if (CKeywords.Contains(w)) { c = Theme.Acc2; style = 2; }
             }
             else if (m.Value is "[" or "]") c = Theme.Mut;
             if (m.Value.Trim().Length == 0) continue;
-            TextRenderer.DrawText(g, m.Value, f, new Point(x + (int)Math.Round(_charW * m.Index), y), c, flags);
+            yield return (m.Index, m.Value, c, style);
         }
     }
 

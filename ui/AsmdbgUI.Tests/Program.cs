@@ -5,7 +5,7 @@ namespace AsmdbgUI.Tests;
 
 /// <summary>Testes da edicao do CodeView: as teclas entram pelo OnKeyDown/OnKeyPress com os modificadores
 /// no KeyData (como o WinForms entrega), sem janela nem area de transferencia.</summary>
-internal static class Program
+internal static partial class Program
 {
     private static int _failed, _passed;
     private static readonly MethodInfo KeyDown = typeof(Control).GetMethod("OnKeyDown", BindingFlags.NonPublic | BindingFlags.Instance)!;

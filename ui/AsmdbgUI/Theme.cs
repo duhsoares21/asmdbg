@@ -51,6 +51,9 @@ internal static class Theme
     public static Font Code = null!, CodeSemi = null!, CodeBold = null!, CodeItalic = null!, Data = null!, DataBold = null!;
     public static Font Title = null!, TitleSmall = null!, TitleBig = null!, State = null!, Badge = null!;
     public static Font Cell = null!, Micro = null!, Value = null!, Big = null!, Tree = null!, Icon = null!;
+    /// <summary>Documentacao offline: texto corrido em Segoe UI (leitura longa), codigo em JetBrains Mono.</summary>
+    public static Font DocText = null!, DocItalic = null!, DocBold = null!, DocH1 = null!, DocH2 = null!, DocH3 = null!;
+    public static Font DocCode = null!, DocCodeBold = null!, DocCodeItalic = null!, DocCodeSemi = null!;
     public static FontFamily LogoFamily => _orbBlack;
     public static FontFamily MonoFamily => _mono;
 
@@ -97,6 +100,17 @@ internal static class Theme
         Value = F(_mono, 12.5);
         Big = F(_mono, 15, FontStyle.Bold);
         Tree = F(_mono, 12);
+        var prose = new FontFamily("Segoe UI");
+        DocText = F(prose, 14.5);
+        DocItalic = F(prose, 14.5, FontStyle.Italic);
+        DocBold = F(prose, 14.5, FontStyle.Bold);
+        DocH1 = F(prose, 22, FontStyle.Bold);
+        DocH2 = F(prose, 17.5, FontStyle.Bold);
+        DocH3 = F(prose, 15.5, FontStyle.Bold);
+        DocCode = F(_mono, 12.5);
+        DocCodeBold = F(_mono, 12.5, FontStyle.Bold);
+        DocCodeItalic = F(_mono, 12.5, FontStyle.Italic);
+        DocCodeSemi = F(_monoSemi, 12.5);
         try { Icon = new Font("Segoe UI Symbol", Sf(13), FontStyle.Regular, GraphicsUnit.Pixel); }
         catch (ArgumentException) { Icon = Code; }
     }

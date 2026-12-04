@@ -43,6 +43,21 @@ public sealed class Backend : IDisposable
         _proc.BeginErrorReadLine();
     }
 
+    /// <summary>Outro comando do asmdbg com o mesmo Python e PYTHONPATH do servidor (ex.: "docs build").</summary>
+    public ProcessStartInfo AsmdbgCommand(string args)
+    {
+        var psi = new ProcessStartInfo(PythonPath, "-m asmdbg " + args)
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = RepoRoot, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+        };
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASMDBG_PYTHON")) &&
+            File.Exists(Path.Combine(RepoRoot, "asmdbg", "__init__.py")))
+            psi.Environment["PYTHONPATH"] = RepoRoot;
+        psi.Environment["PYTHONIOENCODING"] = "utf-8";
+        return psi;
+    }
+
     public static string FindRepoRoot()
     {
         var env = Environment.GetEnvironmentVariable("ASMDBG_ROOT");

@@ -22,6 +22,8 @@ from asmdbg.config import (SUPPRESS_FILE, ProjectConfig, merge_suppress, read_lo
                            write_local_suppress)
 
 EXEC_CMDS = {"run", "start", "cont", "step", "next", "stepi", "nexti", "finish", "align_check"}
+# so leitura e independentes do gdb: atendidos na hora, mesmo com o programa rodando
+INLINE_CMDS = {"interrupt", "docs_status", "docs_search", "docs_page", "docs_lookup"}
 
 
 def _loc(f) -> dict:
@@ -41,6 +43,8 @@ class Server:
         self.prev_regs: dict[str, int] = {}
         self.findings = []
         self._opened: dict | None = None
+        self._docs = None          # DocsIndex aberto sob demanda
+        self._docs_mtime = 0.0
         self.jobs: queue.Queue = queue.Queue()
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
@@ -71,7 +75,7 @@ class Server:
                 done.wait()
                 self._reply(req, {"bye": True})
                 break
-            if cmd == "interrupt":
+            if cmd in INLINE_CMDS:
                 self._handle(req)
             else:
                 if cmd == "kill":
@@ -587,6 +591,43 @@ class Server:
         s = self._ensure_session()
         num, expr = watch_symbol(s, symbol, field, kind)
         return {"number": num, "expr": expr}
+
+    # ------------------------------------------------------------ documentacao offline
+    def _docs_index(self):
+        from asmdbg.docs.build import index_path
+        from asmdbg.docs.index import DocsIndex
+
+        path = index_path()
+        mtime = path.stat().st_mtime if path.exists() else 0.0
+        if self._docs is not None and mtime != self._docs_mtime:
+            self._docs.close()
+            self._docs = None
+        if self._docs is None:
+            self._docs = DocsIndex(path)   # FileNotFoundError com a dica do 'docs build'
+            self._docs_mtime = mtime
+        return self._docs
+
+    def cmd_docs_status(self) -> dict:
+        from asmdbg.docs.build import index_path
+
+        path = index_path()
+        if not path.exists():
+            return {"installed": False, "path": str(path), "hint": "rode: asmdbg docs build"}
+        idx = self._docs_index()
+        return {"installed": True, "path": str(path), "libraries": idx.libraries(), "meta": idx.meta()}
+
+    def cmd_docs_search(self, query: str, limit: int = 50, library: str | None = None) -> dict:
+        return {"results": self._docs_index().search(query, limit=limit, library=library)}
+
+    def cmd_docs_page(self, id: str) -> dict:  # noqa: A002 - nome do protocolo
+        page = self._docs_index().page(id)
+        if page is None:
+            raise ValueError(f"pagina nao encontrada: {id}")
+        return page
+
+    def cmd_docs_lookup(self, word: str, library: str | None = None) -> dict:
+        """F1 no editor: melhor pagina para a palavra (None se nao houver termo exato)."""
+        return {"hit": self._docs_index().lookup(word, library=library)}
 
 
 def _version() -> str:

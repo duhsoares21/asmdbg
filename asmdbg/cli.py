@@ -1,4 +1,4 @@
-"""CLI: asmdbg check | run | ui."""
+"""CLI: asmdbg check | run | serve | ui | docs."""
 
 from __future__ import annotations
 
@@ -30,6 +30,38 @@ def _check(args) -> int:
     return 1 if findings else 0
 
 
+def _docs(args) -> int:
+    from asmdbg.docs.sources import SourceError
+
+    try:
+        if args.docs_cmd == "build":
+            from asmdbg.docs.build import build
+
+            build(folder=args.dir, only=args.only or None, offline=args.offline)
+            return 0
+        from asmdbg.docs.build import index_path
+        from asmdbg.docs.index import DocsIndex
+
+        idx = DocsIndex(index_path(args.dir))
+        if args.docs_cmd == "search":
+            for r in idx.search(" ".join(args.query), limit=args.limit, library=args.library):
+                where = r["id"] + ("#" + r["anchor"] if r["anchor"] else "")
+                print(f"{where:<32} {r['section'] or r['title']}")
+            return 0
+        page = idx.page(args.id)
+        if page is None:
+            print(f"asmdbg: pagina nao encontrada: {args.id}", file=sys.stderr)
+            return 1
+        from asmdbg.docs.model import blocks_text
+
+        print(page["title"])
+        print(blocks_text(page["blocks"][1:]))
+        return 0
+    except (OSError, ValueError, SourceError) as exc:
+        print(f"asmdbg: {exc}", file=sys.stderr)
+        return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="asmdbg")
     parser.add_argument("--version", action="version", version=f"asmdbg {__version__}")
@@ -55,6 +87,20 @@ def main(argv: list[str] | None = None) -> int:
     p_ui.add_argument("target", nargs="?", default=None, help="pasta do projeto, asmdbg.toml ou executavel")
     p_ui.add_argument("--build", action="store_true", help="compila/instala a UI (SDK .NET 10) antes de abrir")
 
+    p_docs = sub.add_parser("docs", help="documentacao offline (NASM...)")
+    docs_sub = p_docs.add_subparsers(dest="docs_cmd", required=True)
+    p_db = docs_sub.add_parser("build", help="baixa as fontes (versao e SHA256 fixos) e gera o indice")
+    p_db.add_argument("--only", action="append", default=[], help="so esta fonte (repetivel)")
+    p_db.add_argument("--offline", action="store_true", help="nao baixa: usa so os arquivos ja baixados")
+    p_ds = docs_sub.add_parser("search", help="busca no indice")
+    p_ds.add_argument("query", nargs="+")
+    p_ds.add_argument("--limit", type=int, default=20)
+    p_ds.add_argument("--library", default=None)
+    p_dp = docs_sub.add_parser("page", help="mostra uma pagina em texto")
+    p_dp.add_argument("id")
+    for p_ in (p_db, p_ds, p_dp):
+        p_.add_argument("--dir", type=Path, default=None, help="pasta da documentacao (padrao: %%LOCALAPPDATA%%\\asmdbg\\docs)")
+
     args = parser.parse_args(argv)
 
     if args.command == "check":
@@ -63,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
         from asmdbg.gdb.runner import run_cli
 
         return run_cli(args)
+    if args.command == "docs":
+        return _docs(args)
     if args.command == "serve":
         from asmdbg.ui.server import serve_main
 

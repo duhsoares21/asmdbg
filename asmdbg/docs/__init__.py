@@ -1,0 +1,20 @@
+"""Documentacao offline (D1-D4): fontes oficiais baixadas com versao e SHA256 fixos,
+convertidas para um modelo unico de pagina e indexadas em SQLite FTS5.
+
+Nada da documentacao fica no repositorio: tudo vai para ``docs_dir()``
+(``%LOCALAPPDATA%\\asmdbg\\docs`` no Windows; ``ASMDBG_DOCS_DIR`` troca a pasta).
+
+Modelo de pagina (JSON, o mesmo para todas as bibliotecas):
+
+    {"id": "nasm/5.6", "library": "nasm", "title": "...", "kind": "section",
+     "signature": "", "blocks": [bloco, ...]}
+
+Blocos:
+    {"t": "h", "level": 1-3, "id": ancora, "spans": [...]}
+    {"t": "p", "spans": [...]}
+    {"t": "list", "ordered": bool, "items": [[bloco, ...], ...]}
+    {"t": "table", "header": bool, "rows": [[[span, ...], ...], ...]}
+    {"t": "code", "lang": "nasm" | "c" | "shell" | "text", "text": "..."}
+Span: {"x": texto, "f": "" | "c" (codigo) | "i" | "b", "l": alvo do link (opcional)}.
+Alvo de link interno = "pagina#ancora" (ancora opcional); externo = URL http(s).
+"""

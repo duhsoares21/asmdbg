@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.28 (2026-11-30)
+Versão do documento: 1.29 (2026-12-03)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -367,7 +367,7 @@ Nada foi alterado no Brick Smash.
 | B1 | Recursos base: aba Projeto (árvore do disco com criar/renomear/excluir, editores e breakpoints acompanham, recarga do projeto) e supressão pelo botão direito nos achados (`.asmdbg/suppress.toml`, mostrar/remover suprimidos) | Testes Python (servidor/config) e do harness (árvore, nomes, caminhos, alcances); fluxos conferidos na UI real numa cópia do crashdemo | Concluída (2026-11-25) |
 | P5 | Distribuição: Python embutido, UI self-contained (runtime .NET dentro), instalador com atalho no Menu Iniciar; nenhum pré-requisito além do Windows | Instalação limpa numa conta/VM sem Python, .NET e CLion: cria projeto GUI e depura | Planejada (~2–3 sessões) |
 | E1 | Editor básico no CodeView: seleção por teclado, Tab/Shift+Tab em linhas, operações de linha, comentar, buscar/substituir no arquivo, buscar no projeto, ir para linha | Atalhos cobertos por teste automatizado; busca conferida na UI real | Concluída (2026-11-24) |
-| D1 | Documentação offline, infraestrutura + visualizador nativo + NASM: `asmdbg docs build` baixa as fontes com versão e SHA256 fixos para `%LOCALAPPDATA%\asmdbg\docs` (nada no repo), converte para um modelo único de página (biblioteca, título, tipo, assinatura, blocos: título, parágrafo, lista, tabela, código, link) e indexa em SQLite FTS5; servidor ganha `docs_search`/`docs_page`; aba Docs pintada à mão (sem WebView, controles e tokens do Theme): busca incremental, lista de resultados, voltar/avançar, links internos, blocos de código com destaque e cópia, página de licenças/atribuição; manual do NASM inteiro | Busca por diretiva/instrução/macro acha a página certa (teste do índice); F1 numa palavra do editor `.asm` abre a página; funciona sem rede depois do build; renderização conferida por captura | Planejada (~2–3 sessões) |
+| D1 | Documentação offline, infraestrutura + visualizador nativo + NASM: `asmdbg docs build` baixa as fontes com versão e SHA256 fixos para `%LOCALAPPDATA%\asmdbg\docs` (nada no repo), converte para um modelo único de página (biblioteca, título, tipo, assinatura, blocos: título, parágrafo, lista, tabela, código, link) e indexa em SQLite FTS5; servidor ganha `docs_search`/`docs_page`; aba Docs pintada à mão (sem WebView, controles e tokens do Theme): busca incremental, lista de resultados, voltar/avançar, links internos, blocos de código com destaque e cópia, página de licenças/atribuição; manual do NASM inteiro | Busca por diretiva/instrução/macro acha a página certa (teste do índice); F1 numa palavra do editor `.asm` abre a página; funciona sem rede depois do build; renderização conferida por captura | Concluída (2026-12-03) |
 | D2 | Documentação C: importador do html-book do cppreference só com a parte C (linguagem + biblioteca padrão), mesmo modelo e índice | Busca por função/cabeçalho/palavra-chave; F1 num identificador em `.c` abre a página | Planejada (~1 sessão) |
 | D3 | SDL3 + SDL3_ttf + SDL3_mixer + SDL3_image: importador do sdlwiki (markdown); exemplo C = o da página oficial quando existe, senão a chamada montada do protótipo; exemplo NASM = chamada mínima em SysV gerada do protótipo (parâmetros em rdi/rsi/rdx/rcx/r8/r9 e xmm0-7, `call`), sem comentários e sem exemplo novo; seletor C/NASM global (uma vez, todos os exemplos trocam na hora, salvo em ui-settings) | Todo exemplo NASM monta (elf64) em teste; o seletor troca todos os exemplos da página aberta e das seguintes | Planejada (~2 sessões) |
 | D4 | Win32 básico de janelas e botões (MicrosoftDocs/sdk-api): RegisterClassExW, CreateWindowExW, ShowWindow, UpdateWindow, GetMessageW, TranslateMessage, DispatchMessageW, DefWindowProcW, PostQuitMessage, DestroyWindow, GetModuleHandleW, LoadCursorW, LoadIconW, BeginPaint/EndPaint, SendMessageW, SetWindowTextW, GetWindowTextW, MessageBoxW, estruturas (WNDCLASSEXW, MSG, PAINTSTRUCT, CREATESTRUCTW), mensagens (WM_CREATE, WM_COMMAND, WM_PAINT, WM_DESTROY, WM_CLOSE, BN_CLICKED, BM_*) e estilos de botão; exemplo C oficial (ou a chamada do protótipo) e exemplo NASM gerado do protótipo na ABI Win64 (única que o Win32 tem: rcx/rdx/r8/r9, xmm0-3, demais na pilha, shadow space de 32 bytes, rsp alinhado em 16 no call) | Todo exemplo NASM monta (win64) em teste; o seletor C/NASM vale igual à D3 | Planejada (~1 sessão) |
@@ -441,10 +441,10 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave) e E1 (editor básico) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico) e D1 (docs offline: NASM) concluídas
 
-Próxima fase planejada: P1 (ferramentas próprias, sem depender do CLion), depois P2–P5 na
-ordem da tabela (~9–10 sessões no total). Outras sugestões de continuação:
+Próximas fases planejadas: D2 (C/cppreference), D3 (SDL3), D4 (Win32) e P1 (ferramentas próprias,
+sem depender do CLion), depois P2–P5 na ordem da tabela (~9–10 sessões no total). Outras sugestões de continuação:
 build do Brick Smash fora da árvore para validar o `asmdbg run` no crash do UpdateHiScore;
 alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcional.
 
@@ -1076,3 +1076,35 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   completos saiu do plano; Win32 virou D4.
 - Sem código. Próximo passo: D1 numa sessão nova.
 
+### Sessão 12 — 2026-12-03 — D1 (documentação offline: infraestrutura, visualizador nativo, NASM)
+- Feito (Python, `asmdbg/docs/`): `sources.py` (fonte com versão, URL, SHA256, licença e atribuição
+  fixas; `fetch` baixa para `<docs>/downloads`, aceita só o SHA256 fixado, refaz arquivo local
+  diferente e recusa em `--offline`; pasta `%LOCALAPPDATA%\asmdbg\docs` ou `ASMDBG_DOCS_DIR`),
+  `model.py` (modelo único de página + conversor de HTML simples para blocos h/p/list/table/code e
+  spans texto/código/itálico/negrito/link), `nasm.py` (manual do NASM 3.02, `nasm-3.02-xdoc.zip`,
+  BSD-2: uma página por capítulo/apêndice e por seção h3, e por subseção h4 no apêndice F; links
+  internos viram `pagina#ancora`; termos exatos vêm dos `<code>` dos títulos, com peso maior quando
+  o título define o termo ("`TIMES`: ..."), do índice remissivo e dos mnemônicos do apêndice F),
+  `index.py` (SQLite: `pages`, `terms`, FTS5 unicode61; busca = termo exato, depois prefixo, depois
+  bm25 com prefixo na última palavra; `lookup` só com termo exato para o F1), `build.py` (orquestra
+  e gera a página `about/licenses` com fonte, licença, URL, SHA256 e atribuição). CLI `asmdbg docs
+  build|search|page`. Servidor: `docs_status/docs_search/docs_page/docs_lookup`, atendidos na thread
+  de leitura (não esperam o gdb, funcionam com o programa rodando).
+- Feito (UI): `Docs.cs` com `DocPageView` (layout próprio por palavra, fontes Segoe UI para texto e
+  JetBrains Mono para código, código em linha na mesma linha de base, listas, tabelas, blocos com
+  destaque do editor via `CodeView.Colorize` e botão "Copiar", âncoras, links com hover) e
+  `DocsPanel` (busca incremental com debounce, resultados, voltar/avançar com rolagem lembrada,
+  Alt+←/→ e botões laterais do mouse, Licenças, estado "não instalada" com botão que roda
+  `asmdbg docs build`). Aba "Docs" entre os editores (botão `Docs` na barra; fechar mantém
+  histórico). F1 no editor: `CodeView.WordAtCaret` (inclui o `%`), `docs_lookup` na biblioteca do
+  arquivo; sem termo exato abre o primeiro resultado da busca.
+- Verificado: pytest 1026 ok (35 novos em tests/test_docs.py: conversor sintético, índice, SHA256
+  e modo offline com `file://`, servidor, CLI e 24 buscas no manual real com o `urlopen` bloqueado,
+  mais todos os links internos do manual real apontando para página e âncora existentes); harness
+  C# 47 ok (layout/âncoras/links/cópia da página, histórico, busca/F1 com servidor falso,
+  `WordAtCaret`). UI real (crashdemo): F1 em `mov` abriu F.1.3 com a busca preenchida; `%macro`,
+  `bits` e a página de licenças renderizados sem sobreposição (capturas conferidas).
+- Pendências: clique real nos botões `NeonButton` da aba (◀ ▶ ⌂ Licenças) não foi testado: o driver
+  manda mensagens e o WinForms só dispara Click com o cursor real sobre o botão (a lógica está
+  coberta pelo harness). Código em linha dentro de títulos sai com a fonte de código menor que a do
+  título. O índice é refeito inteiro a cada `build` (D2–D4 entram no mesmo arquivo).

@@ -67,6 +67,8 @@ public sealed partial class MainForm : Form
     private readonly NeonGrid _searchResults = new();
     private readonly Label _searchInfo = new() { AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall };
     private readonly List<string> _projectFiles = [];
+    private readonly DocsPanel _docs;
+    private TabItem? _docsPage;
 
     private sealed record SearchHit(string Path, int Line, int Col, int Length, int VisualCol, int VisualLength);
     private readonly BarButton _btnRun, _btnRestart, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish, _btnRebuild;
@@ -108,11 +110,12 @@ public sealed partial class MainForm : Form
         var attach = B("⎆", "Anexar", "Anexar a um processo em execução (PID)", AttachDialog, "", 1);
         var clion = B("⧉", "CLion", "Abre o arquivo/linha atual no CLion", OpenInClion, "", 2);
         var regMap = B("▦", "Registradores", "Mapa interativo dos registradores x86-64: aliases, larguras, bits, ABI e o valor atual de cada um", OpenRegisterMap, "", 2);
+        var docsBtn = B("?", "Docs", "Documentação offline (NASM); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
         _top.SetGroups([
             [open, openExe, check, save, _btnRebuild],
             [_btnRun, _btnRestart, _btnPause, _btnStop],
             [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI],
-            [alignBtn, attach, clion, regMap],
+            [alignBtn, attach, clion, regMap, docsBtn],
         ]);
         _top.ButtonClicked += async b => await Guard(b.Action);
 
@@ -140,6 +143,9 @@ public sealed partial class MainForm : Form
         _editorTabs.SelectedChanged += _findBar.Retarget;
         _editorTabs.Closable = true;
         _editorTabs.CloseRequested += async pages => await Guard(() => CloseEditors(pages));
+        _docs = new DocsPanel(() => _backend == null ? null : (cmd, a) => _backend.Call(cmd, a));
+        _docs.Status += SetState;
+        _docs.InstallRequested += InstallDocs;
 
         // direita: registradores em blocos; pilha de chamadas; torre RSP
         _paneRegs.Controls.Add(_registers);
@@ -531,6 +537,7 @@ public sealed partial class MainForm : Form
     private void UpdateCodeHeader()
     {
         var view = CurrentView;
+        if (view == null && _docsPage != null && _editorTabs.Selected == _docsPage) { _paneCode.Title = "Documentação"; _paneCode.Note = ""; return; }
         if (view == null) { _paneCode.Title = "Código"; _paneCode.Note = ""; _files.ActivePath = null; _project.ActivePath = null; return; }
         string path = view.FilePath;
         _paneCode.Title = _root != null && path.StartsWith(_root, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(_root, path).Replace('\\', '/') : Path.GetFileName(path);
@@ -852,6 +859,12 @@ public sealed partial class MainForm : Form
     /// <summary>Fecha abas do editor; com alteracoes nao salvas pergunta uma vez (salvar / descartar / cancelar).</summary>
     private async Task CloseEditors(IReadOnlyList<TabItem> pages)
     {
+        if (_docsPage != null && pages.Contains(_docsPage))
+        {
+            _editorTabs.Remove(_docsPage);   // o painel continua vivo: reabrir mantem historico e busca
+            _docsPage = null;
+            UpdateCodeHeader();
+        }
         var closing = _editors.Where(kv => pages.Contains(kv.Value.Page)).ToList();
         if (closing.Count == 0) return;
         var dirty = closing.Where(kv => kv.Value.View.IsDirty).ToList();
@@ -1653,6 +1666,7 @@ public sealed partial class MainForm : Form
             else _findBar.Open(replace: false);
         }
         else if (e.Control && e.KeyCode == Keys.G) GoToLineDialog();
+        else if (e.KeyCode == Keys.F1 && !e.Control && !e.Alt) _ = Guard(() => OpenDocs(CurrentView?.WordAtCaret()));
         else if (e.KeyCode == Keys.Escape && _findBar.Visible) _findBar.CloseBar();
         else editKey = false;
         if (editKey)
@@ -1679,6 +1693,38 @@ public sealed partial class MainForm : Form
             e.Handled = true;
             await Guard(act);
         }
+    }
+
+    /// <summary>Aba Docs no lugar dos editores; com palavra (F1), abre a pagina dela.</summary>
+    private async Task OpenDocs(string? word)
+    {
+        string? library = null;
+        if (CurrentView is CodeView view && word != null) library = view.IsAsm ? "nasm" : null;
+        _docsPage ??= _editorTabs.Add("Docs", _docs);
+        _editorTabs.Select(_docsPage);
+        UpdateCodeHeader();
+        if (_backend == null) return;
+        if (!string.IsNullOrWhiteSpace(word)) await _docs.Lookup(word, library);
+        else if (_docs.CurrentId.Length == 0 && await _docs.EnsureInstalled()) await _docs.Navigate("nasm");
+        if (string.IsNullOrWhiteSpace(word)) _docs.FocusSearch();
+    }
+
+    /// <summary>Roda 'asmdbg docs build' (baixa com SHA256 fixo e indexa) e recarrega a aba Docs.</summary>
+    private async Task InstallDocs()
+    {
+        if (_backend == null) return;
+        SetState("docs: baixando e indexando…");
+        _bottomTabs.Select(_tabOutput);
+        Log("[docs] asmdbg docs build");
+        using var proc = Process.Start(_backend.AsmdbgCommand("docs build")) ?? throw new InvalidOperationException("nao consegui iniciar o Python");
+        proc.OutputDataReceived += (_, ev) => { if (ev.Data != null) BeginInvoke(() => Log("[docs] " + ev.Data)); };
+        proc.ErrorDataReceived += (_, ev) => { if (!string.IsNullOrEmpty(ev.Data)) BeginInvoke(() => Log("[docs] " + ev.Data)); };
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+        await proc.WaitForExitAsync();
+        if (proc.ExitCode != 0) { SetState("docs: falhou (veja a aba Saída)"); return; }
+        SetState("docs: instalada");
+        await _docs.Reload();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
