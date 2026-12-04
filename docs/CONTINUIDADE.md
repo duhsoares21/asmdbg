@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.27 (2026-11-30)
+Versão do documento: 1.28 (2026-11-30)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -367,6 +367,10 @@ Nada foi alterado no Brick Smash.
 | B1 | Recursos base: aba Projeto (árvore do disco com criar/renomear/excluir, editores e breakpoints acompanham, recarga do projeto) e supressão pelo botão direito nos achados (`.asmdbg/suppress.toml`, mostrar/remover suprimidos) | Testes Python (servidor/config) e do harness (árvore, nomes, caminhos, alcances); fluxos conferidos na UI real numa cópia do crashdemo | Concluída (2026-11-25) |
 | P5 | Distribuição: Python embutido, UI self-contained (runtime .NET dentro), instalador com atalho no Menu Iniciar; nenhum pré-requisito além do Windows | Instalação limpa numa conta/VM sem Python, .NET e CLion: cria projeto GUI e depura | Planejada (~2–3 sessões) |
 | E1 | Editor básico no CodeView: seleção por teclado, Tab/Shift+Tab em linhas, operações de linha, comentar, buscar/substituir no arquivo, buscar no projeto, ir para linha | Atalhos cobertos por teste automatizado; busca conferida na UI real | Concluída (2026-11-24) |
+| D1 | Documentação offline, infraestrutura + visualizador nativo + NASM: `asmdbg docs build` baixa as fontes com versão e SHA256 fixos para `%LOCALAPPDATA%\asmdbg\docs` (nada no repo), converte para um modelo único de página (biblioteca, título, tipo, assinatura, blocos: título, parágrafo, lista, tabela, código, link) e indexa em SQLite FTS5; servidor ganha `docs_search`/`docs_page`; aba Docs pintada à mão (sem WebView, controles e tokens do Theme): busca incremental, lista de resultados, voltar/avançar, links internos, blocos de código com destaque e cópia, página de licenças/atribuição; manual do NASM inteiro | Busca por diretiva/instrução/macro acha a página certa (teste do índice); F1 numa palavra do editor `.asm` abre a página; funciona sem rede depois do build; renderização conferida por captura | Planejada (~2–3 sessões) |
+| D2 | Documentação C: importador do html-book do cppreference só com a parte C (linguagem + biblioteca padrão), mesmo modelo e índice | Busca por função/cabeçalho/palavra-chave; F1 num identificador em `.c` abre a página | Planejada (~1 sessão) |
+| D3 | SDL3 + SDL3_ttf + SDL3_mixer + SDL3_image: importador do sdlwiki (markdown); exemplo C = o da página oficial quando existe, senão a chamada montada do protótipo; exemplo NASM = chamada mínima em SysV gerada do protótipo (parâmetros em rdi/rsi/rdx/rcx/r8/r9 e xmm0-7, `call`), sem comentários e sem exemplo novo; seletor C/NASM global (uma vez, todos os exemplos trocam na hora, salvo em ui-settings) | Todo exemplo NASM monta (elf64) em teste; o seletor troca todos os exemplos da página aberta e das seguintes | Planejada (~2 sessões) |
+| D4 | Win32 básico de janelas e botões (MicrosoftDocs/sdk-api): RegisterClassExW, CreateWindowExW, ShowWindow, UpdateWindow, GetMessageW, TranslateMessage, DispatchMessageW, DefWindowProcW, PostQuitMessage, DestroyWindow, GetModuleHandleW, LoadCursorW, LoadIconW, BeginPaint/EndPaint, SendMessageW, SetWindowTextW, GetWindowTextW, MessageBoxW, estruturas (WNDCLASSEXW, MSG, PAINTSTRUCT, CREATESTRUCTW), mensagens (WM_CREATE, WM_COMMAND, WM_PAINT, WM_DESTROY, WM_CLOSE, BN_CLICKED, BM_*) e estilos de botão; exemplo C oficial (ou a chamada do protótipo) e exemplo NASM gerado do protótipo na ABI Win64 (única que o Win32 tem: rcx/rdx/r8/r9, xmm0-3, demais na pilha, shadow space de 32 bytes, rsp alinhado em 16 no call) | Todo exemplo NASM monta (win64) em teste; o seletor C/NASM vale igual à D3 | Planejada (~1 sessão) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
 F7–F9 só valem se a UI própria trouxer o que o CLion não oferece para assembly (pilha
@@ -426,6 +430,16 @@ ausência de falso positivo das famílias já implementadas.
 9. (UI) Conferir à mão: clicar na margem para breakpoint, F5/F10/F11, duplo clique numa
    palavra (abre a memória tipada do símbolo), "Abrir no CLion". Testei por protocolo e por
    captura de tela, não por cliques reais.
+
+10–14. (D1–D4, resolvidas em 2026-11-30 pelo usuário) Visualizador pintado à mão, sem WebView,
+    tudo nativo. Exemplos só mostram como chamar a função: C = exemplo da doc oficial (ou a chamada
+    do protótipo quando a página não tem), NASM = chamada mínima gerada do protótipo; nada de
+    exemplo novo, sem comentários, sem exemplo executável. NASM em SysV, sem wrappers, exceto Win32,
+    que só existe na ABI Win64 e por isso usa Win64. Win32 só o básico de janelas/botões. SDL3 +
+    ttf + mixer + image. Todo o texto da doc em inglês (a interface do app continua em português).
+    Fontes e licenças conferidas: manual do NASM (BSD-2), cppreference (CC-BY-SA 3.0 / GFDL,
+    html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
+    todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
 ## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave) e E1 (editor básico) concluídas
 
@@ -1052,4 +1066,13 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   alguma unidade ("falta global X lá"). Corpus HYG009; 3 testes em test_rule_hardening.
 - Verificado: pytest 991 ok. Na cópia de antes da correção (scratch) sai HYG009 em
   main_menu.asm:23-25; no Brick Smash atual (já corrigido) nenhum HYG009.
+
+### Sessão 11 (cont.) — 2026-11-30 — Planejamento D1–D5 (documentação offline no app)
+- Pedido: docs offline interativas com busca de NASM, C, SDL e Win32. SDL e Win32 com exemplos em
+  NASM e C e um seletor único que troca todos os exemplos na hora.
+- Feito: fontes e licenças conferidas, plano D1–D5 na tabela de fases, decisões em Dúvidas
+  10–14, respondidas pelo usuário (visualizador nativo, exemplos só de chamada, NASM em SysV e
+  Win32 em Win64, Win32 básico de janelas/botões, SDL3 + ttf + mixer + image). A fase de exemplos
+  completos saiu do plano; Win32 virou D4.
+- Sem código. Próximo passo: D1 numa sessão nova.
 
