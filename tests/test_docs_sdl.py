@@ -140,6 +140,23 @@ def test_variadic_names_inline(db):
     assert [(x.text, x.name) for x in p.params] == [("const float *", "v"), ("int (*cb)(void *)", "cb")] and p.variadic
 
 
+def test_notes(db):
+    def text(notes):
+        return ["".join(s["x"] for s in n) for n in notes]
+
+    t = text(callgen.sysv_notes(gen(db, "SDL_Window * SDL_CreateWindow(const char *title, int w, int h, SDL_WindowFlags flags);")))
+    assert any("wrt ..plt" in n and "-no-pie" in n and "call SDL_CreateWindow" in n for n in t)
+    assert any(n.startswith("default rel") and "-no-pie" in n and "[rel label]" in n for n in t)
+    assert any(".bss labels only stand for" in n for n in t)
+    assert not any("movzx" in n for n in t) and not any("variadic" in n for n in t)
+    t = text(callgen.sysv_notes(gen(db, "void SDL_Log(const char *fmt, ...);")))
+    assert any("variadic" in n and "not optional" in n for n in t)
+    t = text(callgen.sysv_notes(gen(db, "bool F(Uint8 a);")))
+    assert any("movzx" in n and "keep the extension" in n for n in t)
+    links = [s.get("l") for n in callgen.sysv_notes(gen(db, "void SDL_Quit(void);")) for s in n if s.get("l")]
+    assert links == ["nasm/9.10#section-9.10.3", "nasm/8.2"]
+
+
 def _nasm() -> str | None:
     return shutil.which("nasm")
 
@@ -264,12 +281,13 @@ def test_examples(pages):
     assert ex["official"] is False and [v["lang"] for v in ex["variants"]] == ["c", "nasm"]
     assert ex["variants"][0]["text"] == "SDL_Window *result = SDL_CreateWindow(title, w, h, flags);"
     assert "call SDL_CreateWindow wrt ..plt" in ex["variants"][1]["text"]
+    assert ex["notes"]["nasm"] == callgen.sysv_notes(ex["variants"][1]["text"]) and ex["notes"]["nasm"]
     q = pages["sdl3/SDL_Quit"].blocks
     ex = next(x for x in q if x["t"] == "example")
     assert ex["official"] is True and ex["variants"][0]["text"] == "SDL_Quit();\nreturn 0;"
     assert not any(x["t"] == "h" and x["id"] == "example" for x in q)
     r = next(x for x in pages["sdl3/SDL_RectEmpty"].blocks if x["t"] == "example")
-    assert [v["lang"] for v in r["variants"]] == ["c"] and r["missing"] == {"nasm": "inline"}
+    assert [v["lang"] for v in r["variants"]] == ["c"] and r["missing"] == {"nasm": "inline"} and "notes" not in r
     assert "result = SDL_CreateWindow" in blocks_text(b) and "wrt ..plt" not in blocks_text(b)
 
 

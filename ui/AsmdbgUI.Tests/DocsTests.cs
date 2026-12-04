@@ -190,6 +190,10 @@ internal static partial class Program
         if (withNasm) variants.Add(new JsonObject { ["lang"] = "nasm", ["text"] = "default rel\nextern F\n\nsection .text\n    call F wrt ..plt" });
         var ex = new JsonObject { ["t"] = "example", ["official"] = false, ["variants"] = variants };
         if (!withNasm) ex["missing"] = new JsonObject { ["nasm"] = "inline" };
+        else ex["notes"] = new JsonObject { ["nasm"] = new JsonArray { new JsonArray {
+            new JsonObject { ["x"] = "wrt ..plt", ["f"] = "c" },
+            new JsonObject { ["x"] = " is optional with -no-pie. See ", ["f"] = "" },
+            new JsonObject { ["x"] = "9.10.3", ["f"] = "", ["l"] = "nasm/9.10#section-9.10.3" } } } };
         return new JsonObject
         {
             ["id"] = id, ["title"] = id,
@@ -205,6 +209,8 @@ internal static partial class Program
         a.SetPage(ExamplePage("p1"));
         b.SetPage(ExamplePage("p2", withNasm: false));
         Eq("c", a.CodeBlockLang(0), "comeca em C");
+        if (a.PlainText.Contains("Note:") || a.Links.Contains("nasm/9.10#section-9.10.3")) throw new Exception("nota NASM nao aparece em C");
+        int hC = a.ContentHeight;
         Eq("bool result = F(a);", a.CodeBlockText(0), "texto C");
         var pt = a.ExampleTabPoint("nasm") ?? throw new Exception("sem aba NASM");
         typeof(Control).GetMethod("OnMouseDown", BindingFlags.NonPublic | BindingFlags.Instance)!
@@ -212,6 +218,9 @@ internal static partial class Program
         Eq("nasm", Theme.DocsExampleLang, "clique na aba muda o seletor global");
         Eq("nasm", a.CodeBlockLang(0), "pagina atual troca");
         if (!a.CodeBlockText(0).Contains("call F wrt ..plt")) throw new Exception("texto NASM: " + a.CodeBlockText(0));
+        if (!a.PlainText.Contains("Note: wrt ..plt is optional with -no-pie")) throw new Exception("nota da variante NASM: " + a.PlainText);
+        if (!a.Links.Contains("nasm/9.10#section-9.10.3")) throw new Exception("link da nota");
+        if (a.ContentHeight <= hC) throw new Exception("a nota entra na altura da caixa");
         Eq("c", b.CodeBlockLang(0), "sem variante NASM mostra C");
         if (b.CodeBlockNote(0)?.Contains("inline") != true) throw new Exception("nota da variante ausente: " + b.CodeBlockNote(0));
         var c = new DocPageView { Size = new Size(700, 400) };

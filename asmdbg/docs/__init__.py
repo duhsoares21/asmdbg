@@ -17,7 +17,8 @@ Blocos:
     {"t": "table", "header": bool, "rows": [[[span, ...], ...], ...]}
     {"t": "code", "lang": "nasm" | "c" | "shell" | "text", "text": "..."}
     {"t": "example", "variants": [{"lang": "c" | "nasm", "text": "..."}, ...], "official": bool,
-     "missing": {"nasm": motivo} (opcional)}   exemplo de chamada; a UI mostra a variante escolhida
+     "missing": {"nasm": motivo} (opcional), "notes": {"nasm": [[span, ...], ...]} (opcional: notas
+     da variante, ex. quando "wrt ..plt" ou "default rel" podem ser omitidos)}   exemplo de chamada; a UI mostra a variante escolhida
      no seletor C/NASM global (D3)
 Span: {"x": texto (pode ter "\\n" = quebra de linha), "f": "" | "c" (codigo) | "i" | "b", "l": alvo do link (opcional)}.
 Alvo de link interno = "pagina#ancora" (ancora opcional); externo = URL http(s).

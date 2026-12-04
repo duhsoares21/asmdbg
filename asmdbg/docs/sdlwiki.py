@@ -356,6 +356,8 @@ def _example(c: str, nasm: str | None, missing: dict, official: bool) -> dict:
     if nasm:
         variants.append({"lang": "nasm", "text": nasm})
     b = {"t": "example", "variants": variants, "official": official}
+    if nasm:
+        b["notes"] = {"nasm": callgen.sysv_notes(nasm)}
     if missing:
         b["missing"] = missing
     return b

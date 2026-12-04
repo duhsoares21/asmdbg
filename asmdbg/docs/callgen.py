@@ -606,6 +606,58 @@ def _assemble_text(name: str, bss: list[tuple[str, int]], lines: list[str], exte
     return "\n".join(out)
 
 
+# ------------------------------------------------------------------ notas dos exemplos
+
+def _sp(x: str, f: str = "", l: str | None = None) -> dict:
+    d = {"x": x, "f": f}
+    if l:
+        d["l"] = l
+    return d
+
+
+def sysv_notes(text: str) -> list[list[dict]]:
+    """Notas do exemplo NASM System V: o que pode ser omitido em certos casos e o que parece
+    opcional mas nao e. Cada nota e uma lista de spans (texto em ingles, como o resto da doc)."""
+    notes: list[list[dict]] = []
+    if "wrt ..plt" in text:
+        notes.append([
+            _sp("wrt ..plt", "c"), _sp(" makes the call go through the PLT (relocation "), _sp("R_X86_64_PLT32", "c"),
+            _sp("). It is required in a PIE executable (the default of gcc/clang on current distributions) and in "
+                "shared libraries. If the program is linked with "), _sp("-no-pie", "c"), _sp(", a plain "),
+            _sp("call " + _call_target(text), "c"),
+            _sp(" also works: the linker creates the PLT entry by itself. See NASM "),
+            _sp("9.10.3", "", "nasm/9.10#section-9.10.3"), _sp(".")])
+    if text.startswith("default rel"):
+        notes.append([
+            _sp("default rel", "c"), _sp(" makes "), _sp("[label]", "c"),
+            _sp(" RIP-relative. Without it the address is an absolute 32-bit value, which only links with "),
+            _sp("-no-pie", "c"), _sp(" (in a PIE the linker rejects it); writing "), _sp("[rel label]", "c"),
+            _sp(" on each operand is the same thing (NASM 3 warns, "), _sp("implicit-abs-deprecated", "c"),
+            _sp(", when neither is written). See NASM "), _sp("8.2", "", "nasm/8.2"), _sp(".")])
+    if re.search(r"\bmov[sz]x\b", text):
+        notes.append([
+            _sp("movzx", "c"), _sp("/"), _sp("movsx", "c"),
+            _sp(" widen 8- and 16-bit arguments (bool, Uint8, Sint16...) to 32 bits. The ABI text does not "
+                "require the upper bits, but clang-compiled code relies on them, so a plain 8/16-bit "),
+            _sp("mov", "c"), _sp(" may work with one build of the library and fail with another: keep the extension.")])
+    if re.search(r"^\s*(xor eax, eax|mov eax, \d+)\s*$", text, re.M):
+        notes.append([
+            _sp("al", "c"), _sp(" = number of vector registers used is part of the variadic call (the callee may use "
+                                "it to decide whether to save xmm0-7). It is not optional, even when no "),
+            _sp("...", "c"), _sp(" argument is passed.")])
+    if "section .bss" in text:
+        notes.append([
+            _sp("The "), _sp(".bss", "c"),
+            _sp(" labels only stand for the arguments and the result; in a real program the values can come "
+                "from any register, memory or immediate of the right size.")])
+    return notes
+
+
+def _call_target(text: str) -> str:
+    m = re.search(r"call (\S+)", text)
+    return m.group(1) if m else "func"
+
+
 def c_call(proto: Proto) -> str:
     """Chamada em C montada do prototipo: argumentos com o nome dos parametros."""
     args = ", ".join(p.name for p in proto.params)

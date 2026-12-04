@@ -1,0 +1,13 @@
+Este é um arquivo de texto de teste. Ele foi criado apenas para verificar se a escrita de arquivos está funcionando corretamente no diretório do projeto. Nada aqui tem importância real, e o arquivo pode ser apagado a qualquer momento sem prejuízo algum.
+
+A linguagem assembly é uma das formas mais próximas de conversar diretamente com o processador. Cada instrução corresponde, em geral, a uma operação simples da máquina: mover um valor para um registrador, somar dois números, comparar resultados ou saltar para outro trecho do código. Essa proximidade com o hardware traz controle total, mas também exige atenção redobrada aos detalhes.
+
+Depuradores são ferramentas essenciais nesse contexto. Com eles é possível executar o programa passo a passo, observar o conteúdo dos registradores e da memória, e entender exatamente onde e por que algo deu errado. Sem um bom depurador, encontrar um único byte fora do lugar pode levar horas.
+
+Na arquitetura x86-64, os registradores ganharam mais espaço e quantidade em relação aos antecessores de 32 bits. Além dos clássicos RAX, RBX, RCX e RDX, surgiram os registradores de R8 a R15, o que facilitou a passagem de argumentos para funções sem depender tanto da pilha. Cada um deles ainda pode ser acessado em partes menores, como EAX, AX e AL, o que mantém a compatibilidade com código antigo.
+
+As convenções de chamada definem quem é responsável por preservar cada registrador e em que ordem os argumentos são passados. No Windows de 64 bits, por exemplo, os quatro primeiros argumentos inteiros vão em RCX, RDX, R8 e R9, e quem chama a função precisa reservar um espaço de sombra de 32 bytes na pilha. Ignorar essas regras costuma gerar falhas difíceis de rastrear, justamente o tipo de problema que um depurador ajuda a revelar.
+
+Outro ponto importante é a organização do programa em seções. Código executável normalmente fica na seção .text, dados inicializados na .data e dados não inicializados na .bss. Colocar algo na seção errada pode fazer o programa se comportar de forma inesperada ou até ser encerrado pelo sistema operacional por tentar escrever em uma área protegida.
+
+Por fim, vale lembrar que testes simples como este ajudam a confirmar que o ambiente está configurado da forma esperada. Antes de partir para tarefas mais complexas, é sempre bom ter certeza de que o básico funciona.

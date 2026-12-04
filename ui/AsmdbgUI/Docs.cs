@@ -158,8 +158,10 @@ public sealed class DocPageView : ScrollPainted
                 case "code": sb.AppendLine(b["text"]?.GetValue<string>()); break;
                 case "example":
                 {
-                    var (_, text, _) = ExampleVariant(b);
+                    var (lang, text, _) = ExampleVariant(b);
                     sb.AppendLine(text);
+                    foreach (var n in ((b["notes"] as JsonObject)?[lang] as JsonArray ?? []).OfType<JsonArray>())
+                        sb.Append(indent).Append("Note: ").AppendLine(SpansText(n));
                     break;
                 }
                 case "list":
@@ -311,7 +313,7 @@ public sealed class DocPageView : ScrollPainted
                 {
                     if (!first) y += Theme.S(10);
                     var (lang, text, note) = ExampleVariant(b);
-                    y = LayoutCode(x, width, y, lang, text, ExampleLangs(b), note);
+                    y = LayoutCode(x, width, y, lang, text, ExampleLangs(b), note, (b["notes"] as JsonObject)?[lang] as JsonArray);
                     break;
                 }
                 case "table":
@@ -326,7 +328,7 @@ public sealed class DocPageView : ScrollPainted
 
     private static int TabH => Theme.S(26);
 
-    private int LayoutCode(int x, int width, int y, string lang, string text, List<string>? tabs, string? note)
+    private int LayoutCode(int x, int width, int y, string lang, string text, List<string>? tabs, string? note, JsonArray? notes = null)
     {
         var lines = text.Replace("\r\n", "\n").Split('\n').Select(CodeView.ExpandTabs).ToArray();
         int lh = LineH(Theme.DocCode);
@@ -350,6 +352,19 @@ public sealed class DocPageView : ScrollPainted
             }
         }
         int h = head + visual.Count * lh + Theme.S(20);
+        // notas da variante (ex.: quando "wrt ..plt" pode ser omitido), dentro da caixa, abaixo do codigo
+        var noteList = (notes ?? []).OfType<JsonArray>().ToList();
+        if (noteList.Count > 0)
+        {
+            int ny = y + h + Theme.S(2);
+            foreach (var spans in noteList)
+            {
+                var withLabel = new JsonArray { new JsonObject { ["x"] = "Note: ", ["f"] = "b" } };
+                foreach (var sp in spans) withLabel.Add(sp?.DeepClone());
+                ny = LayoutSpans(withLabel, x + Theme.S(12), width - Theme.S(24), ny + Theme.S(6), Theme.DocText, Theme.Mut, heading: false);
+            }
+            h = ny - y + Theme.S(10);
+        }
         var box = new Rectangle(x, y, width, h);
         int cw = Measure("Copiar", Theme.UiTiny) + Theme.S(14);
         var copy = new Rectangle(box.Right - cw - Theme.S(6), y + Theme.S(4), cw, Theme.S(20));
@@ -419,6 +434,7 @@ public sealed class DocPageView : ScrollPainted
             string f = s["f"]?.GetValue<string>() ?? "";
             string? link = s["l"]?.GetValue<string>();
             bool code = f == "c";
+            if (code && text.Length <= 40) text = text.Replace(' ', '\u00a0');   // trecho curto de codigo nao quebra no meio
             Font font = code ? (heading ? Theme.DocCodeBold : Theme.DocCode)
                 : f == "i" ? (heading ? baseFont : Theme.DocItalic)
                 : f == "b" ? (heading ? baseFont : Theme.DocBold)
