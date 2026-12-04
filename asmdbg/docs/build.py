@@ -4,12 +4,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from asmdbg.docs import cppref, index, nasm
+from asmdbg.docs import cppref, index, nasm, sdlwiki
 from asmdbg.docs.model import Page, span
 from asmdbg.docs.sources import SOURCES, Source, docs_dir, fetch
 
-IMPORTERS = {"nasm": nasm.convert_zip, "c": cppref.convert_archive}
-ROOTS = {"nasm": "nasm", "c": "c"}   # pagina inicial de cada biblioteca
+IMPORTERS = {"nasm": nasm.convert_zip, "c": cppref.convert_archive, "sdl": sdlwiki.convert_archive}
+# pagina inicial de cada biblioteca de uma fonte: (rotulo, pagina); None = titulo da fonte
+ROOTS: dict[str, list[tuple[str | None, str]]] = {
+    "nasm": [(None, "nasm")], "c": [(None, "c")],
+    "sdl": [("SDL3", "sdl3/FrontPage"), ("SDL3_ttf", "sdl3_ttf/FrontPage"),
+            ("SDL3_image", "sdl3_image/FrontPage"), ("SDL3_mixer", "sdl3_mixer/FrontPage")],
+}
 
 
 def index_path(folder: Path | None = None) -> Path:
@@ -40,7 +45,8 @@ def licenses_page(sources: list[Source]) -> Page:
 
 
 def home_page(sources: list[Source]) -> Page:
-    items = [[{"t": "p", "spans": [span(f"{s.title} {s.version}", "", ROOTS.get(s.key, s.key))]}] for s in sources]
+    items = [[{"t": "p", "spans": [span(label or f"{s.title} {s.version}", "", target)]}]
+             for s in sources for label, target in ROOTS.get(s.key, [(None, s.key)])]
     items.append([{"t": "p", "spans": [span("Licenses and attribution", "", "about/licenses")]}])
     return Page(id="about/index", library="about", title="Offline documentation", kind="index", blocks=[
         {"t": "h", "level": 1, "id": "", "spans": [span("Offline documentation")]},

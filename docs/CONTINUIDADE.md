@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.30 (2026-12-04)
+Versão do documento: 1.31 (2026-12-04)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -369,7 +369,7 @@ Nada foi alterado no Brick Smash.
 | E1 | Editor básico no CodeView: seleção por teclado, Tab/Shift+Tab em linhas, operações de linha, comentar, buscar/substituir no arquivo, buscar no projeto, ir para linha | Atalhos cobertos por teste automatizado; busca conferida na UI real | Concluída (2026-11-24) |
 | D1 | Documentação offline, infraestrutura + visualizador nativo + NASM: `asmdbg docs build` baixa as fontes com versão e SHA256 fixos para `%LOCALAPPDATA%\asmdbg\docs` (nada no repo), converte para um modelo único de página (biblioteca, título, tipo, assinatura, blocos: título, parágrafo, lista, tabela, código, link) e indexa em SQLite FTS5; servidor ganha `docs_search`/`docs_page`; aba Docs pintada à mão (sem WebView, controles e tokens do Theme): busca incremental, lista de resultados, voltar/avançar, links internos, blocos de código com destaque e cópia, página de licenças/atribuição; manual do NASM inteiro | Busca por diretiva/instrução/macro acha a página certa (teste do índice); F1 numa palavra do editor `.asm` abre a página; funciona sem rede depois do build; renderização conferida por captura | Concluída (2026-12-03) |
 | D2 | Documentação C: importador do html-book do cppreference só com a parte C (linguagem + biblioteca padrão), mesmo modelo e índice | Busca por função/cabeçalho/palavra-chave; F1 num identificador em `.c` abre a página | Concluída (2026-12-04) |
-| D3 | SDL3 + SDL3_ttf + SDL3_mixer + SDL3_image: importador do sdlwiki (markdown); exemplo C = o da página oficial quando existe, senão a chamada montada do protótipo; exemplo NASM = chamada mínima em SysV gerada do protótipo (parâmetros em rdi/rsi/rdx/rcx/r8/r9 e xmm0-7, `call`), sem comentários e sem exemplo novo; seletor C/NASM global (uma vez, todos os exemplos trocam na hora, salvo em ui-settings) | Todo exemplo NASM monta (elf64) em teste; o seletor troca todos os exemplos da página aberta e das seguintes | Planejada (~2 sessões) |
+| D3 | SDL3 + SDL3_ttf + SDL3_mixer + SDL3_image: importador do sdlwiki (markdown); exemplo C = o da página oficial quando existe, senão a chamada montada do protótipo; exemplo NASM = chamada mínima em SysV gerada do protótipo (parâmetros em rdi/rsi/rdx/rcx/r8/r9 e xmm0-7, `call`), sem comentários e sem exemplo novo; seletor C/NASM global (uma vez, todos os exemplos trocam na hora, salvo em ui-settings) | Todo exemplo NASM monta (elf64) em teste; o seletor troca todos os exemplos da página aberta e das seguintes | Concluída (2026-12-04) |
 | D4 | Win32 básico de janelas e botões (MicrosoftDocs/sdk-api): RegisterClassExW, CreateWindowExW, ShowWindow, UpdateWindow, GetMessageW, TranslateMessage, DispatchMessageW, DefWindowProcW, PostQuitMessage, DestroyWindow, GetModuleHandleW, LoadCursorW, LoadIconW, BeginPaint/EndPaint, SendMessageW, SetWindowTextW, GetWindowTextW, MessageBoxW, estruturas (WNDCLASSEXW, MSG, PAINTSTRUCT, CREATESTRUCTW), mensagens (WM_CREATE, WM_COMMAND, WM_PAINT, WM_DESTROY, WM_CLOSE, BN_CLICKED, BM_*) e estilos de botão; exemplo C oficial (ou a chamada do protótipo) e exemplo NASM gerado do protótipo na ABI Win64 (única que o Win32 tem: rcx/rdx/r8/r9, xmm0-3, demais na pilha, shadow space de 32 bytes, rsp alinhado em 16 no call) | Todo exemplo NASM monta (win64) em teste; o seletor C/NASM vale igual à D3 | Planejada (~1 sessão) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
@@ -441,9 +441,9 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico) e D1–D2 (docs offline: NASM e C) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico) e D1–D3 (docs offline: NASM, C e SDL3) concluídas
 
-Próximas fases planejadas: D3 (SDL3), D4 (Win32) e P1 (ferramentas próprias,
+Próximas fases planejadas: D4 (Win32) e P1 (ferramentas próprias,
 sem depender do CLion), depois P2–P5 na ordem da tabela (~9–10 sessões no total). Outras sugestões de continuação:
 build do Brick Smash fora da árvore para validar o `asmdbg run` no crash do UpdateHiScore;
 alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcional.
@@ -1144,3 +1144,45 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   está em `downloads`): fechar a UI antiga e rodar `asmdbg docs build --offline` (ou reinstalar a
   UI com `asmdbg ui --build` e usar o botão Instalar). EOF/SIZE_MAX não têm página própria no
   cppreference e caem na página da lista (c/io, c/types/limits).
+
+### Sessão 12 (cont.) — 2026-12-04 — D3 (SDL Wiki: SDL3, ttf, image, mixer; exemplos C/NASM)
+- Fonte: repositório libsdl-org/sdlwiki (markdown) no commit 5428770519c6, zip do codeload do GitHub
+  (5,5 MB) com SHA256 fixado; CC-BY 4.0, código dos exemplos em domínio público (SDL3/FAQLicensing).
+  Só as pastas SDL3, SDL3_ttf, SDL3_image e SDL3_mixer: 5023 páginas (1670 funções). Build total
+  (NASM + C + SDL) ~21 s, índice 39 MB.
+- Feito: `asmdbg/docs/sdlwiki.py` (markdown próprio: títulos, parágrafos, listas aninhadas, listas
+  numeradas separadas das com marcador, tabelas com `\|`, cercas de código, código/negrito/itálico
+  sem quebrar `snake_case`, links por nome de página resolvidos na mesma biblioteca e depois nas
+  outras, URL do wiki vira página interna, comentários HTML fora, rodapé de categorias com links);
+  termos: nome da página, `#define` dos tipos e membros de enum (`@`). `asmdbg/docs/callgen.py`:
+  leitura de protótipos e de typedef/struct/union/enum dos próprios blocos de sintaxe do wiki,
+  layout de struct (alinhamento, arrays, aninhadas, unions), classificação System V por eightbyte e
+  gerador NASM (inteiros/ponteiros em rdi..r9 com movzx/movsx para 1-2 bytes, float/double em xmm0-7,
+  struct até 16 bytes em GPR/xmm por eightbyte, maior na pilha em qwords, 7º argumento em diante na
+  pilha com `sub rsp, 8` quando ímpar, retorno em rax/rdx/xmm0/xmm1 ou ponteiro oculto em rdi,
+  variádica com al, `call X wrt ..plt`; labels que colidem com palavras do NASM ganham `$`, lista em
+  `nasm_reserved.txt` gerada do apêndice F; `result` vira `result_` se houver parâmetro com o nome).
+  Também `nasm_win64` e `c_call` (o Win64 é para a D4, ainda sem teste). Bloco novo `example` no
+  modelo (variantes C/NASM, `official`, `missing`); páginas de função: C oficial no lugar do bloco
+  de "Code Examples" (46 páginas) ou a chamada do protótipo num "Example" logo depois da sintaxe.
+  Funções `SDL_FORCE_INLINE` (16) ficam sem NASM com o motivo (não há símbolo para o call).
+- UI: abas C/NASM no bloco de exemplo; a escolha é global (`Theme.DocsExampleLang`, evento
+  `ExampleLangChanged`, salva em ui-settings), todas as páginas abertas trocam na hora; variante
+  ausente mostra a outra com nota. F1 busca em `nasm,sdl3*` nos `.asm` e `c,sdl3*` nos `.c/.h`
+  (filtro de biblioteca aceita lista e prefixo com `*`). Página inicial lista SDL3/ttf/image/mixer.
+  Blocos de código quebram linhas longas (antes vazavam da caixa) e o "Copiar" dos blocos comuns só
+  aparece com o mouse sobre o bloco (antes cobria o fim da primeira linha). Testes C# usam um
+  ui-settings temporário (`ASMDBG_UI_SETTINGS`).
+- Verificado: pytest 1081 ok (24 novos em tests/test_docs_sdl.py: layout/classificação, texto exato
+  do SDL_CreateWindow, escalares, structs por valor em GPR/SSE/pilha, pilha com alinhamento,
+  retornos, variádica, nomes reservados, markdown, exemplos, filtro de biblioteca e o critério da
+  fase: os 1654 exemplos NASM do wiki real montam com `nasm -f elf64` sem aviso). O fixture do
+  índice real foi para o conftest (escopo de sessão: um build por execução). Harness C# 50 ok
+  (seletor global: clique na aba, outra página aberta, página nova, nota da variante ausente,
+  arquivo de preferências). UI real (exe copiado com outro nome, ui-settings temporário):
+  TTF_RenderText_Solid com sintaxe quebrada dentro da caixa, clique em NASM trocou o exemplo e a
+  página seguinte (SDL_Quit) já abriu em NASM.
+- Pendências: o zip do codeload do GitHub pode mudar de bytes se o GitHub refizer o arquivo; aí o
+  SHA256 não confere e o build avisa (trocar a fonte por um release fixo, se acontecer). Exemplos
+  NASM não foram linkados nem executados (critério é montar); a ABI foi conferida à mão em casos
+  representativos (struct 16 bytes float/int, >16 na pilha, 9 argumentos, retorno em rax:rdx).

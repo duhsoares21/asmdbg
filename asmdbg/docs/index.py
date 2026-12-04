@@ -122,7 +122,7 @@ class DocsIndex:
             return []
         out: list[dict] = []
         seen: set[tuple[str, str]] = set()
-        lib_sql, lib_arg = ("AND p.library = ?", [library]) if library else ("", [])
+        lib_sql, lib_arg = _library_filter(library)
 
         def add(pid, anchor, title, lib, kind, snippet=""):
             key = (pid, anchor or "")
@@ -169,7 +169,7 @@ class DocsIndex:
         w = word.strip().lower()
         if not w:
             return None
-        lib_sql, lib_arg = ("AND p.library = ?", [library]) if library else ("", [])
+        lib_sql, lib_arg = _library_filter(library)
         row = self.con.execute(
             f"SELECT t.page, t.anchor, p.title FROM terms t JOIN pages p ON p.id = t.page "
             f"WHERE t.term = ? {lib_sql} GROUP BY t.page, t.anchor "
@@ -177,6 +177,23 @@ class DocsIndex:
         if row:
             return {"id": row[0], "anchor": row[1] or "", "title": row[2]}
         return None
+
+
+def _library_filter(spec: str | None) -> tuple[str, list[str]]:
+    """'nasm' | 'c,sdl3*' -> filtro SQL: lista separada por virgula, '*' no fim = prefixo."""
+    if not spec:
+        return "", []
+    conds, args = [], []
+    for item in (x.strip() for x in spec.split(",")):
+        if not item:
+            continue
+        if item.endswith("*"):
+            conds.append("p.library LIKE ? ESCAPE '\\'")
+            args.append(_like_prefix(item[:-1]))
+        else:
+            conds.append("p.library = ?")
+            args.append(item)
+    return (f"AND ({' OR '.join(conds)})", args) if conds else ("", [])
 
 
 def _anchor_title(page: dict, anchor: str) -> str:

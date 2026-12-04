@@ -12,7 +12,9 @@ namespace AsmdbgUI;
 public sealed class DocPageView : ScrollPainted
 {
     private sealed record Run(Rectangle R, string Text, Font Font, Color Color, string? Link, bool Code);
-    private sealed record CodeBox(Rectangle R, Rectangle Copy, string Lang, string[] Lines);
+    /// <summary>Bloco de codigo; exemplo de chamada tem abas por variante (C/NASM) e nota de variante ausente.</summary>
+    private sealed record CodeBox(Rectangle R, Rectangle Copy, string Lang, string[] Lines, int CodeTop, string[] Visual,
+                                  List<(Rectangle R, string Lang)>? Tabs = null, string? Note = null);
     private sealed record Rule(Rectangle R, Color Color, bool Fill);
 
     private JsonObject? _page;
@@ -23,6 +25,7 @@ public sealed class DocPageView : ScrollPainted
     private readonly Dictionary<(Font, string), int> _widths = [];
     private int _layoutWidth = -1, _contentH;
     private string? _hoverLink;
+    private int _hoverCode = -1;
     private int _copiedBox = -1;
     private double _copiedAt;
 
@@ -32,6 +35,8 @@ public sealed class DocPageView : ScrollPainted
     public DocPageView()
     {
         BackColor = Theme.Panel;
+        Theme.ExampleLangChanged += OnExampleLangChanged;
+        Disposed += (_, _) => Theme.ExampleLangChanged -= OnExampleLangChanged;
         var menu = Theme.MakeMenu();
         menu.Items.Add("Copiar texto da página", null, (_, _) => { string t = PlainText; if (t.Length > 0) Clipboard.SetText(t); });
         ContextMenuStrip = menu;
@@ -60,6 +65,42 @@ public sealed class DocPageView : ScrollPainted
         Scroll = Math.Max(0, y - Theme.S(8));
         return true;
     }
+
+    /// <summary>Seletor C/NASM mudou (aqui ou em outra pagina): refaz o layout mantendo a rolagem.</summary>
+    private void OnExampleLangChanged()
+    {
+        int keep = ScrollY;
+        _layoutWidth = -1;
+        EnsureLayout();
+        Scroll = keep;
+        Invalidate();
+    }
+
+    /// <summary>Aba C/NASM de um exemplo no ponto (coordenadas do controle), ou null.</summary>
+    public string? ExampleTabAt(Point p)
+    {
+        EnsureLayout();
+        var q = new Point(p.X, p.Y + ScrollY);
+        foreach (var cb in _codes)
+            if (cb.Tabs != null)
+                foreach (var (r, l) in cb.Tabs)
+                    if (r.Contains(q)) return l;
+        return null;
+    }
+
+    /// <summary>Ponto (coordenadas do controle) da aba de uma linguagem no primeiro exemplo; para testes.</summary>
+    public Point? ExampleTabPoint(string lang)
+    {
+        EnsureLayout();
+        foreach (var cb in _codes)
+            if (cb.Tabs != null)
+                foreach (var (r, l) in cb.Tabs)
+                    if (l == lang) return new Point(r.X + r.Width / 2, r.Y + r.Height / 2 - ScrollY);
+        return null;
+    }
+
+    public string CodeBlockLang(int i) { EnsureLayout(); return _codes[i].Lang; }
+    public string? CodeBlockNote(int i) { EnsureLayout(); return _codes[i].Note; }
 
     // ------------------------------------------------------------ consultas (testes)
     public IReadOnlyCollection<string> Anchors { get { EnsureLayout(); return _anchors.Keys; } }
@@ -115,6 +156,12 @@ public sealed class DocPageView : ScrollPainted
             {
                 case "h" or "p": sb.Append(indent).AppendLine(SpansText(b["spans"] as JsonArray)); break;
                 case "code": sb.AppendLine(b["text"]?.GetValue<string>()); break;
+                case "example":
+                {
+                    var (_, text, _) = ExampleVariant(b);
+                    sb.AppendLine(text);
+                    break;
+                }
                 case "list":
                 {
                     var labels = b["labels"] as JsonArray;
@@ -136,6 +183,27 @@ public sealed class DocPageView : ScrollPainted
             }
         }
     }
+
+    /// <summary>Variante mostrada de um bloco "example": a escolhida no seletor global, ou a
+    /// primeira que existir (com a nota de por que falta a escolhida).</summary>
+    private static (string Lang, string Text, string? Note) ExampleVariant(JsonObject b)
+    {
+        var variants = (b["variants"] as JsonArray ?? []).OfType<JsonObject>()
+            .Select(v => (Lang: v["lang"]?.GetValue<string>() ?? "c", Text: v["text"]?.GetValue<string>() ?? "")).ToList();
+        if (variants.Count == 0) return ("c", "", null);
+        string want = Theme.DocsExampleLang;
+        var hit = variants.FirstOrDefault(v => v.Lang == want);
+        if (hit.Text != null) return (hit.Lang, hit.Text, null);
+        string? why = (b["missing"] as JsonObject)?[want]?.GetValue<string>();
+        string note = want == "nasm"
+            ? (why == "inline" ? "Sem exemplo NASM: função inline do header (não há símbolo para chamar)." : "Sem exemplo NASM para esta função.")
+            : "Sem exemplo C.";
+        return (variants[0].Lang, variants[0].Text, note);
+    }
+
+    /// <summary>Linguagens disponiveis no exemplo (abas), na ordem C, NASM.</summary>
+    private static List<string> ExampleLangs(JsonObject b) =>
+        (b["variants"] as JsonArray ?? []).OfType<JsonObject>().Select(v => v["lang"]?.GetValue<string>() ?? "c").ToList();
 
     private static string SpansText(JsonArray? spans) => string.Concat((spans ?? []).OfType<JsonObject>().Select(s => s["x"]?.GetValue<string>() ?? ""));
 
@@ -236,14 +304,14 @@ public sealed class DocPageView : ScrollPainted
                 {
                     if (!first) y += Theme.S(10);
                     string text = b["text"]?.GetValue<string>() ?? "";
-                    var lines = text.Replace("\r\n", "\n").Split('\n').Select(CodeView.ExpandTabs).ToArray();
-                    int lh = LineH(Theme.DocCode);
-                    int h = lines.Length * lh + Theme.S(20);
-                    var box = new Rectangle(x, y, width, h);
-                    int cw = Measure("Copiar", Theme.UiTiny) + Theme.S(14);
-                    var copy = new Rectangle(box.Right - cw - Theme.S(6), y + Theme.S(6), cw, Theme.S(20));
-                    _codes.Add(new CodeBox(box, copy, b["lang"]?.GetValue<string>() ?? "text", lines));
-                    y += h;
+                    y = LayoutCode(x, width, y, b["lang"]?.GetValue<string>() ?? "text", text, null, null);
+                    break;
+                }
+                case "example":
+                {
+                    if (!first) y += Theme.S(10);
+                    var (lang, text, note) = ExampleVariant(b);
+                    y = LayoutCode(x, width, y, lang, text, ExampleLangs(b), note);
                     break;
                 }
                 case "table":
@@ -255,6 +323,53 @@ public sealed class DocPageView : ScrollPainted
         }
         return y;
     }
+
+    private static int TabH => Theme.S(26);
+
+    private int LayoutCode(int x, int width, int y, string lang, string text, List<string>? tabs, string? note)
+    {
+        var lines = text.Replace("\r\n", "\n").Split('\n').Select(CodeView.ExpandTabs).ToArray();
+        int lh = LineH(Theme.DocCode);
+        int head = tabs != null ? TabH + (note != null ? LineH(Theme.UiSmall) + Theme.S(4) : 0) : 0;
+        // quebra suave das linhas longas (fonte monoespacada): a copia continua com as linhas originais
+        int maxChars = Math.Max(20, (width - Theme.S(24)) / Math.Max(1, Measure("M", Theme.DocCode)));
+        var visual = new List<string>();
+        foreach (var l in lines)
+        {
+            if (l.Length <= maxChars) { visual.Add(l); continue; }
+            int indent = Math.Min(l.Length - l.TrimStart().Length + 4, maxChars / 2);
+            string rest = l;
+            bool firstPart = true;
+            while (rest.Length > 0)
+            {
+                int room = firstPart ? maxChars : maxChars - indent;
+                int cut = rest.Length <= room ? rest.Length : rest.LastIndexOf(' ', room - 1) is int sp && sp > room / 3 ? sp + 1 : room;
+                visual.Add((firstPart ? "" : new string(' ', indent)) + rest[..cut].TrimEnd());
+                rest = rest[cut..];
+                firstPart = false;
+            }
+        }
+        int h = head + visual.Count * lh + Theme.S(20);
+        var box = new Rectangle(x, y, width, h);
+        int cw = Measure("Copiar", Theme.UiTiny) + Theme.S(14);
+        var copy = new Rectangle(box.Right - cw - Theme.S(6), y + Theme.S(4), cw, Theme.S(20));
+        List<(Rectangle, string)>? tabRects = null;
+        if (tabs != null)
+        {
+            tabRects = [];
+            int tx = x + Theme.S(8);
+            foreach (var l in new[] { "c", "nasm" })
+            {
+                int tw = Measure(LangLabel(l), Theme.UiSmall) + Theme.S(18);
+                tabRects.Add((new Rectangle(tx, y + Theme.S(3), tw, TabH - Theme.S(5)), l));
+                tx += tw + Theme.S(4);
+            }
+        }
+        _codes.Add(new CodeBox(box, copy, lang, lines, y + head, visual.ToArray(), tabRects, note));
+        return y + h;
+    }
+
+    private static string LangLabel(string lang) => lang == "nasm" ? "NASM" : "C";
 
     private int LayoutTable(JsonObject b, int x, int width, int y)
     {
@@ -378,19 +493,35 @@ public sealed class DocPageView : ScrollPainted
             int lh = LineH(Theme.DocCode);
             int cw = Measure("M", Theme.DocCode);
             bool asm = cb.Lang == "nasm", colored = cb.Lang is "nasm" or "c";
+            int codeTop = cb.CodeTop + dy;
+            if (cb.Tabs != null)
+            {
+                using (var pen = new Pen(Theme.Line))
+                    g.DrawLine(pen, box.X + 1, cb.R.Y + dy + TabH, box.Right - 2, cb.R.Y + dy + TabH);
+                foreach (var (tr, l) in cb.Tabs)
+                {
+                    var r = new Rectangle(tr.X, tr.Y + dy, tr.Width, tr.Height);
+                    bool on = l == Theme.DocsExampleLang;
+                    if (on) Theme.FillRound(g, Theme.Panel2, r, Theme.S(4));
+                    Theme.DrawRound(g, on ? Theme.Acc2 : Theme.Line, r, Theme.S(4));
+                    Theme.Text(g, LangLabel(l), Theme.UiSmall, on ? Theme.Acc2 : Theme.Mut, r, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                }
+                if (cb.Note != null)
+                    TextRenderer.DrawText(g, cb.Note, Theme.UiSmall, new Point(box.X + Theme.S(12), cb.R.Y + dy + TabH + Theme.S(4)), Theme.Warn, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            }
             var old = g.Clip;
             g.SetClip(Rectangle.Inflate(box, -Theme.S(4), -Theme.S(2)));
-            for (int l = 0; l < cb.Lines.Length; l++)
+            for (int l = 0; l < cb.Visual.Length; l++)
             {
-                int ly = box.Y + Theme.S(10) + l * lh;
+                int ly = codeTop + Theme.S(10) + l * lh;
                 if (ly > clip.Bottom || ly + lh < clip.Top) continue;
                 int lx = box.X + Theme.S(12);
                 if (!colored)
                 {
-                    TextRenderer.DrawText(g, cb.Lines[l], Theme.DocCode, new Point(lx, ly), cb.Lang == "shell" ? Theme.Str : Theme.Ink, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                    TextRenderer.DrawText(g, cb.Visual[l], Theme.DocCode, new Point(lx, ly), cb.Lang == "shell" ? Theme.Str : Theme.Ink, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
                     continue;
                 }
-                foreach (var (index, token, color, style) in CodeView.Colorize(cb.Lines[l], asm))
+                foreach (var (index, token, color, style) in CodeView.Colorize(cb.Visual[l], asm))
                 {
                     Font f = style switch { 1 => Theme.DocCodeItalic, 2 => Theme.DocCodeSemi, 3 => Theme.DocCodeBold, _ => Theme.DocCode };
                     TextRenderer.DrawText(g, token, f, new Point(lx + cw * index, ly), color, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
@@ -399,6 +530,7 @@ public sealed class DocPageView : ScrollPainted
             g.Clip = old;
             var copy = new Rectangle(cb.Copy.X, cb.Copy.Y + dy, cb.Copy.Width, cb.Copy.Height);
             bool copied = i == _copiedBox && Theme.Time - _copiedAt < 1.5;
+            if (!copied && i != _hoverCode && cb.Tabs == null) continue;   // "Copiar" so com o mouse sobre o bloco
             Theme.FillRound(g, Theme.Panel2, copy, Theme.S(4));
             Theme.DrawRound(g, copied ? Theme.Ok : Theme.Line, copy, Theme.S(4));
             Theme.Text(g, copied ? "Copiado" : "Copiar", Theme.UiTiny, copied ? Theme.Ok : Theme.Mut, copy, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
@@ -426,7 +558,11 @@ public sealed class DocPageView : ScrollPainted
     {
         base.OnMouseMove(e);
         string? link = LinkAt(e.Location);
-        bool overCopy = CopyButtonAt(e.Location) >= 0;
+        bool overCopy = CopyButtonAt(e.Location) >= 0 || ExampleTabAt(e.Location) != null;
+        int hc = -1;
+        var q = new Point(e.X, e.Y + ScrollY);
+        for (int k = 0; k < _codes.Count; k++) if (_codes[k].R.Contains(q)) { hc = k; break; }
+        if (hc != _hoverCode) { _hoverCode = hc; Invalidate(); }
         Cursor = link != null || overCopy ? Cursors.Hand : Cursors.Default;
         if (link != _hoverLink) { _hoverLink = link; Invalidate(); }
     }
@@ -434,7 +570,7 @@ public sealed class DocPageView : ScrollPainted
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        if (_hoverLink != null) { _hoverLink = null; Invalidate(); }
+        if (_hoverLink != null || _hoverCode >= 0) { _hoverLink = null; _hoverCode = -1; Invalidate(); }
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -442,6 +578,12 @@ public sealed class DocPageView : ScrollPainted
         base.OnMouseDown(e);
         Focus();
         if (e.Button != MouseButtons.Left) return;
+        string? tab = ExampleTabAt(e.Location);
+        if (tab != null)
+        {
+            Theme.DocsExampleLang = tab;   // global: todas as paginas trocam
+            return;
+        }
         int box = CopyButtonAt(e.Location);
         if (box >= 0)
         {

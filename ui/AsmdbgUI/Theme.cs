@@ -147,10 +147,12 @@ internal static class Theme
         public bool Decoration { get; set; } = true;
         public bool Motion { get; set; } = true;
         public Dictionary<string, int> Layout { get; set; } = [];
+        public string DocsExampleLang { get; set; } = "c";
     }
 
     private static Settings _settings = new();
-    private static string SettingsPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "asmdbg", "ui-settings.json");
+    private static string SettingsPath => Environment.GetEnvironmentVariable("ASMDBG_UI_SETTINGS") is { Length: > 0 } p ? p
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "asmdbg", "ui-settings.json");
     public static event Action? SettingsChanged;
 
     public static bool Decoration
@@ -164,6 +166,23 @@ internal static class Theme
         get => _settings.Motion;
         set { _settings.Motion = value; SaveSettings(); UpdateClock(); SettingsChanged?.Invoke(); }
     }
+
+    /// <summary>Variante dos exemplos de chamada da documentacao ("c" ou "nasm"): vale para todas as
+    /// paginas abertas e as seguintes, e fica salva.</summary>
+    public static string DocsExampleLang
+    {
+        get => _settings.DocsExampleLang is "nasm" ? "nasm" : "c";
+        set
+        {
+            string v = value == "nasm" ? "nasm" : "c";
+            if (v == DocsExampleLang) return;
+            _settings.DocsExampleLang = v;
+            SaveSettings();
+            ExampleLangChanged?.Invoke();
+        }
+    }
+
+    public static event Action? ExampleLangChanged;
 
     public static int LayoutValue(string key, int fallback) => _settings.Layout.TryGetValue(key, out int v) ? v : fallback;
     public static void SetLayoutValue(string key, int value) { _settings.Layout[key] = value; }

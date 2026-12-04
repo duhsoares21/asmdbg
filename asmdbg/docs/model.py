@@ -57,6 +57,8 @@ def blocks_text(blocks: list[dict]) -> str:
             out.append(spans_text(b["spans"]))
         elif t == "code":
             out.append(b["text"])
+        elif t == "example":   # so a variante C entra no texto (a NASM e gerada)
+            out += [v["text"] for v in b["variants"] if v["lang"] == "c"]
         elif t == "list":
             for item in b["items"]:
                 out.append(blocks_text(item))

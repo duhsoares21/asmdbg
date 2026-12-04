@@ -16,6 +16,9 @@ Blocos:
      marcador proprio por item, ex. "1)", "5-8)"; "" = so recuo, sem marcador)}
     {"t": "table", "header": bool, "rows": [[[span, ...], ...], ...]}
     {"t": "code", "lang": "nasm" | "c" | "shell" | "text", "text": "..."}
+    {"t": "example", "variants": [{"lang": "c" | "nasm", "text": "..."}, ...], "official": bool,
+     "missing": {"nasm": motivo} (opcional)}   exemplo de chamada; a UI mostra a variante escolhida
+     no seletor C/NASM global (D3)
 Span: {"x": texto (pode ter "\\n" = quebra de linha), "f": "" | "c" (codigo) | "i" | "b", "l": alvo do link (opcional)}.
 Alvo de link interno = "pagina#ancora" (ancora opcional); externo = URL http(s).
 """

@@ -10,7 +10,6 @@ from asmdbg.docs import cppref, sources
 from asmdbg.docs import index as docs_index
 from asmdbg.docs.model import blocks_text, split_keyword
 
-from test_docs import real_index  # noqa: F401  (fixture compartilhada: indice real offline)
 
 
 def _page(title: str, body: str, crumbs: str = '<a href="../../c.html">c</a>') -> str:
@@ -190,7 +189,7 @@ def test_sources_registered():
     ("#ifdef", "c/preprocessor/conditional"),
     ("undefined behavior", "c/language/behavior"),
 ])
-def test_real_c_search(real_index, query, page):   # noqa: F811
+def test_real_c_search(real_index, query, page):
     libs = {x["library"] for x in real_index.libraries()}
     if "c" not in libs:
         pytest.skip("cppreference nao baixado (rode 'asmdbg docs build')")
@@ -198,7 +197,7 @@ def test_real_c_search(real_index, query, page):   # noqa: F811
     assert r and r[0]["id"] == page, r[:3]
 
 
-def test_real_c_shape(real_index):   # noqa: F811
+def test_real_c_shape(real_index):
     libs = {x["library"]: x["pages"] for x in real_index.libraries()}
     if "c" not in libs:
         pytest.skip("cppreference nao baixado")

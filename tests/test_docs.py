@@ -186,40 +186,6 @@ def test_docs_dir_env(monkeypatch, tmp_path):
 
 # ---------------------------------------------------------------- manual real
 
-def _real_archive(src: sources.Source) -> Path | None:
-    for folder in (sources.docs_dir(), Path.home() / "AppData" / "Local" / "asmdbg" / "docs"):
-        z = folder / "downloads" / src.filename
-        if z.exists() and sources.sha256_file(z) == src.sha256:
-            return z
-    return None
-
-
-@pytest.fixture(scope="module")
-def real_index(tmp_path_factory):
-    """Indice real com todas as fontes ja baixadas (build offline, sem rede)."""
-    found = {k: _real_archive(s) for k, s in sources.SOURCES.items()}
-    found = {k: v for k, v in found.items() if v is not None}
-    if "nasm" not in found:
-        pytest.skip("manual do NASM nao baixado (rode 'asmdbg docs build')")
-    folder = tmp_path_factory.mktemp("docs")
-    (folder / "downloads").mkdir()
-    for z in found.values():
-        shutil.copy(z, folder / "downloads" / z.name)
-
-    def no_net(*a, **k):
-        raise AssertionError("o build offline tentou usar a rede")
-
-    orig = urllib.request.urlopen
-    urllib.request.urlopen = no_net
-    try:
-        info = docs_build.build(folder, only=list(found), offline=True, progress=lambda *_: None)
-    finally:
-        urllib.request.urlopen = orig
-    idx = docs_index.DocsIndex(Path(info["path"]))
-    yield idx
-    idx.close()
-
-
 @pytest.mark.parametrize("query, page, anchor", [
     ("%macro", "nasm/5.6", ""),
     ("%define", "nasm/5.3", "section-5.3.1"),

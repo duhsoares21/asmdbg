@@ -110,7 +110,7 @@ public sealed partial class MainForm : Form
         var attach = B("⎆", "Anexar", "Anexar a um processo em execução (PID)", AttachDialog, "", 1);
         var clion = B("⧉", "CLion", "Abre o arquivo/linha atual no CLion", OpenInClion, "", 2);
         var regMap = B("▦", "Registradores", "Mapa interativo dos registradores x86-64: aliases, larguras, bits, ABI e o valor atual de cada um", OpenRegisterMap, "", 2);
-        var docsBtn = B("?", "Docs", "Documentação offline (NASM e C); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
+        var docsBtn = B("?", "Docs", "Documentação offline (NASM, C e SDL3); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
         _top.SetGroups([
             [open, openExe, check, save, _btnRebuild],
             [_btnRun, _btnRestart, _btnPause, _btnStop],
@@ -1699,7 +1699,8 @@ public sealed partial class MainForm : Form
     private async Task OpenDocs(string? word)
     {
         string? library = null;
-        if (CurrentView is CodeView view && word != null) library = view.IsAsm ? "nasm" : "c";
+        // asm: NASM + bibliotecas chamadas por extern (SDL); C/H: referencia C + SDL
+        if (CurrentView is CodeView view && word != null) library = view.IsAsm ? "nasm,sdl3*" : "c,sdl3*";
         _docsPage ??= _editorTabs.Add("Docs", _docs);
         _editorTabs.Select(_docsPage);
         UpdateCodeHeader();

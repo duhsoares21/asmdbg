@@ -20,6 +20,9 @@ asmdbg = "asmdbg.cli:main"
 [tool.setuptools.packages.find]
 include = ["asmdbg*"]
 
+[tool.setuptools.package-data]
+"asmdbg.docs" = ["*.txt"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [

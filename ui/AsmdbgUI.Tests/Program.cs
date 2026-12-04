@@ -14,6 +14,8 @@ internal static partial class Program
     [STAThread]
     private static int Main()
     {
+        // preferencias num arquivo temporario: os testes nao mexem no ui-settings.json do usuario
+        Environment.SetEnvironmentVariable("ASMDBG_UI_SETTINGS", Path.Combine(Path.GetTempPath(), $"asmdbg-ui-test-{Environment.ProcessId}.json"));
         using (var g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Init(g.DpiX);
         foreach (var m in typeof(Program).GetMethods(BindingFlags.NonPublic | BindingFlags.Static).Where(m => m.Name.StartsWith("Test", StringComparison.Ordinal)))
         {

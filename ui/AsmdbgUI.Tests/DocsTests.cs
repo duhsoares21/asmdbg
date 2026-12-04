@@ -183,4 +183,48 @@ internal static partial class Program
         K(a, Keys.Left, 2);
         Eq("nada", a.WordAtCaret() ?? "", "em asm o # nao entra");
     }
+
+    private static JsonObject ExamplePage(string id, bool withNasm = true)
+    {
+        var variants = new JsonArray { new JsonObject { ["lang"] = "c", ["text"] = "bool result = F(a);" } };
+        if (withNasm) variants.Add(new JsonObject { ["lang"] = "nasm", ["text"] = "default rel\nextern F\n\nsection .text\n    call F wrt ..plt" });
+        var ex = new JsonObject { ["t"] = "example", ["official"] = false, ["variants"] = variants };
+        if (!withNasm) ex["missing"] = new JsonObject { ["nasm"] = "inline" };
+        return new JsonObject
+        {
+            ["id"] = id, ["title"] = id,
+            ["blocks"] = new JsonArray { new JsonObject { ["t"] = "h", ["level"] = 1, ["id"] = "", ["spans"] = new JsonArray { new JsonObject { ["x"] = id, ["f"] = "" } } }, ex },
+        };
+    }
+
+    private static void TestExampleSelectorIsGlobal()
+    {
+        Theme.DocsExampleLang = "c";
+        var a = new DocPageView { Size = new Size(700, 400) };
+        var b = new DocPageView { Size = new Size(700, 400) };
+        a.SetPage(ExamplePage("p1"));
+        b.SetPage(ExamplePage("p2", withNasm: false));
+        Eq("c", a.CodeBlockLang(0), "comeca em C");
+        Eq("bool result = F(a);", a.CodeBlockText(0), "texto C");
+        var pt = a.ExampleTabPoint("nasm") ?? throw new Exception("sem aba NASM");
+        typeof(Control).GetMethod("OnMouseDown", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(a, [new MouseEventArgs(MouseButtons.Left, 1, pt.X, pt.Y, 0)]);
+        Eq("nasm", Theme.DocsExampleLang, "clique na aba muda o seletor global");
+        Eq("nasm", a.CodeBlockLang(0), "pagina atual troca");
+        if (!a.CodeBlockText(0).Contains("call F wrt ..plt")) throw new Exception("texto NASM: " + a.CodeBlockText(0));
+        Eq("c", b.CodeBlockLang(0), "sem variante NASM mostra C");
+        if (b.CodeBlockNote(0)?.Contains("inline") != true) throw new Exception("nota da variante ausente: " + b.CodeBlockNote(0));
+        var c = new DocPageView { Size = new Size(700, 400) };
+        c.SetPage(ExamplePage("p3"));
+        Eq("nasm", c.CodeBlockLang(0), "paginas seguintes abrem na escolha");
+        if (!c.PlainText.Contains("wrt ..plt")) throw new Exception("PlainText usa a variante escolhida");
+        Theme.DocsExampleLang = "c";
+        Eq("c", c.CodeBlockLang(0), "voltar para C");
+        string path = Environment.GetEnvironmentVariable("ASMDBG_UI_SETTINGS")!;
+        if (!File.ReadAllText(path).Contains("\"DocsExampleLang\":\"c\"")) throw new Exception("escolha salva no arquivo de preferencias");
+        using var bmp = new Bitmap(700, 400);
+        using var g = Graphics.FromImage(bmp);
+        typeof(Control).GetMethod("OnPaint", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(b, [new PaintEventArgs(g, new Rectangle(0, 0, 700, 400))]);
+    }
 }
