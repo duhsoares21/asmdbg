@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from asmdbg.docs import index, nasm
+from asmdbg.docs import cppref, index, nasm
 from asmdbg.docs.model import Page, span
 from asmdbg.docs.sources import SOURCES, Source, docs_dir, fetch
 
-IMPORTERS = {"nasm": nasm.convert_zip}
+IMPORTERS = {"nasm": nasm.convert_zip, "c": cppref.convert_archive}
+ROOTS = {"nasm": "nasm", "c": "c"}   # pagina inicial de cada biblioteca
 
 
 def index_path(folder: Path | None = None) -> Path:
@@ -38,6 +39,15 @@ def licenses_page(sources: list[Source]) -> Page:
                 blocks=blocks, keywords=["licenses", "license", "attribution"])
 
 
+def home_page(sources: list[Source]) -> Page:
+    items = [[{"t": "p", "spans": [span(f"{s.title} {s.version}", "", ROOTS.get(s.key, s.key))]}] for s in sources]
+    items.append([{"t": "p", "spans": [span("Licenses and attribution", "", "about/licenses")]}])
+    return Page(id="about/index", library="about", title="Offline documentation", kind="index", blocks=[
+        {"t": "h", "level": 1, "id": "", "spans": [span("Offline documentation")]},
+        {"t": "list", "ordered": False, "items": items},
+    ])
+
+
 def build(folder: Path | None = None, only: list[str] | None = None, offline: bool = False,
           progress=print) -> dict:
     folder = folder or docs_dir()
@@ -56,6 +66,7 @@ def build(folder: Path | None = None, only: list[str] | None = None, offline: bo
         pages += got
         used.append(src)
     pages.append(licenses_page(used))
+    pages.append(home_page(used))
     meta = {"sources": {s.key: {"version": s.version, "sha256": s.sha256, "license": s.license} for s in used}}
     out = index_path(folder)
     index.write(out, pages, meta)

@@ -12,7 +12,8 @@ Três peças:
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
 - `asmdbg ui` — interface desktop (Windows) que trabalha junto do CLion: abre a pasta do projeto
   do CLion ou só o executável.
-- `asmdbg docs` — documentação offline (manual do NASM), também na aba Docs da UI.
+- `asmdbg docs` — documentação offline (manual do NASM e referência C do cppreference), também na
+  aba Docs da UI.
 
 ## Instalação
 
@@ -78,7 +79,7 @@ asmdbg check --config asmdbg.toml [--root PASTA] [--format text|json|sarif] [-o 
 asmdbg run   --config asmdbg.toml programa.exe [args...]     # exit 3 = crash explicado
 asmdbg run   --check-alignment --config asmdbg.toml programa.exe
 asmdbg ui    [PASTA | asmdbg.toml | programa.exe]
-asmdbg docs  build [--offline] [--only nasm]   # baixa (versão e SHA256 fixos) e indexa
+asmdbg docs  build [--offline] [--only nasm|c] # baixa (versão e SHA256 fixos) e indexa
 asmdbg docs  search TEXTO   |   asmdbg docs page nasm/5.6
 ```
 
@@ -218,8 +219,9 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
     (uma ou todas; Ctrl+Z desfaz), Ctrl+G vai para a linha.
   - Ctrl+Shift+F busca em todos os arquivos do projeto (aba "Busca"; arquivos abertos entram com
     o texto ainda não salvo); Enter ou duplo clique no resultado abre o arquivo na ocorrência.
-- Documentação offline (botão `Docs` ou F1): F1 numa palavra do editor `.asm` abre a página dela
-  (diretiva, instrução, macro do pré-processador); busca incremental, voltar/avançar (Alt+←/→ ou
+- Documentação offline (botão `Docs` ou F1): F1 numa palavra do editor abre a página dela: em
+  `.asm` diretiva, instrução ou macro do NASM; em `.c`/`.h` função, tipo, macro, palavra-chave ou
+  diretiva (`#include`, `#define`) da referência C; busca incremental, voltar/avançar (Alt+←/→ ou
   botões do mouse), links internos, blocos de código com destaque e botão "Copiar". Sem o índice,
   o botão "Instalar documentação" roda o `asmdbg docs build`.
 - No Windows o NASM só gera CodeView, que o gdb não lê: o CLion não para em linhas `.asm`.

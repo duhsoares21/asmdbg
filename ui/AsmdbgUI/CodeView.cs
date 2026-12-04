@@ -404,8 +404,8 @@ public sealed class CodeView : Control
     /// <summary>Arquivo NASM (.asm/.inc/...) e nao C.</summary>
     public bool IsAsm => _isAsm;
 
-    /// <summary>Palavra no cursor (ou a selecao de uma linha) para o F1; inclui o '%' de diretivas do
-    /// pre-processador. Null se o cursor nao estiver numa palavra.</summary>
+    /// <summary>Palavra no cursor para o F1; inclui o '%' (NASM) ou o '#' (C, com espacos entre o '#' e
+    /// a diretiva) do pre-processador. Null se o cursor nao estiver numa palavra.</summary>
     public string? WordAtCaret()
     {
         if (_lines.Length == 0) return null;
@@ -416,6 +416,12 @@ public sealed class CodeView : Control
         while (b < text.Length && IsWordChar(text[b])) b++;
         if (a == b) return null;
         if (a > 0 && text[a - 1] == '%') a--;
+        else if (!_isAsm)
+        {
+            int h = a;
+            while (h > 0 && text[h - 1] is ' ' or '\t') h--;
+            if (h > 0 && text[h - 1] == '#' && text[..(h - 1)].Trim().Length == 0) return "#" + text[a..b];
+        }
         return text[a..b];
     }
 

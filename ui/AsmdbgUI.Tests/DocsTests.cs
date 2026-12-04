@@ -143,4 +143,44 @@ internal static partial class Program
         K(v, Keys.End);
         if (v.WordAtCaret() != null) throw new Exception("fim da linha depois de ']' nao e palavra");
     }
+
+    private static void TestDocListLabels()
+    {
+        var page = (JsonObject)JsonNode.Parse("""
+        {"id": "c/x", "title": "x", "blocks": [
+          {"t": "list", "ordered": false, "labels": ["1)", "5-8)"], "items": [
+            [{"t": "p", "spans": [{"x": "first", "f": ""}]}],
+            [{"t": "p", "spans": [{"x": "second\nline", "f": ""}]}]]},
+          {"t": "list", "ordered": false, "labels": [""], "items": [[{"t": "p", "spans": [{"x": "indented", "f": ""}]}]]}
+        ]}
+        """)!;
+        var v = new DocPageView { Size = new Size(600, 400) };
+        v.SetPage(page);
+        string t = v.PlainText;
+        if (!t.Contains("1) first") || !t.Contains("5-8) second")) throw new Exception("rotulos da lista: " + t);
+        if (t.Contains("- indented") || !t.Contains("indented")) throw new Exception("rotulo vazio = so recuo: " + t);
+        using var bmp = new Bitmap(600, 400);
+        using var g = Graphics.FromImage(bmp);
+        typeof(Control).GetMethod("OnPaint", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(v, [new PaintEventArgs(g, new Rectangle(0, 0, 600, 400))]);
+    }
+
+    private static void TestWordAtCaretC()
+    {
+        var v = View("#include <stdio.h>\n  #  define X 1\nint main(void) { printf(\"x\"); }\n", "t.c");
+        K(v, Keys.Right, 3);
+        Eq("#include", v.WordAtCaret() ?? "", "#include em C");
+        K(v, Keys.Down);
+        K(v, Keys.End);
+        K(v, Keys.Left, 5);
+        Eq("#define", v.WordAtCaret() ?? "", "# separado da diretiva");
+        K(v, Keys.Down);
+        K(v, Keys.Home);
+        K(v, Keys.Right, 18);
+        Eq("printf", v.WordAtCaret() ?? "", "funcao");
+        var a = View("x: dd 1 # nada\n");
+        K(a, Keys.End);
+        K(a, Keys.Left, 2);
+        Eq("nada", a.WordAtCaret() ?? "", "em asm o # nao entra");
+    }
 }

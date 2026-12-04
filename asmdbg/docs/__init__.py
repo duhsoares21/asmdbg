@@ -12,9 +12,10 @@ Modelo de pagina (JSON, o mesmo para todas as bibliotecas):
 Blocos:
     {"t": "h", "level": 1-3, "id": ancora, "spans": [...]}
     {"t": "p", "spans": [...]}
-    {"t": "list", "ordered": bool, "items": [[bloco, ...], ...]}
+    {"t": "list", "ordered": bool, "items": [[bloco, ...], ...], "labels": [str, ...] (opcional:
+     marcador proprio por item, ex. "1)", "5-8)"; "" = so recuo, sem marcador)}
     {"t": "table", "header": bool, "rows": [[[span, ...], ...], ...]}
     {"t": "code", "lang": "nasm" | "c" | "shell" | "text", "text": "..."}
-Span: {"x": texto, "f": "" | "c" (codigo) | "i" | "b", "l": alvo do link (opcional)}.
+Span: {"x": texto (pode ter "\\n" = quebra de linha), "f": "" | "c" (codigo) | "i" | "b", "l": alvo do link (opcional)}.
 Alvo de link interno = "pagina#ancora" (ancora opcional); externo = URL http(s).
 """

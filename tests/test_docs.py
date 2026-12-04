@@ -186,22 +186,25 @@ def test_docs_dir_env(monkeypatch, tmp_path):
 
 # ---------------------------------------------------------------- manual real
 
-def _real_zip() -> Path | None:
+def _real_archive(src: sources.Source) -> Path | None:
     for folder in (sources.docs_dir(), Path.home() / "AppData" / "Local" / "asmdbg" / "docs"):
-        z = folder / "downloads" / sources.NASM.filename
-        if z.exists() and sources.sha256_file(z) == sources.NASM.sha256:
+        z = folder / "downloads" / src.filename
+        if z.exists() and sources.sha256_file(z) == src.sha256:
             return z
     return None
 
 
 @pytest.fixture(scope="module")
 def real_index(tmp_path_factory):
-    z = _real_zip()
-    if z is None:
+    """Indice real com todas as fontes ja baixadas (build offline, sem rede)."""
+    found = {k: _real_archive(s) for k, s in sources.SOURCES.items()}
+    found = {k: v for k, v in found.items() if v is not None}
+    if "nasm" not in found:
         pytest.skip("manual do NASM nao baixado (rode 'asmdbg docs build')")
     folder = tmp_path_factory.mktemp("docs")
     (folder / "downloads").mkdir()
-    shutil.copy(z, folder / "downloads" / z.name)
+    for z in found.values():
+        shutil.copy(z, folder / "downloads" / z.name)
 
     def no_net(*a, **k):
         raise AssertionError("o build offline tentou usar a rede")
@@ -209,7 +212,7 @@ def real_index(tmp_path_factory):
     orig = urllib.request.urlopen
     urllib.request.urlopen = no_net
     try:
-        info = docs_build.build(folder, offline=True, progress=lambda *_: None)
+        info = docs_build.build(folder, only=list(found), offline=True, progress=lambda *_: None)
     finally:
         urllib.request.urlopen = orig
     idx = docs_index.DocsIndex(Path(info["path"]))
@@ -244,13 +247,13 @@ def real_index(tmp_path_factory):
     ("license", "about/licenses", ""),
 ])
 def test_real_manual_search(real_index, query, page, anchor):
-    r = real_index.search(query, limit=5)
+    r = real_index.search(query, limit=5, library="about" if page.startswith("about/") else "nasm")
     assert r and (r[0]["id"], r[0]["anchor"]) == (page, anchor), r[:3]
 
 
 def test_real_manual_shape(real_index):
     libs = {x["library"]: x["pages"] for x in real_index.libraries()}
-    assert libs["nasm"] > 200 and libs["about"] == 1
+    assert libs["nasm"] > 200 and libs["about"] == 2
     meta = real_index.meta()
     assert meta["sources"]["nasm"]["sha256"] == sources.NASM.sha256
     # todo link interno aponta para uma pagina e ancora que existem
@@ -279,6 +282,8 @@ def test_real_manual_shape(real_index):
         walk(p["blocks"], pid)
     assert not broken, broken[:10]
     assert real_index.lookup("%macro")["id"] == "nasm/5.6"
+    home = real_index.page("about/index")
+    assert home and any(s.get("l") == "nasm" for s in home["blocks"][1]["items"][0][0]["spans"])
     assert real_index.lookup("rsp") is None or real_index.lookup("rsp")["id"].startswith("nasm/")
 
 

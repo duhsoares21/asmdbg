@@ -39,7 +39,24 @@ NASM = Source(
                 "Converted to a different layout; the text is unchanged.",
 )
 
-SOURCES: dict[str, Source] = {s.key: s for s in (NASM,)}
+CPPREF = Source(
+    key="c",
+    title="cppreference.com - C reference",
+    version="20250209",
+    url="https://github.com/PeterFeicht/cppreference-doc/releases/download/v20250209/html-book-20250209.tar.xz",
+    sha256="ac50671a1f52d7f0ab0911d14450eb35e8c2f812edd0e426b2cd1e3d9db91d6f",
+    filename="html-book-20250209.tar.xz",
+    license="CC-BY-SA 3.0 / GFDL 1.3",
+    license_url="https://en.cppreference.com/w/Cppreference:Copyright/CC-BY-SA",
+    homepage="https://en.cppreference.com/w/c",
+    attribution="C reference from cppreference.com (en.cppreference.com/w/c), by the cppreference.com "
+                "contributors, dual-licensed under CC-BY-SA 3.0 and GFDL 1.3. Offline html-book "
+                "20250209 (the archive linked from cppreference.com's Archives page). Only the C pages "
+                "are used; they were converted to a different layout (site navigation removed), the "
+                "text is unchanged. Each page links to its original on cppreference.com.",
+)
+
+SOURCES: dict[str, Source] = {s.key: s for s in (NASM, CPPREF)}
 
 
 class SourceError(RuntimeError):

@@ -6,7 +6,7 @@ Tabelas:
     terms(term, page, anchor, weight)         termos exatos (diretiva, instrucao, macro...)
 
 Palavras-chave de Page: "termo" (titulo da pagina), "termo#ancora" (subtitulo), "!" antes = o termo abre o titulo,
-"@termo[#ancora]"
+"@termo[#ancora]" (o '#' inicial do termo, como em "#include", faz parte dele: split_keyword)
 (indice remissivo), "~texto" (texto livre, so no FTS).
     fts(id, title, keywords, body)            FTS5, unicode61
 """
@@ -16,9 +16,10 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
 from pathlib import Path
 
-from asmdbg.docs.model import Page, blocks_text
+from asmdbg.docs.model import Page, blocks_text, split_keyword
 
 FORMAT = 1
 
@@ -53,9 +54,9 @@ def write(path: Path, pages: list[Page], meta: dict) -> None:
                 if k.startswith("~"):
                     free.append(k[1:])
                     continue
-                from_index = k.startswith("@")
-                lead = k.startswith("!")
-                term, _, anchor = k.lstrip("@!").partition("#")
+                prefix, term, anchor = split_keyword(k)
+                from_index = "@" in prefix
+                lead = "!" in prefix
                 w = _WEIGHT_INDEX if from_index else (_WEIGHT_ANCHOR if anchor else _WEIGHT_PAGE)
                 if lead:
                     w = 2.8 if anchor else 3.0
@@ -73,7 +74,16 @@ def write(path: Path, pages: list[Page], meta: dict) -> None:
         con.commit()
     finally:
         con.close()
-    tmp.replace(path)
+    for attempt in range(10):
+        try:
+            tmp.replace(path)
+            break
+        except PermissionError:
+            if attempt == 9:
+                tmp.unlink(missing_ok=True)
+                raise PermissionError(f"{path} esta aberto por outro programa (uma UI do asmdbg antiga?): "
+                                      "feche-o e rode o build de novo") from None
+            time.sleep(0.3)
 
 
 class DocsIndex:
@@ -81,7 +91,10 @@ class DocsIndex:
         if not path.exists():
             raise FileNotFoundError(f"{path} nao existe: rode 'asmdbg docs build'")
         self.path = path
-        self.con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, check_same_thread=False)
+        # copia o banco para a memoria: nenhum handle fica aberto no arquivo, entao um
+        # 'asmdbg docs build' rodando ao lado (botao Instalar da UI) consegue substitui-lo
+        self.con = sqlite3.connect(":memory:", check_same_thread=False)
+        self.con.deserialize(path.read_bytes())
 
     def close(self) -> None:
         self.con.close()

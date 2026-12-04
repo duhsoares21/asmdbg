@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.29 (2026-12-03)
+Versão do documento: 1.30 (2026-12-04)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -368,7 +368,7 @@ Nada foi alterado no Brick Smash.
 | P5 | Distribuição: Python embutido, UI self-contained (runtime .NET dentro), instalador com atalho no Menu Iniciar; nenhum pré-requisito além do Windows | Instalação limpa numa conta/VM sem Python, .NET e CLion: cria projeto GUI e depura | Planejada (~2–3 sessões) |
 | E1 | Editor básico no CodeView: seleção por teclado, Tab/Shift+Tab em linhas, operações de linha, comentar, buscar/substituir no arquivo, buscar no projeto, ir para linha | Atalhos cobertos por teste automatizado; busca conferida na UI real | Concluída (2026-11-24) |
 | D1 | Documentação offline, infraestrutura + visualizador nativo + NASM: `asmdbg docs build` baixa as fontes com versão e SHA256 fixos para `%LOCALAPPDATA%\asmdbg\docs` (nada no repo), converte para um modelo único de página (biblioteca, título, tipo, assinatura, blocos: título, parágrafo, lista, tabela, código, link) e indexa em SQLite FTS5; servidor ganha `docs_search`/`docs_page`; aba Docs pintada à mão (sem WebView, controles e tokens do Theme): busca incremental, lista de resultados, voltar/avançar, links internos, blocos de código com destaque e cópia, página de licenças/atribuição; manual do NASM inteiro | Busca por diretiva/instrução/macro acha a página certa (teste do índice); F1 numa palavra do editor `.asm` abre a página; funciona sem rede depois do build; renderização conferida por captura | Concluída (2026-12-03) |
-| D2 | Documentação C: importador do html-book do cppreference só com a parte C (linguagem + biblioteca padrão), mesmo modelo e índice | Busca por função/cabeçalho/palavra-chave; F1 num identificador em `.c` abre a página | Planejada (~1 sessão) |
+| D2 | Documentação C: importador do html-book do cppreference só com a parte C (linguagem + biblioteca padrão), mesmo modelo e índice | Busca por função/cabeçalho/palavra-chave; F1 num identificador em `.c` abre a página | Concluída (2026-12-04) |
 | D3 | SDL3 + SDL3_ttf + SDL3_mixer + SDL3_image: importador do sdlwiki (markdown); exemplo C = o da página oficial quando existe, senão a chamada montada do protótipo; exemplo NASM = chamada mínima em SysV gerada do protótipo (parâmetros em rdi/rsi/rdx/rcx/r8/r9 e xmm0-7, `call`), sem comentários e sem exemplo novo; seletor C/NASM global (uma vez, todos os exemplos trocam na hora, salvo em ui-settings) | Todo exemplo NASM monta (elf64) em teste; o seletor troca todos os exemplos da página aberta e das seguintes | Planejada (~2 sessões) |
 | D4 | Win32 básico de janelas e botões (MicrosoftDocs/sdk-api): RegisterClassExW, CreateWindowExW, ShowWindow, UpdateWindow, GetMessageW, TranslateMessage, DispatchMessageW, DefWindowProcW, PostQuitMessage, DestroyWindow, GetModuleHandleW, LoadCursorW, LoadIconW, BeginPaint/EndPaint, SendMessageW, SetWindowTextW, GetWindowTextW, MessageBoxW, estruturas (WNDCLASSEXW, MSG, PAINTSTRUCT, CREATESTRUCTW), mensagens (WM_CREATE, WM_COMMAND, WM_PAINT, WM_DESTROY, WM_CLOSE, BN_CLICKED, BM_*) e estilos de botão; exemplo C oficial (ou a chamada do protótipo) e exemplo NASM gerado do protótipo na ABI Win64 (única que o Win32 tem: rcx/rdx/r8/r9, xmm0-3, demais na pilha, shadow space de 32 bytes, rsp alinhado em 16 no call) | Todo exemplo NASM monta (win64) em teste; o seletor C/NASM vale igual à D3 | Planejada (~1 sessão) |
 
@@ -441,9 +441,9 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico) e D1 (docs offline: NASM) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico) e D1–D2 (docs offline: NASM e C) concluídas
 
-Próximas fases planejadas: D2 (C/cppreference), D3 (SDL3), D4 (Win32) e P1 (ferramentas próprias,
+Próximas fases planejadas: D3 (SDL3), D4 (Win32) e P1 (ferramentas próprias,
 sem depender do CLion), depois P2–P5 na ordem da tabela (~9–10 sessões no total). Outras sugestões de continuação:
 build do Brick Smash fora da árvore para validar o `asmdbg run` no crash do UpdateHiScore;
 alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcional.
@@ -1108,3 +1108,39 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   manda mensagens e o WinForms só dispara Click com o cursor real sobre o botão (a lógica está
   coberta pelo harness). Código em linha dentro de títulos sai com a fonte de código menor que a do
   título. O índice é refeito inteiro a cada `build` (D2–D4 entram no mesmo arquivo).
+
+### Sessão 12 (cont.) — 2026-12-04 — D2 (documentação C: cppreference)
+- Pergunta do usuário (sem código): exemplos do manual do NASM sem `bits` — são trechos; no
+  `-f bin` o padrão é 16 bits (seção 8.1), e o `BITS` muda a codificação (conferido montando com
+  e sem `bits 16`/`bits 32`).
+- Fonte: html-book 20250209 do fork PeterFeicht/cppreference-doc (é o que a página Archives do
+  cppreference indica como atualizado; o "oficial" parou em 2019), `.tar.xz` de 6,3 MB lido com
+  `tarfile`, SHA256 fixado, CC-BY-SA 3.0 / GFDL. Só páginas `c` e `c/...` (sem `c/experimental`):
+  618 páginas; build total (NASM + C) ~10 s, índice 12 MB.
+- Feito: `asmdbg/docs/cppref.py` (árvore HTML própria e conversão direta para blocos: t-dcl vira
+  "Defined in header" + tabela [declaração, marca, número]; t-par com nome em código; t-dsc com
+  nomes empilhados e marcas por linha; t-rev com a marca no fim do parágrafo; t-sdsc; t-li vira
+  lista com rótulos "1)", "5-8)"; dl/dd vira recuo; mjax só o texto alternativo; exemplo e saída
+  como código c/text; navbar, "Run this code" e links vermelhos fora; links para C++ e páginas
+  fora do pacote viram URL do site; âncora inexistente cai na página). Termos: nomes do título,
+  nomes das declarações, palavras em negrito da sintaxe (`#include`, `for` nas páginas de
+  linguagem com peso menor que a página da palavra-chave) e os nomes das listas t-dsc e do índice
+  de símbolos. Cada página termina com o link para o original e a licença. Modelo: listas com
+  `labels`, quebra de linha forçada (`<br>`) nos spans, `split_keyword` (o `#` inicial é do termo,
+  âncora só depois). Página `about/index` (início da aba Docs: bibliotecas instaladas + licenças).
+- Correção: o índice agora é lido para a memória (`deserialize`); antes a UI mantinha o arquivo
+  aberto e o `docs build` (botão Instalar) não conseguia substituí-lo no Windows (achado com a UI
+  do usuário aberta). O `write` tenta de novo por 3 s e explica se outro programa segura o arquivo.
+- UI: F1 em `.c`/`.h` busca na biblioteca `c`; `WordAtCaret` em C junta o `#` da diretiva (aceita
+  `#  define`); rótulos de lista pintados na margem.
+- Verificado: pytest 1057 ok (31 novos em tests/test_docs_c.py: conversor sintético cobrindo cada
+  estrutura, termos, índice, substituir o arquivo com o índice aberto, 23 buscas na referência
+  real e a tabela de declarações do printf; os testes da D1 agora montam o índice real com todas
+  as fontes baixadas e checam todos os links internos, NASM e C); harness C# 49 ok (rótulos de
+  lista, `WordAtCaret` em C). UI real (cópia do exe com outro nome, para não tocar na UI aberta do
+  usuário): F1 em `printf` no main.c abriu c/io/fprintf; strcpy com tabela de declarações e rótulos
+  alinhados (capturas conferidas).
+- Pendências: o índice do usuário em `%LOCALAPPDATA%\asmdbg\docs` ainda é só NASM (o zip do C já
+  está em `downloads`): fechar a UI antiga e rodar `asmdbg docs build --offline` (ou reinstalar a
+  UI com `asmdbg ui --build` e usar o botão Instalar). EOF/SIZE_MAX não têm página própria no
+  cppreference e caem na página da lista (c/io, c/types/limits).

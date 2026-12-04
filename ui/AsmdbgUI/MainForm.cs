@@ -110,7 +110,7 @@ public sealed partial class MainForm : Form
         var attach = B("⎆", "Anexar", "Anexar a um processo em execução (PID)", AttachDialog, "", 1);
         var clion = B("⧉", "CLion", "Abre o arquivo/linha atual no CLion", OpenInClion, "", 2);
         var regMap = B("▦", "Registradores", "Mapa interativo dos registradores x86-64: aliases, larguras, bits, ABI e o valor atual de cada um", OpenRegisterMap, "", 2);
-        var docsBtn = B("?", "Docs", "Documentação offline (NASM); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
+        var docsBtn = B("?", "Docs", "Documentação offline (NASM e C); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
         _top.SetGroups([
             [open, openExe, check, save, _btnRebuild],
             [_btnRun, _btnRestart, _btnPause, _btnStop],
@@ -1699,13 +1699,13 @@ public sealed partial class MainForm : Form
     private async Task OpenDocs(string? word)
     {
         string? library = null;
-        if (CurrentView is CodeView view && word != null) library = view.IsAsm ? "nasm" : null;
+        if (CurrentView is CodeView view && word != null) library = view.IsAsm ? "nasm" : "c";
         _docsPage ??= _editorTabs.Add("Docs", _docs);
         _editorTabs.Select(_docsPage);
         UpdateCodeHeader();
         if (_backend == null) return;
         if (!string.IsNullOrWhiteSpace(word)) await _docs.Lookup(word, library);
-        else if (_docs.CurrentId.Length == 0 && await _docs.EnsureInstalled()) await _docs.Navigate("nasm");
+        else if (_docs.CurrentId.Length == 0 && await _docs.EnsureInstalled()) await _docs.Navigate(DocsPanel.HomePage);
         if (string.IsNullOrWhiteSpace(word)) _docs.FocusSearch();
     }
 

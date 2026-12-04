@@ -26,6 +26,17 @@ class Page:
                 "signature": self.signature, "parent": self.parent, "blocks": self.blocks}
 
 
+def split_keyword(k: str) -> tuple[str, str, str]:
+    """'@!termo#ancora' -> ('@!', 'termo', 'ancora'). O '#' inicial do termo e parte dele
+    ('!#include' = termo '#include'); a ancora comeca no primeiro '#' depois disso."""
+    body = k.lstrip("@!~")
+    prefix = k[: len(k) - len(body)]
+    cut = body.find("#", 1)
+    if cut < 0:
+        return prefix, body, ""
+    return prefix, body[:cut], body[cut + 1:]
+
+
 def span(text: str, f: str = "", link: str | None = None) -> dict:
     s = {"x": text, "f": f}
     if link:
@@ -55,7 +66,8 @@ def blocks_text(blocks: list[dict]) -> str:
     return "\n".join(x for x in out if x)
 
 
-_WS = re.compile(r"\s+")
+_WS = re.compile(r"[ \t\r\n\f\v\u00a0]+")
+BR = "\u2028"   # quebra de linha forcada (<br>) dentro de um paragrafo: vira "\n" depois de normalizar
 
 
 def _norm_spans(spans: list[dict]) -> list[dict]:
@@ -69,6 +81,12 @@ def _norm_spans(spans: list[dict]) -> list[dict]:
             out[-1]["x"] += x
         else:
             out.append({**s, "x": x})
+    for s in out:
+        if BR in s["x"]:
+            s["x"] = re.sub(r" ?\u2028 ?", "\n", s["x"])
+    for k in range(1, len(out)):   # espaco logo depois de uma quebra vinda do span anterior
+        if out[k - 1]["x"].endswith("\n"):
+            out[k]["x"] = out[k]["x"].lstrip(" ")
     if out:
         out[0]["x"] = out[0]["x"].lstrip()
         out[-1]["x"] = out[-1]["x"].rstrip()
@@ -175,7 +193,7 @@ class HtmlBlocks(HTMLParser):
                 self.table["header"] = True
             self.cell = []
         elif tag == "br":
-            self.handle_data("\n")
+            self.handle_data(BR)
         elif tag in ("code", "tt", "kbd", "samp"):
             self.fmt.append("c")
         elif tag in ("em", "i", "var", "cite"):

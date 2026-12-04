@@ -116,8 +116,19 @@ public sealed class DocPageView : ScrollPainted
                 case "h" or "p": sb.Append(indent).AppendLine(SpansText(b["spans"] as JsonArray)); break;
                 case "code": sb.AppendLine(b["text"]?.GetValue<string>()); break;
                 case "list":
-                    foreach (var item in (b["items"] as JsonArray ?? []).OfType<JsonArray>()) { sb.Append(indent).Append("- "); AppendText(sb, item, indent + "  "); }
+                {
+                    var labels = b["labels"] as JsonArray;
+                    int n = 0;
+                    foreach (var item in (b["items"] as JsonArray ?? []).OfType<JsonArray>())
+                    {
+                        string mark = labels != null ? (labels.Count > n ? labels[n]?.GetValue<string>() ?? "" : "") : "-";
+                        var sub = new StringBuilder();
+                        AppendText(sub, item, indent + "  ");
+                        sb.Append(indent).Append(mark.Length > 0 ? mark + " " : "").Append(sub.ToString().TrimStart());
+                        n++;
+                    }
                     break;
+                }
                 case "table":
                     foreach (var row in (b["rows"] as JsonArray ?? []).OfType<JsonArray>())
                         sb.Append(indent).AppendLine(string.Join("\t", row.OfType<JsonArray>().Select(SpansText)));
@@ -202,14 +213,22 @@ public sealed class DocPageView : ScrollPainted
                 {
                     if (!first) y += Theme.S(6);
                     bool ordered = b["ordered"]?.GetValue<bool>() ?? false;
-                    int n = 0, indent = Theme.S(22);
-                    foreach (var item in (b["items"] as JsonArray ?? []).OfType<JsonArray>())
+                    var labels = (b["labels"] as JsonArray)?.Select(l => l?.GetValue<string>() ?? "").ToList();
+                    var items = (b["items"] as JsonArray ?? []).OfType<JsonArray>().ToList();
+                    int indent = Theme.S(22);
+                    if (labels != null)
+                        indent = Math.Max(Theme.S(18), labels.Select(l => l.Length == 0 ? 0 : Measure(l, Theme.DocBold) + Theme.S(10)).DefaultIfEmpty(0).Max());
+                    for (int n = 0; n < items.Count; n++)
                     {
-                        n++;
-                        string mark = ordered ? n + "." : "•";
-                        int mw = Measure(mark, Theme.DocText);
-                        _runs.Add(new Run(new Rectangle(x + indent - mw - Theme.S(8), y, mw + 2, LineH(Theme.DocText)), mark, Theme.DocText, Theme.Acc, null, false));
-                        y = LayoutBlocks(item, x + indent, width - indent, y) + Theme.S(4);
+                        string mark = labels != null ? (n < labels.Count ? labels[n] : "") : ordered ? (n + 1) + "." : "•";
+                        if (mark.Length > 0)
+                        {
+                            var mf = labels != null ? Theme.DocBold : Theme.DocText;
+                            int mw = Measure(mark, mf);
+                            int mx = labels != null ? x : x + indent - mw - Theme.S(8);
+                            _runs.Add(new Run(new Rectangle(mx, y, mw + 2, LineH(Theme.DocText)), mark, mf, labels != null ? Theme.Acc2 : Theme.Acc, null, false));
+                        }
+                        y = LayoutBlocks(items[n], x + indent, width - indent, y) + Theme.S(4);
                     }
                     break;
                 }
@@ -502,7 +521,7 @@ public sealed class DocsPanel : Panel
         _tip.SetToolTip(_lic, "Licenças e atribuição das fontes");
         _back.Click += async (_, _) => await Back();
         _fwd.Click += async (_, _) => await Forward();
-        _home.Click += async (_, _) => await Navigate("nasm");
+        _home.Click += async (_, _) => await Navigate(HomePage);
         _lic.Click += async (_, _) => await Navigate("about/licenses");
         _install.Click += async (_, _) => { if (InstallRequested != null) await InstallRequested(); };
         _query.TextChanged += (_, _) => { _debounce.Stop(); _debounce.Start(); };
@@ -536,6 +555,9 @@ public sealed class DocsPanel : Panel
         UpdateButtons();
         ShowMessage("Documentação offline", "Digite na busca acima ou aperte F1 numa palavra do editor.");
     }
+
+    /// <summary>Pagina inicial: lista das bibliotecas instaladas.</summary>
+    public const string HomePage = "about/index";
 
     public DocPageView View => _view;
     public NeonGrid Results => _results;
@@ -629,7 +651,7 @@ public sealed class DocsPanel : Panel
     public async Task Reload()
     {
         _installed = null;
-        if (await EnsureInstalled()) await Navigate("nasm");
+        if (await EnsureInstalled()) await Navigate(HomePage);
     }
 
     public async Task Search(string text)
