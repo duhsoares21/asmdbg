@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.31 (2026-12-04)
+Versão do documento: 1.32 (2026-12-04)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -1186,3 +1186,23 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   SHA256 não confere e o build avisa (trocar a fonte por um release fixo, se acontecer). Exemplos
   NASM não foram linkados nem executados (critério é montar); a ABI foi conferida à mão em casos
   representativos (struct 16 bytes float/int, >16 na pilha, 9 argumentos, retorno em rax:rdx).
+
+### Sessão 12 (cont.) — 2026-12-04 — D3: notas nos exemplos NASM
+- Pergunta do usuário: o `wrt ..plt` é mesmo necessário, se no Linux tudo funciona sem ele? Conferido
+  no WSL (Arch, NASM 3.02, binutils 2.47, gcc 16) com `call puts`: sem `wrt ..plt` o ld recusa em PIE
+  (padrão do gcc) e em `-shared` (`R_X86_64_PC32 ... recompile with -fPIE`) e funciona com
+  `-no-pie`, onde o ld cria a entrada da PLT sozinho; o Brick Smash linka com `-no-pie`
+  (CMakeLists.txt:98), por isso funciona lá. Mesmo caso para `[label]` sem `default rel`
+  (`R_X86_64_32S` recusado em PIE; NASM 3 avisa `implicit-abs-deprecated`).
+- Feito, a pedido: notas por variante nos blocos de exemplo (`"notes": {"nasm": [[spans]]}`),
+  geradas por `callgen.sysv_notes` conforme o que o exemplo usa: `wrt ..plt` (obrigatório em PIE e
+  .so, opcional com `-no-pie`, link para NASM 9.10.3), `default rel` (idem, NASM 8.2), `movzx/movsx`
+  (parece opcional pelo texto da ABI, mas código do clang depende: manter), `al` da variádica (não
+  é opcional) e os labels de `.bss` (só representam os argumentos). Texto em inglês como o resto da
+  doc. A UI pinta as notas dentro da caixa, abaixo do código, só na variante escolhida; trechos
+  curtos de código não quebram no meio da linha.
+- Verificado: pytest 1082 ok (teste novo das notas + notas no exemplo do importador), harness C#
+  50 ok (nota só em NASM, link da nota, altura da caixa), captura do SDL_Init em NASM com as três
+  notas dentro da caixa.
+- Para a D4: escrever `win64_notes` no mesmo formato (ex.: `call [rel __imp_X]` versus `call X`
+  com biblioteca de importação, shadow space que não é opcional).
