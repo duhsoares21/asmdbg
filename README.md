@@ -12,8 +12,8 @@ Três peças:
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
 - `asmdbg ui` — interface desktop (Windows) que trabalha junto do CLion: abre a pasta do projeto
   do CLion ou só o executável.
-- `asmdbg docs` — documentação offline (manual do NASM, referência C do cppreference e SDL Wiki:
-  SDL3, SDL3_ttf, SDL3_image, SDL3_mixer), também na aba Docs da UI.
+- `asmdbg docs` — documentação offline (manual do NASM, referência C do cppreference, SDL Wiki:
+  SDL3, SDL3_ttf, SDL3_image, SDL3_mixer, e Win32 básico de janelas e botões), também na aba Docs da UI.
 
 ## Instalação
 
@@ -79,7 +79,7 @@ asmdbg check --config asmdbg.toml [--root PASTA] [--format text|json|sarif] [-o 
 asmdbg run   --config asmdbg.toml programa.exe [args...]     # exit 3 = crash explicado
 asmdbg run   --check-alignment --config asmdbg.toml programa.exe
 asmdbg ui    [PASTA | asmdbg.toml | programa.exe]
-asmdbg docs  build [--offline] [--only nasm|c|sdl] # baixa (versão e SHA256 fixos) e indexa
+asmdbg docs  build [--offline] [--only nasm|c|sdl|win32] # baixa (versão e SHA256 fixos) e indexa
 asmdbg docs  search TEXTO   |   asmdbg docs page nasm/5.6
 ```
 
@@ -225,7 +225,10 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   página do SDL Wiki. Funções do SDL têm um bloco "Example" com abas C e NASM: C é o exemplo oficial
   da página (ou a chamada montada do protótipo) e NASM é a chamada mínima System V (`rdi`, `rsi`,
   `rdx`, `rcx`, `r8`, `r9`, `xmm0-7`, `call ... wrt ..plt`) gerada do protótipo. A aba escolhida vale
-  para todas as páginas e fica salva; busca incremental, voltar/avançar (Alt+←/→ ou
+  para todas as páginas e fica salva. Win32 (janelas e botões): funções com chamada C e chamada NASM
+  na ABI Win64 (`rcx`, `rdx`, `r8`, `r9`, `xmm0-3`, shadow space de 32 bytes, `call [rel __imp_X]`),
+  estruturas com a `struc` NASM (deslocamentos e preenchimento do x64) e mensagens com `equ`. Os
+  exemplos NASM trazem notas sobre o que é opcional em cada caso; busca incremental, voltar/avançar (Alt+←/→ ou
   botões do mouse), links internos, blocos de código com destaque e botão "Copiar". Sem o índice,
   o botão "Instalar documentação" roda o `asmdbg docs build`.
 - No Windows o NASM só gera CodeView, que o gdb não lê: o CLion não para em linhas `.asm`.

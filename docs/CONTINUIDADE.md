@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.32 (2026-12-04)
+Versão do documento: 1.33 (2026-12-04)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -370,7 +370,7 @@ Nada foi alterado no Brick Smash.
 | D1 | Documentação offline, infraestrutura + visualizador nativo + NASM: `asmdbg docs build` baixa as fontes com versão e SHA256 fixos para `%LOCALAPPDATA%\asmdbg\docs` (nada no repo), converte para um modelo único de página (biblioteca, título, tipo, assinatura, blocos: título, parágrafo, lista, tabela, código, link) e indexa em SQLite FTS5; servidor ganha `docs_search`/`docs_page`; aba Docs pintada à mão (sem WebView, controles e tokens do Theme): busca incremental, lista de resultados, voltar/avançar, links internos, blocos de código com destaque e cópia, página de licenças/atribuição; manual do NASM inteiro | Busca por diretiva/instrução/macro acha a página certa (teste do índice); F1 numa palavra do editor `.asm` abre a página; funciona sem rede depois do build; renderização conferida por captura | Concluída (2026-12-03) |
 | D2 | Documentação C: importador do html-book do cppreference só com a parte C (linguagem + biblioteca padrão), mesmo modelo e índice | Busca por função/cabeçalho/palavra-chave; F1 num identificador em `.c` abre a página | Concluída (2026-12-04) |
 | D3 | SDL3 + SDL3_ttf + SDL3_mixer + SDL3_image: importador do sdlwiki (markdown); exemplo C = o da página oficial quando existe, senão a chamada montada do protótipo; exemplo NASM = chamada mínima em SysV gerada do protótipo (parâmetros em rdi/rsi/rdx/rcx/r8/r9 e xmm0-7, `call`), sem comentários e sem exemplo novo; seletor C/NASM global (uma vez, todos os exemplos trocam na hora, salvo em ui-settings) | Todo exemplo NASM monta (elf64) em teste; o seletor troca todos os exemplos da página aberta e das seguintes | Concluída (2026-12-04) |
-| D4 | Win32 básico de janelas e botões (MicrosoftDocs/sdk-api): RegisterClassExW, CreateWindowExW, ShowWindow, UpdateWindow, GetMessageW, TranslateMessage, DispatchMessageW, DefWindowProcW, PostQuitMessage, DestroyWindow, GetModuleHandleW, LoadCursorW, LoadIconW, BeginPaint/EndPaint, SendMessageW, SetWindowTextW, GetWindowTextW, MessageBoxW, estruturas (WNDCLASSEXW, MSG, PAINTSTRUCT, CREATESTRUCTW), mensagens (WM_CREATE, WM_COMMAND, WM_PAINT, WM_DESTROY, WM_CLOSE, BN_CLICKED, BM_*) e estilos de botão; exemplo C oficial (ou a chamada do protótipo) e exemplo NASM gerado do protótipo na ABI Win64 (única que o Win32 tem: rcx/rdx/r8/r9, xmm0-3, demais na pilha, shadow space de 32 bytes, rsp alinhado em 16 no call) | Todo exemplo NASM monta (win64) em teste; o seletor C/NASM vale igual à D3 | Planejada (~1 sessão) |
+| D4 | Win32 básico de janelas e botões (MicrosoftDocs/sdk-api): RegisterClassExW, CreateWindowExW, ShowWindow, UpdateWindow, GetMessageW, TranslateMessage, DispatchMessageW, DefWindowProcW, PostQuitMessage, DestroyWindow, GetModuleHandleW, LoadCursorW, LoadIconW, BeginPaint/EndPaint, SendMessageW, SetWindowTextW, GetWindowTextW, MessageBoxW, estruturas (WNDCLASSEXW, MSG, PAINTSTRUCT, CREATESTRUCTW), mensagens (WM_CREATE, WM_COMMAND, WM_PAINT, WM_DESTROY, WM_CLOSE, BN_CLICKED, BM_*) e estilos de botão; exemplo C oficial (ou a chamada do protótipo) e exemplo NASM gerado do protótipo na ABI Win64 (única que o Win32 tem: rcx/rdx/r8/r9, xmm0-3, demais na pilha, shadow space de 32 bytes, rsp alinhado em 16 no call) | Todo exemplo NASM monta (win64) em teste; o seletor C/NASM vale igual à D3 | Concluída (2026-12-04) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
 F7–F9 só valem se a UI própria trouxer o que o CLion não oferece para assembly (pilha
@@ -441,9 +441,9 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico) e D1–D3 (docs offline: NASM, C e SDL3) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico) e D1–D4 (docs offline: NASM, C, SDL3 e Win32) concluídas
 
-Próximas fases planejadas: D4 (Win32) e P1 (ferramentas próprias,
+Próximas fases planejadas: P1 (ferramentas próprias,
 sem depender do CLion), depois P2–P5 na ordem da tabela (~9–10 sessões no total). Outras sugestões de continuação:
 build do Brick Smash fora da árvore para validar o `asmdbg run` no crash do UpdateHiScore;
 alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcional.
@@ -1206,3 +1206,42 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
   notas dentro da caixa.
 - Para a D4: escrever `win64_notes` no mesmo formato (ex.: `call [rel __imp_X]` versus `call X`
   com biblioteca de importação, shadow space que não é opcional).
+
+### Sessão 12 (cont.) — 2026-12-04 — D4 (Win32 básico: janelas e botões, NASM Win64)
+- Fonte: os repositórios MicrosoftDocs/sdk-api (1,1 GB) e MicrosoftDocs/win32 (420 MB) são grandes
+  demais para baixar inteiros: `Source.files` novo = arquivos soltos pelo raw do GitHub em commits
+  fixos (sdk-api 656e9656bfae, win32 bc82a65f74ef), cada um com SHA256; `fetch` baixa só o que
+  falta e confere um a um. 43 páginas: as 19 funções do plano, WNDCLASSEXW, MSG, PAINTSTRUCT,
+  CREATESTRUCTW, POINT, RECT, WNDPROC, WM_CREATE/COMMAND/PAINT/DESTROY/CLOSE, BN_CLICKED, os 9
+  BM_*, Button Styles e Window Styles; mais a página índice `win32/index`. Mensagens e estilos
+  vêm do repositório win32 (o sdk-api só tem funções e estruturas). CC-BY 4.0, código MIT.
+- As páginas do sdk-api não têm o bloco de sintaxe (o site gera do header): as declarações estão em
+  `asmdbg/docs/win32docs.py` (PROTOS com os nomes de parâmetro das páginas, STRUCTS, CONSTANTS) e
+  um teste confere tipos, campos e valores com o `winuser.h`/`windef.h`/`libloaderapi.h` do
+  mingw-w64. O teste achou que `MSG.lPrivate` só existe com `_MAC`: removido (a página lista o
+  campo sem tipo); MSG continua com 48 bytes.
+- Feito: conversor markdown + HTML embutido -> HTML -> blocos reusando `cppref._Conv` (títulos
+  `-param`/`-field` viram "nome [in]", `-returns`/`-remarks`/`-see-also` com nome legível, `> [!NOTE]`,
+  `<dl>` como recuo, tabelas markdown e HTML, links do Learn: página do pacote vira interna, versão A
+  cai na W, `.md` relativo resolve na pasta, o resto vai para learn.microsoft.com). Página de função:
+  Syntax gerado + "Example" (C oficial só se for C de verdade; o do CreateWindowExW é C++ e fica
+  como bloco de código; senão a chamada do protótipo) com NASM Win64. Estrutura: "Definition" com a
+  struct C e a `struc` NASM (preenchimento de alinhamento explícito em `resb`). Mensagem: o
+  `#define` oficial (ou montado) e `equ`. Termos: nome, apelidos sem W (`CreateWindowEx`,
+  `WNDCLASSEX`), constantes das tabelas (`BS_*`, `WS_*`, `SW_*`, `MB_*`) com `@`.
+- `callgen.nasm_win64` revisto: inteiro menor que 8 na pilha vai por `mov eax`/`mov [rsp+n], rax` (a
+  .bss mostra o tamanho real). Notas Win64 (`win64_notes`): `call [rel __imp_X]` x `call X` com
+  biblioteca de importação, shadow space obrigatório, alinhamento de 16 antes do bloco (40 no
+  prólogo), `default rel` (conferido: sem ele o ld do mingw recusa com
+  `IMAGE_REL_AMD64_ADDR32` na base padrão e aceita com `--image-base=0x400000`), `movzx/movsx`
+  dispensáveis no Win64, float duplicado no registrador inteiro na variádica; nota de `struc` e de
+  `equ`. A nota de alinhamento entrou também no SysV. F1 busca `nasm,sdl3*,win32` / `c,sdl3*,win32`.
+- Verificado: pytest 1106 ok (24 novos em tests/test_docs_win32.py: declarações x mingw, tamanhos,
+  exato do CreateWindowExW, casos Win64 (struct por ponteiro, retorno oculto, variádica, 5º
+  argumento float), notas, struc, critério da fase (todo exemplo NASM das funções, structs e
+  constantes monta com `nasm -f win64` sem aviso), o exemplo do GetModuleHandleW linkado com o
+  mingw e executado (handle != 0), conversor, download por arquivo e 12 buscas reais). Harness C#
+  50 ok. UI real: WNDCLASSEXW com a `struc` na aba NASM.
+- Pendências: o plano D1–D4 terminou. Exemplos Win64 só foram executados no caso do
+  GetModuleHandleW (os outros abrem janelas ou dependem de estado). Ideia possível: `struc` NASM
+  também para as structs do SDL (mesmo gerador), se o usuário quiser.

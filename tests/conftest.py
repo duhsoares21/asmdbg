@@ -19,7 +19,10 @@ def _real_archive(src):
 
     for folder in (sources.docs_dir(), Path.home() / "AppData" / "Local" / "asmdbg" / "docs"):
         z = folder / "downloads" / src.filename
-        if z.exists() and sources.sha256_file(z) == src.sha256:
+        if src.files:   # fonte em arquivos soltos: a pasta, se todos estiverem certos
+            if all((z / rel).exists() and sources.sha256_file(z / rel) == sha for _, rel, sha in src.files):
+                return z
+        elif z.exists() and sources.sha256_file(z) == src.sha256:
             return z
     return None
 
@@ -38,7 +41,10 @@ def real_index(tmp_path_factory):
     folder = tmp_path_factory.mktemp("docs")
     (folder / "downloads").mkdir()
     for z in found.values():
-        shutil.copy(z, folder / "downloads" / z.name)
+        if z.is_dir():
+            shutil.copytree(z, folder / "downloads" / z.name)
+        else:
+            shutil.copy(z, folder / "downloads" / z.name)
 
     def no_net(*a, **k):
         raise AssertionError("o build offline tentou usar a rede")

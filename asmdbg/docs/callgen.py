@@ -544,7 +544,6 @@ def nasm_win64(proto: Proto, db: TypeDB) -> str:
             else:
                 loads.append(_w64_int(_W64[8][pos], a))
         else:
-            a.size = max(a.size, 8) if src[0] == "val" else a.size
             stack_src.append(("lea" if src[0] == "lea" else "val", a))
         bss.append((a.label, a.size))
         pos += 1
@@ -559,6 +558,8 @@ def nasm_win64(proto: Proto, db: TypeDB) -> str:
         elif a.t.kind == "float":
             pre += [f"{'movss' if a.t.size == 4 else 'movsd'} xmm4, [{a.label}]",
                     f"{'movss' if a.t.size == 4 else 'movsd'} {dst}, xmm4"]
+        elif a.t.size < 8:   # inteiro/struct menor que 8: carrega so o tamanho dele, grava o qword
+            pre += [_w64_int("rax", a), f"mov {dst}, rax"]
         else:
             pre += [f"mov rax, [{a.label}]", f"mov {dst}, rax"]
     if proto.variadic:
@@ -584,7 +585,7 @@ def nasm_win64(proto: Proto, db: TypeDB) -> str:
 
 def _w64_int(reg64: str, a: _Arg) -> str:
     size = a.t.size
-    r32 = {"rcx": "ecx", "rdx": "edx", "r8": "r8d", "r9": "r9d"}[reg64]
+    r32 = {"rcx": "ecx", "rdx": "edx", "r8": "r8d", "r9": "r9d", "rax": "eax"}[reg64]
     if size == 8:
         return f"mov {reg64}, [{a.label}]"
     if size == 4:
@@ -645,6 +646,11 @@ def sysv_notes(text: str) -> list[list[dict]]:
             _sp("al", "c"), _sp(" = number of vector registers used is part of the variadic call (the callee may use "
                                 "it to decide whether to save xmm0-7). It is not optional, even when no "),
             _sp("...", "c"), _sp(" argument is passed.")])
+    notes.append([
+        _sp("The block assumes rsp is a multiple of 16 before it, so it is aligned at the "), _sp("call", "c"),
+        _sp(" (the "), _sp("sub rsp, 8", "c"),
+        _sp(" before an odd number of pushed arguments keeps it that way). At a function's entry rsp is 8 mod 16: "
+            "one push or "), _sp("sub rsp, 8", "c"), _sp(" in the prologue fixes it.")])
     if "section .bss" in text:
         notes.append([
             _sp("The "), _sp(".bss", "c"),

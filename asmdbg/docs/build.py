@@ -4,16 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from asmdbg.docs import cppref, index, nasm, sdlwiki
+from asmdbg.docs import cppref, index, nasm, sdlwiki, win32docs
 from asmdbg.docs.model import Page, span
 from asmdbg.docs.sources import SOURCES, Source, docs_dir, fetch
 
-IMPORTERS = {"nasm": nasm.convert_zip, "c": cppref.convert_archive, "sdl": sdlwiki.convert_archive}
+IMPORTERS = {"nasm": nasm.convert_zip, "c": cppref.convert_archive, "sdl": sdlwiki.convert_archive,
+             "win32": win32docs.convert_folder}
 # pagina inicial de cada biblioteca de uma fonte: (rotulo, pagina); None = titulo da fonte
 ROOTS: dict[str, list[tuple[str | None, str]]] = {
     "nasm": [(None, "nasm")], "c": [(None, "c")],
     "sdl": [("SDL3", "sdl3/FrontPage"), ("SDL3_ttf", "sdl3_ttf/FrontPage"),
             ("SDL3_image", "sdl3_image/FrontPage"), ("SDL3_mixer", "sdl3_mixer/FrontPage")],
+    "win32": [("Win32: windows and buttons", "win32/index")],
 }
 
 
@@ -30,12 +32,17 @@ def licenses_page(sources: list[Source]) -> Page:
     ]
     for s in sources:
         blocks.append({"t": "h", "level": 2, "id": s.key, "spans": [span(f"{s.title} {s.version}")]})
-        blocks.append({"t": "table", "header": False, "rows": [
-            [[span("License")], [span(s.license, "", s.license_url)]],
-            [[span("Source")], [span(s.url, "c", s.url)]],
-            [[span("SHA256")], [span(s.sha256, "c")]],
-            [[span("Homepage")], [span(s.homepage, "", s.homepage)]],
-        ]})
+        if s.files:
+            bases = sorted({b for b, _, _ in s.files})
+            rows = [[[span("License")], [span(s.license, "", s.license_url)]]]
+            rows += [[[span("Source")], [span(b, "c", b)]] for b in bases]
+            rows.append([[span("Files")], [span(f"{len(s.files)} files, each pinned by SHA256")]])
+        else:
+            rows = [[[span("License")], [span(s.license, "", s.license_url)]],
+                    [[span("Source")], [span(s.url, "c", s.url)]],
+                    [[span("SHA256")], [span(s.sha256, "c")]]]
+        rows.append([[span("Homepage")], [span(s.homepage, "", s.homepage)]])
+        blocks.append({"t": "table", "header": False, "rows": rows})
         blocks.append({"t": "p", "spans": [span(s.attribution)]})
         if s.key == "nasm":
             blocks.append({"t": "p", "spans": [span("Full license text: "),
