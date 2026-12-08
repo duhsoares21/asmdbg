@@ -4,7 +4,7 @@ Suficiente para wrappers e headers comuns: tira comentarios, diretivas e corpos 
 expande macros objeto (#define NOME valor; sem avaliar #if: vale a primeira definicao),
 remove __attribute__((...)) e palavras de decoracao (extern, static, inline, SDLCALL...).
 Tipo desconhecido sem '*' vira kind 'unknown' (as regras nao checam esse parametro).
-Se a biblioteca libclang estiver instalada, ela nao e usada ainda (ver CONTINUIDADE).
+Leitor proprio de proposito: o asmdbg nao usa bibliotecas de terceiros (ver CONTINUIDADE).
 """
 
 from __future__ import annotations

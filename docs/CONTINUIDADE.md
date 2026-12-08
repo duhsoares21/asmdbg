@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.33 (2026-12-04)
+Versão do documento: 1.34 (2026-12-04)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -32,6 +32,7 @@ Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplata
 | Ambiente de dev | venv em `.venv` (Python 3.14 do host) com pytest; sem dependências de runtime na F0 |
 | Contrato do analisador | `asmdbg.api.check(ProjectConfig) -> list[Finding]` (ver "Contrato") |
 | Testes de detecção | corpus com marcadores no fonte; comparação exata (sem achado a mais nem a menos) |
+| Sem bibliotecas de terceiros | Decisão do usuário (2026-12-04): o código do asmdbg não usa biblioteca de terceiros; só a biblioteca padrão do Python, o .NET/WinForms e a API do Windows (P/Invoke). Tudo que faltar (editor, autocompletar, leitor de erros, parser C, conversores da documentação, console) é escrito no projeto. Não entram: pacotes pip de runtime (o extra opcional `libclang` foi retirado do pyproject), pacotes NuGet, WebView, componentes de editor prontos. Fora da regra por não serem código do asmdbg: as ferramentas externas que ele executa (NASM, GCC/binutils, GDB, CMake, Ninja, baixadas com versão e SHA256 fixos na P1), as bibliotecas dos projetos do usuário (SDL3 da P3), o conteúdo da documentação (D1–D4) e o pytest, que só roda os testes e não vai no software |
 | Ferramentas (P1) | asmdbg independente do CLion: por padrão usa ferramentas próprias (MinGW-w64/GCC, binutils, GDB, CMake, Ninja, NASM) baixadas na primeira vez que forem necessárias, de lançamentos oficiais com versão e SHA256 fixos, em `%LOCALAPPDATA%\asmdbg\toolchain`, com `licenses/` e link do fonte das versões GPL. Opção nas configurações "Usar as ferramentas do CLion" (só habilitada se o CLion for encontrado). Não copiar a pasta do CLion (o gdb dele é build da JetBrains) |
 | Novo projeto (P2–P3) | O asmdbg é responsável pela configuração: projeto em branco recém-criado compila no Windows e no Linux sem intervenção do dev. Plataforma: Windows, Linux ou os dois. Linux = só o CMake pronto (elf64, PIE, `.note.GNU-stack`); compilar/rodar no Linux (WSL ou nativo) é do dev; o asmdbg não depura Linux e a UI continua só Windows |
 | Opções do novo projeto | Caixas de seleção (decisão de implementação é do dev): tipo CLI ou GUI (SDL3), arquivo de wrapper C SysV (padrão do Brick Smash: asm em SysV, wrapper só no Windows), sample (GUI: janela em branco com as funções SDL básicas no wrapper; sem sample, só cria os arquivos vazios ligados no CMake), main em C ou asm, git init, `asmdbg.toml` |
@@ -371,6 +372,11 @@ Nada foi alterado no Brick Smash.
 | D2 | Documentação C: importador do html-book do cppreference só com a parte C (linguagem + biblioteca padrão), mesmo modelo e índice | Busca por função/cabeçalho/palavra-chave; F1 num identificador em `.c` abre a página | Concluída (2026-12-04) |
 | D3 | SDL3 + SDL3_ttf + SDL3_mixer + SDL3_image: importador do sdlwiki (markdown); exemplo C = o da página oficial quando existe, senão a chamada montada do protótipo; exemplo NASM = chamada mínima em SysV gerada do protótipo (parâmetros em rdi/rsi/rdx/rcx/r8/r9 e xmm0-7, `call`), sem comentários e sem exemplo novo; seletor C/NASM global (uma vez, todos os exemplos trocam na hora, salvo em ui-settings) | Todo exemplo NASM monta (elf64) em teste; o seletor troca todos os exemplos da página aberta e das seguintes | Concluída (2026-12-04) |
 | D4 | Win32 básico de janelas e botões (MicrosoftDocs/sdk-api): RegisterClassExW, CreateWindowExW, ShowWindow, UpdateWindow, GetMessageW, TranslateMessage, DispatchMessageW, DefWindowProcW, PostQuitMessage, DestroyWindow, GetModuleHandleW, LoadCursorW, LoadIconW, BeginPaint/EndPaint, SendMessageW, SetWindowTextW, GetWindowTextW, MessageBoxW, estruturas (WNDCLASSEXW, MSG, PAINTSTRUCT, CREATESTRUCTW), mensagens (WM_CREATE, WM_COMMAND, WM_PAINT, WM_DESTROY, WM_CLOSE, BN_CLICKED, BM_*) e estilos de botão; exemplo C oficial (ou a chamada do protótipo) e exemplo NASM gerado do protótipo na ABI Win64 (única que o Win32 tem: rcx/rdx/r8/r9, xmm0-3, demais na pilha, shadow space de 32 bytes, rsp alinhado em 16 no call) | Todo exemplo NASM monta (win64) em teste; o seletor C/NASM vale igual à D3 | Concluída (2026-12-04) |
+| E2 | Erros de compilação clicáveis: leitura própria das linhas `arquivo:linha[:coluna]: error/warning` do nasm, gcc e ld (e `undefined reference`, que não traz linha: vai para o arquivo-objeto/símbolo) na saída do build; aba "Erros" com tipo, arquivo, linha e mensagem; clique abre o arquivo na linha; marca vermelha/amarela na margem e sublinhado na linha do editor; a lista some no build seguinte que passar | Teste do leitor com saídas reais gravadas do nasm, gcc e ld (Windows e o formato do elf64); harness: clicar na linha do erro abre o editor na linha certa; build com erro proposital conferido na UI real | Planejada (~1 sessão) |
+| E3 | Console do programa e "Executar sem depurar": o programa depurado ganha janela de console própria (gdb `set new-console on` no Windows), então `scanf`/`ReadConsoleW` recebem teclado e a saída não se mistura com a do gdb; Ctrl+F5 executa sem gdb (CreateProcess, console próprio, código de saída no log); argumentos e pasta de trabalho por projeto no `asmdbg.toml` e editáveis na UI | Programa de teste que lê uma linha e a ecoa: funciona depurando (com breakpoint depois da leitura) e sem depurar; argumentos e pasta chegam ao programa (teste lê `argv` e o diretório atual) | Planejada (~1 sessão) |
+| E4 | Navegação no código: F12 vai para a definição (label, label local `.x` no escopo certo, `extern`/`global` até a unidade que define, `%define`/`%macro`, `struc` e campo, função C via tabela de protótipos), Shift+F12 lista os usos na aba Busca, Alt+← / Alt+→ voltam e avançam na navegação; vale entre `.asm` e `.c` do projeto | Testes no servidor (símbolos do crashdemo e do corpus: global entre unidades, local homônimo em outra função, campo de struc, macro); harness: F12/Shift+F12/Alt+← no editor | Planejada (~1 sessão) |
+| E5 | Autocompletar e dica de assinatura: lista pintada à mão sob o cursor com símbolos do projeto (labels, globais, externs, struc/campos, macros), mnemônicos, registradores e diretivas NASM, e funções C/SDL/Win32 do índice da documentação (só as bibliotecas que o projeto usa); Tab/Enter aceita, Esc fecha; dentro de `call F`/`F(` mostra a assinatura e o parâmetro atual (ABI do projeto: registrador de cada argumento) | Testes do provedor (filtros por contexto: após `call`, após `[`, campo depois de `.`); harness: digitar, abrir lista, aceitar; tempo de resposta < 50 ms medido no projeto Brick Smash | Planejada (~2 sessões) |
+| E6 | Recursos menores: lista de projetos recentes (menu e tela inicial), configuração Debug/Release (pasta de build por configuração, flags vindas do CMake), análise ao digitar (o analisador roda no texto do editor ainda não salvo, com atraso após parar de digitar, só na unidade alterada) e recolher blocos (função/label global, `%macro`/`%endmacro`, `struc`, `section`, chaves no C) | Testes de cada item no servidor/harness; análise ao digitar sem travar a digitação (medida no Brick Smash) | Planejada (~2 sessões) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
 F7–F9 só valem se a UI própria trouxer o que o CLion não oferece para assembly (pilha
@@ -443,10 +449,12 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico) e D1–D4 (docs offline: NASM, C, SDL3 e Win32) concluídas
 
-Próximas fases planejadas: P1 (ferramentas próprias,
-sem depender do CLion), depois P2–P5 na ordem da tabela (~9–10 sessões no total). Outras sugestões de continuação:
-build do Brick Smash fora da árvore para validar o `asmdbg run` no crash do UpdateHiScore;
-alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcional.
+Próximas fases planejadas, nesta ordem (objetivo: usar o asmdbg sozinho para escrever, compilar,
+executar e depurar projetos assembly e C, sem o CLion): P1 (ferramentas próprias), P2 (novo projeto
+CLI), E3 (console do programa e executar sem depurar), E2 (erros clicáveis), E4 (navegação), P3
+(projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador) — ~15 sessões.
+Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
+no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem definição).
 
 ## Diário de sessões
 
@@ -1245,3 +1253,19 @@ alerta de DLL duplicada no PATH; HYG004 (global sem definição); libclang opcio
 - Pendências: o plano D1–D4 terminou. Exemplos Win64 só foram executados no caso do
   GetModuleHandleW (os outros abrem janelas ou dependem de estado). Ideia possível: `struc` NASM
   também para as structs do SDL (mesmo gerador), se o usuário quiser.
+
+### Sessão 12 (cont.) — 2026-12-04 — análise: o que falta para usar o asmdbg sozinho (sem código)
+- Pedido do usuário: o que falta para escrever e compilar projetos assembly/C só com o asmdbg.
+  Achados no código: o build exige `CMakeCache.txt` configurado pelo CLion (`MainForm.cs`, "Abra/
+  configure o projeto no CLion primeiro") e as ferramentas do CLion (P1); não há novo projeto (P2,
+  P3) nem instalador (P5). Fora do plano: a saída do build é só texto na aba Saída
+  (`ForwardBuildOutput`), sem lista de erros; o gdb não dá console próprio ao programa (sem
+  `new-console`/`inferior-tty`), então um programa que lê o teclado não recebe entrada — não
+  conferido na UI, a E3 começa reproduzindo; não há ir para definição, autocompletar, projetos
+  recentes, Debug/Release, análise ao digitar nem recolher blocos.
+- O usuário aprovou incluir tudo: fases E2–E6 na tabela, ordem nova em "Estado".
+- Regra nova (Decisões fechadas): sem bibliotecas de terceiros no código, só a API do Windows e o
+  que é nativo (stdlib do Python, .NET/WinForms). Conferido: runtime já sem dependências
+  (`dependencies = []`, nenhum PackageReference nos .csproj, nenhum import fora da stdlib); o extra
+  opcional `c = ["libclang>=18"]` do pyproject, que nenhum código usa (o leitor de protótipos é
+  próprio), foi retirado.
