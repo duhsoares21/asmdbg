@@ -3,21 +3,25 @@
 Opcoes (decisao do usuario: caixas de selecao, a implementacao e do dev):
 - plataformas: windows, linux ou as duas;
 - main em C ou em asm;
-- wrapper SysV (padrao do Brick Smash): o asm usa SysV nos dois sistemas e, no Windows, chama C
-  por funcoes ``*_sysv`` de wrapper/wrapper_sysv.c (so compilado no Windows). Sem wrapper o asm
-  usa a ABI da plataforma (Win64 no Windows, SysV no Linux), com os registradores em macros;
-- sample: imprime uma linha com ``puts``; sem sample so o esqueleto (main que devolve 0) ja ligado
-  no CMake;
+- wrapper C SysV: o asm usa SysV nos dois sistemas e, no Windows, chama C por funcoes ``*_sysv``
+  de wrapper/wrapper_sysv.c (so compilado no Windows). Sem wrapper o asm usa a ABI da plataforma
+  (Win64 no Windows, SysV no Linux);
+- platform.inc (opcional): includes/platform.inc com o que muda entre os sistemas (bits 64,
+  default rel, EXTCALL, .note.GNU-stack, registradores dos argumentos ou a ponte do wrapper). O
+  sample usa, entao vem junto com ele;
+- sample: imprime uma linha com ``puts``. Sem sample o projeto e em branco: so a configuracao de
+  build (CMake, .gitignore, asmdbg.toml) e os fontes vazios ja ligados no CMake (main.asm, ou
+  main.c + <nome>.asm, e wrapper/wrapper_sysv.c se marcado); nenhum codigo;
 - git init e asmdbg.toml;
 - tipo CLI ou GUI (P3): GUI liga o SDL3 - no Windows o pacote oficial de desenvolvimento para MinGW
   (FetchContent com URL e SHA256 fixos, DLL copiada ao lado do exe), no Linux o SDL3 do sistema e,
   se nao houver, o fonte oficial (FetchContent, tambem com SHA256). O sample abre uma janela em
   branco com o laco de eventos (SDL_Init, SDL_CreateWindowAndRenderer, SDL_PollEvent, desenho,
-  SDL_Delay, destruir e SDL_Quit); sem sample os arquivos ficam vazios, ja ligados ao SDL.
+  SDL_Delay, destruir e SDL_Quit); sem sample so o CMake ja ligado ao SDL e os fontes vazios.
 
 O CMakeLists usa ``file(GLOB_RECURSE ... CONFIGURE_DEPENDS)``: arquivo novo em src/ entra no
-build sem editar o CMake. No Linux: elf64, DWARF, chamadas externas pela PLT (PIE, padrao do gcc),
-``.note.GNU-stack`` em includes/platform.inc e ``-z noexecstack`` no link.
+build sem editar o CMake. No Linux: elf64, DWARF e ``-z noexecstack`` no link (pilha nao executavel
+mesmo sem a secao ``.note.GNU-stack``); chamadas externas pela PLT ficam no EXTCALL do platform.inc.
 """
 
 from __future__ import annotations
@@ -63,6 +67,7 @@ class NewProjectOptions:
     main_lang: str = "asm"               # "asm" | "c"
     wrapper: bool = False                # wrapper SysV (so muda algo quando windows esta nas plataformas)
     sample: bool = True
+    platform_inc: bool = False           # includes/platform.inc (o sample sempre traz)
     git: bool = False
     toml: bool = True
     kind: str = "cli"                    # "cli" | "gui" (SDL3)
@@ -78,6 +83,10 @@ class NewProjectOptions:
     @property
     def linux(self) -> bool:
         return "linux" in self.platforms
+
+    @property
+    def use_platform_inc(self) -> bool:
+        return self.platform_inc or self.sample
 
     @property
     def use_wrapper(self) -> bool:
@@ -211,18 +220,15 @@ def _sdl_inc(o: NewProjectOptions) -> str:
            "SDL_INIT_VIDEO      equ 0x00000020", "SDL_EVENT_QUIT      equ 0x100",
            "SDL_EVENT_SIZE      equ 128             ; sizeof(SDL_Event)", ""]
     names = [f[1] for f in SDL_FUNCS]
-    c = "" if o.sample else "; "       # sem sample: a lista fica de exemplo (extern sem uso e aviso HYG003)
-    if not o.sample:
-        out.append("; descomente o que for usar:")
     if o.use_wrapper:
         out.append("%ifdef WIN32")
-        out += [f"    {c}extern {n}_sysv" for n in names]
-        out += [f"    {c}%define {n.ljust(28)} {n}_sysv" for n in names]
+        out += [f"    extern {n}_sysv" for n in names]
+        out += [f"    %define {n.ljust(28)} {n}_sysv" for n in names]
         out.append("%else")
-        out += [f"    {c}extern {n}" for n in names]
+        out += [f"    extern {n}" for n in names]
         out.append("%endif")
     else:
-        out += [f"{c}extern {n}" for n in names]
+        out += [f"extern {n}" for n in names]
     out += ["", "%endif"]
     return "\n".join(out) + "\n"
 
@@ -230,8 +236,6 @@ def _sdl_inc(o: NewProjectOptions) -> str:
 def _gui_asm(o: NewProjectOptions) -> str:
     fn = "main" if o.main_lang == "asm" else "asm_main"
     head = ['%include "platform.inc"', '%include "sdl.inc"', "", f"global {fn}", ""]
-    if not o.sample:
-        return "\n".join(head + ["section .text", "", f"{fn}:", "    xor eax, eax", "    ret"]) + "\n"
     body = ["section .data", 'title: db "asmdbg + SDL3", 0', "", "section .bss", "window:   resq 1", "renderer: resq 1",
             "event:    resb SDL_EVENT_SIZE", "", "section .text", ""]
     if o.use_wrapper:
@@ -274,14 +278,9 @@ def _gui_wrapper_c(o: NewProjectOptions) -> str:
              " * que chamam o SDL na ABI Win64. Uma por funcao do SDL usada no asm; declare o extern e o %define",
              " * correspondentes em includes/sdl.inc. */", "", "#include <SDL3/SDL.h>", "",
              "#ifdef _WIN32", "#define SYSV __attribute__((sysv_abi))", "#else", "#define SYSV", "#endif", ""]
-    funcs = SDL_FUNCS if o.sample else SDL_FUNCS[:1]
-    if not o.sample:
-        lines.append("/* exemplo:")
-    for ret, name, params, args in funcs:
+    for ret, name, params, args in SDL_FUNCS:
         call = f"{name}({args})"
         lines += [f"SYSV {ret} {name}_sysv({params})", "{", f"    {'return ' if ret != 'void' else ''}{call};", "}", ""]
-    if not o.sample:
-        lines.append("*/")
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
@@ -321,17 +320,19 @@ def _platform_inc(o: NewProjectOptions) -> str:
             "; _sysv): declare aqui o extern e o %define de cada funcao nova, nos dois ramos.",
             "%ifdef WIN32",
         ]
-        if o.kind == "gui":
+        if not o.sample:
+            out += ["    ; exemplo: extern puts_sysv", "    ;          %define puts puts_sysv"]
+        elif o.kind == "gui":
             out += ["    ; funcoes do SDL: includes/sdl.inc"]
-        elif o.sample:
+        else:
             out += ["    extern puts_sysv", "    %define puts puts_sysv"]
-        else:
-            out += ["    ; extern puts_sysv", "    ; %define puts puts_sysv"]
         out += ["%else"]
-        if o.kind == "gui":
+        if not o.sample:
+            out += ["    ; exemplo: extern puts"]
+        elif o.kind == "gui":
             out += ["    ; funcoes do SDL: includes/sdl.inc"]
         else:
-            out += ["    extern puts"] if o.sample else ["    ; extern puts"]
+            out += ["    extern puts"]
         out += ["%endif", ""]
         if o.main_lang == "asm":
             out += [
@@ -395,18 +396,13 @@ def _asm_file(o: NewProjectOptions) -> str:
     head = ['%include "platform.inc"', ""]
     fn = "main" if o.main_lang == "asm" else "asm_main"
     sysv = o.use_wrapper
-    body: list[str] = [f"global {fn}", ""]
-    if o.sample:
-        body += ["section .data", 'msg: db "Ola do asm!", 0', ""]
-    body += ["section .text", ""]
+    body: list[str] = [f"global {fn}", "", "section .data", 'msg: db "Ola do asm!", 0', "", "section .text", ""]
     if o.main_lang == "asm":
         body.append("; main: chamada pela CRT na ABI da plataforma")
     else:
         body.append("; asm_main: chamada pelo main.c (ABI " + ("SysV" if sysv else "da plataforma") + ")")
     body.append(f"{fn}:")
-    if not o.sample:
-        body += ["    xor eax, eax", "    ret"]
-    elif sysv and o.main_lang == "asm":
+    if sysv and o.main_lang == "asm":
         body += ["    SYSV_BRIDGE_ENTER", "    lea rdi, [rel msg]", "    call EXTCALL(puts)", "    xor eax, eax",
                  "    SYSV_BRIDGE_LEAVE", "    ret"]
     elif sysv:
@@ -436,10 +432,7 @@ def _wrapper_c(o: NewProjectOptions) -> str:
              " * %define correspondentes em includes/platform.inc. */", "",
              "#include <stdio.h>", "", "#ifdef _WIN32", "#define SYSV __attribute__((sysv_abi))", "#else",
              "#define SYSV", "#endif", ""]
-    if o.sample:
-        lines += ["SYSV int puts_sysv(const char *s)", "{", "    return puts(s);", "}"]
-    else:
-        lines += ["/* exemplo:", "SYSV int puts_sysv(const char *s)", "{", "    return puts(s);", "}", "*/"]
+    lines += ["SYSV int puts_sysv(const char *s)", "{", "    return puts(s);", "}"]
     return "\n".join(lines) + "\n"
 
 
@@ -462,7 +455,8 @@ def _toml(o: NewProjectOptions) -> str:
     plat = "win64" if win else "sysv"
     lines.append(f'default_abi = "{plat}"                 # externos sem regra')
     lines.append(f'internal_abi = "{"sysv" if o.use_wrapper else plat}"                # funcoes asm do projeto')
-    lines.append("known_externs = [" + ", ".join(f'"{n}"' for n in (["puts"] if o.kind == "cli" else [f[1] for f in SDL_FUNCS])) + "]")
+    known = [] if not o.sample else ["puts"] if o.kind == "cli" else [f[1] for f in SDL_FUNCS]
+    lines.append("known_externs = [" + ", ".join(f'"{n}"' for n in known) + "]")
     if o.use_wrapper:
         lines += ["", "[[abi_rule]]                         # main e chamada pela CRT na ABI da plataforma",
                   'match = "main"', f'abi = "{plat}"', "", "[[abi_rule]]                         # wrappers SysV",
@@ -471,18 +465,25 @@ def _toml(o: NewProjectOptions) -> str:
 
 
 def files_for(o: NewProjectOptions) -> dict[str, str]:
-    out = {
-        "CMakeLists.txt": _cmake(o),
-        "includes/platform.inc": _platform_inc(o),
-        f"src/{o.name if o.main_lang == 'c' else 'main'}.asm": _gui_asm(o) if o.kind == "gui" else _asm_file(o),
-        ".gitignore": "cmake-build-*/\nbuild-*/\n",
-    }
-    if o.main_lang == "c":
-        out["src/main.c"] = _main_c(o)
-    if o.use_wrapper:
-        out["wrapper/wrapper_sysv.c"] = _gui_wrapper_c(o) if o.kind == "gui" else _wrapper_c(o)
-    if o.kind == "gui":
-        out["includes/sdl.inc"] = _sdl_inc(o)
+    asm = f"src/{o.name if o.main_lang == 'c' else 'main'}.asm"
+    out = {"CMakeLists.txt": _cmake(o), ".gitignore": "cmake-build-*/\nbuild-*/\n"}
+    if o.use_platform_inc:
+        out["includes/platform.inc"] = _platform_inc(o)
+    if o.sample:
+        out[asm] = _gui_asm(o) if o.kind == "gui" else _asm_file(o)
+        if o.main_lang == "c":
+            out["src/main.c"] = _main_c(o)
+        if o.use_wrapper:
+            out["wrapper/wrapper_sysv.c"] = _gui_wrapper_c(o) if o.kind == "gui" else _wrapper_c(o)
+        if o.kind == "gui":
+            out["includes/sdl.inc"] = _sdl_inc(o)
+    else:
+        # projeto em branco: fontes vazios ja ligados no CMake; com platform.inc, so o %include
+        out[asm] = '%include "platform.inc"\n' if o.use_platform_inc else ""
+        if o.main_lang == "c":
+            out["src/main.c"] = ""
+        if o.use_wrapper:
+            out["wrapper/wrapper_sysv.c"] = ""
     if o.toml:
         out["asmdbg.toml"] = _toml(o)
     return out

@@ -708,7 +708,7 @@ public sealed partial class MainForm : Form
                 created = await _backend.Call("new_project", new
                 {
                     name = o.Name, location = o.Location, platforms = o.Platforms, main_lang = o.MainLang,
-                    wrapper = o.Wrapper, sample = o.Sample, git = o.Git, toml = o.Toml, kind = o.Kind,
+                    wrapper = o.Wrapper, sample = o.Sample, git = o.Git, toml = o.Toml, kind = o.Kind, platform_inc = o.PlatformInc,
                 }) as JsonObject;
                 return null;
             }

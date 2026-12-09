@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.45 (2026-12-09)
+Versão do documento: 1.46 (2026-12-09)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -36,8 +36,8 @@ Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplata
 | Ferramentas (P1) | asmdbg independente do CLion: por padrão usa ferramentas próprias (MinGW-w64/GCC, binutils, GDB, CMake, Ninja, NASM) baixadas na primeira vez que forem necessárias, de lançamentos oficiais com versão e SHA256 fixos, em `%LOCALAPPDATA%\asmdbg\toolchain`, com `licenses/` e link do fonte das versões GPL. Opção nas configurações "Usar as ferramentas do CLion" (só habilitada se o CLion for encontrado). Não copiar a pasta do CLion (o gdb dele é build da JetBrains) |
 | Pasta de build (P1) | `cmake-build-debug`, a mesma do CLion; se ela já tem CMakeCache com outro compilador/ninja/nasm, o asmdbg usa `cmake-build-asmdbg` e não toca na do CLion (os dois não se reconfiguram). Provedor único: o build nunca usa ferramenta do PATH |
 | Novo projeto (P2–P3) | O asmdbg é responsável pela configuração: projeto em branco recém-criado compila no Windows e no Linux sem intervenção do dev. Plataforma: Windows, Linux ou os dois. Linux = só o CMake pronto (elf64, PIE, `.note.GNU-stack`); compilar/rodar no Linux (WSL ou nativo) é do dev; o asmdbg não depura Linux e a UI continua só Windows |
-| Opções do novo projeto | Caixas de seleção (decisão de implementação é do dev): tipo CLI ou GUI (SDL3), arquivo de wrapper C SysV (padrão do Brick Smash: asm em SysV, wrapper só no Windows), sample (GUI: janela em branco com as funções SDL básicas no wrapper; sem sample, só cria os arquivos vazios ligados no CMake), main em C ou asm, git init, `asmdbg.toml` |
-| Modelo do novo projeto (P2) | `src/` (GLOB_RECURSE CONFIGURE_DEPENDS), `includes/platform.inc` (EXTCALL, ARG1-4/SHADOW sem wrapper, externs `_sysv` e ponte Win64->SysV com wrapper, `.note.GNU-stack`), `wrapper/wrapper_sysv.c` só no Windows, `LINKER_LANGUAGE C` (link pelo gcc mesmo só com .asm). Sem sample = main que devolve 0. Windows sem `-Fcv8` (o gdb não lê CodeView e o NASM 3.02 já quebrou com ele, S1); Linux com `-g -Fdwarf` e `-z noexecstack` |
+| Opções do novo projeto | Caixas de seleção (decisão de implementação é do dev): tipo CLI ou GUI (SDL3), arquivo de wrapper C SysV (asm em SysV, wrapper só no Windows), `platform.inc` opcional com ⓘ explicando (o sample traz junto), sample (GUI: janela em branco com as funções SDL básicas no wrapper; sem sample = projeto em branco: só configuração de build e fontes vazios ligados no CMake, nenhum código; decisão do usuário 2026-12-09), main em C ou asm, git init, `asmdbg.toml` |
+| Modelo do novo projeto (P2) | `src/` (GLOB_RECURSE CONFIGURE_DEPENDS), `includes/platform.inc` opcional (EXTCALL, ARG1-4/SHADOW sem wrapper, externs `_sysv` e ponte Win64->SysV com wrapper, `.note.GNU-stack`), `wrapper/wrapper_sysv.c` só no Windows, `LINKER_LANGUAGE C` (link pelo gcc mesmo só com .asm). Sem sample = fontes vazios (em branco). Windows sem `-Fcv8` (o gdb não lê CodeView e o NASM 3.02 já quebrou com ele, S1); Linux com `-g -Fdwarf` e `-z noexecstack` |
 | Visual da UI | Aprovado pelo usuário na sessão 7: direção "E · Outrun+Vetor" do mockup `docs/design/asmdbg Synthwave Layouts v2.html` (synthwave retro-futurista). Pele Outrun (sol listrado animado, logo cromado com reflexo, grade em perspectiva sob o código, linha do horizonte com pulso, linha atual em gradiente magenta→ciano com rastro a cada passo) + registradores em blocos de 2 colunas e coluna própria "Pilha · RSP" em torre por frame, ambos vindos da direção Vetor. Sol reage ao estado (parado / executando / crash / sem processo). Decoração e movimento desligáveis. Implementado no WinForms na U1 (sessão 8) |
 
 ## Ambiente verificado
@@ -413,7 +413,7 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.1.2.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.1.3.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -1529,3 +1529,16 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   em qualquer clique fora dele (filtro de mensagens enquanto aberta), na barra de título, com Esc,
   ao mover a janela ou ao trocar de janela. Harness confere abrir/fechar por clique, clique fora,
   barra de título e Esc. Instalador 0.1.2 regerado.
+- Ajuste (0.1.3, decisão do usuário): projeto sem exemplo agora é em branco de verdade. Gera só a
+  configuração de build (CMakeLists, .gitignore, asmdbg.toml com `known_externs = []`) e os fontes
+  vazios já ligados no CMake (`src/main.asm`, ou `src/main.c` + `src/<nome>.asm`, e
+  `wrapper/wrapper_sysv.c` vazio com wrapper); GUI sem exemplo não gera mais `sdl.inc`. O
+  `includes/platform.inc` virou opcional (`platform_inc` em NewProjectOptions/servidor,
+  `--platform-inc` na CLI, botão "platform.inc" + ⓘ no Novo projeto); o exemplo usa as macros, então
+  com Exemplo marcado ele vem junto (botão travado ligado). Em branco + platform.inc: o `.asm` vem
+  só com o `%include`. Ramos "sem sample" mortos dos geradores removidos.
+- Verificado: tests/test_newproject.py 42 ok (todas as combinações agora incluem em branco com e
+  sem platform.inc: 24 Windows compilam, rodam e param no breakpoint do .asm depois de
+  `_fill_blank` escrever o main mínimo que o dev escreveria; 24 Linux no WSL archlinux compilam sem
+  aviso, PIE e pilha não executável; 8 GUI no Windows e 8 no WSL). Harness C# (platform.inc travado
+  pelo exemplo, prévia "em branco", troca entre os dois ⓘ) ok.

@@ -23,16 +23,16 @@ Três peças:
 
 ### Instalador (Windows, sem pré-requisitos)
 
-`asmdbg-setup-0.1.2.exe` instala só para o usuário (sem administrador) em
+`asmdbg-setup-0.1.3.exe` instala só para o usuário (sem administrador) em
 `%LOCALAPPDATA%\Programs\asmdbg`, com atalho no Menu Iniciar e entrada em Aplicativos
 (desinstalar por lá ou `uninstall.exe /uninstall`). Leva junto a UI com o runtime do .NET e um Python
 3.14 embutido com o asmdbg; compilador, depurador, CMake, Ninja e NASM são baixados na primeira
-compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.1.2.exe /S
+compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.1.3.exe /S
 [/D=pasta] [/noshortcut]`; `uninstall.exe /uninstall /S [/purge]` (`/purge` apaga também
 `%LOCALAPPDATA%\asmdbg`, com as ferramentas e a documentação baixadas).
 
 Montar o instalador a partir do repositório (precisa só do SDK .NET 10): `python
-tools/build_dist.py` -> `dist/asmdbg-setup-0.1.2.exe`. O Python embutido é o pacote oficial da
+tools/build_dist.py` -> `dist/asmdbg-setup-0.1.3.exe`. O Python embutido é o pacote oficial da
 python.org com versão e SHA256 fixos em `tools/build_dist.py`.
 
 ### A partir do repositório
@@ -65,21 +65,26 @@ asmdbg tools build [pasta] [--clean]
 
 ```
 asmdbg new NOME [--dir PASTA] [--platform windows|linux|both] [--main asm|c] [--wrapper]
-                [--gui] [--no-sample] [--git] [--no-toml]
+                [--gui] [--no-sample] [--platform-inc] [--git] [--no-toml]
 ```
 
 Cria `PASTA/NOME` com `CMakeLists.txt`, `src/` (todo `.asm` e `.c` de lá entra no build sem editar o
-CMake: `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`), `includes/platform.inc` (o que muda entre os
-sistemas) e, conforme as opções, `wrapper/wrapper_sysv.c` e `asmdbg.toml`:
+CMake: `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`) e, conforme as opções, `includes/platform.inc`
+(o que muda entre os sistemas), `wrapper/wrapper_sysv.c` e `asmdbg.toml`:
 
-- Windows: objetos win64, `-DWIN32`; Linux: elf64, DWARF, chamadas externas pela PLT (`EXTCALL(f)`
-  vira `f wrt ..plt`; o gcc gera PIE por padrão), `.note.GNU-stack` e `-z noexecstack`.
+- Windows: objetos win64, `-DWIN32`; Linux: elf64, DWARF e `-z noexecstack` no link.
+- `--platform-inc` (botão platform.inc, com ⓘ explicando): `includes/platform.inc` com `bits 64`,
+  `default rel`, `EXTCALL(f)` (no Linux `f wrt ..plt`, porque o gcc gera PIE por padrão),
+  `.note.GNU-stack` e as macros de ABI abaixo. Opcional; o exemplo usa, então vem junto com ele.
 - Sem wrapper o asm usa a ABI da plataforma, com `ARG1..ARG4` e `SHADOW` em `platform.inc` para o
-  mesmo código servir nos dois sistemas. Com `--wrapper` (padrão do Brick Smash) o asm usa SysV nos
+  mesmo código servir nos dois sistemas. Com `--wrapper` o asm usa SysV nos
   dois; no Windows chama C pelas funções `*_sysv` do wrapper (só compilado no Windows) e o `main` em
   asm usa `SYSV_BRIDGE_ENTER/LEAVE` (guarda rdi, rsi e xmm6-xmm15, que a Win64 manda preservar).
-- `--no-sample`: só o esqueleto (main que devolve 0), já ligado no CMake. Com exemplo, imprime uma
-  linha com `puts`.
+- `--no-sample`: projeto em branco, sem nenhum código: só a configuração de build (CMake,
+  `.gitignore`, `asmdbg.toml`) e os fontes vazios já ligados no CMake (`src/main.asm`, ou
+  `src/main.c` + `src/NOME.asm`, e `wrapper/wrapper_sysv.c` com wrapper). O primeiro build só linka
+  depois que você escrever o `main`. Com `--platform-inc` o `.asm` vem só com o `%include`. Com
+  exemplo, imprime uma linha com `puts`.
 - `--gui` (botão Novo: Tipo "GUI (SDL3)"): projeto com SDL3 3.4.22. No Windows o CMake baixa o pacote
   oficial de desenvolvimento para MinGW (FetchContent, SHA256 fixo, uma vez por pasta de build) e
   copia a `SDL3.dll` para o lado do exe; no Linux usa o SDL3 do sistema e, se não houver, compila o

@@ -47,6 +47,28 @@ internal static partial class Program
             if (dlg.InfoOpen == fecha) throw new Exception($"info msg 0x{msg:X}: aberta={dlg.InfoOpen}");
             dlg.HideInfo();
         }
+        // platform.inc: opcional e informado; o exemplo traz junto (botao travado ligado)
+        if (!dlg.PlatformIncButton.Enabled || dlg.Current().PlatformInc || !dlg.PreviewText.Contains("em branco (sem código)"))
+            throw new Exception("em branco sem platform.inc: " + dlg.PreviewText);
+        Click(dlg.PlatformIncButton);
+        if (!dlg.Current().PlatformInc || !dlg.PlatformIncButton.Active || !dlg.PreviewText.Contains("em branco + platform.inc"))
+            throw new Exception("platform.inc marcado: " + dlg.PreviewText);
+        Click(dlg.PlatformIncButton);
+        Click(dlg.SampleButton);
+        if (dlg.PlatformIncButton.Enabled || !dlg.PlatformIncButton.Active || !dlg.Current().PlatformInc)
+            throw new Exception("exemplo devia trazer o platform.inc");
+        Click(dlg.SampleButton);
+        if (dlg.Current().PlatformInc) throw new Exception("sem exemplo volta a escolha do usuario (desligado)");
+        if (!NewProjectDialog.PlatformInfo.Contains("EXTCALL") || !NewProjectDialog.PlatformInfo.Contains("opcional"))
+            throw new Exception("texto do platform.inc");
+        Click(dlg.PlatformInfoButton);
+        if (dlg.OpenInfoButton != dlg.PlatformInfoButton) throw new Exception("info do platform.inc devia abrir");
+        Click(dlg.WrapperInfoButton);                   // trocar de ⓘ fecha um e abre o outro
+        if (dlg.OpenInfoButton != dlg.WrapperInfoButton) throw new Exception("troca de info");
+        dlg.HideInfo();
+        dlg.PerformLayout();
+        var row = dlg.SampleButton.Parent!;                // linha Opcoes inteira dentro da janela
+        if (row.Right > dlg.ClientSize.Width - 10) throw new Exception($"linha Opcoes estoura: {row.Right} > {dlg.ClientSize.Width}");
         Click(dlg.WindowsButton);                       // sem Windows o wrapper nao vale
         if (dlg.WrapperButton.Enabled || dlg.Current().Wrapper) throw new Exception("wrapper sem Windows");
         Click(dlg.LinuxButton);                         // nenhuma plataforma

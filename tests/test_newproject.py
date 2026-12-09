@@ -66,9 +66,17 @@ def test_files_layout(tmp_path):
     assert "wrapper/wrapper_sysv.c" not in lin and "-DWIN32" not in lin["CMakeLists.txt"]   # wrapper so vale no Windows
     assert 'format = "elf64"' in lin["asmdbg.toml"]
 
-    skel = files_for(_opts(tmp_path, sample=False, wrapper=True))
-    assert skel["src/main.asm"].rstrip().endswith("main:\n    xor eax, eax\n    ret")
-    assert "; extern puts_sysv" in skel["includes/platform.inc"]
+    # sem sample: projeto em branco (so configuracao de build, fontes vazios, nenhum codigo)
+    blank = files_for(_opts(tmp_path, sample=False, wrapper=True, main_lang="c"))
+    assert sorted(blank) == [".gitignore", "CMakeLists.txt", "asmdbg.toml", "src/demo.asm", "src/main.c",
+                             "wrapper/wrapper_sysv.c"]
+    assert blank["src/demo.asm"] == blank["src/main.c"] == blank["wrapper/wrapper_sysv.c"] == ""
+    assert "wrapper/wrapper_sysv.c" in blank["CMakeLists.txt"] and "known_externs = []" in blank["asmdbg.toml"]
+    assert sorted(files_for(_opts(tmp_path, sample=False))) == [".gitignore", "CMakeLists.txt", "asmdbg.toml", "src/main.asm"]
+    # platform.inc opcional (o sample sempre traz)
+    pi = files_for(_opts(tmp_path, sample=False, wrapper=True, platform_inc=True))
+    assert pi["src/main.asm"] == '%include "platform.inc"\n'
+    assert "%macro SYSV_BRIDGE_ENTER 0" in pi["includes/platform.inc"] and "extern puts" not in pi["includes/platform.inc"].replace("; exemplo: extern puts", "")
 
 
 def test_toml_matches_abi(tmp_path):
@@ -96,6 +104,24 @@ def test_cli_new_and_git(tmp_path):
 
 
 ALL = list(itertools.product((("windows",), ("windows", "linux"), ("linux",)), ("asm", "c"), (False, True), (True, False)))
+# (plataformas, main, wrapper, sample, platform_inc): sem sample, com e sem platform.inc
+ALLP = [(p, m, w, s, pi) for p, m, w, s in ALL for pi in ((True,) if s else (False, True))]
+
+
+def _fill_blank(o: NewProjectOptions) -> None:
+    """Projeto em branco: escreve o minimo que o dev escreveria (main que devolve 0), para provar que a
+    configuracao gerada compila, roda e depura."""
+    if o.sample:
+        return
+    inc = '%include "platform.inc"\n\n' if o.use_platform_inc else ""
+    fn = "main" if o.main_lang == "asm" else "asm_main"
+    src = o.root / "src"
+    (src / ("main.asm" if o.main_lang == "asm" else f"{o.name}.asm")).write_text(
+        f"{inc}global {fn}\n\nsection .text\n\n{fn}:\n    xor eax, eax\n    ret\n", newline="\n")
+    if o.main_lang == "c":
+        attr = ("#ifdef _WIN32\n#define SYSV __attribute__((sysv_abi))\n#else\n#define SYSV\n#endif\n\nextern SYSV int asm_main(void);\n"
+                if o.use_wrapper else "extern int asm_main(void);\n")
+        (src / "main.c").write_text(f"{attr}\nint main(void)\n{{\n    return asm_main();\n}}\n", newline="\n")
 
 
 @pytest.mark.skipif(NASM is None, reason="precisa de nasm")
@@ -103,25 +129,25 @@ ALL = list(itertools.product((("windows",), ("windows", "linux"), ("linux",)), (
 def test_every_generated_asm_assembles(tmp_path, fmt):
     """Todo .asm gerado monta sem aviso no formato de cada plataforma escolhida."""
     n = 0
-    for plats, main, wrapper, sample in ALL:
+    for plats, main, wrapper, sample, pinc in ALLP:
         if ("windows" if fmt == "win64" else "linux") not in plats:
             continue
-        o = _opts(tmp_path / f"{len(plats)}{main}{int(wrapper)}{int(sample)}", platforms=plats, main_lang=main,
-                  wrapper=wrapper, sample=sample)
+        o = _opts(tmp_path / f"{len(plats)}{main}{int(wrapper)}{int(sample)}{int(pinc)}", platforms=plats, main_lang=main,
+                  wrapper=wrapper, sample=sample, platform_inc=pinc)
         create(o)
         for asm in (o.root / "src").glob("*.asm"):
             args = [NASM, "-f", fmt, "-I", str(o.root / "includes") + "/", "-o", str(tmp_path / "x.o"), str(asm)]
             if fmt == "win64":
                 args.insert(1, "-DWIN32")
             r = subprocess.run(args, capture_output=True, text=True)
-            assert r.returncode == 0 and not r.stderr.strip(), (plats, main, wrapper, sample, r.stderr)
+            assert r.returncode == 0 and not r.stderr.strip(), (plats, main, wrapper, sample, pinc, r.stderr)
             n += 1
-    assert n == 16
+    assert n == 24
 
 
 # ---------------------------------------------------------------- criterio da P2 (ferramentas reais)
 
-WINDOWS = [c for c in ALL if "windows" in c[0]]
+WINDOWS = [c for c in ALLP if "windows" in c[0]]
 
 
 def _xor_line(asm: Path) -> int:
@@ -129,15 +155,17 @@ def _xor_line(asm: Path) -> int:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="so Windows")
-@pytest.mark.parametrize("plats, main, wrapper, sample", WINDOWS,
-                         ids=[f"{'+'.join(p)}-{m}-{'wrap' if w else 'nowrap'}-{'sample' if s else 'skel'}" for p, m, w, s in WINDOWS])
-def test_generated_project_builds_runs_and_stops_on_asm_breakpoint(tmp_path, plats, main, wrapper, sample):
+@pytest.mark.parametrize("plats, main, wrapper, sample, pinc", WINDOWS,
+                         ids=[f"{'+'.join(p)}-{m}-{'wrap' if w else 'nowrap'}-{'sample' if s else 'blank'}{'-pinc' if pi and not s else ''}"
+                              for p, m, w, s, pi in WINDOWS])
+def test_generated_project_builds_runs_and_stops_on_asm_breakpoint(tmp_path, plats, main, wrapper, sample, pinc):
     ts = toolchain.resolve()
     if not ts.ready:
         pytest.skip("ferramentas nao instaladas")
     o = _opts(tmp_path, name="proj", platforms=plats, main_lang=main, wrapper=wrapper, sample=sample,
-              toml=sample, git=False)                                    # metade sem asmdbg.toml (autodeteccao)
+              platform_inc=pinc, toml=sample, git=False)                 # metade sem asmdbg.toml (autodeteccao)
     info = create(o)
+    _fill_blank(o)
     out: list[str] = []
     bd = cmakebuild.build(o.root, ts, out=out.append)
     exe = bd / "proj.exe"
@@ -178,10 +206,11 @@ def test_generated_linux_projects_build_and_run_in_wsl(tmp_path):
     """Lado Linux (verificacao, nao recurso): cada combinacao com Linux compila sem aviso, roda,
     sai PIE e com a pilha nao executavel."""
     script = ["set -u"]
-    combos = [c for c in ALL if "linux" in c[0]]
-    for k, (plats, main, wrapper, sample) in enumerate(combos):
-        o = _opts(tmp_path, name=f"l{k}", platforms=plats, main_lang=main, wrapper=wrapper, sample=sample)
+    combos = [c for c in ALLP if "linux" in c[0]]
+    for k, (plats, main, wrapper, sample, pinc) in enumerate(combos):
+        o = _opts(tmp_path, name=f"l{k}", platforms=plats, main_lang=main, wrapper=wrapper, sample=sample, platform_inc=pinc)
         create(o)
+        _fill_blank(o)
         wp = "/mnt/" + str(o.root)[0].lower() + str(o.root)[2:].replace("\\", "/")
         b = f"/tmp/asmdbg_p2_{k}"
         script.append(
@@ -195,8 +224,8 @@ def test_generated_linux_projects_build_and_run_in_wsl(tmp_path):
     wsh = "/mnt/" + str(sh)[0].lower() + str(sh)[2:].replace("\\", "/")
     r = subprocess.run(["wsl", "-d", "archlinux", "--", "bash", "-l", wsh], capture_output=True, text=True, timeout=600)
     rows = [l for l in r.stdout.splitlines() if l.startswith("R ")]
-    assert len(rows) == len(combos) == 16, r.stdout + r.stderr
-    for row, (plats, main, wrapper, sample) in zip(rows, combos):
+    assert len(rows) == len(combos) == 24, r.stdout + r.stderr
+    for row, (plats, main, wrapper, sample, pinc) in zip(rows, combos):
         want = "out=Ola do asm!" if sample else "out= "
         assert "build=0 warn=0" in row and want in row and "run=0" in row and "stack=1" in row and "pie=1" in row, \
             (row, plats, main, wrapper, sample)
@@ -260,9 +289,9 @@ def test_gui_files(tmp_path):
     assert "SYSV bool SDL_CreateWindowAndRenderer_sysv(" in w["wrapper/wrapper_sysv.c"] and "#include <SDL3/SDL.h>" in w["wrapper/wrapper_sysv.c"]
     assert "%define SDL_Init                     SDL_Init_sysv" in w["includes/sdl.inc"]
     assert "mov r8, rax" in w["src/demo.asm"] and "SET_ARG5" not in w["src/demo.asm"]
-    skel = files_for(_opts(tmp_path, kind="gui", sample=False, wrapper=True))
-    assert skel["src/main.asm"].rstrip().endswith("main:\n    xor eax, eax\n    ret")
-    assert "; extern SDL_Init_sysv" in skel["includes/sdl.inc"] and "/* exemplo:" in skel["wrapper/wrapper_sysv.c"]
+    blank = files_for(_opts(tmp_path, kind="gui", sample=False, wrapper=True))
+    assert sorted(blank) == [".gitignore", "CMakeLists.txt", "asmdbg.toml", "src/main.asm", "wrapper/wrapper_sysv.c"]
+    assert blank["src/main.asm"] == blank["wrapper/wrapper_sysv.c"] == "" and "SDL3::SDL3" in blank["CMakeLists.txt"]
     lin = files_for(_opts(tmp_path, kind="gui", platforms=("linux",)))
     assert "mingw" not in lin["CMakeLists.txt"] and "find_package(SDL3 CONFIG QUIET)" in lin["CMakeLists.txt"]
 
@@ -298,6 +327,7 @@ def test_gui_project_builds_and_opens_window(tmp_path, main, wrapper, sample):
         pytest.skip("ferramentas nao instaladas")
     o = _opts(tmp_path, name="jogo", platforms=("windows", "linux"), main_lang=main, wrapper=wrapper, sample=sample, kind="gui")
     create(o)
+    _fill_blank(o)
     out: list[str] = []
     try:
         bd = cmakebuild.build(o.root, ts, out=out.append)
@@ -330,6 +360,7 @@ def test_gui_projects_build_and_run_in_wsl(tmp_path):
     for k, (plats, main, wrapper, sample) in enumerate(combos):
         o = _opts(tmp_path, name=f"g{k}", platforms=plats, main_lang=main, wrapper=wrapper, sample=sample, kind="gui")
         create(o)
+        _fill_blank(o)
         wp = "/mnt/" + str(o.root)[0].lower() + str(o.root)[2:].replace("\\", "/")
         b = f"/tmp/asmdbg_p3_{k}"
         script.append(f"rm -rf {b}; cmake -S '{wp}' -B {b} -G Ninja >/dev/null 2>&1 && cmake --build {b} > {b}.log 2>&1; "

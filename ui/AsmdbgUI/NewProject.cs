@@ -5,7 +5,7 @@ namespace AsmdbgUI;
 
 /// <summary>Opcoes do novo projeto (P2), na forma que o servidor (new_project) recebe.</summary>
 public sealed record NewProjectOptions(string Name, string Location, string[] Platforms, string MainLang, bool Wrapper,
-    bool Sample, bool Git, bool Toml, string Kind = "cli")
+    bool Sample, bool Git, bool Toml, string Kind = "cli", bool PlatformInc = false)
 {
     public string Root => Path.Combine(Location, Name);
 }
@@ -19,7 +19,7 @@ public sealed class NewProjectDialog : Form
     private readonly TextBox _name = new(), _dir = new();
     private readonly NeonButton _browse = new("…", ""), _win = new("", "Windows"), _linux = new("", "Linux"),
         _mainAsm = new("", "main em asm"), _mainC = new("", "main em C"), _wrapper = new("", "Wrapper C SysV"),
-        _wrapperInfo = new("ⓘ", ""),
+        _wrapperInfo = new("ⓘ", ""), _platform = new("", "platform.inc"), _platformInfo = new("ⓘ", ""),
         _cli = new("", "CLI (console)"), _gui = new("", "GUI (SDL3)"),
         _sample = new("", "Exemplo"), _git = new("", "git init"), _toml = new("", "asmdbg.toml"),
         _create = new("✚", "Criar"), _cancel = new("", "Cancelar");
@@ -37,6 +37,18 @@ public sealed class NewProjectDialog : Form
         "passam por funções *_sysv em wrapper/wrapper_sysv.c, que recebem os argumentos em SysV e chamam a função real em Win64; " +
         "esse arquivo só é compilado no Windows. No Linux o asm chama as funções direto.\n\n" +
         "Sem o wrapper, o asm usa a convenção de cada plataforma. Só vale com Windows marcado.";
+
+    /// <summary>Texto do botao de info ao lado do platform.inc.</summary>
+    public const string PlatformInfo =
+        "O que é o platform.inc\n\n" +
+        "Um arquivo includes/platform.inc com o que muda entre Windows e Linux, para o mesmo .asm montar nos dois: " +
+        "bits 64 e default rel; EXTCALL(f), que no Linux chama funções de biblioteca pela PLT (wrt ..plt, exigido em PIE); " +
+        "a seção .note.GNU-stack no Linux; e, conforme o wrapper, as macros ARG1..ARG4 e SHADOW (registradores dos " +
+        "argumentos e shadow space de cada plataforma) ou a ponte que o main em asm usa para entrar em SysV no Windows.\n\n" +
+        "É opcional: sem ele, isso fica por sua conta no seu código. O exemplo usa essas macros, então com Exemplo " +
+        "marcado ele vem junto.";
+
+    private bool _platformChosen;
 
     public NewProjectDialog(Func<NewProjectOptions, Task<string?>> create, string location)
     {
@@ -61,8 +73,8 @@ public sealed class NewProjectDialog : Form
         Row("Tipo", Flow(_cli, _gui));
         Row("Plataformas", Flow(_win, _linux));
         Row("main", Flow(_mainAsm, _mainC));
-        _wrapperInfo.Width = Theme.S(28);
-        Row("Opções", Flow(_wrapper, _wrapperInfo, _sample));
+        _wrapperInfo.Width = _platformInfo.Width = Theme.S(28);
+        Row("Opções", Flow(_wrapper, _wrapperInfo, _platform, _platformInfo, _sample));
         Row("", Flow(_git, _toml));
         _preview.Font = Theme.UiSmall;
         _preview.ForeColor = Theme.Mut;
@@ -76,6 +88,7 @@ public sealed class NewProjectDialog : Form
         _mainAsm.Click += (_, _) => { _mainAsm.Active = true; _mainC.Active = false; Changed(); };
         _mainC.Click += (_, _) => { _mainC.Active = true; _mainAsm.Active = false; Changed(); };
         foreach (var b in new[] { _wrapper, _sample, _git, _toml }) b.Click += (_, _) => Toggle(b);
+        _platform.Click += (_, _) => { _platformChosen = !_platformChosen; Changed(); };
         _browse.Click += (_, _) =>
         {
             using var dlg = new FolderBrowserDialog { Description = "Pasta onde o projeto será criado", UseDescriptionForTitle = true, SelectedPath = _dir.Text };
@@ -94,12 +107,15 @@ public sealed class NewProjectDialog : Form
         var tip = Theme.MakeToolTip();
         tip.SetToolTip(_wrapper, WrapperInfo);
         tip.SetToolTip(_wrapperInfo, WrapperInfo);
+        tip.SetToolTip(_platform, PlatformInfo);
+        tip.SetToolTip(_platformInfo, PlatformInfo);
         _infoTip = tip;
-        _wrapperInfo.Click += (_, _) => { if (InfoOpen) HideInfo(); else ShowInfo(); };
+        _wrapperInfo.Click += (_, _) => ToggleInfo(_wrapperInfo, WrapperInfo);
+        _platformInfo.Click += (_, _) => ToggleInfo(_platformInfo, PlatformInfo);
         Deactivate += (_, _) => HideInfo();
         Move += (_, _) => HideInfo();
         FormClosed += (_, _) => HideInfo();
-        tip.SetToolTip(_sample, "Com exemplo: CLI imprime uma linha com puts; GUI abre uma janela em branco com o laço de eventos do SDL3. Sem: só o esqueleto (main que devolve 0), já ligado no CMake.");
+        tip.SetToolTip(_sample, "Com exemplo: CLI imprime uma linha com puts; GUI abre uma janela em branco com o laço de eventos do SDL3 (traz o platform.inc). Sem: projeto em branco, só a configuração de build e os fontes vazios já ligados no CMake, sem nenhum código.");
         tip.SetToolTip(_gui, "SDL3 obtido pelo CMake: no Windows o pacote oficial para MinGW (SHA256 fixo, DLL copiada para o lado do exe); no Linux o do sistema ou, sem ele, o fonte oficial");
         tip.SetToolTip(_toml, "Grava o asmdbg.toml com a ABI do projeto (sem ele o asmdbg detecta sozinho)");
         HandleCreated += (_, _) => Theme.DarkTitleBar(this);
@@ -117,17 +133,29 @@ public sealed class NewProjectDialog : Form
     public NeonButton MainCButton => _mainC;
     public NeonButton WrapperButton => _wrapper;
     public NeonButton WrapperInfoButton => _wrapperInfo;
+    public NeonButton PlatformIncButton => _platform;
+    public NeonButton PlatformInfoButton => _platformInfo;
 
     private ToolTip? _infoTip;
     private ClickOutside? _infoCloser;
+    private NeonButton? _infoBtn;
 
-    /// <summary>Info do wrapper aberta pelo clique (fecha ao clicar fora, Esc, de novo no ⓘ ou ao sair da janela).</summary>
+    /// <summary>Info aberta pelo clique num ⓘ (fecha ao clicar fora, Esc, de novo no ⓘ ou ao sair da janela).</summary>
     public bool InfoOpen => _infoCloser != null;
+    public NeonButton? OpenInfoButton => _infoBtn;
 
-    private void ShowInfo()
+    private void ToggleInfo(NeonButton btn, string text)
     {
-        if (_infoTip == null || InfoOpen) return;
-        _infoTip.Show(WrapperInfo, _wrapperInfo, 0, _wrapperInfo.Height + Theme.S(4));
+        bool same = _infoBtn == btn;
+        HideInfo();
+        if (!same) ShowInfo(btn, text);
+    }
+
+    private void ShowInfo(NeonButton btn, string text)
+    {
+        if (_infoTip == null) return;
+        _infoTip.Show(text, btn, 0, btn.Height + Theme.S(4));
+        _infoBtn = btn;
         _infoCloser = new ClickOutside(this);
         Application.AddMessageFilter(_infoCloser);
     }
@@ -137,7 +165,8 @@ public sealed class NewProjectDialog : Form
         if (_infoCloser == null) return;
         Application.RemoveMessageFilter(_infoCloser);
         _infoCloser = null;
-        _infoTip?.Hide(_wrapperInfo);
+        if (_infoBtn != null) _infoTip?.Hide(_infoBtn);
+        _infoBtn = null;
     }
 
     /// <summary>Fecha a info em qualquer clique fora do ⓘ (o clique no ⓘ fica com o Click, que alterna) ou Esc.</summary>
@@ -148,7 +177,7 @@ public sealed class NewProjectDialog : Form
             const int WM_KEYDOWN = 0x100, WM_LBUTTONDOWN = 0x201, WM_RBUTTONDOWN = 0x204, WM_MBUTTONDOWN = 0x207,
                 WM_NCLBUTTONDOWN = 0xA1, WM_NCRBUTTONDOWN = 0xA4;
             bool click = m.Msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_NCLBUTTONDOWN or WM_NCRBUTTONDOWN;
-            if (click && !(m.Msg == WM_LBUTTONDOWN && m.HWnd == dlg._wrapperInfo.Handle)) dlg.BeginInvoke(dlg.HideInfo);
+            if (click && !(m.Msg == WM_LBUTTONDOWN && dlg._infoBtn != null && m.HWnd == dlg._infoBtn.Handle)) dlg.BeginInvoke(dlg.HideInfo);
             else if (m.Msg == WM_KEYDOWN && (Keys)(int)m.WParam == Keys.Escape) { dlg.BeginInvoke(dlg.HideInfo); return true; }
             return false;
         }
@@ -186,7 +215,8 @@ public sealed class NewProjectDialog : Form
         if (_win.Active) plats.Add("windows");
         if (_linux.Active) plats.Add("linux");
         return new NewProjectOptions(_name.Text.Trim(), _dir.Text.Trim(), [.. plats], _mainC.Active ? "c" : "asm",
-            _wrapper.Active && _win.Active, _sample.Active, _git.Active, _toml.Active, _gui.Active ? "gui" : "cli");
+            _wrapper.Active && _win.Active, _sample.Active, _git.Active, _toml.Active, _gui.Active ? "gui" : "cli",
+            _platformChosen || _sample.Active);
     }
 
     /// <summary>Erro de preenchimento (o que o servidor tambem recusaria), ou null.</summary>
@@ -202,9 +232,11 @@ public sealed class NewProjectDialog : Form
     private void Changed()
     {
         _wrapper.Enabled = _win.Active;
+        _platform.Enabled = !_sample.Active;                // o exemplo usa as macros: vem junto
+        _platform.Active = _platformChosen || _sample.Active;
         var o = Current();
         string abi = !o.Platforms.Contains("windows") ? "asm em SysV" : o.Wrapper ? "asm em SysV, wrappers C no Windows" : "asm na ABI da plataforma";
-        _preview.Text = $"{o.Root}\n{(o.Kind == "gui" ? "GUI SDL3 · " : "")}{string.Join(" + ", o.Platforms.Select(p => p == "windows" ? "Windows (win64)" : "Linux (elf64, PIE)"))} · {abi}";
+        _preview.Text = $"{o.Root}\n{(o.Kind == "gui" ? "GUI SDL3 · " : "")}{string.Join(" + ", o.Platforms.Select(p => p == "windows" ? "Windows (win64)" : "Linux (elf64, PIE)"))} · {abi} · {(o.Sample ? "com exemplo" : o.PlatformInc ? "em branco + platform.inc" : "em branco (sem código)")}";
         _error.Text = Validate(o) ?? "";
         _create.Enabled = _error.Text.Length == 0;
     }
@@ -233,8 +265,8 @@ public sealed class NewProjectDialog : Form
             y += h + Theme.S(10);
         }
         int w = ClientSize.Width - 2 * x0;
-        _preview.Bounds = new Rectangle(x0, y + Theme.S(4), w, Theme.S(40));
-        _error.Bounds = new Rectangle(x0, y + Theme.S(48), w, Theme.S(36));
+        _preview.Bounds = new Rectangle(x0, y + Theme.S(4), w, Theme.S(58));    // pasta + resumo (pode quebrar)
+        _error.Bounds = new Rectangle(x0, y + Theme.S(64), w, Theme.S(36));
         int by = ClientSize.Height - Theme.S(20) - _create.Height;
         _create.Location = new Point(ClientSize.Width - x0 - _create.Width, by);
         _cancel.Location = new Point(_create.Left - Theme.S(8) - _cancel.Width, by);
