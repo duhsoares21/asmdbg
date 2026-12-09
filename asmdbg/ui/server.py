@@ -23,7 +23,13 @@ from asmdbg.config import (SUPPRESS_FILE, ProjectConfig, merge_suppress, read_lo
 
 EXEC_CMDS = {"run", "start", "cont", "step", "next", "stepi", "nexti", "finish", "align_check"}
 # so leitura e independentes do gdb: atendidos na hora, mesmo com o programa rodando
-INLINE_CMDS = {"interrupt", "docs_status", "docs_search", "docs_page", "docs_lookup", "tools_status", "tools_provider"}
+INLINE_CMDS = {"interrupt", "docs_status", "docs_search", "docs_page", "docs_lookup", "tools_status", "tools_provider",
+               "run_nodebug", "run_settings"}
+
+
+def _new_console() -> bool:
+    """Programa em console proprio (padrao); ASMDBG_NEW_CONSOLE=0 desliga (testes sem janelas)."""
+    return os.environ.get("ASMDBG_NEW_CONSOLE", "1") != "0"
 
 
 def _loc(f) -> dict:
@@ -313,9 +319,67 @@ class Server:
         if self.session is None:
             if self.program is None:
                 raise ValueError("escolha o executavel (Abrir executavel)")
-            self.session = Session(self.program, self.args, config=self.config)
+            self.session = Session(self.program, self._run_args(), cwd=self._run_cwd(), config=self.config,
+                                   new_console=_new_console())
             self.session.on_event = self._on_gdb_event
         return self.session
+
+    # ------------------------------------------------------------ execucao do programa (E3)
+    def _run_args(self) -> list[str]:
+        if self.args:
+            return list(self.args)
+        return list(self.config.args) if self.config is not None else []
+
+    def _run_cwd(self) -> Path | None:
+        if self.config is not None and self.config.workdir is not None:
+            return self.config.workdir
+        return None   # pasta do executavel
+
+    def cmd_run_settings(self, args: list[str] | None = None, workdir: str | None = None, save: bool = False) -> dict:
+        """Le (sem save) ou grava em .asmdbg/run.toml os argumentos e a pasta de trabalho do programa."""
+        from asmdbg.config import RUN_FILE, write_local_run
+
+        if save:
+            if self.config is None:
+                raise ValueError("abra um projeto (pasta ou asmdbg.toml) para salvar argumentos")
+            root = self.config.root
+            wd = (workdir or "").strip()
+            if wd:
+                p = Path(wd) if Path(wd).is_absolute() else root / wd
+                if not p.is_dir():
+                    raise ValueError(f"pasta de trabalho nao existe: {p}")
+                wd = os.path.relpath(p, root) if p.drive.lower() == root.drive.lower() else str(p)
+            write_local_run(root, list(args or []), wd or None)
+            self.config.args = list(args or [])
+            self.config.workdir = (root / wd).resolve() if wd else None
+            self.args = []
+            if self.session is not None and self.session.state != "running":
+                self._close_session()         # proxima execucao ja usa os valores novos
+        cwd = self._run_cwd() or (self.program.parent if self.program else None)
+        return {"args": self._run_args(), "workdir": str(self._run_cwd()) if self._run_cwd() else "",
+                "effective_cwd": str(cwd) if cwd else "", "file": RUN_FILE}
+
+    def cmd_run_nodebug(self) -> dict:
+        """Executa sem o gdb, com console proprio; o codigo de saida chega no evento program_exited."""
+        import subprocess
+
+        from asmdbg.toolchain import resolve
+
+        if self.program is None:
+            raise ValueError("escolha o executavel (Abrir executavel)")
+        cwd = self._run_cwd() or self.program.parent
+        flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0) if _new_console() else 0
+        proc = subprocess.Popen([str(self.program), *self._run_args()], cwd=str(cwd), env=resolve().env(),
+                                creationflags=flags)
+        self._send({"event": "program_started", "pid": proc.pid, "program": str(self.program)})
+
+        def wait() -> None:
+            code = proc.wait()
+            self._send({"event": "program_exited", "pid": proc.pid, "code": code,
+                        "hex": f"0x{code & 0xFFFFFFFF:08X}"})
+
+        threading.Thread(target=wait, daemon=True).start()
+        return {"pid": proc.pid, "cwd": str(cwd), "args": self._run_args()}
 
     def _insert(self, file: str, line: int) -> str | None:
         s = self.session

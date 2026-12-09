@@ -48,6 +48,36 @@ def write_local_suppress(root: Path, table: dict[str, str]) -> Path:
     return p
 
 
+# Argumentos e pasta de trabalho do programa editados pela UI (E3); valem por cima dos do asmdbg.toml.
+RUN_FILE = ".asmdbg/run.toml"
+
+
+def read_local_run(root: Path) -> dict:
+    p = Path(root) / RUN_FILE
+    if not p.is_file():
+        return {}
+    with p.open("rb") as f:
+        data = tomllib.load(f)
+    out: dict = {}
+    if isinstance(data.get("args"), list):
+        out["args"] = [str(a) for a in data["args"]]
+    if isinstance(data.get("workdir"), str):
+        out["workdir"] = data["workdir"]
+    return out
+
+
+def write_local_run(root: Path, args: list[str], workdir: str | None) -> Path:
+    p = Path(root) / RUN_FILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["# Execucao do programa pela UI do asmdbg (argumentos e pasta de trabalho).",
+             "# Vale por cima de args/workdir do asmdbg.toml; workdir relativo a raiz do projeto.",
+             "args = [" + ", ".join(_toml_str(a) for a in args) + "]"]
+    if workdir:
+        lines.append(f"workdir = {_toml_str(workdir)}")
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return p
+
+
 @dataclass(frozen=True)
 class AbiRule:
     match: str  # padrao fnmatch sobre o nome do simbolo chamado
@@ -81,6 +111,8 @@ class ProjectConfig:
     nasm_flags: list[str] = field(default_factory=list)
     cwd: Path | None = None  # diretorio de trabalho do NASM para 'sources' (padrao: root)
     program: Path | None = None  # executavel para depurar (asmdbg run/ui)
+    args: list[str] = field(default_factory=list)  # argumentos do programa (E3)
+    workdir: Path | None = None  # pasta de trabalho do programa (padrao: a do executavel)
 
     @property
     def nasm_format(self) -> str:
@@ -106,6 +138,7 @@ class ProjectConfig:
         build_dir = data.get("build_dir")
         sup_config = {str(k): str(v) for k, v in data.get("suppress", {}).items()}
         sup_local = read_local_suppress(root)
+        local_run = read_local_run(root)
         return cls(
             root=root.resolve(),
             build_dir=(root / build_dir).resolve() if build_dir else None,
@@ -128,6 +161,8 @@ class ProjectConfig:
             nasm_flags=[str(f) for f in data.get("nasm_flags", [])],
             cwd=(root / data["cwd"]).resolve() if data.get("cwd") else None,
             program=(root / data["program"]).resolve() if data.get("program") else None,
+            args=[str(a) for a in (local_run["args"] if "args" in local_run else data.get("args", []))],
+            workdir=(root / wd).resolve() if (wd := local_run.get("workdir", data.get("workdir"))) else None,
         )
 
     @classmethod

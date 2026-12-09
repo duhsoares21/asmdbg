@@ -101,6 +101,8 @@ public sealed partial class MainForm : Form
         var save = B("⤓", "Salvar", "Salvar arquivo atual (Ctrl+S)", SaveCurrentFile, "", 1);
         _btnRebuild = B("⟳", "Compilar", "Limpar e compilar: limpa os artefatos do CMake e recompila o projeto", RebuildProject, "", 1);
         _btnRun = B("▶", "Executar", "Executar (compila antes o que mudou) / continuar (F5)", () => _stopped ? Exec("cont") : RunWithBuild(), "F5", 6, prime: true);
+        var runNoDbg = B("▷", "Sem depurar", "Executar sem o depurador, no console do programa (Ctrl+F5); compila antes o que mudou", RunNoDebug, "^F5", 1);
+        var runCfg = B("⚙", "Execução", "Argumentos e pasta de trabalho do programa", RunSettings, "", 0);
         _btnRestart = B("↻", "Reiniciar", "Compilar o que mudou e iniciar do começo", RunWithBuild, "", 0);
         _btnPause = B("❚❚", "Pausar", "Interromper o programa", Pause, "", 0);
         _btnStop = B("■", "Parar", "Encerrar o processo (Shift+F5)", () => Exec("kill"), "", 0);
@@ -117,7 +119,7 @@ public sealed partial class MainForm : Form
         var docsBtn = B("?", "Docs", "Documentação offline (NASM, C, SDL3 e Win32); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
         _top.SetGroups([
             [newProj, open, openExe, check, save, _btnRebuild],
-            [_btnRun, _btnRestart, _btnPause, _btnStop],
+            [_btnRun, runNoDbg, _btnRestart, _btnPause, _btnStop, runCfg],
             [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI],
             [alignBtn, attach, clion, regMap, toolsBtn, docsBtn],
         ]);
@@ -647,6 +649,14 @@ public sealed partial class MainForm : Form
             case "log":
                 Log(ev["text"]?.GetValue<string>() ?? "");
                 break;
+            case "program_exited":
+            {
+                int code = ev["code"]?.GetValue<int>() ?? 0;
+                string msg = $"[programa] terminou com código {code}" + (code < 0 || code > 255 ? $" ({ev["hex"]?.GetValue<string>()})" : "");
+                Log(msg);
+                SetState(msg[11..]);
+                break;
+            }
         }
     }
 
@@ -1188,6 +1198,39 @@ public sealed partial class MainForm : Form
         }
         if (_program == null) { SetState("sem executável para rodar"); return; }
         await Exec("run");
+    }
+
+    /// <summary>Executar sem depurar (Ctrl+F5): compila o que mudou e roda o programa no console dele,
+    /// sem o gdb; o codigo de saida chega pelo evento program_exited.</summary>
+    private async Task RunNoDebug()
+    {
+        if (_backend == null) return;
+        if (IsCMakeProject)
+        {
+            await StopSessionForBuild();
+            SaveAllDirty();
+            if (!await BuildAsync(clean: false)) return;
+        }
+        if (_program == null) { SetState("sem executável para rodar"); return; }
+        var res = await _backend.Call("run_nodebug") as JsonObject;
+        string args = ArgLine.Join(res?["args"]?.AsArray().Select(a => a?.GetValue<string>() ?? "") ?? []);
+        Log($"[programa] {Path.GetFileName(_program)} {args}  (pasta: {res?["cwd"]?.GetValue<string>()}, pid {res?["pid"]})");
+        SetState("executando sem depurador (console do programa)…");
+    }
+
+    /// <summary>Argumentos e pasta de trabalho do programa (.asmdbg/run.toml).</summary>
+    private async Task RunSettings()
+    {
+        if (_backend == null) return;
+        var cur = await _backend.Call("run_settings") as JsonObject;
+        var args = cur?["args"]?.AsArray().Select(a => a?.GetValue<string>() ?? "").ToList() ?? [];
+        using var dlg = new RunSettingsDialog(args, cur?["workdir"]?.GetValue<string>() ?? "", cur?["effective_cwd"]?.GetValue<string>() ?? "?",
+            async (a, wd) =>
+            {
+                try { await _backend.Call("run_settings", new { args = a, workdir = wd, save = true }); return null; }
+                catch (BackendException ex) { return ex.Message; }
+            });
+        if (dlg.ShowDialog(this) == DialogResult.OK) { Log($"[programa] argumentos: {ArgLine.Join(dlg.SavedArgs ?? [])}"); SetState("execução: argumentos salvos"); }
     }
 
     /// <summary>O executavel em depuracao fica travado: o linker nao consegue sobrescreve-lo.</summary>
@@ -1756,6 +1799,7 @@ public sealed partial class MainForm : Form
         Func<Task>? act = e.KeyCode switch
         {
             Keys.S when e.Control => SaveCurrentFile,
+            Keys.F5 when e.Control => RunNoDebug,
             Keys.F5 when e.Shift => () => Exec("kill"),
             Keys.F5 => () => _stopped ? Exec("cont") : RunWithBuild(),
             Keys.F10 => () => Exec("next"),

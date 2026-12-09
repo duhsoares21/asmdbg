@@ -61,6 +61,14 @@ class Stop:
         return self.reason == "signal-received" and self.signal in ("SIGSEGV", "SIGILL", "SIGFPE", "SIGBUS", "SIGABRT")
 
 
+def _exit_code(v) -> int | None:
+    """exit-code do MI vem em octal ("011" = 9; sem o zero inicial, como "1", tambem e octal)."""
+    try:
+        return int(str(v), 8)
+    except ValueError:
+        return _int(v)
+
+
 def _int(v) -> int | None:
     if v is None:
         return None
@@ -73,7 +81,7 @@ def _int(v) -> int | None:
 
 class Session:
     def __init__(self, program: Path, args: list[str] | None = None, cwd: Path | None = None,
-                 gdb: str | None = None, config: ProjectConfig | None = None):
+                 gdb: str | None = None, config: ProjectConfig | None = None, new_console: bool = False):
         self.program = Path(program).resolve()
         self.cwd = Path(cwd).resolve() if cwd else self.program.parent
         self.mi = GdbMI(gdb, str(self.cwd))
@@ -93,6 +101,10 @@ class Session:
                 self.mi.command(c)
             except MIError:
                 pass
+        if new_console and os.name == "nt":
+            # console proprio para o programa: stdin/stdout dele nao sao os pipes do gdb (sem isso um
+            # scanf lia os comandos MI e a saida se misturava com a do gdb)
+            self.mi.command("-gdb-set new-console on")
         self.mi.command("-file-exec-and-symbols " + mi_quote(str(self.program)))
         self.mi.command("-environment-cd " + mi_quote(str(self.cwd)))
         if args:
@@ -138,7 +150,7 @@ class Session:
         d = rec.data
         frame = d.get("frame", {}) or {}
         st = Stop(d.get("reason", "unknown"), d.get("signal-name"), d.get("signal-meaning"), _int(frame.get("addr")),
-                  frame.get("func"), _int(d.get("exit-code", "0")) if str(d.get("reason", "")).startswith("exited") else None,
+                  frame.get("func"), _exit_code(d.get("exit-code", "0")) if str(d.get("reason", "")).startswith("exited") else None,
                   d.get("bkptno"), d)
         self.state = "exited" if st.exited else "stopped"
         self.last_stop = st

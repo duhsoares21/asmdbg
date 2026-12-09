@@ -1,6 +1,11 @@
 import sys
 from pathlib import Path
 
+# Programa depurado sem console proprio nos testes (sem janelas abrindo); os testes da E3 ligam.
+import os  # noqa: E402
+
+os.environ["ASMDBG_NEW_CONSOLE"] = "0"
+
 # Permite "import corpus_lib" e "import asmdbg" sem instalar o pacote.
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent.parent))

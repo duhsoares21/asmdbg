@@ -254,10 +254,16 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   então executa o executável que saiu do build; se a compilação falhar, mostra o erro em Saída e não
   executa. Sem `CMakeLists.txt` (`asmdbg.toml` ou só o executável) executa direto. `Compilar` é
   limpar e compilar.
+- O programa roda no console dele (janela própria): `scanf`/`fgets`/`ReadConsoleW` recebem o teclado
+  e a saída não se mistura com a do gdb. `Sem depurar` (Ctrl+F5) compila o que mudou e roda sem o
+  gdb; o código de saída aparece em Saída e na barra de status. `Execução` (engrenagem): argumentos
+  (como no terminal, aspas agrupam) e pasta de trabalho, salvos em `.asmdbg/run.toml`; no
+  `asmdbg.toml` valem `args = [...]` e `workdir = "pasta"` (o run.toml vale por cima). Padrão: sem
+  argumentos, na pasta do executável.
 - Ferramentas (barra de cima): provedor (as do asmdbg ou as do CLion, se ele estiver instalado),
   tabela com cada ferramenta (origem, versão, caminho, ok/falta), "Baixar o que falta" com o
   progresso, a pasta de build do projeto e as licenças.
-- Teclas: F5 executar/continuar, Shift+F5 parar, F10 passar, F11 entrar, Shift+F11 sair da
+- Teclas: F5 executar/continuar, Ctrl+F5 executar sem depurar, Shift+F5 parar, F10 passar, F11 entrar, Shift+F11 sair da
   função, F7/F8 uma instrução (entrando/sem entrar), Ctrl+O abrir projeto, Ctrl+S salvar.
   Duplo clique numa palavra seleciona e abre a memória do símbolo.
 - Editor:
