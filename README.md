@@ -254,6 +254,12 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   então executa o executável que saiu do build; se a compilação falhar, mostra o erro em Saída e não
   executa. Sem `CMakeLists.txt` (`asmdbg.toml` ou só o executável) executa direto. `Compilar` é
   limpar e compilar.
+- Navegação: F12 vai para a definição do nome sob o cursor (label, label local `.x` da função
+  certa, global de outra unidade, `equ`, `struc` e campo `Struc.campo`, `%define`/`%macro`/
+  `%assign`, função/`#define`/tipo em C); com mais de uma definição a lista vai para a aba Busca.
+  Nome só declarado com `extern` (biblioteca): a barra de status avisa e F1 abre a documentação.
+  Shift+F12 lista os usos na aba Busca (sem comentários; label local só dentro da função).
+  Alt+← / Alt+→ voltam e avançam entre os pulos. No C valem só as definições em C.
 - Erros do build: as mensagens do nasm, do gcc e do ld vão para a aba `Erros` (tipo, arquivo:linha,
   mensagem; notas do gcc juntas do erro). Enter ou duplo clique abre o arquivo na linha; o editor
   marca a margem e sublinha a linha (vermelho = erro, amarelo = aviso; o texto aparece ao passar o

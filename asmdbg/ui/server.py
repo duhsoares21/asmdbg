@@ -207,6 +207,46 @@ class Server:
         })
         return info
 
+    # ------------------------------------------------------------ navegacao (E4)
+    def _nav_index(self):
+        """Indice de navegacao, refeito quando algum arquivo do projeto muda (mtime) ou some."""
+        from asmdbg.frontend.symbols import load_unit
+        from asmdbg.frontend.units import load_units
+        from asmdbg.navigate import build_index
+
+        if self.config is None:
+            raise ValueError("abra um projeto para navegar")
+        cache = getattr(self, "_nav_cache", None)
+        if cache is not None:
+            stamp, index = cache
+            try:
+                if all(os.stat(f).st_mtime == m for f, m in stamp) and self._nav_sources_same(index):
+                    return index
+            except OSError:
+                pass
+        tables = [load_unit(u) for u in load_units(self.config)]
+        index = build_index(self.config, tables)
+        index.sources_key = self._nav_sources_key()
+        self._nav_cache = ([(f, os.stat(f).st_mtime) for f in index.files], index)
+        return index
+
+    def _nav_sources_key(self) -> tuple:
+        c = self.config
+        return (tuple(map(str, c.sources)), tuple(map(str, c.c_sources))) if c is not None else ()
+
+    def _nav_sources_same(self, index) -> bool:
+        return getattr(index, "sources_key", None) == self._nav_sources_key()
+
+    def cmd_definition(self, file: str, line: int, word: str) -> dict:
+        from asmdbg.navigate import definition
+
+        return definition(self._nav_index(), file, int(line), word)
+
+    def cmd_references(self, file: str, line: int, word: str) -> dict:
+        from asmdbg.navigate import references
+
+        return references(self._nav_index(), file, int(line), word)
+
     # ------------------------------------------------------------ ferramentas (P1)
     def cmd_tools_status(self, root: str | None = None) -> dict:
         """Ferramentas do provedor atual e, para o projeto, a pasta de build e se ja foi configurada."""

@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.38 (2026-12-04)
+Versão do documento: 1.39 (2026-12-04)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -376,7 +376,7 @@ Nada foi alterado no Brick Smash.
 | D4 | Win32 básico de janelas e botões (MicrosoftDocs/sdk-api): RegisterClassExW, CreateWindowExW, ShowWindow, UpdateWindow, GetMessageW, TranslateMessage, DispatchMessageW, DefWindowProcW, PostQuitMessage, DestroyWindow, GetModuleHandleW, LoadCursorW, LoadIconW, BeginPaint/EndPaint, SendMessageW, SetWindowTextW, GetWindowTextW, MessageBoxW, estruturas (WNDCLASSEXW, MSG, PAINTSTRUCT, CREATESTRUCTW), mensagens (WM_CREATE, WM_COMMAND, WM_PAINT, WM_DESTROY, WM_CLOSE, BN_CLICKED, BM_*) e estilos de botão; exemplo C oficial (ou a chamada do protótipo) e exemplo NASM gerado do protótipo na ABI Win64 (única que o Win32 tem: rcx/rdx/r8/r9, xmm0-3, demais na pilha, shadow space de 32 bytes, rsp alinhado em 16 no call) | Todo exemplo NASM monta (win64) em teste; o seletor C/NASM vale igual à D3 | Concluída (2026-12-04) |
 | E2 | Erros de compilação clicáveis: leitura própria das linhas `arquivo:linha[:coluna]: error/warning` do nasm, gcc e ld (e `undefined reference`, que não traz linha: vai para o arquivo-objeto/símbolo) na saída do build; aba "Erros" com tipo, arquivo, linha e mensagem; clique abre o arquivo na linha; marca vermelha/amarela na margem e sublinhado na linha do editor; a lista some no build seguinte que passar | Teste do leitor com saídas reais gravadas do nasm, gcc e ld (Windows e o formato do elf64); harness: clicar na linha do erro abre o editor na linha certa; build com erro proposital conferido na UI real | Concluída (2026-12-04) |
 | E3 | Console do programa e "Executar sem depurar": o programa depurado ganha janela de console própria (gdb `set new-console on` no Windows), então `scanf`/`ReadConsoleW` recebem teclado e a saída não se mistura com a do gdb; Ctrl+F5 executa sem gdb (CreateProcess, console próprio, código de saída no log); argumentos e pasta de trabalho por projeto no `asmdbg.toml` e editáveis na UI | Programa de teste que lê uma linha e a ecoa: funciona depurando (com breakpoint depois da leitura) e sem depurar; argumentos e pasta chegam ao programa (teste lê `argv` e o diretório atual) | Concluída (2026-12-04) |
-| E4 | Navegação no código: F12 vai para a definição (label, label local `.x` no escopo certo, `extern`/`global` até a unidade que define, `%define`/`%macro`, `struc` e campo, função C via tabela de protótipos), Shift+F12 lista os usos na aba Busca, Alt+← / Alt+→ voltam e avançam na navegação; vale entre `.asm` e `.c` do projeto | Testes no servidor (símbolos do crashdemo e do corpus: global entre unidades, local homônimo em outra função, campo de struc, macro); harness: F12/Shift+F12/Alt+← no editor | Planejada (~1 sessão) |
+| E4 | Navegação no código: F12 vai para a definição (label, label local `.x` no escopo certo, `extern`/`global` até a unidade que define, `%define`/`%macro`, `struc` e campo, função C via tabela de protótipos), Shift+F12 lista os usos na aba Busca, Alt+← / Alt+→ voltam e avançam na navegação; vale entre `.asm` e `.c` do projeto | Testes no servidor (símbolos do crashdemo e do corpus: global entre unidades, local homônimo em outra função, campo de struc, macro); harness: F12/Shift+F12/Alt+← no editor | Concluída (2026-12-04) |
 | E5 | Autocompletar e dica de assinatura: lista pintada à mão sob o cursor com símbolos do projeto (labels, globais, externs, struc/campos, macros), mnemônicos, registradores e diretivas NASM, e funções C/SDL/Win32 do índice da documentação (só as bibliotecas que o projeto usa); Tab/Enter aceita, Esc fecha; dentro de `call F`/`F(` mostra a assinatura e o parâmetro atual (ABI do projeto: registrador de cada argumento) | Testes do provedor (filtros por contexto: após `call`, após `[`, campo depois de `.`); harness: digitar, abrir lista, aceitar; tempo de resposta < 50 ms medido no projeto Brick Smash | Planejada (~2 sessões) |
 | E6 | Recursos menores: lista de projetos recentes (menu e tela inicial), configuração Debug/Release (pasta de build por configuração, flags vindas do CMake), análise ao digitar (o analisador roda no texto do editor ainda não salvo, com atraso após parar de digitar, só na unidade alterada) e recolher blocos (função/label global, `%macro`/`%endmacro`, `struc`, `section`, chaves no C) | Testes de cada item no servidor/harness; análise ao digitar sem travar a digitação (medida no Brick Smash) | Planejada (~2 sessões) |
 
@@ -450,11 +450,11 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa) e E2 (erros clicáveis) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis) e E4 (navegação) concluídas
 
 Próximas fases planejadas, nesta ordem (objetivo: usar o asmdbg sozinho para escrever, compilar,
-executar e depurar projetos assembly e C, sem o CLion): E4 (navegação), P3
-(projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador) — ~9 sessões.
+executar e depurar projetos assembly e C, sem o CLion): P3
+(projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador) — ~8 sessões.
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
 no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem definição).
 
@@ -1377,3 +1377,29 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   o cursor na linha 8; build corrigido -> lista e marcas somem.
 - Observado (anterior à E2, não mexido): arquivo aberto no editor e alterado fora do asmdbg não é
   recarregado sozinho; fica para a E6 (recarregar quando o arquivo muda no disco).
+
+### Sessão 13 (cont.) — 2026-12-04 — E4 (navegação: definição, usos, histórico)
+- `asmdbg/navigate.py`: índice a partir das tabelas do analisador (labels, locais com nome
+  completo `Funcao.x`, equ, dados, struc e campos — o campo que o NASM também cria como label local
+  fica só como campo —, global/extern com a linha original depois do %include), das diretivas
+  (%define/%xdefine/%idefine/%assign..., %macro) e de uma leitura de texto dos .c/.h do projeto
+  (função com corpo, #define, struct/union/enum/typedef; fora de external/ e cmake-build-*).
+  `definition`: label local resolve pelo label não local que contém a linha; mesmo arquivo antes de
+  global antes do resto; `Struc.campo`; %idefine sem diferenciar maiúsculas; no C só definições em
+  C; só `extern` = externo. `references`: palavra inteira, sem comentário (`;` no asm, `//` no C,
+  fora de string), label local só no trecho da função; marca a definição. Servidor `definition`/
+  `references` com o índice em cache refeito quando muda o mtime de um arquivo ou a lista de fontes
+  (~1 s para indexar o Brick Smash, consultas em ~2 ms).
+- UI: F12 (pula e seleciona o nome; várias definições -> aba Busca), Shift+F12 (usos na aba Busca,
+  definição destacada), Alt+←/Alt+→ (`NavHistory`: origem e destino de cada pulo, pulo novo
+  descarta o que estava à frente, limite 100).
+- Verificado: pytest 1147 ok (5 novos em tests/test_navigate.py: projeto de duas unidades + C com
+  global entre unidades, `.loop` em três funções, campo de struc, %macro, %define, %idefine, função
+  C chamada do asm, extern só declarado, usos com coluna/tamanho, comentário ignorado, lado C sem
+  macros do NASM, índice refeito depois de editar). Harness C# 62 ok (NavHistory). No Brick Smash
+  (só leitura): create_window -> window.asm:153, SDL_Init (asm) -> o %define do ramo WIN32,
+  SDL_Init_sysv -> wrapper_sysv.c, current_state -> main.asm:10, `.sticky` -> State_Machine.sticky,
+  SDL_Color.r -> SDL_structs.inc. UI real: F12 em `call Update` abriu game.asm com `Update`
+  selecionado na linha 7 e a barra "Update: label em game.asm:7". Alt+←/→ e Shift+F12 não foram
+  acionados na UI real (o driver não manda tecla com Alt/Shift); cobertos pelo harness e pelos
+  testes do servidor.

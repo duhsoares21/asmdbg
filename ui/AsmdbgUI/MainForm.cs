@@ -705,6 +705,87 @@ public sealed partial class MainForm : Form
         SetState("projeto criado: Executar (F5) configura, compila e roda");
     }
 
+    // ───────────────────────── navegacao (E4) ─────────────────────────
+    private readonly NavHistory _nav = new();
+
+    private async Task NavigateHistory(int dir)
+    {
+        var pos = dir < 0 ? _nav.Back() : _nav.Forward();
+        if (pos == null) return;
+        var view = await OpenFile(pos.Value.Path, 0);
+        view?.Select(pos.Value.Line, pos.Value.Col, 0);
+        view?.Focus();
+    }
+
+    /// <summary>F12: definicao do simbolo sob o cursor (label, local, struc/campo, macro, funcao C).</summary>
+    private async Task GoToDefinition()
+    {
+        if (_backend == null || CurrentView is not CodeView view) return;
+        string? word = view.WordAtCaret();
+        if (string.IsNullOrEmpty(word)) { SetState("F12: coloque o cursor num nome"); return; }
+        var res = await _backend.Call("definition", new { file = view.FilePath, line = view.CaretLine, word }) as JsonObject;
+        var defs = res?["defs"]?.AsArray().Select(d => d!.AsObject()).ToList() ?? [];
+        string name = res?["word"]?.GetValue<string>() ?? word;
+        if (defs.Count == 0)
+        {
+            var ext = res?["externs"]?.AsArray().FirstOrDefault()?.AsObject();
+            SetState(ext != null ? $"{name} é externo (declarado com extern; definido fora do projeto) — F1 abre a documentação"
+                                 : $"definição de {name} não encontrada no projeto");
+            return;
+        }
+        if (defs.Count > 1) ShowNavResults($"definições de {name}", defs.Select(d => (d["file"]!.GetValue<string>(), d["line"]!.GetValue<int>(), d["col"]?.GetValue<int>() ?? 0, name.Length)).ToList());
+        var first = defs[0];
+        _nav.Jump((view.FilePath, view.CaretLine, 0), (first["file"]!.GetValue<string>(), first["line"]!.GetValue<int>(), first["col"]?.GetValue<int>() ?? 0));
+        var target = await OpenFile(first["file"]!.GetValue<string>(), 0);
+        if (target == null) return;
+        string shown = first["kind"]?.GetValue<string>() is "local" or "field" ? "." + name.Split('.').Last() : name;
+        target.Select(first["line"]!.GetValue<int>(), first["col"]?.GetValue<int>() ?? 0, shown.Length);
+        target.Focus();
+        SetState($"{name}: {first["kind"]} em {Path.GetFileName(first["file"]!.GetValue<string>())}:{first["line"]}" + (defs.Count > 1 ? $" (+{defs.Count - 1} na aba Busca)" : ""));
+    }
+
+    /// <summary>Shift+F12: usos do simbolo sob o cursor na aba Busca.</summary>
+    private async Task FindReferences()
+    {
+        if (_backend == null || CurrentView is not CodeView view) return;
+        string? word = view.WordAtCaret();
+        if (string.IsNullOrEmpty(word)) { SetState("Shift+F12: coloque o cursor num nome"); return; }
+        var res = await _backend.Call("references", new { file = view.FilePath, line = view.CaretLine, word }) as JsonObject;
+        var hits = res?["hits"]?.AsArray().Select(h => h!.AsObject()).ToList() ?? [];
+        string name = res?["word"]?.GetValue<string>() ?? word;
+        ShowNavResults($"usos de {name}", hits.Select(h => (h["file"]!.GetValue<string>(), h["line"]!.GetValue<int>(), h["col"]!.GetValue<int>(), h["length"]!.GetValue<int>())).ToList(),
+            hits.Select(h => h["definition"]?.GetValue<bool>() == true).ToList());
+        SetState($"{hits.Count} uso{(hits.Count == 1 ? "" : "s")} de {name}");
+    }
+
+    /// <summary>Lista de posicoes na aba Busca (mesmas linhas e destaque da busca no projeto).</summary>
+    private void ShowNavResults(string title, List<(string Path, int Line, int Col, int Length)> items, List<bool>? isDef = null)
+    {
+        var rows = new List<GridRow>();
+        var cache = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        for (int k = 0; k < items.Count; k++)
+        {
+            var (path, line, col, len) = items[k];
+            if (!cache.TryGetValue(path, out var lines))
+            {
+                string text = _editors.TryGetValue(Path.GetFullPath(path), out var ed) ? ed.View.SourceText : File.Exists(path) ? File.ReadAllText(path) : "";
+                cache[path] = lines = text.Replace("\r\n", "\n").Split('\n');
+            }
+            string raw = line - 1 < lines.Length ? lines[line - 1] : "";
+            int lead = CodeView.VisualCol(raw, raw.Length - raw.TrimStart().Length);
+            int v0 = CodeView.VisualCol(raw, Math.Min(col, raw.Length)) - lead;
+            var hit = new SearchHit(path, line, col, len, v0, CodeView.VisualCol(raw, Math.Min(col + len, raw.Length)) - lead - v0);
+            string rel = _root != null && path.StartsWith(_root, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(_root, path).Replace('\\', '/') : Path.GetFileName(path);
+            bool def = isDef != null && isDef[k];
+            rows.Add(new GridRow($"{rel}:{line}" + (def ? "  (definição)" : ""), CodeView.ExpandTabs(raw).TrimStart()) { Tag = hit, CellFore = [def ? Theme.Acc2 : Theme.Mut, null] });
+        }
+        _searchResults.SetRows(rows);
+        _tabSearch.Badge = rows.Count > 0 ? rows.Count.ToString(CultureInfo.InvariantCulture) : null;
+        _bottomTabs.Refresh(_tabSearch);
+        _searchInfo.Text = title + $": {rows.Count}";
+        _bottomTabs.Select(_tabSearch);
+    }
+
     private async Task OpenExeDialog()
     {
         using var dlg = new OpenFileDialog { Filter = "Executáveis (*.exe)|*.exe|Todos (*.*)|*.*", Title = "Executável a depurar" };
@@ -1857,6 +1938,10 @@ public sealed partial class MainForm : Form
         }
         else if (e.Control && e.KeyCode == Keys.G) GoToLineDialog();
         else if (e.KeyCode == Keys.F1 && !e.Control && !e.Alt) _ = Guard(() => OpenDocs(CurrentView?.WordAtCaret()));
+        else if (e.KeyCode == Keys.F12 && e.Shift && CurrentView != null) _ = Guard(FindReferences);
+        else if (e.KeyCode == Keys.F12 && !e.Shift && CurrentView != null) _ = Guard(GoToDefinition);
+        else if (e.Alt && e.KeyCode == Keys.Left) _ = Guard(() => NavigateHistory(-1));
+        else if (e.Alt && e.KeyCode == Keys.Right) _ = Guard(() => NavigateHistory(+1));
         else if (e.KeyCode == Keys.Escape && _findBar.Visible) _findBar.CloseBar();
         else editKey = false;
         if (editKey)
