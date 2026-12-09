@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.43 (2026-12-04)
+Versão do documento: 1.44 (2026-12-09)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -413,7 +413,7 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.1.0.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.1.1.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -1515,3 +1515,13 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   fixado e, com ASMDBG_TEST_INSTALLER=1, instalar/rodar/desinstalar) 3 ok. Janela do instalador
   conferida por captura. pytest 1168 ok + 1 pulado (o opt-in do instalador), harness C# 69 ok. Falta só a
   VM/conta limpa de verdade (Dúvida 0).
+
+### Sessão 14 — 2026-12-09 — ajuste do Novo projeto + instalador 0.1.1
+- Novo projeto: o botão "Wrapper SysV (padrão Brick Smash)" virou "Wrapper C SysV" (o app vai ser
+  distribuído; nada de referência ao Brick Smash na UI) e ganhou um botão ⓘ ao lado: passar o mouse
+  ou clicar mostra o que é o wrapper (Win64 x SysV, asm em SysV nos dois sistemas, funções `*_sysv`
+  em wrapper/wrapper_sysv.c só compiladas no Windows, sem wrapper = ABI de cada plataforma).
+  Texto em `NewProjectDialog.WrapperInfo`.
+- Versão 0.1.1 (pyproject, `__init__`, csproj da UI e do instalador, Installer.cs, build_dist,
+  README) e instalador regerado para o usuário atualizar a instalação.
+- Verificado: harness C# (teste do Novo projeto confere ⓘ e ausência de "Brick") ok.

@@ -18,13 +18,25 @@ public sealed class NewProjectDialog : Form
 
     private readonly TextBox _name = new(), _dir = new();
     private readonly NeonButton _browse = new("…", ""), _win = new("", "Windows"), _linux = new("", "Linux"),
-        _mainAsm = new("", "main em asm"), _mainC = new("", "main em C"), _wrapper = new("", "Wrapper SysV (padrão Brick Smash)"),
+        _mainAsm = new("", "main em asm"), _mainC = new("", "main em C"), _wrapper = new("", "Wrapper C SysV"),
+        _wrapperInfo = new("ⓘ", ""),
         _cli = new("", "CLI (console)"), _gui = new("", "GUI (SDL3)"),
         _sample = new("", "Exemplo"), _git = new("", "git init"), _toml = new("", "asmdbg.toml"),
         _create = new("✚", "Criar"), _cancel = new("", "Cancelar");
     private readonly Label _preview = new() { AutoSize = false }, _error = new() { AutoSize = false };
     private readonly Func<NewProjectOptions, Task<string?>> _createFn;
     private readonly List<(Label Label, Control Ctl)> _rows = [];
+
+    /// <summary>Texto do botao de info ao lado do wrapper.</summary>
+    public const string WrapperInfo =
+        "O que é o wrapper C SysV\n\n" +
+        "Windows e Linux chamam funções de jeitos diferentes: no Windows (Win64) os argumentos vão em RCX, RDX, R8, R9 " +
+        "e quem chama reserva 32 bytes de shadow space; no Linux (SysV) vão em RDI, RSI, RDX, RCX, R8, R9, sem shadow space, " +
+        "e os registradores preservados também mudam.\n\n" +
+        "Com o wrapper, todo o asm do projeto é escrito em SysV nos dois sistemas. No Windows, as chamadas a funções de C " +
+        "passam por funções *_sysv em wrapper/wrapper_sysv.c, que recebem os argumentos em SysV e chamam a função real em Win64; " +
+        "esse arquivo só é compilado no Windows. No Linux o asm chama as funções direto.\n\n" +
+        "Sem o wrapper, o asm usa a convenção de cada plataforma. Só vale com Windows marcado.";
 
     public NewProjectDialog(Func<NewProjectOptions, Task<string?>> create, string location)
     {
@@ -49,7 +61,8 @@ public sealed class NewProjectDialog : Form
         Row("Tipo", Flow(_cli, _gui));
         Row("Plataformas", Flow(_win, _linux));
         Row("main", Flow(_mainAsm, _mainC));
-        Row("Opções", Flow(_wrapper, _sample));
+        _wrapperInfo.Width = Theme.S(28);
+        Row("Opções", Flow(_wrapper, _wrapperInfo, _sample));
         Row("", Flow(_git, _toml));
         _preview.Font = Theme.UiSmall;
         _preview.ForeColor = Theme.Mut;
@@ -79,7 +92,9 @@ public sealed class NewProjectDialog : Form
         _create.Click += async (_, _) => await Submit();
         _cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
         var tip = Theme.MakeToolTip();
-        tip.SetToolTip(_wrapper, "O asm usa SysV nos dois sistemas; no Windows chama as funções de C por wrappers *_sysv (wrapper/wrapper_sysv.c, só compilado no Windows). Sem ele o asm usa a ABI da plataforma.");
+        tip.SetToolTip(_wrapper, WrapperInfo);
+        tip.SetToolTip(_wrapperInfo, WrapperInfo);
+        _wrapperInfo.Click += (_, _) => tip.Show(WrapperInfo, _wrapperInfo, 0, _wrapperInfo.Height + Theme.S(4), 20000);
         tip.SetToolTip(_sample, "Com exemplo: CLI imprime uma linha com puts; GUI abre uma janela em branco com o laço de eventos do SDL3. Sem: só o esqueleto (main que devolve 0), já ligado no CMake.");
         tip.SetToolTip(_gui, "SDL3 obtido pelo CMake: no Windows o pacote oficial para MinGW (SHA256 fixo, DLL copiada para o lado do exe); no Linux o do sistema ou, sem ele, o fonte oficial");
         tip.SetToolTip(_toml, "Grava o asmdbg.toml com a ABI do projeto (sem ele o asmdbg detecta sozinho)");
@@ -97,6 +112,7 @@ public sealed class NewProjectDialog : Form
     public NeonButton LinuxButton => _linux;
     public NeonButton MainCButton => _mainC;
     public NeonButton WrapperButton => _wrapper;
+    public NeonButton WrapperInfoButton => _wrapperInfo;
     public NeonButton SampleButton => _sample;
     public NeonButton GuiButton => _gui;
     public NeonButton CreateButton => _create;

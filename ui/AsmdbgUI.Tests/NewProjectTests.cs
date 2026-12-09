@@ -24,6 +24,9 @@ internal static partial class Program
         o = dlg.Current();
         if (o.MainLang != "c" || !o.Wrapper || o.Sample) throw new Exception("toggles: " + o);
         if (!dlg.PreviewText.Contains("wrappers C no Windows")) throw new Exception("previa wrapper: " + dlg.PreviewText);
+        if (dlg.WrapperButton.Text.Contains("Brick") || dlg.WrapperInfoButton.Icon != "ⓘ" || !dlg.WrapperInfoButton.Enabled
+            || !NewProjectDialog.WrapperInfo.Contains("wrapper_sysv.c") || NewProjectDialog.WrapperInfo.Contains("Brick"))
+            throw new Exception("info do wrapper: " + dlg.WrapperButton.Text);
         Click(dlg.WindowsButton);                       // sem Windows o wrapper nao vale
         if (dlg.WrapperButton.Enabled || dlg.Current().Wrapper) throw new Exception("wrapper sem Windows");
         Click(dlg.LinuxButton);                         // nenhuma plataforma
