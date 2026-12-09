@@ -184,6 +184,50 @@ def test_build_dir_choice(tmp_path, fake_packages, fake_env):
     assert cmakebuild.read_cache(root / "cmake-build-asmdbg")["CMAKE_C_COMPILER"] == ts.get("gcc")
 
 
+def test_build_dir_per_build_type(tmp_path, fake_packages, fake_env):
+    toolchain.install()
+    ts = toolchain.resolve()
+    root = tmp_path / "proj"
+    root.mkdir()
+    assert cmakebuild.build_dir_for(root, ts, "Release") == (root / "cmake-build-release", False)
+    _cache(root / "cmake-build-release", ts.get("gcc"), ts.get("ninja"), ts.get("nasm"))
+    (root / "cmake-build-release" / "CMakeCache.txt").write_text(
+        (root / "cmake-build-release" / "CMakeCache.txt").read_text() + "\nCMAKE_BUILD_TYPE:STRING=Release\n")
+    assert cmakebuild.build_dir_for(root, ts, "Release") == (root / "cmake-build-release", True)
+    assert cmakebuild.build_dir_for(root, ts, "Debug") == (root / "cmake-build-debug", False)
+    # a pasta Debug configurada como Release nao serve para Debug
+    _cache(root / "cmake-build-debug", ts.get("gcc"), ts.get("ninja"), ts.get("nasm"))
+    (root / "cmake-build-debug" / "CMakeCache.txt").write_text(
+        (root / "cmake-build-debug" / "CMakeCache.txt").read_text() + "\nCMAKE_BUILD_TYPE:STRING=Release\n")
+    assert cmakebuild.build_dir_for(root, ts, "Debug") == (root / "cmake-build-asmdbg", False)
+    with pytest.raises(ValueError, match="Debug ou Release"):
+        cmakebuild.configure(root, ts, build_type="Fast")
+
+
+@pytest.mark.skipif(shutil.which("nasm") is None, reason="precisa de nasm")
+def test_server_build_type_persists(tmp_path, fake_env):
+    from asmdbg.config import read_local_run
+    from asmdbg.ui.server import Server
+
+    proj = tmp_path / "p"
+    proj.mkdir()
+    (proj / "CMakeLists.txt").write_text("project(x C)")
+    (proj / "a.asm").write_text("section .text\nglobal main\nmain:\n    ret\n")
+    (proj / "asmdbg.toml").write_text('sources = ["a.asm"]\nargs = ["x"]\ndefault_abi = "win64"\ninternal_abi = "win64"\n')
+    srv = Server(out=io.StringIO())
+    srv.cmd_open(config=str(proj / "asmdbg.toml"))
+    st = srv.cmd_build_type("Release")
+    assert st["project"]["build_type"] == "Release"
+    assert read_local_run(proj) == {"args": ["x"], "build_type": "Release"}
+    srv2 = Server(out=io.StringIO())
+    srv2.cmd_open(config=str(proj / "asmdbg.toml"))
+    assert srv2.config.build_type == "Release" and srv2.cmd_tools_status()["project"]["build_type"] == "Release"
+    srv2.cmd_run_settings(args=["y"], workdir="", save=True)
+    assert read_local_run(proj)["build_type"] == "Release"            # salvar argumentos nao perde a configuracao
+    with pytest.raises(ValueError):
+        srv2.cmd_build_type("Fast")
+
+
 def test_cli_and_server_status(fake_packages, fake_env, tmp_path):
     from asmdbg.cli import main
     from asmdbg.ui.server import Server
@@ -195,7 +239,7 @@ def test_cli_and_server_status(fake_packages, fake_env, tmp_path):
     root.mkdir()
     (root / "CMakeLists.txt").write_text("project(x C)")
     st = Server(out=io.StringIO()).cmd_tools_status(str(root))
-    assert st["ready"] and st["project"] == {"root": str(root), "has_cmake": True,
+    assert st["ready"] and st["project"] == {"root": str(root), "has_cmake": True, "build_type": "Debug",
                                               "build_dir": str(root / "cmake-build-debug"), "configured": False}
     assert st["path_prefix"].split(os.pathsep)[0] == str(fake_env / "mingw-1.0" / "bin")
     assert [r["tool"] for r in st["tools"]] == list(toolset.TOOLS)

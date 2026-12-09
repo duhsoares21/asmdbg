@@ -74,8 +74,12 @@ public sealed partial class MainForm : Form
     private TabItem? _docsPage;
     private readonly ToolsPanel _tools;
     private TabItem? _toolsPage;
+    private readonly StartPanel _start = new();
+    private TabItem? _startPage;
 
     private sealed record SearchHit(string Path, int Line, int Col, int Length, int VisualCol, int VisualLength);
+    private readonly BarButton _btnBuildType;
+    private string _buildType = "Debug";
     private readonly BarButton _btnRun, _btnRestart, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish, _btnRebuild;
 
     public MainForm(string[] args)
@@ -97,6 +101,7 @@ public sealed partial class MainForm : Form
         // barra superior: grupos de botoes como no mockup (rotulos somem quando falta espaco)
         BarButton B(string icon, string label, string tip, Func<Task> act, string kbd = "", int pri = 1, bool prime = false) =>
             new(icon, label, tip, act, kbd, pri, prime);
+        var home = B("☰", "Início", "Tela inicial: projetos recentes", ShowStart, "", 0);
         var newProj = B("✚", "Novo", "Novo projeto NASM + C com CMake pronto para Windows e/ou Linux (Ctrl+N)", NewProject, "", 4);
         var open = B("⌂", "Projeto", "Abrir projeto: pasta (CLion/CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog, "", 5);
         var openExe = B("▣", "Executável", "Escolher o executável a depurar", OpenExeDialog, "", 0);
@@ -106,6 +111,7 @@ public sealed partial class MainForm : Form
         _btnRun = B("▶", "Executar", "Executar (compila antes o que mudou) / continuar (F5)", () => _stopped ? Exec("cont") : RunWithBuild(), "F5", 6, prime: true);
         var runNoDbg = B("▷", "Sem depurar", "Executar sem o depurador, no console do programa (Ctrl+F5); compila antes o que mudou", RunNoDebug, "^F5", 1);
         var runCfg = B("⚙", "Execução", "Argumentos e pasta de trabalho do programa", RunSettings, "", 0);
+        _btnBuildType = B("◆", "Debug", "Configuração do build: Debug ou Release (clique alterna; pasta de build própria de cada uma)", ToggleBuildType, "", 0);
         _btnRestart = B("↻", "Reiniciar", "Compilar o que mudou e iniciar do começo", RunWithBuild, "", 0);
         _btnPause = B("❚❚", "Pausar", "Interromper o programa", Pause, "", 0);
         _btnStop = B("■", "Parar", "Encerrar o processo (Shift+F5)", () => Exec("kill"), "", 0);
@@ -121,8 +127,8 @@ public sealed partial class MainForm : Form
         var toolsBtn = B("⚒", "Ferramentas", "Ferramentas de build e depuração: as do asmdbg (baixadas uma vez) ou as do CLion; o que foi achado e o que falta", OpenTools, "", 1);
         var docsBtn = B("?", "Docs", "Documentação offline (NASM, C, SDL3 e Win32); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
         _top.SetGroups([
-            [newProj, open, openExe, check, save, _btnRebuild],
-            [_btnRun, runNoDbg, _btnRestart, _btnPause, _btnStop, runCfg],
+            [home, newProj, open, openExe, check, save, _btnRebuild],
+            [_btnRun, runNoDbg, _btnRestart, _btnPause, _btnStop, runCfg, _btnBuildType],
             [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI],
             [alignBtn, attach, clion, regMap, toolsBtn, docsBtn],
         ]);
@@ -237,6 +243,19 @@ public sealed partial class MainForm : Form
         _toast.BringToFront();
         Controls.Add(_shell);
         _statusView.Set(state: "sem projeto");
+        _start.OpenRequested += async p =>
+        {
+            if (!Directory.Exists(p) && !File.Exists(p))
+            {
+                if (MessageBox.Show(this, $"{p}\nnão existe mais. Tirar da lista?", "Projetos recentes", MessageBoxButtons.YesNo) == DialogResult.Yes)
+                { Theme.RemoveRecentProject(p); _start.Reload(); }
+                return;
+            }
+            await Guard(() => OpenTarget(p));
+        };
+        _start.NewRequested += () => Guard(NewProject);
+        _start.BrowseRequested += () => Guard(OpenProjectDialog);
+        if (args.Length == 0) _startPage = _editorTabs.Add("Início", _start);
         SetRun(RunState.None);
         UpdateButtons();
         HandleCreated += (_, _) => { Theme.DarkTitleBar(this); StartBackend(args); };
@@ -558,6 +577,7 @@ public sealed partial class MainForm : Form
         var view = CurrentView;
         if (view == null && _docsPage != null && _editorTabs.Selected == _docsPage) { _paneCode.Title = "Documentação"; _paneCode.Note = ""; return; }
         if (view == null && _toolsPage != null && _editorTabs.Selected == _toolsPage) { _paneCode.Title = "Ferramentas"; _paneCode.Note = ""; return; }
+        if (view == null && _startPage != null && _editorTabs.Selected == _startPage) { _paneCode.Title = "Início"; _paneCode.Note = ""; return; }
         if (view == null) { _paneCode.Title = "Código"; _paneCode.Note = ""; _files.ActivePath = null; _project.ActivePath = null; return; }
         string path = view.FilePath;
         _paneCode.Title = _root != null && path.StartsWith(_root, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(_root, path).Replace('\\', '/') : Path.GetFileName(path);
@@ -810,6 +830,9 @@ public sealed partial class MainForm : Form
         if (res == null) return;
         _root = res["root"]?.GetValue<string>();
         _program = res["program"]?.GetValue<string>() ?? _program;
+        if (_root != null) { Theme.AddRecentProject(_root); _start.Reload(); }
+        WatchProject(_root);
+        if (_startPage != null) { _editorTabs.Remove(_startPage); _startPage = null; }
         foreach (var n in res["notes"]?.AsArray() ?? []) Log(n?.GetValue<string>() ?? "");
         Text = $"asmdbg — {(_root ?? _program ?? "")}";
         foreach (var page in _editors.Values) _editorTabs.Remove(page.Page);
@@ -822,6 +845,11 @@ public sealed partial class MainForm : Form
         SetRun(RunState.None);
         _statusView.Set(right: "gdb/mi · " + (_root != null ? Path.GetFileName(_root) : Path.GetFileName(_program ?? "")));
         UpdateButtons();
+        if (_root != null)
+        {
+            try { var ts0 = await _backend.Call("tools_status", new { root = _root }) as JsonObject; SetBuildTypeLabel(ts0?["project"]?["build_type"]?.GetValue<string>()); }
+            catch (BackendException) { }
+        }
         if (_root != null)
         {
             // sem ferramentas a analise falha, mas o projeto continua aberto (o build oferece o download)
@@ -969,7 +997,7 @@ public sealed partial class MainForm : Form
             if (_lastGp != null) view.SetRegisterValues(_lastGp, _lastXmm);
             var page = _editorTabs.Add(Path.GetFileName(path), view);
             page.Tip = path;
-            view.ContentChanged += () => { page.Text = Path.GetFileName(view.FilePath) + " *"; _editorTabs.Refresh(page); };
+            view.ContentChanged += () => { page.Text = Path.GetFileName(view.FilePath) + " *"; _editorTabs.Refresh(page); ScheduleLiveCheck(); };
             view.CaretMoved += UpdateCodeHeader;
             _ = new CompletionController(view, () => _backend == null || _root == null ? null : (cmd, a) => _backend.Call(cmd, a));
             ed = (page, view);
@@ -1008,6 +1036,12 @@ public sealed partial class MainForm : Form
         {
             _editorTabs.Remove(_docsPage);   // o painel continua vivo: reabrir mantem historico e busca
             _docsPage = null;
+            UpdateCodeHeader();
+        }
+        if (_startPage != null && pages.Contains(_startPage))
+        {
+            _editorTabs.Remove(_startPage);
+            _startPage = null;
             UpdateCodeHeader();
         }
         if (_toolsPage != null && pages.Contains(_toolsPage))
@@ -1122,6 +1156,7 @@ public sealed partial class MainForm : Form
         var st = await _backend.Call("tools_status", new { root = _root }) as JsonObject;
         if (st == null) return null;
         _tools.ApplyStatus(st);
+        SetBuildTypeLabel(st["project"]?["build_type"]?.GetValue<string>());
         if (st["ready"]?.GetValue<bool>() == true) return st;
         await OpenTools();
         var missing = string.Join(", ", st["missing_packages"]?.AsArray().Select(x => x?.GetValue<string>()) ?? []);
@@ -1203,7 +1238,7 @@ public sealed partial class MainForm : Form
             {
                 SetState("configurando (cmake -G Ninja)…");
                 Log($"[build] configurando {buildDir}");
-                int code = await RunAsmdbg($"tools configure \"{_root}\"", "[build] ", line => { _buildLines.Add(line); SetState("configurando… " + Clip(line)); });
+                int code = await RunAsmdbg($"tools configure \"{_root}\"" + (_buildType == "Release" ? " --release" : ""), "[build] ", line => { _buildLines.Add(line); SetState("configurando… " + Clip(line)); });
                 if (code != 0) { ApplyBuildDiagnostics(buildDir); return Failed($"configure falhou (código {code})"); }
             }
             SetState(clean ? "limpando e compilando…" : "compilando…");
@@ -1285,6 +1320,81 @@ public sealed partial class MainForm : Form
         return errors;
     }
 
+    // ───────────────────────── analise ao digitar (E6) ─────────────────────────
+    private System.Windows.Forms.Timer? _liveTimer;
+    private bool _liveRunning;
+
+    /// <summary>Depois de ~1 s sem digitar, analisa o projeto com o texto dos editores ainda nao salvos.</summary>
+    private void ScheduleLiveCheck()
+    {
+        if (_root == null) return;
+        if (_liveTimer == null)
+        {
+            _liveTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+            _liveTimer.Tick += async (_, _) => { _liveTimer.Stop(); await LiveCheck(); };
+        }
+        _liveTimer.Stop();
+        _liveTimer.Start();
+    }
+
+    private async Task LiveCheck()
+    {
+        if (_backend == null || _root == null) return;
+        // com o programa rodando o servidor esta ocupado; tenta de novo depois
+        if (_busy || _run == RunState.Running || _liveRunning) { ScheduleLiveCheck(); return; }
+        var texts = _editors.Where(kv => kv.Value.View.IsDirty && kv.Value.View.IsAsm)
+            .ToDictionary(kv => kv.Key, kv => kv.Value.View.SourceText);
+        if (texts.Count == 0) return;
+        _liveRunning = true;
+        try
+        {
+            var res = await _backend.Call("check", new { texts }) as JsonObject;
+            ApplyCheckResult(res);
+            _statusView.Set(state: "análise ao digitar: " + ActiveFindings.Count() + " achado(s)");
+        }
+        catch (BackendException ex) { _statusView.Set(state: "análise ao digitar: " + Clip(ex.Message.Split('\n')[0])); }
+        finally { _liveRunning = false; }
+    }
+
+    // ───────────────────────── arquivo mudou no disco (E6) ─────────────────────────
+    private FileSystemWatcher? _watcher;
+
+    private void WatchProject(string? root)
+    {
+        _watcher?.Dispose();
+        _watcher = null;
+        if (root == null || !Directory.Exists(root)) return;
+        _watcher = new FileSystemWatcher(root) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size };
+        _watcher.Changed += (_, e) => BeginInvoke(() => ReloadIfChanged(e.FullPath));
+        _watcher.Renamed += (_, e) => BeginInvoke(() => ReloadIfChanged(e.FullPath));
+        _watcher.EnableRaisingEvents = true;
+    }
+
+    /// <summary>Arquivo aberto alterado fora do asmdbg: sem alteracao no editor recarrega (mantem a linha);
+    /// com alteracao avisa (salvar sobrescreve).</summary>
+    private void ReloadIfChanged(string path)
+    {
+        string full;
+        try { full = Path.GetFullPath(path); } catch (Exception) { return; }
+        if (!_editors.TryGetValue(full, out var ed)) return;
+        string disk;
+        try { disk = File.ReadAllText(full); }
+        catch (IOException) { return; }           // ainda sendo gravado: o proximo evento pega
+        var view = ed.View;
+        if (disk == view.SourceText) return;      // o proprio Salvar
+        if (view.IsDirty)
+        {
+            SetState($"{Path.GetFileName(full)} mudou no disco; salvar vai sobrescrever a versão de fora");
+            return;
+        }
+        int line = view.CaretLine;
+        view.SetText(full, disk, view.CodeLines);
+        view.MarkSaved();
+        view.Select(Math.Min(line, disk.Split('\n').Length), 0, 0);
+        ApplyFindings(full, view);
+        SetState($"{Path.GetFileName(full)} recarregado (mudou no disco)");
+    }
+
     private void ApplyBuildErrors(string path, CodeView view)
     {
         view.BuildErrors.Clear();
@@ -1304,6 +1414,24 @@ public sealed partial class MainForm : Form
         if (view == null) return;
         if (d.Line > 0) view.Select(d.Line, Math.Max(0, d.Col - 1), 0);
         view.Focus();
+    }
+
+    private void SetBuildTypeLabel(string? bt)
+    {
+        _buildType = bt == "Release" ? "Release" : "Debug";
+        _btnBuildType.Label = _buildType;
+        _top.Refresh(relayout: true);
+    }
+
+    /// <summary>Alterna Debug/Release (gravado no projeto); o proximo Executar usa a pasta de build da configuracao.</summary>
+    private async Task ToggleBuildType()
+    {
+        if (_backend == null || _root == null) return;
+        var st = await _backend.Call("build_type", new { build_type = _buildType == "Debug" ? "Release" : "Debug" }) as JsonObject;
+        SetBuildTypeLabel(st?["project"]?["build_type"]?.GetValue<string>());
+        _tools.ApplyStatus(st);
+        Log($"[build] configuração: {_buildType} ({st?["project"]?["build_dir"]?.GetValue<string>() ?? "pasta definida no primeiro build"})");
+        SetState($"configuração {_buildType}: o próximo Executar compila nela");
     }
 
     private static string Clip(string line) => line.Length > 70 ? line[..70] : line;
@@ -1397,6 +1525,16 @@ public sealed partial class MainForm : Form
             Log(prefix + line);
             SetState("compilando… " + Clip(line));
         }
+    }
+
+    /// <summary>Tela inicial (projetos recentes) como aba do editor.</summary>
+    private Task ShowStart()
+    {
+        _start.Reload();
+        _startPage ??= _editorTabs.Add("Início", _start);
+        _editorTabs.Select(_startPage);
+        UpdateCodeHeader();
+        return Task.CompletedTask;
     }
 
     /// <summary>Aba Ferramentas no lugar dos editores (como a Docs).</summary>

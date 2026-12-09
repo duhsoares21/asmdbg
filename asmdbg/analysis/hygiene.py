@@ -323,8 +323,10 @@ class HygieneRules:
 
 
 def _logical(path: Path) -> list[str]:
+    from asmdbg.frontend import overlay
+
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = overlay.read_text(path)
     except OSError:
         return []
     return [line.split(";", 1)[0].strip() for line in text.splitlines() if line.split(";", 1)[0].strip()]

@@ -225,7 +225,9 @@ class _Scanner:
             return
         if path not in self.out.files:
             self.out.files.append(path)
-        text = path.read_text(encoding="utf-8", errors="replace")
+        from asmdbg.frontend import overlay
+
+        text = overlay.read_text(path)
 
         stack: list[_Cond] = []
         macro_stack: list[MacroDef] = []

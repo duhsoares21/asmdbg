@@ -10,7 +10,7 @@ namespace AsmdbgUI;
 /// rastro de luz, marcadores de achados, valores de registradores na linha e grade synthwave ao fundo.
 /// Edicao basica: selecao por teclado e mouse, indentar/desindentar, operacoes de linha, comentar,
 /// desfazer/refazer e busca/substituicao no arquivo.</summary>
-public sealed class CodeView : Control
+public sealed partial class CodeView : Control
 {
     private readonly record struct EditorSnapshot(string Text, int CaretLine, int CaretColumn, int SelectionStart, int VerticalScroll, int HorizontalScroll);
     public const int TabSize = 4;
@@ -75,7 +75,7 @@ public sealed class CodeView : Control
     public string CaretLineText => _lines.Length == 0 ? "" : _lines[_caretLine];
     /// <summary>Canto inferior esquerdo do cursor, em coordenadas do controle.</summary>
     public Point CaretPoint => new(TextLeft + (int)((VisualCol(CaretLineText, _caretColumn) - _hbar.Value) * _charW),
-                                   (_caretLine - _vbar.Value + 1) * _lineH);
+                                   (Row(_caretLine) - _vbar.Value + 1) * _lineH);
     public int LineHeight => _lineH;
     /// <summary>Teclas antes do editor (lista de autocompletar aberta): true = consumida.</summary>
     [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -232,6 +232,7 @@ public sealed class CodeView : Control
         _lines = content.Split('\n');
         if (_endsWithNewline && _lines.Length > 1) _lines = _lines[..^1];
         if (_lines.Length == 0) _lines = [""];
+        RecomputeFolds();
     }
 
     private string Content => string.Join("\n", _lines) + (_endsWithNewline ? "\n" : "");
@@ -275,18 +276,20 @@ public sealed class CodeView : Control
     /// <summary>Rola para a linha (1-based), deixando-a no terco de cima se estiver fora da tela.</summary>
     public void ScrollTo(int line)
     {
-        int top = _vbar.Value;
-        if (line - 1 < top || line - 1 >= top + VisibleLines - 1)
-            _vbar.Value = Math.Clamp(line - 1 - VisibleLines / 3, 0, _vbar.MaxValue);
+        RevealLine(line - 1);
+        int top = _vbar.Value, row = Row(line - 1);
+        if (row < top || row >= top + VisibleLines - 1)
+            _vbar.Value = Math.Clamp(row - VisibleLines / 3, 0, _vbar.MaxValue);
         Invalidate();
     }
 
     /// <summary>Rolagem minima para o cursor ficar visivel (vertical e horizontal).</summary>
     private void EnsureCaretVisible()
     {
-        int top = _vbar.Value, vis = VisibleLines;
-        if (_caretLine < top) _vbar.Value = _caretLine;
-        else if (_caretLine > top + vis - 1) _vbar.Value = _caretLine - vis + 1;
+        RevealLine(_caretLine);
+        int top = _vbar.Value, vis = VisibleLines, row = Row(_caretLine);
+        if (row < top) _vbar.Value = row;
+        else if (row > top + vis - 1) _vbar.Value = row - vis + 1;
         int vc = VisualCol(_lines[_caretLine], _caretColumn), cols = VisibleCols;
         if (vc < _hbar.Value) _hbar.Value = Math.Max(0, vc - 4);
         else if (vc > _hbar.Value + cols - 2) _hbar.Value = vc - cols + 4;
@@ -296,7 +299,7 @@ public sealed class CodeView : Control
     {
         _vbar.Minimum = 0;
         _vbar.LargeChange = Math.Max(1, VisibleLines);
-        _vbar.Maximum = Math.Max(0, _lines.Length + _vbar.LargeChange - 2);
+        _vbar.Maximum = Math.Max(0, VisibleRowCount + _vbar.LargeChange - 2);
         int longest = _lines.Length == 0 ? 0 : _lines.Max(l => ExpandTabs(l).Length);
         int visCols = VisibleCols;
         _hbar.Minimum = 0;
@@ -312,7 +315,7 @@ public sealed class CodeView : Control
         // a grade anda 1 px a cada ~0,1 s: 10 quadros/s bastam
         if (Theme.Decoration && ++_floorTick % 3 == 0) Invalidate(new Rectangle(GutterWidth, TextBottom - Theme.S(190), ClientSize.Width, Theme.S(190)));
         if (CurrentLine > 0 && (now - _streakAt < 0.6 || now - _hitAt < 0.7))
-            Invalidate(new Rectangle(0, (CurrentLine - 1 - _vbar.Value) * _lineH, ClientSize.Width, _lineH));
+            Invalidate(new Rectangle(0, (Row(CurrentLine - 1) - _vbar.Value) * _lineH, ClientSize.Width, _lineH));
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
@@ -329,7 +332,7 @@ public sealed class CodeView : Control
     }
 
     // ───────────────────────── posicoes e selecao ─────────────────────────
-    private int LineAt(int y) => (int)Math.Floor((double)y / _lineH) + _vbar.Value + 1;
+    private int LineAt(int y) => LineOfRow((int)Math.Floor((double)y / _lineH) + _vbar.Value) + 1;
 
     private int Flat(int line, int col)
     {
@@ -804,6 +807,10 @@ public sealed class CodeView : Control
                 break;
             }
             case Keys.D when ctrl: DuplicateLines(); break;
+            case Keys.OemMinus when ctrl && shift:
+            case Keys.Subtract when ctrl: FoldAtCaret(true); break;
+            case Keys.Oemplus when ctrl && shift:
+            case Keys.Add when ctrl: FoldAtCaret(false); break;
             case Keys.K when ctrl && shift: DeleteLines(); break;
             case Keys.Up when alt: MoveLines(-1); break;
             case Keys.Down when alt: MoveLines(1); break;
@@ -893,11 +900,13 @@ public sealed class CodeView : Control
             {
                 if (ctrl && e.KeyCode is Keys.Up or Keys.Down) { _vbar.Value += e.KeyCode == Keys.Up ? -1 : 1; Invalidate(); break; }
                 int step = e.KeyCode is Keys.Up or Keys.Down ? 1 : Math.Max(1, VisibleLines - 1);
-                int target = _caretLine + (e.KeyCode is Keys.Up or Keys.PageUp ? -step : step);
+                int curRow = Row(_caretLine);
+                int targetRow = curRow + (e.KeyCode is Keys.Up or Keys.PageUp ? -step : step);
                 if (_desiredVCol < 0) _desiredVCol = VisualCol(line, _caretColumn);
-                if (target < 0) { MoveCaret(0, 0, shift); break; }
-                if (target > _lines.Length - 1) { MoveCaret(_lines.Length - 1, _lines[^1].Length, shift); break; }
-                if (e.KeyCode is Keys.PageUp or Keys.PageDown) _vbar.Value += target - _caretLine;
+                if (targetRow < 0) { MoveCaret(0, 0, shift); break; }
+                if (targetRow > VisibleRowCount - 1) { MoveCaret(_lines.Length - 1, _lines[^1].Length, shift); break; }
+                int target = LineOfRow(targetRow);
+                if (e.KeyCode is Keys.PageUp or Keys.PageDown) _vbar.Value += targetRow - curRow;
                 MoveCaret(target, RawCol(_lines[target], _desiredVCol), shift, keepDesired: true);
                 break;
             }
@@ -924,7 +933,13 @@ public sealed class CodeView : Control
         Focus();
         int line = LineAt(e.Y);
         if (line < 1 || line > _lines.Length) return;
-        if (e.Button == MouseButtons.Left && e.X < GutterWidth) { BreakpointToggled?.Invoke(line); return; }
+        if (e.Button == MouseButtons.Left && e.X < GutterWidth)
+        {
+            // coluna do marcador: recolher/abrir o bloco que comeca na linha; resto da margem: breakpoint
+            if (e.X >= BpCol + NumCol && ToggleFold(line)) return;
+            BreakpointToggled?.Invoke(line);
+            return;
+        }
         if (e.Button != MouseButtons.Left) return;
         var pos = PositionAt(e.X, e.Y);
         MoveCaret(pos.Line, pos.Column, (ModifierKeys & Keys.Shift) != 0);
@@ -995,17 +1010,20 @@ public sealed class CodeView : Control
         int numRight = BpCol + NumCol - Theme.S(10);
         int textY = (_lineH - Font.Height) / 2;
         var (selStart, selEnd) = Selection;
-        int flatStart = first < _lines.Length ? Flat(first, 0) : 0;
+        int prevIdx = -2;
+        int flatStart = 0;
         var searchCmp = Cmp(_searchCase);
         using var hitBrush = new SolidBrush(Theme.Alpha(Theme.Num, 0.22));
         using var hitPen = new Pen(Theme.Alpha(Theme.Num, 0.6));
         for (int k = 0; k < count; k++)
         {
-            int idx = first + k;
+            int idx = LineOfRow(first + k);
             if (idx >= _lines.Length) break;
             int line = idx + 1;
             int y = k * _lineH;
             string raw = _lines[idx];
+            if (idx != prevIdx + 1) flatStart = Flat(idx, 0);
+            prevIdx = idx;
             int rowFlat = flatStart;
             flatStart += raw.Length + 1;
             if (y > e.ClipRectangle.Bottom) break;
@@ -1065,8 +1083,32 @@ public sealed class CodeView : Control
                 if (sevColor == Theme.Err) g.FillEllipse(b, mx + Theme.Sf(2), cy - s, 2 * s, 2 * s);
                 else g.FillPolygon(b, [new PointF(mx + Theme.Sf(2), cy + s), new PointF(mx + Theme.Sf(2) + 2 * s, cy + s), new PointF(mx + Theme.Sf(2) + s, cy - s)]);
             }
+            // bloco recolhivel: triangulo pequeno no canto do marcador (cheio = recolhido)
+            bool foldStart = _foldRegions.Any(r => r.Start == idx);
+            if (foldStart && fl == null && line != CurrentLine)
+            {
+                bool folded = _folded.Contains(idx);
+                if (folded || line == _hoverLine || idx == _caretLine)
+                {
+                    using var fb = new SolidBrush(folded ? Theme.Acc2 : Theme.Dim);
+                    float fx = mx + Theme.Sf(3), fs = Theme.Sf(4);
+                    if (folded) g.FillPolygon(fb, [new PointF(fx, cy - fs), new PointF(fx + 1.6f * fs, cy), new PointF(fx, cy + fs)]);
+                    else g.FillPolygon(fb, [new PointF(fx, cy - fs * 0.6f), new PointF(fx + 2 * fs, cy - fs * 0.6f), new PointF(fx + fs, cy + fs)]);
+                }
+            }
             g.SmoothingMode = SmoothingMode.None;
             int codeX = TextLeft - (int)(_hbar.Value * _charW);
+            if (foldStart && _folded.Contains(idx))
+            {
+                var region = _foldRegions.First(r => r.Start == idx);
+                string more = $" ⋯ {region.End - region.Start} linhas ";
+                int tx = codeX + (int)(ExpandTabs(raw).Length * _charW) + Theme.S(8);
+                var sz = TextRenderer.MeasureText(more, Theme.UiTiny);
+                var box = new Rectangle(tx, y + (_lineH - sz.Height) / 2, sz.Width, sz.Height);
+                using var bb = new SolidBrush(Theme.Alpha(Theme.Acc2, 0.15));
+                g.FillRectangle(bb, box);
+                TextRenderer.DrawText(g, more, Theme.UiTiny, box, Theme.Acc2, TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter);
+            }
             var oldClip = g.Clip;
             g.SetClip(new Rectangle(gw, y, right - gw, _lineH));
             // erro/aviso do build: sublinhado ondulado do primeiro caractere ao fim do texto da linha

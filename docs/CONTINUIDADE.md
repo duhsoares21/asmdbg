@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.41 (2026-12-04)
+Versão do documento: 1.42 (2026-12-04)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -378,7 +378,7 @@ Nada foi alterado no Brick Smash.
 | E3 | Console do programa e "Executar sem depurar": o programa depurado ganha janela de console própria (gdb `set new-console on` no Windows), então `scanf`/`ReadConsoleW` recebem teclado e a saída não se mistura com a do gdb; Ctrl+F5 executa sem gdb (CreateProcess, console próprio, código de saída no log); argumentos e pasta de trabalho por projeto no `asmdbg.toml` e editáveis na UI | Programa de teste que lê uma linha e a ecoa: funciona depurando (com breakpoint depois da leitura) e sem depurar; argumentos e pasta chegam ao programa (teste lê `argv` e o diretório atual) | Concluída (2026-12-04) |
 | E4 | Navegação no código: F12 vai para a definição (label, label local `.x` no escopo certo, `extern`/`global` até a unidade que define, `%define`/`%macro`, `struc` e campo, função C via tabela de protótipos), Shift+F12 lista os usos na aba Busca, Alt+← / Alt+→ voltam e avançam na navegação; vale entre `.asm` e `.c` do projeto | Testes no servidor (símbolos do crashdemo e do corpus: global entre unidades, local homônimo em outra função, campo de struc, macro); harness: F12/Shift+F12/Alt+← no editor | Concluída (2026-12-04) |
 | E5 | Autocompletar e dica de assinatura: lista pintada à mão sob o cursor com símbolos do projeto (labels, globais, externs, struc/campos, macros), mnemônicos, registradores e diretivas NASM, e funções C/SDL/Win32 do índice da documentação (só as bibliotecas que o projeto usa); Tab/Enter aceita, Esc fecha; dentro de `call F`/`F(` mostra a assinatura e o parâmetro atual (ABI do projeto: registrador de cada argumento) | Testes do provedor (filtros por contexto: após `call`, após `[`, campo depois de `.`); harness: digitar, abrir lista, aceitar; tempo de resposta < 50 ms medido no projeto Brick Smash | Concluída (2026-12-04) |
-| E6 | Recursos menores: lista de projetos recentes (menu e tela inicial), configuração Debug/Release (pasta de build por configuração, flags vindas do CMake), análise ao digitar (o analisador roda no texto do editor ainda não salvo, com atraso após parar de digitar, só na unidade alterada) e recolher blocos (função/label global, `%macro`/`%endmacro`, `struc`, `section`, chaves no C) | Testes de cada item no servidor/harness; análise ao digitar sem travar a digitação (medida no Brick Smash) | Planejada (~2 sessões) |
+| E6 | Recursos menores: lista de projetos recentes (menu e tela inicial), configuração Debug/Release (pasta de build por configuração, flags vindas do CMake), análise ao digitar (o analisador roda no texto do editor ainda não salvo, com atraso após parar de digitar, só na unidade alterada) e recolher blocos (função/label global, `%macro`/`%endmacro`, `struc`, `section`, chaves no C) | Testes de cada item no servidor/harness; análise ao digitar sem travar a digitação (medida no Brick Smash) | Concluída (2026-12-04) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
 F7–F9 só valem se a UI própria trouxer o que o CLion não oferece para assembly (pilha
@@ -450,10 +450,10 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3) e E5 (autocompletar) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar) e E6 (recursos menores) concluídas
 
 Próximas fases planejadas, nesta ordem (objetivo: usar o asmdbg sozinho para escrever, compilar,
-executar e depurar projetos assembly e C, sem o CLion): E6 (recursos menores), P5 (instalador) — ~4 sessões.
+executar e depurar projetos assembly e C, sem o CLion): P5 (instalador) — ~2–3 sessões.
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
 no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem definição).
 
@@ -1454,3 +1454,36 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   Esc/Ctrl+Espaço/Enter sem quebrar linha, call + assinatura com registrador, C com vírgula e
   parêntese). UI real: digitar `mo` abriu a lista de instruções; `call hel` + Tab completou
   `helper_c` e mostrou "int helper_c(int x) / rcx int x / ABI Win64 · helper.c:3 / shadow space".
+
+### Sessão 13 (cont.) — 2026-12-04 — E6 (recentes, Debug/Release, análise ao digitar, recolher blocos)
+- Projetos recentes: `Theme.RecentProjects` (até 12, em ui-settings), gravado a cada projeto aberto;
+  `StartPanel` (aba "Início", botão ☰): lista (os que sumiram aparecem apagados e o clique oferece
+  tirar da lista), Novo projeto e Abrir pasta; abre sozinha quando a UI começa sem alvo.
+- Debug/Release: `cmakebuild.dir_names` (Debug mantém cmake-build-debug/cmake-build-asmdbg; Release
+  usa cmake-build-release/cmake-build-asmdbg-release), `matches` confere também CMAKE_BUILD_TYPE,
+  configure/build com `build_type`; `ProjectConfig.build_type` (asmdbg.toml ou `.asmdbg/run.toml`,
+  gravado só quando não é Debug); servidor `build_type` e `tools_status` com a configuração; CLI
+  `--release`; botão ◆ na barra alterna e o próximo Executar configura/compila na pasta dela.
+- Análise ao digitar: `asmdbg/frontend/overlay.py` (texto do editor por cima do disco: leitura das
+  diretivas e da higiene usa o texto; `nasm -E` e a montagem do BLD001 recebem uma cópia temporária
+  com o mesmo nome e a pasta original no -I, e os caminhos da cópia na saída voltam a ser os do
+  original); `check(texts=...)`. UI: 1 s depois de parar de digitar analisa com o texto dos editores
+  .asm alterados (não roda com o programa executando). Decisão: analisa o projeto inteiro (as regras
+  entre unidades precisam de todas), não só a unidade alterada; roda fora da thread da UI.
+- Recolher blocos: `CodeView.Folding.cs` (linha visual x linha do arquivo: rolagem, cliques, setas e
+  desenho passam pela tabela de linhas visíveis). Blocos asm: função (label global até o próximo,
+  sem as linhas vazias/comentários do fim), %macro/%endmacro, struc/endstruc, section; %macro/struc
+  no nível do arquivo encerram a função e a section abertas. C: chaves (ignora strings e
+  comentários; bloco com `{` sozinho começa na linha de cima). Clique na coluna do marcador,
+  Ctrl+Shift+- / Ctrl+Shift++, triângulo na margem e "⋯ N linhas"; ir para uma linha escondida
+  (Select, ScrollTo, parada do depurador, cursor) abre o bloco.
+- Extra (observado na E2): arquivo aberto alterado fora do asmdbg (FileSystemWatcher da pasta) é
+  recarregado se o editor não tem alteração; com alteração, a barra avisa.
+- Verificado: pytest 1166 ok (novos: pasta por configuração, build_type persistido sem perder os
+  argumentos, análise com texto não salvo — STK001 na linha do editor, disco intacto, BLD001 com o
+  caminho original). Harness C# 69 ok (3 de recolher: regiões asm/C, setas pulando o bloco, ir para
+  linha escondida abre, recolher/abrir tudo, teclado, edição). UI real: tela Início com e4 e um
+  projeto que sumiu (apagado), Enter abriu o projeto e a aba Início saiu; ◆ trocou para Release
+  (run.toml com build_type); clique no marcador recolheu `Update:` ("⋯ 5 linhas"); digitar
+  `push rax` sem salvar -> 1 s depois STK003 em game.asm:9 e :13 com o disco intacto; main.asm
+  alterado fora -> "recarregado (mudou no disco)".

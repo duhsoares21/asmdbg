@@ -167,10 +167,13 @@ def parse_line_markers(
 
 
 def run_nasm_e(unit: NasmUnit) -> tuple[str, str]:
-    cmd = [unit.nasm, "-E", *unit.nasm_args(), str(unit.source)]
-    r = subprocess.run(cmd, cwd=unit.cwd, capture_output=True)
-    stdout = r.stdout.decode("utf-8", errors="replace")
-    stderr = r.stderr.decode("utf-8", errors="replace")
+    from asmdbg.frontend import overlay
+
+    with overlay.materialized(unit.source) as (src, extra, fix):
+        cmd = [unit.nasm, "-E", *unit.nasm_args(), *extra, src]
+        r = subprocess.run(cmd, cwd=unit.cwd, capture_output=True)
+        stdout = fix(r.stdout.decode("utf-8", errors="replace"))
+        stderr = fix(r.stderr.decode("utf-8", errors="replace"))
     if r.returncode != 0:
         raise PreprocessError(unit, stderr)
     return stdout, stderr

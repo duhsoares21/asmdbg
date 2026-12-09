@@ -149,6 +149,7 @@ internal static class Theme
         public Dictionary<string, int> Layout { get; set; } = [];
         public string DocsExampleLang { get; set; } = "c";
         public string NewProjectDir { get; set; } = "";
+        public List<string> RecentProjects { get; set; } = [];
     }
 
     private static Settings _settings = new();
@@ -166,6 +167,24 @@ internal static class Theme
     {
         get => _settings.Motion;
         set { _settings.Motion = value; SaveSettings(); UpdateClock(); SettingsChanged?.Invoke(); }
+    }
+
+    /// <summary>Projetos abertos por ultimo (pasta ou asmdbg.toml), o mais recente primeiro; ate 12.</summary>
+    public static IReadOnlyList<string> RecentProjects => _settings.RecentProjects;
+
+    public static void AddRecentProject(string path)
+    {
+        string full = Path.GetFullPath(path);
+        _settings.RecentProjects.RemoveAll(p => string.Equals(Path.GetFullPath(p), full, StringComparison.OrdinalIgnoreCase));
+        _settings.RecentProjects.Insert(0, full);
+        if (_settings.RecentProjects.Count > 12) _settings.RecentProjects.RemoveRange(12, _settings.RecentProjects.Count - 12);
+        SaveSettings();
+    }
+
+    public static void RemoveRecentProject(string path)
+    {
+        _settings.RecentProjects.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        SaveSettings();
     }
 
     /// <summary>Ultima pasta mae usada no Novo projeto (vazia = Documentos).</summary>

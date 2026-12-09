@@ -213,13 +213,16 @@ class SectionRules:
 
 
 def _assemble(unit, args: list[str], out_dir: Path) -> tuple[int, str]:
+    from asmdbg.frontend import overlay
+
     obj = out_dir / (Path(unit.source).stem + ".o")
-    cmd = [unit.nasm, *args, "-o", str(obj), str(unit.source)]
-    try:
-        r = subprocess.run(cmd, cwd=unit.cwd, capture_output=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        return -9, "tempo esgotado (120 s)"
-    return r.returncode, r.stderr.decode("utf-8", errors="replace")
+    with overlay.materialized(unit.source) as (src, extra, fix):
+        cmd = [unit.nasm, *args, *extra, "-o", str(obj), src]
+        try:
+            r = subprocess.run(cmd, cwd=unit.cwd, capture_output=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            return -9, "tempo esgotado (120 s)"
+        return r.returncode, fix(r.stderr.decode("utf-8", errors="replace"))
 
 
 def _crashed(rc: int) -> bool:

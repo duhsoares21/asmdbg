@@ -98,10 +98,11 @@ def _tools(args) -> int:
             return 0
         ts = toolchain.resolve()
         root = args.root.resolve()
+        bt = "Release" if args.release else "Debug"
         if args.tools_cmd == "configure":
-            bd = cmakebuild.configure(root, ts, out=lambda line: print(line, flush=True))
+            bd = cmakebuild.configure(root, ts, out=lambda line: print(line, flush=True), build_type=bt)
         else:
-            bd = cmakebuild.build(root, ts, out=lambda line: print(line, flush=True), clean=args.clean)
+            bd = cmakebuild.build(root, ts, out=lambda line: print(line, flush=True), clean=args.clean, build_type=bt)
         print(f"pasta de build: {bd}")
         return 0
     except (OSError, ValueError, RuntimeError) as exc:
@@ -181,6 +182,8 @@ def main(argv: list[str] | None = None) -> int:
     p_tb = tools_sub.add_parser("build", help="configura se preciso e compila")
     p_tb.add_argument("root", type=Path, nargs="?", default=Path("."))
     p_tb.add_argument("--clean", action="store_true")
+    for p_ in (p_tc, p_tb):
+        p_.add_argument("--release", action="store_true", help="configuracao Release (padrao: Debug)")
 
     p_new = sub.add_parser("new", help="novo projeto NASM + C com CMake (Windows e/ou Linux)")
     p_new.add_argument("name")

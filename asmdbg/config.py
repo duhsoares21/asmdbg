@@ -63,10 +63,12 @@ def read_local_run(root: Path) -> dict:
         out["args"] = [str(a) for a in data["args"]]
     if isinstance(data.get("workdir"), str):
         out["workdir"] = data["workdir"]
+    if data.get("build_type") in ("Debug", "Release"):
+        out["build_type"] = data["build_type"]
     return out
 
 
-def write_local_run(root: Path, args: list[str], workdir: str | None) -> Path:
+def write_local_run(root: Path, args: list[str], workdir: str | None, build_type: str | None = None) -> Path:
     p = Path(root) / RUN_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
     lines = ["# Execucao do programa pela UI do asmdbg (argumentos e pasta de trabalho).",
@@ -74,6 +76,8 @@ def write_local_run(root: Path, args: list[str], workdir: str | None) -> Path:
              "args = [" + ", ".join(_toml_str(a) for a in args) + "]"]
     if workdir:
         lines.append(f"workdir = {_toml_str(workdir)}")
+    if build_type and build_type != "Debug":
+        lines.append(f"build_type = {_toml_str(build_type)}  # Debug | Release (pasta de build por configuracao)")
     p.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return p
 
@@ -113,6 +117,7 @@ class ProjectConfig:
     program: Path | None = None  # executavel para depurar (asmdbg run/ui)
     args: list[str] = field(default_factory=list)  # argumentos do programa (E3)
     workdir: Path | None = None  # pasta de trabalho do programa (padrao: a do executavel)
+    build_type: str = "Debug"  # Debug | Release (E6): pasta de build e CMAKE_BUILD_TYPE
 
     @property
     def nasm_format(self) -> str:
@@ -163,6 +168,7 @@ class ProjectConfig:
             program=(root / data["program"]).resolve() if data.get("program") else None,
             args=[str(a) for a in (local_run["args"] if "args" in local_run else data.get("args", []))],
             workdir=(root / wd).resolve() if (wd := local_run.get("workdir", data.get("workdir"))) else None,
+            build_type=local_run.get("build_type", data.get("build_type", "Debug")),
         )
 
     @classmethod

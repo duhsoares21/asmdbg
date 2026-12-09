@@ -277,7 +277,7 @@ class Server:
         return signature(index, catalog, self.config, name, file) or {}
 
     # ------------------------------------------------------------ ferramentas (P1)
-    def cmd_tools_status(self, root: str | None = None) -> dict:
+    def cmd_tools_status(self, root: str | None = None, build_type: str | None = None) -> dict:
         """Ferramentas do provedor atual e, para o projeto, a pasta de build e se ja foi configurada."""
         from asmdbg.toolchain import resolve
         from asmdbg.toolchain.cmakebuild import build_dir_for, has_cmake
@@ -289,8 +289,10 @@ class Server:
         base = Path(root) if root else (self.config.root if self.config is not None else None)
         if base is not None:
             proj = {"root": str(base), "has_cmake": has_cmake(base)}
+            bt = build_type or (self.config.build_type if self.config is not None else "Debug")
+            proj["build_type"] = bt
             if proj["has_cmake"] and ts.ready:
-                bd, ok = build_dir_for(base, ts)
+                bd, ok = build_dir_for(base, ts, bt)
                 proj.update(build_dir=str(bd), configured=ok)
             out["project"] = proj
         return out
@@ -311,13 +313,16 @@ class Server:
         set_provider(provider)
         return self.cmd_tools_status()
 
-    def cmd_check(self) -> dict:
+    def cmd_check(self, texts: dict | None = None) -> dict:
+        """Analisa o projeto. texts = {caminho: texto do editor ainda nao salvo} (analise ao digitar)."""
         from asmdbg import api
+        from asmdbg.frontend import overlay
         from asmdbg.report.formats import to_dict
 
         if self.config is None:
             raise ValueError("abra um projeto (asmdbg.toml ou pasta) para analisar")
-        everything = api.check(self.config, keep_suppressed=True)
+        with overlay.use(texts or {}):
+            everything = api.check(self.config, keep_suppressed=True)
         self.findings = [f for f in everything if f.suppressed is None]
         out = []
         for f in everything:
@@ -420,7 +425,7 @@ class Server:
                 if not p.is_dir():
                     raise ValueError(f"pasta de trabalho nao existe: {p}")
                 wd = os.path.relpath(p, root) if p.drive.lower() == root.drive.lower() else str(p)
-            write_local_run(root, list(args or []), wd or None)
+            write_local_run(root, list(args or []), wd or None, self.config.build_type)
             self.config.args = list(args or [])
             self.config.workdir = (root / wd).resolve() if wd else None
             self.args = []
@@ -429,6 +434,19 @@ class Server:
         cwd = self._run_cwd() or (self.program.parent if self.program else None)
         return {"args": self._run_args(), "workdir": str(self._run_cwd()) if self._run_cwd() else "",
                 "effective_cwd": str(cwd) if cwd else "", "file": RUN_FILE}
+
+    def cmd_build_type(self, build_type: str) -> dict:
+        """Troca Debug/Release do projeto (gravado em .asmdbg/run.toml junto de args/workdir)."""
+        from asmdbg.config import read_local_run, write_local_run
+
+        if build_type not in ("Debug", "Release"):
+            raise ValueError("use Debug ou Release")
+        if self.config is None:
+            raise ValueError("abra um projeto")
+        cur = read_local_run(self.config.root)
+        write_local_run(self.config.root, cur.get("args", list(self.config.args)), cur.get("workdir"), build_type)
+        self.config.build_type = build_type
+        return self.cmd_tools_status()
 
     def cmd_run_nodebug(self) -> dict:
         """Executa sem o gdb, com console proprio; o codigo de saida chega no evento program_exited."""

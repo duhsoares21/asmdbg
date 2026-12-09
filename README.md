@@ -263,6 +263,20 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   então executa o executável que saiu do build; se a compilação falhar, mostra o erro em Saída e não
   executa. Sem `CMakeLists.txt` (`asmdbg.toml` ou só o executável) executa direto. `Compilar` é
   limpar e compilar.
+- Início (☰): projetos recentes (os que sumiram do disco aparecem apagados), Novo projeto e Abrir
+  pasta; abre sozinha quando a UI começa sem projeto.
+- Configuração (◆ na barra): Debug ou Release, salva em `.asmdbg/run.toml` (`build_type`); cada uma
+  tem a pasta de build dela (`cmake-build-debug`/`cmake-build-release`, ou `cmake-build-asmdbg[-release]`
+  quando a do CLion usa outro compilador). Linha de comando: `asmdbg tools build --release`.
+- Análise ao digitar: ~1 s depois de parar de digitar, o projeto é analisado com o texto ainda não
+  salvo dos editores (no lugar do arquivo do disco, que não muda); os achados e as marcas aparecem
+  na hora. Não roda com o programa executando.
+- Recolher blocos: clique na coluna do marcador (à direita do número) na primeira linha do bloco, ou
+  Ctrl+Shift+- / Ctrl+Shift++ (Ctrl+- / Ctrl++ do teclado numérico) no bloco do cursor. Blocos: função
+  (label global até o próximo), `%macro`, `struc`, `section` e, no C, chaves. O bloco recolhido mostra
+  "⋯ N linhas"; ir para uma linha escondida (busca, F12, parada do depurador) abre o bloco.
+- Arquivo aberto alterado fora do asmdbg: sem alteração no editor, recarrega (mantém a linha); com
+  alteração, a barra de status avisa que salvar sobrescreve.
 - Autocompletar: a lista abre ao digitar 2 letras (ou `.` e depois de `call `/`jmp `), ou com
   Ctrl+Espaço; ↑/↓ escolhem, Enter/Tab aceitam, Esc fecha. Depende do lugar: começo da linha =
   instruções, diretivas e macros do projeto; depois de `call`/`jmp`/`jcc` = labels (os locais da
