@@ -1,0 +1,200 @@
+"""P2: novo projeto CLI (CMake para Windows e/ou Linux, main em C ou asm, wrapper SysV, sample)."""
+
+from __future__ import annotations
+
+import itertools
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from asmdbg import toolchain
+from asmdbg.config import ProjectConfig
+from asmdbg.newproject import NewProjectOptions, create, files_for
+from asmdbg.toolchain import cmakebuild
+
+NASM = shutil.which("nasm")
+
+
+def _opts(tmp_path, **kw) -> NewProjectOptions:
+    base = dict(name="demo", location=tmp_path, platforms=("windows", "linux"), main_lang="asm")
+    base.update(kw)
+    return NewProjectOptions(**base)
+
+
+def test_validation(tmp_path):
+    assert _opts(tmp_path).validate() == []
+    assert "nome invalido" in _opts(tmp_path, name="1x").validate()[0]
+    assert "nome invalido" in _opts(tmp_path, name="a b").validate()[0]
+    assert "Windows, Linux" in _opts(tmp_path, platforms=()).validate()[0]
+    assert "GUI" in _opts(tmp_path, kind="gui").validate()[0]
+    (tmp_path / "demo").mkdir()
+    (tmp_path / "demo" / "x.txt").write_text("x")
+    assert "nao esta vazia" in _opts(tmp_path).validate()[0]
+    with pytest.raises(ValueError, match="nao esta vazia"):
+        create(_opts(tmp_path))
+
+
+def test_files_layout(tmp_path):
+    f = files_for(_opts(tmp_path))
+    assert sorted(f) == [".gitignore", "CMakeLists.txt", "asmdbg.toml", "includes/platform.inc", "src/main.asm"]
+    cm = f["CMakeLists.txt"]
+    assert "file(GLOB_RECURSE PROJECT_SOURCES CONFIGURE_DEPENDS" in cm and "LINKER_LANGUAGE C" in cm
+    assert cm.index("CMAKE_ASM_NASM_OBJECT_FORMAT win64") < cm.index("project(demo LANGUAGES C ASM_NASM)")
+    assert "-DWIN32" in cm and "-Wl,-z,noexecstack" in cm and "-Fdwarf" in cm and "wrapper" not in cm
+    inc = f["includes/platform.inc"]
+    assert "section .note.GNU-stack noalloc noexec nowrite progbits" in inc and "f wrt ..plt" in inc
+    assert "%define ARG1 rcx" in inc and "%define ARG1 rdi" in inc and "default rel" in inc
+    assert "lea ARG1, [rel msg]" in f["src/main.asm"] and "call EXTCALL(puts)" in f["src/main.asm"]
+
+    w = files_for(_opts(tmp_path, main_lang="c", wrapper=True, toml=False))
+    assert sorted(w) == [".gitignore", "CMakeLists.txt", "includes/platform.inc", "src/demo.asm", "src/main.c",
+                         "wrapper/wrapper_sysv.c"]
+    cm = w["CMakeLists.txt"]
+    assert cm.index("wrapper/wrapper_sysv.c") < cm.index("elseif(UNIX AND NOT APPLE)")      # wrapper so no Windows
+    assert "extern SYSV int asm_main(void);" in w["src/main.c"] and "puts_sysv" in w["wrapper/wrapper_sysv.c"]
+    assert "%define puts puts_sysv" in w["includes/platform.inc"] and "lea rdi, [rel msg]" in w["src/demo.asm"]
+
+    win = files_for(_opts(tmp_path, platforms=("windows",)))
+    assert 'FATAL_ERROR "este projeto foi criado so para Windows"' in win["CMakeLists.txt"]
+    assert "GNU-stack" not in win["includes/platform.inc"] and "rdi" not in win["includes/platform.inc"]
+    lin = files_for(_opts(tmp_path, platforms=("linux",), wrapper=True))
+    assert "wrapper/wrapper_sysv.c" not in lin and "-DWIN32" not in lin["CMakeLists.txt"]   # wrapper so vale no Windows
+    assert 'format = "elf64"' in lin["asmdbg.toml"]
+
+    skel = files_for(_opts(tmp_path, sample=False, wrapper=True))
+    assert skel["src/main.asm"].rstrip().endswith("main:\n    xor eax, eax\n    ret")
+    assert "; extern puts_sysv" in skel["includes/platform.inc"]
+
+
+def test_toml_matches_abi(tmp_path):
+    for wrapper, internal, rules in ((False, "win64", []), (True, "sysv", [("main", "win64"), ("*_sysv", "sysv")])):
+        o = _opts(tmp_path / str(wrapper), main_lang="c", wrapper=wrapper)
+        create(o)
+        data = tomllib.loads((o.root / "asmdbg.toml").read_text())
+        assert data["default_abi"] == "win64" and data["internal_abi"] == internal and data["defines"] == ["WIN32"]
+        assert [(r["match"], r["abi"]) for r in data.get("abi_rule", [])] == rules
+        cfg = ProjectConfig.load(o.root / "asmdbg.toml")
+        assert [p.name for p in cfg.sources] == ["demo.asm"] and cfg.include_dirs == [(o.root / "includes").resolve()]
+        assert sorted(p.name for p in cfg.c_sources) == (["main.c", "wrapper_sysv.c"] if wrapper else ["main.c"])
+
+
+def test_cli_new_and_git(tmp_path):
+    from asmdbg.cli import main
+
+    assert main(["new", "cli_demo", "--dir", str(tmp_path), "--platform", "windows", "--main", "c", "--wrapper",
+                 "--no-sample", "--no-toml"] + (["--git"] if shutil.which("git") else [])) == 0
+    root = tmp_path / "cli_demo"
+    assert (root / "wrapper" / "wrapper_sysv.c").is_file() and not (root / "asmdbg.toml").exists()
+    if shutil.which("git"):
+        assert (root / ".git").is_dir()
+    assert main(["new", "cli_demo", "--dir", str(tmp_path)]) == 2          # pasta ja existe
+
+
+ALL = list(itertools.product((("windows",), ("windows", "linux"), ("linux",)), ("asm", "c"), (False, True), (True, False)))
+
+
+@pytest.mark.skipif(NASM is None, reason="precisa de nasm")
+@pytest.mark.parametrize("fmt", ["win64", "elf64"])
+def test_every_generated_asm_assembles(tmp_path, fmt):
+    """Todo .asm gerado monta sem aviso no formato de cada plataforma escolhida."""
+    n = 0
+    for plats, main, wrapper, sample in ALL:
+        if ("windows" if fmt == "win64" else "linux") not in plats:
+            continue
+        o = _opts(tmp_path / f"{len(plats)}{main}{int(wrapper)}{int(sample)}", platforms=plats, main_lang=main,
+                  wrapper=wrapper, sample=sample)
+        create(o)
+        for asm in (o.root / "src").glob("*.asm"):
+            args = [NASM, "-f", fmt, "-I", str(o.root / "includes") + "/", "-o", str(tmp_path / "x.o"), str(asm)]
+            if fmt == "win64":
+                args.insert(1, "-DWIN32")
+            r = subprocess.run(args, capture_output=True, text=True)
+            assert r.returncode == 0 and not r.stderr.strip(), (plats, main, wrapper, sample, r.stderr)
+            n += 1
+    assert n == 16
+
+
+# ---------------------------------------------------------------- criterio da P2 (ferramentas reais)
+
+WINDOWS = [c for c in ALL if "windows" in c[0]]
+
+
+def _xor_line(asm: Path) -> int:
+    return next(i for i, l in enumerate(asm.read_text().splitlines(), 1) if l.strip() == "xor eax, eax")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="so Windows")
+@pytest.mark.parametrize("plats, main, wrapper, sample", WINDOWS,
+                         ids=[f"{'+'.join(p)}-{m}-{'wrap' if w else 'nowrap'}-{'sample' if s else 'skel'}" for p, m, w, s in WINDOWS])
+def test_generated_project_builds_runs_and_stops_on_asm_breakpoint(tmp_path, plats, main, wrapper, sample):
+    ts = toolchain.resolve()
+    if not ts.ready:
+        pytest.skip("ferramentas nao instaladas")
+    o = _opts(tmp_path, name="proj", platforms=plats, main_lang=main, wrapper=wrapper, sample=sample,
+              toml=sample, git=False)                                    # metade sem asmdbg.toml (autodeteccao)
+    info = create(o)
+    out: list[str] = []
+    bd = cmakebuild.build(o.root, ts, out=out.append)
+    exe = bd / "proj.exe"
+    r = subprocess.run([str(exe)], capture_output=True, text=True, env=ts.env())
+    assert r.returncode == 0 and r.stdout == ("Ola do asm!\n" if sample else ""), "\n".join(out[-20:])
+
+    from test_server import _resp, _serve
+
+    asm = next((o.root / "src").glob("*.asm"))
+    line = _xor_line(asm)
+    msgs = _serve([
+        {"id": 1, "cmd": "open", "args": {"folder": info["root"]}},
+        {"id": 2, "cmd": "check"},
+        {"id": 3, "cmd": "break_set", "args": {"file": str(asm), "line": line}},
+        {"id": 4, "cmd": "run"},
+        {"id": 5, "cmd": "cont"},
+    ])
+    opened = _resp(msgs, 1)
+    assert opened["program"] == str(exe)
+    assert [f for f in _resp(msgs, 2)["findings"] if not f.get("suppressed")] == []   # projeto novo sem achados
+    hit = _resp(msgs, 4)
+    assert hit["reason"] == "breakpoint-hit" and hit["state"]["location"]["line"] == line, hit
+    assert Path(hit["state"]["location"]["file"]).name == asm.name
+    end = _resp(msgs, 5)
+    assert end.get("exited") and end.get("exit_code", 0) == 0, end
+
+
+def _wsl_ok() -> bool:
+    if sys.platform != "win32" or shutil.which("wsl") is None:
+        return False
+    r = subprocess.run(["wsl", "-d", "archlinux", "--", "bash", "-lc", "command -v cmake ninja nasm gcc"],
+                       capture_output=True, text=True)
+    return r.returncode == 0
+
+
+@pytest.mark.skipif(not _wsl_ok(), reason="sem WSL archlinux com cmake/ninja/nasm/gcc")
+def test_generated_linux_projects_build_and_run_in_wsl(tmp_path):
+    """Lado Linux (verificacao, nao recurso): cada combinacao com Linux compila sem aviso, roda,
+    sai PIE e com a pilha nao executavel."""
+    script = ["set -u"]
+    combos = [c for c in ALL if "linux" in c[0]]
+    for k, (plats, main, wrapper, sample) in enumerate(combos):
+        o = _opts(tmp_path, name=f"l{k}", platforms=plats, main_lang=main, wrapper=wrapper, sample=sample)
+        create(o)
+        wp = "/mnt/" + str(o.root)[0].lower() + str(o.root)[2:].replace("\\", "/")
+        b = f"/tmp/asmdbg_p2_{k}"
+        script.append(
+            f"rm -rf {b}; cmake -S '{wp}' -B {b} -G Ninja -DCMAKE_BUILD_TYPE=Debug >/dev/null 2>&1 && "
+            f"cmake --build {b} > {b}.log 2>&1; echo \"R {k} build=$? warn=$(grep -ci warn {b}.log)"
+            f" out=$({b}/l{k} | tr -d '\\n') run=$? stack=$(readelf -lW {b}/l{k} | grep -c 'GNU_STACK.* RW ')"
+            f" pie=$(readelf -h {b}/l{k} | grep -c DYN)\"")
+    sh = tmp_path / "build_all.sh"
+    sh.write_bytes(("\n".join(script) + "\n").encode())                   # LF: roda no bash do WSL
+    wsh = "/mnt/" + str(sh)[0].lower() + str(sh)[2:].replace("\\", "/")
+    r = subprocess.run(["wsl", "-d", "archlinux", "--", "bash", "-l", wsh], capture_output=True, text=True, timeout=600)
+    rows = [l for l in r.stdout.splitlines() if l.startswith("R ")]
+    assert len(rows) == len(combos) == 16, r.stdout + r.stderr
+    for row, (plats, main, wrapper, sample) in zip(rows, combos):
+        want = "out=Ola do asm!" if sample else "out= "
+        assert "build=0 warn=0" in row and want in row and "run=0" in row and "stack=1" in row and "pie=1" in row, \
+            (row, plats, main, wrapper, sample)

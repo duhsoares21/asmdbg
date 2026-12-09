@@ -1,4 +1,4 @@
-"""CLI: asmdbg check | run | serve | ui | docs | tools."""
+"""CLI: asmdbg check | run | serve | ui | docs | tools | new."""
 
 from __future__ import annotations
 
@@ -109,6 +109,25 @@ def _tools(args) -> int:
         return 2
 
 
+def _new(args) -> int:
+    from asmdbg.newproject import NewProjectOptions, create
+
+    plats = ("windows", "linux") if args.platform == "both" else (args.platform,)
+    o = NewProjectOptions(name=args.name, location=args.dir.resolve(), platforms=plats, main_lang=args.main,
+                          wrapper=args.wrapper, sample=not args.no_sample, git=args.git, toml=not args.no_toml)
+    try:
+        info = create(o)
+    except (OSError, ValueError) as exc:
+        print(f"asmdbg: {exc}", file=sys.stderr)
+        return 2
+    print(f"projeto criado em {info['root']}")
+    for f in info["files"]:
+        print("  " + f)
+    for n in info["notes"]:
+        print(n)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="asmdbg")
     parser.add_argument("--version", action="version", version=f"asmdbg {__version__}")
@@ -162,6 +181,16 @@ def main(argv: list[str] | None = None) -> int:
     p_tb.add_argument("root", type=Path, nargs="?", default=Path("."))
     p_tb.add_argument("--clean", action="store_true")
 
+    p_new = sub.add_parser("new", help="novo projeto NASM + C com CMake (Windows e/ou Linux)")
+    p_new.add_argument("name")
+    p_new.add_argument("--dir", type=Path, default=Path("."), help="pasta mae (o projeto fica em DIR/NOME)")
+    p_new.add_argument("--platform", choices=["windows", "linux", "both"], default="both")
+    p_new.add_argument("--main", choices=["asm", "c"], default="asm", help="linguagem do main")
+    p_new.add_argument("--wrapper", action="store_true", help="asm em SysV com wrappers C no Windows (padrao Brick Smash)")
+    p_new.add_argument("--no-sample", action="store_true", help="so o esqueleto (main que devolve 0)")
+    p_new.add_argument("--git", action="store_true", help="git init")
+    p_new.add_argument("--no-toml", action="store_true", help="sem asmdbg.toml (a UI detecta sozinha)")
+
     args = parser.parse_args(argv)
 
     if args.command == "check":
@@ -174,6 +203,8 @@ def main(argv: list[str] | None = None) -> int:
         return _docs(args)
     if args.command == "tools":
         return _tools(args)
+    if args.command == "new":
+        return _new(args)
     if args.command == "serve":
         from asmdbg.ui.server import serve_main
 

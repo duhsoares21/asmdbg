@@ -94,6 +94,7 @@ public sealed partial class MainForm : Form
         // barra superior: grupos de botoes como no mockup (rotulos somem quando falta espaco)
         BarButton B(string icon, string label, string tip, Func<Task> act, string kbd = "", int pri = 1, bool prime = false) =>
             new(icon, label, tip, act, kbd, pri, prime);
+        var newProj = B("✚", "Novo", "Novo projeto NASM + C com CMake pronto para Windows e/ou Linux (Ctrl+N)", NewProject, "", 4);
         var open = B("⌂", "Projeto", "Abrir projeto: pasta (CLion/CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog, "", 5);
         var openExe = B("▣", "Executável", "Escolher o executável a depurar", OpenExeDialog, "", 0);
         var check = B("◎", "Analisar", "Rodar o analisador estático (asmdbg check)", RunCheck, "", 5);
@@ -115,7 +116,7 @@ public sealed partial class MainForm : Form
         var toolsBtn = B("⚒", "Ferramentas", "Ferramentas de build e depuração: as do asmdbg (baixadas uma vez) ou as do CLion; o que foi achado e o que falta", OpenTools, "", 1);
         var docsBtn = B("?", "Docs", "Documentação offline (NASM, C, SDL3 e Win32); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
         _top.SetGroups([
-            [open, openExe, check, save, _btnRebuild],
+            [newProj, open, openExe, check, save, _btnRebuild],
             [_btnRun, _btnRestart, _btnPause, _btnStop],
             [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI],
             [alignBtn, attach, clion, regMap, toolsBtn, docsBtn],
@@ -654,6 +655,35 @@ public sealed partial class MainForm : Form
     {
         using var dlg = new FolderBrowserDialog { Description = "Pasta do projeto (a mesma aberta no CLion)", UseDescriptionForTitle = true };
         if (dlg.ShowDialog(this) == DialogResult.OK) await OpenTarget(dlg.SelectedPath);
+    }
+
+    /// <summary>Assistente do novo projeto: o servidor cria os arquivos, depois abre a pasta e o main.</summary>
+    private async Task NewProject()
+    {
+        if (_backend == null) return;
+        JsonObject? created = null;
+        using var dlg = new NewProjectDialog(async o =>
+        {
+            try
+            {
+                created = await _backend.Call("new_project", new
+                {
+                    name = o.Name, location = o.Location, platforms = o.Platforms, main_lang = o.MainLang,
+                    wrapper = o.Wrapper, sample = o.Sample, git = o.Git, toml = o.Toml,
+                }) as JsonObject;
+                return null;
+            }
+            catch (BackendException ex) { return ex.Message; }
+        }, _root != null ? Path.GetDirectoryName(_root) ?? Theme.NewProjectDir : Theme.NewProjectDir);
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Result == null || created == null) return;
+        Theme.NewProjectDir = dlg.Result.Location;
+        string root = created["root"]!.GetValue<string>();
+        Log($"[novo projeto] {root}");
+        foreach (var n in created["notes"]?.AsArray() ?? []) Log("[novo projeto] " + n?.GetValue<string>());
+        await Open(new { folder = root });
+        string? main = created["main"]?.GetValue<string>();
+        if (main != null && File.Exists(main)) await OpenFile(main, 0);
+        SetState("projeto criado: Executar (F5) configura, compila e roda");
     }
 
     private async Task OpenExeDialog()
@@ -1734,6 +1764,7 @@ public sealed partial class MainForm : Form
             Keys.F7 => () => Exec("stepi"),
             Keys.F8 => () => Exec("nexti"),
             Keys.O when e.Control => OpenProjectDialog,
+            Keys.N when e.Control => NewProject,
             _ => null,
         };
         // Shift+F5 (parar) tem de funcionar justamente com o programa rodando

@@ -168,7 +168,35 @@ class Session:
         st = self.start(timeout)
         if st.exited or st.crashed:
             return st
-        return self.cont(timeout)
+        return self.breakpoint_stop(st) or self.cont(timeout)
+
+    def breakpoint_stop(self, st: Stop) -> Stop | None:
+        """Depois do start: se ha breakpoint do usuario no pc onde parou, a parada conta como nele.
+
+        Ao continuar, o gdb passa por cima do breakpoint no pc atual, entao um breakpoint na 1a
+        instrucao de um main em asm (onde o start para) seria perdido."""
+        num = self._breakpoint_at(st.addr)
+        if num is None:
+            return None
+        data = {**st.raw, "reason": "breakpoint-hit", "bkptno": num}
+        hit = Stop("breakpoint-hit", None, None, st.addr, st.func, None, num, data)
+        self.last_stop = hit
+        return hit
+
+    def _breakpoint_at(self, addr: int | None) -> str | None:
+        """Numero de um breakpoint do usuario (nao temporario, habilitado) exatamente em addr."""
+        if addr is None:
+            return None
+        rec = self.mi.command("-break-list")
+        body = (rec.data.get("BreakpointTable") or {}).get("body") or []
+        for item in body:
+            b = item.get("bkpt", item) if isinstance(item, dict) else item[1] if isinstance(item, (list, tuple)) else {}
+            if not isinstance(b, dict) or b.get("disp") == "del" or b.get("enabled") == "n":
+                continue
+            locs = [b] + [x for x in (b.get("locations") or []) if isinstance(x, dict)]
+            if any(_int(x.get("addr")) == addr for x in locs):
+                return str(b.get("number"))
+        return None
 
     def _exec(self, cmd: str, timeout: float | None) -> Stop:
         self.mi.command(cmd)

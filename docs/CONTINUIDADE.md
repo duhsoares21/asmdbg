@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.35 (2026-12-04)
+Versão do documento: 1.36 (2026-12-04)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -37,6 +37,7 @@ Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplata
 | Pasta de build (P1) | `cmake-build-debug`, a mesma do CLion; se ela já tem CMakeCache com outro compilador/ninja/nasm, o asmdbg usa `cmake-build-asmdbg` e não toca na do CLion (os dois não se reconfiguram). Provedor único: o build nunca usa ferramenta do PATH |
 | Novo projeto (P2–P3) | O asmdbg é responsável pela configuração: projeto em branco recém-criado compila no Windows e no Linux sem intervenção do dev. Plataforma: Windows, Linux ou os dois. Linux = só o CMake pronto (elf64, PIE, `.note.GNU-stack`); compilar/rodar no Linux (WSL ou nativo) é do dev; o asmdbg não depura Linux e a UI continua só Windows |
 | Opções do novo projeto | Caixas de seleção (decisão de implementação é do dev): tipo CLI ou GUI (SDL3), arquivo de wrapper C SysV (padrão do Brick Smash: asm em SysV, wrapper só no Windows), sample (GUI: janela em branco com as funções SDL básicas no wrapper; sem sample, só cria os arquivos vazios ligados no CMake), main em C ou asm, git init, `asmdbg.toml` |
+| Modelo do novo projeto (P2) | `src/` (GLOB_RECURSE CONFIGURE_DEPENDS), `includes/platform.inc` (EXTCALL, ARG1-4/SHADOW sem wrapper, externs `_sysv` e ponte Win64->SysV com wrapper, `.note.GNU-stack`), `wrapper/wrapper_sysv.c` só no Windows, `LINKER_LANGUAGE C` (link pelo gcc mesmo só com .asm). Sem sample = main que devolve 0. Windows sem `-Fcv8` (o gdb não lê CodeView e o NASM 3.02 já quebrou com ele, S1); Linux com `-g -Fdwarf` e `-z noexecstack` |
 | Visual da UI | Aprovado pelo usuário na sessão 7: direção "E · Outrun+Vetor" do mockup `docs/design/asmdbg Synthwave Layouts v2.html` (synthwave retro-futurista). Pele Outrun (sol listrado animado, logo cromado com reflexo, grade em perspectiva sob o código, linha do horizonte com pulso, linha atual em gradiente magenta→ciano com rastro a cada passo) + registradores em blocos de 2 colunas e coluna própria "Pilha · RSP" em torre por frame, ambos vindos da direção Vetor. Sol reage ao estado (parado / executando / crash / sem processo). Decoração e movimento desligáveis. Implementado no WinForms na U1 (sessão 8) |
 
 ## Ambiente verificado
@@ -363,7 +364,7 @@ Nada foi alterado no Brick Smash.
 | R2 | Regras novas genéricas a partir dos problemas reais do Brick Smash; orientação de correção em toda regra | Cada regra com caso bad/good; achados no Brick Smash vivo e na cópia conferidos no fonte, sem falso positivo conhecido | Concluída (2026-11-24) |
 | U1 | Aplicar o visual aprovado ("E · Outrun+Vetor", ver Decisões fechadas) ao WinForms `ui/AsmdbgUI`: tokens de cor/fonte, controles com pintura própria, registradores em blocos, torre da pilha RSP, animações (timer) desligáveis | UI real fiel ao mockup v2 nas capturas, sem perder nenhuma função da F7/F8 | Concluída (2026-11-24; conferida por capturas e entrada simulada, clique humano pendente, ver Dúvidas 9) |
 | P1 | Ferramentas: provedor único (próprias ou CLion), download na primeira vez com progresso e SHA256, tela "Ferramentas" (o que foi achado/falta), configure feito pelo asmdbg (`cmake -G Ninja -B cmake-build-debug` com os caminhos do provedor), sem exigir CMakeCache do CLion | Numa conta sem CLion no PATH: baixa, configura e depura o `examples/crashdemo`; com a opção CLion marcada usa as do CLion | Concluída (2026-12-04) |
-| P2 | Novo projeto CLI: assistente (nome, pasta, plataformas, opções), modelos de CMakeLists com `file(GLOB ... CONFIGURE_DEPENDS)`, ramo Windows (win64, `-DWIN32`, wrapper SysV opcional) e Linux (elf64, PIE resolvido, `.note.GNU-stack`), `asmdbg.toml` coerente com a ABI | Cada combinação de opções: gerar, configurar, compilar, executar e parar num breakpoint `.asm` no Windows; o lado Linux compila e roda no WSL (archlinux) como verificação, teste pulado sem WSL | Planejada (~2 sessões) |
+| P2 | Novo projeto CLI: assistente (nome, pasta, plataformas, opções), modelos de CMakeLists com `file(GLOB ... CONFIGURE_DEPENDS)`, ramo Windows (win64, `-DWIN32`, wrapper SysV opcional) e Linux (elf64, PIE resolvido, `.note.GNU-stack`), `asmdbg.toml` coerente com a ABI | Cada combinação de opções: gerar, configurar, compilar, executar e parar num breakpoint `.asm` no Windows; o lado Linux compila e roda no WSL (archlinux) como verificação, teste pulado sem WSL | Concluída (2026-12-04) |
 | P3 | Projeto GUI SDL3: obtenção do SDL que funcione sozinha (Windows: pacote mingw oficial via FetchContent com hash, DLL copiada ao lado do exe; Linux: SDL3 do sistema, senão FetchContent do fonte), wrapper SysV com o mínimo para a janela em branco, sample asm | Projeto GUI recém-criado abre a janela no Windows pela UI do asmdbg e compila/roda no WSL; sem sample, arquivos vazios compilam | Planejada (~2 sessões) |
 | P4 | Arquivos na árvore: novo arquivo/pasta, renomear, apagar (com confirmação; editores abertos acompanham) | Testes do FileTree + conferência na UI real; arquivo novo entra no build sem editar o CMake | Feita antes da P1, como B1 (2026-11-25); "entra no build sem editar o CMake" depende do GLOB da P2 |
 | B1 | Recursos base: aba Projeto (árvore do disco com criar/renomear/excluir, editores e breakpoints acompanham, recarga do projeto) e supressão pelo botão direito nos achados (`.asmdbg/suppress.toml`, mostrar/remover suprimidos) | Testes Python (servidor/config) e do harness (árvore, nomes, caminhos, alcances); fluxos conferidos na UI real numa cópia do crashdemo | Concluída (2026-11-25) |
@@ -449,12 +450,11 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32) e P1 (ferramentas próprias) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias) e P2 (novo projeto CLI) concluídas
 
 Próximas fases planejadas, nesta ordem (objetivo: usar o asmdbg sozinho para escrever, compilar,
-executar e depurar projetos assembly e C, sem o CLion): P2 (novo projeto
-CLI), E3 (console do programa e executar sem depurar), E2 (erros clicáveis), E4 (navegação), P3
-(projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador) — ~15 sessões.
+executar e depurar projetos assembly e C, sem o CLion): E3 (console do programa e executar sem depurar), E2 (erros clicáveis), E4 (navegação), P3
+(projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador) — ~11 sessões.
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
 no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem definição).
 
@@ -1309,3 +1309,28 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   rede, configurou, compilou e parou no crash (CRASH, main.c:16, explicação com game.asm:36).
 - Pendências: escolha Debug/Release fica para a E6. Atualização de versão das ferramentas = trocar
   o catálogo (a versão nova vai para outra pasta; a antiga pode ser apagada à mão).
+
+### Sessão 13 (cont.) — 2026-12-04 — P2 (novo projeto CLI)
+- `asmdbg/newproject.py`: opções nome, pasta mãe, plataformas (Windows/Linux/as duas), main em asm
+  ou C, wrapper SysV, sample, git init, asmdbg.toml. Gera CMakeLists (formato do NASM antes do
+  `project()`, GLOB_RECURSE CONFIGURE_DEPENDS em src/, `-I includes/`, ramo WIN32 com `-DWIN32` e o
+  wrapper, ramo Linux com DWARF e `-z noexecstack`; projeto de uma plataforma só para com
+  FATAL_ERROR na outra), `includes/platform.inc`, o .asm (main.asm, ou `<nome>.asm` com `asm_main`
+  quando o main é C), main.c, wrapper e asmdbg.toml com a ABI coerente (sem wrapper: interna =
+  plataforma; com wrapper: interna sysv + regras main=win64 e *_sysv=sysv). CLI `asmdbg new`;
+  servidor `new_project`; UI: botão "Novo" (Ctrl+N) com o assistente `NewProjectDialog` (campos e
+  caixas pintados com o Theme, prévia do caminho/ABI, erro do servidor na própria janela, Enter
+  cria, última pasta salva em ui-settings) que abre o projeto e o main.
+- Achado e corrigido: com só .asm o CMake linkava pelo `ld` direto (sem CRT); agora `LINKER_LANGUAGE
+  C`. Achado e corrigido no depurador: breakpoint na 1a instrução do `main` (onde o start para) era
+  pulado ao continuar (o gdb passa por cima do breakpoint no pc atual); `Session.breakpoint_stop`
+  transforma essa parada em breakpoint-hit (Session.run e servidor).
+- Verificado: as 16 combinações com Windows (plataformas × main × wrapper × sample, metade sem
+  asmdbg.toml para cair na autodetecção) geram, configuram e compilam com as ferramentas do asmdbg,
+  rodam (saída e código 0), o analisador dá 0 achados e o servidor para no breakpoint do .asm e
+  termina com 0; as 16 com Linux compilam no WSL archlinux sem aviso, rodam, saem PIE e com
+  GNU_STACK RW (teste pulado sem WSL); todo .asm gerado monta em win64 e elf64 sem aviso. pytest
+  1139 ok (225 s) e harness C# 55 ok. UI real: Novo -> nome + Enter -> projeto aberto com
+  main.asm -> Executar configurou, compilou e terminou com código 0.
+- Pendências: a UI real não teve o clique nas caixas do assistente (NeonButton não recebe clique
+  sintético; coberto pelo harness). Projeto GUI (SDL3) é a P3.

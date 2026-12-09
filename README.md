@@ -12,6 +12,8 @@ Três peças:
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
 - `asmdbg ui` — interface desktop (Windows): abre a pasta do projeto (CMake, com ou sem CLion) ou
   só o executável, compila, executa e depura.
+- `asmdbg new` — novo projeto NASM + C com CMake pronto para Windows e/ou Linux (também pelo botão
+  `Novo` da UI).
 - `asmdbg tools` — ferramentas de build e depuração próprias (MinGW-w64 GCC + binutils + GDB, CMake,
   Ninja, NASM), baixadas uma vez com versão e SHA256 fixos; ou, por opção, as do CLion.
 - `asmdbg docs` — documentação offline (manual do NASM, referência C do cppreference, SDL Wiki:
@@ -42,6 +44,29 @@ asmdbg tools use asmdbg|clion  # escolhe o provedor
 asmdbg tools configure [pasta] # cmake -G Ninja -B cmake-build-debug com as ferramentas do provedor
 asmdbg tools build [pasta] [--clean]
 ```
+
+### Novo projeto
+
+```
+asmdbg new NOME [--dir PASTA] [--platform windows|linux|both] [--main asm|c] [--wrapper]
+                [--no-sample] [--git] [--no-toml]
+```
+
+Cria `PASTA/NOME` com `CMakeLists.txt`, `src/` (todo `.asm` e `.c` de lá entra no build sem editar o
+CMake: `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`), `includes/platform.inc` (o que muda entre os
+sistemas) e, conforme as opções, `wrapper/wrapper_sysv.c` e `asmdbg.toml`:
+
+- Windows: objetos win64, `-DWIN32`; Linux: elf64, DWARF, chamadas externas pela PLT (`EXTCALL(f)`
+  vira `f wrt ..plt`; o gcc gera PIE por padrão), `.note.GNU-stack` e `-z noexecstack`.
+- Sem wrapper o asm usa a ABI da plataforma, com `ARG1..ARG4` e `SHADOW` em `platform.inc` para o
+  mesmo código servir nos dois sistemas. Com `--wrapper` (padrão do Brick Smash) o asm usa SysV nos
+  dois; no Windows chama C pelas funções `*_sysv` do wrapper (só compilado no Windows) e o `main` em
+  asm usa `SYSV_BRIDGE_ENTER/LEAVE` (guarda rdi, rsi e xmm6-xmm15, que a Win64 manda preservar).
+- `--no-sample`: só o esqueleto (main que devolve 0), já ligado no CMake. Com exemplo, imprime uma
+  linha com `puts`.
+
+O primeiro Executar da UI configura (`cmake -G Ninja`), compila e roda. No Linux: `cmake -S . -B
+build-linux -G Ninja && cmake --build build-linux`.
 
 A pasta de build é a `cmake-build-debug` (a mesma do CLion). Se ela já foi configurada com outro
 compilador (o CLion com as ferramentas dele e o asmdbg com as próprias), o asmdbg não mexe nela e

@@ -220,6 +220,14 @@ class Server:
             out["project"] = proj
         return out
 
+    def cmd_new_project(self, name: str, location: str, platforms: list[str], main_lang: str = "asm",
+                        wrapper: bool = False, sample: bool = True, git: bool = False, toml: bool = True) -> dict:
+        """P2: cria o projeto (nao abre: a UI chama open com a pasta devolvida)."""
+        from asmdbg.newproject import NewProjectOptions, create
+
+        return create(NewProjectOptions(name=name, location=Path(location), platforms=tuple(platforms),
+                                        main_lang=main_lang, wrapper=wrapper, sample=sample, git=git, toml=toml))
+
     def cmd_tools_provider(self, provider: str) -> dict:
         from asmdbg.toolchain import set_provider
 
@@ -378,6 +386,9 @@ class Server:
                 return self._after_stop(st)
             if what in ("step", "next", "stepi", "nexti"):
                 return self._after_stop(st)
+            hit = s.breakpoint_stop(st)
+            if hit is not None:
+                return self._after_stop(hit)
             what = "cont"
         if s.state == "exited":
             raise ValueError("o programa terminou; use Executar para reiniciar")

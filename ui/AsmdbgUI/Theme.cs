@@ -148,6 +148,7 @@ internal static class Theme
         public bool Motion { get; set; } = true;
         public Dictionary<string, int> Layout { get; set; } = [];
         public string DocsExampleLang { get; set; } = "c";
+        public string NewProjectDir { get; set; } = "";
     }
 
     private static Settings _settings = new();
@@ -165,6 +166,13 @@ internal static class Theme
     {
         get => _settings.Motion;
         set { _settings.Motion = value; SaveSettings(); UpdateClock(); SettingsChanged?.Invoke(); }
+    }
+
+    /// <summary>Ultima pasta mae usada no Novo projeto (vazia = Documentos).</summary>
+    public static string NewProjectDir
+    {
+        get => _settings.NewProjectDir is { Length: > 0 } d ? d : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        set { _settings.NewProjectDir = value; SaveSettings(); }
     }
 
     /// <summary>Variante dos exemplos de chamada da documentacao ("c" ou "nasm"): vale para todas as
