@@ -94,7 +94,11 @@ public sealed class NewProjectDialog : Form
         var tip = Theme.MakeToolTip();
         tip.SetToolTip(_wrapper, WrapperInfo);
         tip.SetToolTip(_wrapperInfo, WrapperInfo);
-        _wrapperInfo.Click += (_, _) => tip.Show(WrapperInfo, _wrapperInfo, 0, _wrapperInfo.Height + Theme.S(4), 20000);
+        _infoTip = tip;
+        _wrapperInfo.Click += (_, _) => { if (InfoOpen) HideInfo(); else ShowInfo(); };
+        Deactivate += (_, _) => HideInfo();
+        Move += (_, _) => HideInfo();
+        FormClosed += (_, _) => HideInfo();
         tip.SetToolTip(_sample, "Com exemplo: CLI imprime uma linha com puts; GUI abre uma janela em branco com o laço de eventos do SDL3. Sem: só o esqueleto (main que devolve 0), já ligado no CMake.");
         tip.SetToolTip(_gui, "SDL3 obtido pelo CMake: no Windows o pacote oficial para MinGW (SHA256 fixo, DLL copiada para o lado do exe); no Linux o do sistema ou, sem ele, o fonte oficial");
         tip.SetToolTip(_toml, "Grava o asmdbg.toml com a ABI do projeto (sem ele o asmdbg detecta sozinho)");
@@ -113,6 +117,42 @@ public sealed class NewProjectDialog : Form
     public NeonButton MainCButton => _mainC;
     public NeonButton WrapperButton => _wrapper;
     public NeonButton WrapperInfoButton => _wrapperInfo;
+
+    private ToolTip? _infoTip;
+    private ClickOutside? _infoCloser;
+
+    /// <summary>Info do wrapper aberta pelo clique (fecha ao clicar fora, Esc, de novo no ⓘ ou ao sair da janela).</summary>
+    public bool InfoOpen => _infoCloser != null;
+
+    private void ShowInfo()
+    {
+        if (_infoTip == null || InfoOpen) return;
+        _infoTip.Show(WrapperInfo, _wrapperInfo, 0, _wrapperInfo.Height + Theme.S(4));
+        _infoCloser = new ClickOutside(this);
+        Application.AddMessageFilter(_infoCloser);
+    }
+
+    public void HideInfo()
+    {
+        if (_infoCloser == null) return;
+        Application.RemoveMessageFilter(_infoCloser);
+        _infoCloser = null;
+        _infoTip?.Hide(_wrapperInfo);
+    }
+
+    /// <summary>Fecha a info em qualquer clique fora do ⓘ (o clique no ⓘ fica com o Click, que alterna) ou Esc.</summary>
+    private sealed class ClickOutside(NewProjectDialog dlg) : IMessageFilter
+    {
+        public bool PreFilterMessage(ref Message m)
+        {
+            const int WM_KEYDOWN = 0x100, WM_LBUTTONDOWN = 0x201, WM_RBUTTONDOWN = 0x204, WM_MBUTTONDOWN = 0x207,
+                WM_NCLBUTTONDOWN = 0xA1, WM_NCRBUTTONDOWN = 0xA4;
+            bool click = m.Msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_NCLBUTTONDOWN or WM_NCRBUTTONDOWN;
+            if (click && !(m.Msg == WM_LBUTTONDOWN && m.HWnd == dlg._wrapperInfo.Handle)) dlg.BeginInvoke(dlg.HideInfo);
+            else if (m.Msg == WM_KEYDOWN && (Keys)(int)m.WParam == Keys.Escape) { dlg.BeginInvoke(dlg.HideInfo); return true; }
+            return false;
+        }
+    }
     public NeonButton SampleButton => _sample;
     public NeonButton GuiButton => _gui;
     public NeonButton CreateButton => _create;

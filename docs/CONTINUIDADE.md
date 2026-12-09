@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.44 (2026-12-09)
+Versão do documento: 1.45 (2026-12-09)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -413,7 +413,7 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.1.1.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.1.2.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -1525,3 +1525,7 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Versão 0.1.1 (pyproject, `__init__`, csproj da UI e do instalador, Installer.cs, build_dist,
   README) e instalador regerado para o usuário atualizar a instalação.
 - Verificado: harness C# (teste do Novo projeto confere ⓘ e ausência de "Brick") ok.
+- Ajuste (0.1.2): a info do ⓘ não fechava ao clicar fora. Agora o clique no ⓘ alterna, e ela fecha
+  em qualquer clique fora dele (filtro de mensagens enquanto aberta), na barra de título, com Esc,
+  ao mover a janela ou ao trocar de janela. Harness confere abrir/fechar por clique, clique fora,
+  barra de título e Esc. Instalador 0.1.2 regerado.

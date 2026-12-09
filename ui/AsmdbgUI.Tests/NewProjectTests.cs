@@ -1,3 +1,4 @@
+using System.Reflection;
 using AsmdbgUI;
 
 namespace AsmdbgUI.Tests;
@@ -27,6 +28,25 @@ internal static partial class Program
         if (dlg.WrapperButton.Text.Contains("Brick") || dlg.WrapperInfoButton.Icon != "ⓘ" || !dlg.WrapperInfoButton.Enabled
             || !NewProjectDialog.WrapperInfo.Contains("wrapper_sysv.c") || NewProjectDialog.WrapperInfo.Contains("Brick"))
             throw new Exception("info do wrapper: " + dlg.WrapperButton.Text);
+        _ = dlg.Handle;                                 // BeginInvoke do filtro precisa da janela
+        Click(dlg.WrapperInfoButton);
+        if (!dlg.InfoOpen) throw new Exception("info devia abrir no clique");
+        Click(dlg.WrapperInfoButton);
+        if (dlg.InfoOpen) throw new Exception("segundo clique no ⓘ devia fechar");
+        foreach (var (msg, hwnd, key, fecha) in new (int, IntPtr, int, bool)[] {
+                     (0x201, dlg.WrapperInfoButton.Handle, 0, false),   // clique no proprio ⓘ: quem alterna e o Click
+                     (0x201, dlg.NameBox.Handle, 0, true),              // clique fora
+                     (0xA1, dlg.Handle, 0, true),                       // barra de titulo
+                     (0x100, dlg.NameBox.Handle, (int)Keys.Escape, true) })
+        {
+            Click(dlg.WrapperInfoButton);
+            var filter = (IMessageFilter)typeof(NewProjectDialog).GetField("_infoCloser", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(dlg)!;
+            var m = Message.Create(hwnd, msg, key, IntPtr.Zero);
+            filter.PreFilterMessage(ref m);
+            Application.DoEvents();
+            if (dlg.InfoOpen == fecha) throw new Exception($"info msg 0x{msg:X}: aberta={dlg.InfoOpen}");
+            dlg.HideInfo();
+        }
         Click(dlg.WindowsButton);                       // sem Windows o wrapper nao vale
         if (dlg.WrapperButton.Enabled || dlg.Current().Wrapper) throw new Exception("wrapper sem Windows");
         Click(dlg.LinuxButton);                         // nenhuma plataforma
