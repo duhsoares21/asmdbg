@@ -23,16 +23,16 @@ Três peças:
 
 ### Instalador (Windows, sem pré-requisitos)
 
-`asmdbg-setup-0.1.3.exe` instala só para o usuário (sem administrador) em
+`asmdbg-setup-0.1.4.exe` instala só para o usuário (sem administrador) em
 `%LOCALAPPDATA%\Programs\asmdbg`, com atalho no Menu Iniciar e entrada em Aplicativos
 (desinstalar por lá ou `uninstall.exe /uninstall`). Leva junto a UI com o runtime do .NET e um Python
 3.14 embutido com o asmdbg; compilador, depurador, CMake, Ninja e NASM são baixados na primeira
-compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.1.3.exe /S
+compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.1.4.exe /S
 [/D=pasta] [/noshortcut]`; `uninstall.exe /uninstall /S [/purge]` (`/purge` apaga também
 `%LOCALAPPDATA%\asmdbg`, com as ferramentas e a documentação baixadas).
 
 Montar o instalador a partir do repositório (precisa só do SDK .NET 10): `python
-tools/build_dist.py` -> `dist/asmdbg-setup-0.1.3.exe`. O Python embutido é o pacote oficial da
+tools/build_dist.py` -> `dist/asmdbg-setup-0.1.4.exe`. O Python embutido é o pacote oficial da
 python.org com versão e SHA256 fixos em `tools/build_dist.py`.
 
 ### A partir do repositório
@@ -320,7 +320,8 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   mouse). `undefined reference` sem linha vai para o fonte do objeto e para a linha do `call` do
   símbolo. A lista é refeita a cada build e some quando o build passa sem aviso.
 - O programa roda no console dele (janela própria): `scanf`/`fgets`/`ReadConsoleW` recebem o teclado
-  e a saída não se mistura com a do gdb. `Sem depurar` (Ctrl+F5) compila o que mudou e roda sem o
+  e a saída não se mistura com a do gdb. Quando o programa termina, a janela fica aberta com o
+  código de saída até você apertar uma tecla (Executar de novo ou Parar fecha a antiga). `Sem depurar` (Ctrl+F5) compila o que mudou e roda sem o
   gdb; o código de saída aparece em Saída e na barra de status. `Execução` (engrenagem): argumentos
   (como no terminal, aspas agrupam) e pasta de trabalho, salvos em `.asmdbg/run.toml`; no
   `asmdbg.toml` valem `args = [...]` e `workdir = "pasta"` (o run.toml vale por cima). Padrão: sem

@@ -42,6 +42,7 @@ class Server:
         self.wlock = threading.Lock()
         self.config: ProjectConfig | None = None
         self.session = None
+        self.nodebug_host = None  # console_host do "Executar sem depurar" (segura o console ate uma tecla)
         self.program: Path | None = None
         self.args: list[str] = []
         self.breakpoints: dict[str, dict] = {}  # id -> {file, line, gdb}
@@ -457,18 +458,40 @@ class Server:
         if self.program is None:
             raise ValueError("escolha o executavel (Abrir executavel)")
         cwd = self._run_cwd() or self.program.parent
-        flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0) if _new_console() else 0
-        proc = subprocess.Popen([str(self.program), *self._run_args()], cwd=str(cwd), env=resolve().env(),
-                                creationflags=flags)
-        self._send({"event": "program_started", "pid": proc.pid, "program": str(self.program)})
+        argv = [str(self.program), *self._run_args()]
+        if not (_new_console() and os.name == "nt"):
+            proc = subprocess.Popen(argv, cwd=str(cwd), env=resolve().env())
+            pid, lines = proc.pid, None
+        else:
+            # o console_host e o dono do console: roda o programa nele e, quando ele sai, mostra o codigo
+            # e espera uma tecla (sem isso a janela de um programa curto so piscava)
+            host = Path(__file__).resolve().parents[1] / "console_host.py"
+            py = getattr(sys, "_base_executable", None) or sys.executable   # sem o redirecionador do venv
+            proc = subprocess.Popen([py, str(host), "run", *argv], cwd=str(cwd), env=resolve().env(),
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    text=True, creationflags=subprocess.CREATE_NEW_CONSOLE)
+            first = (proc.stdout.readline() if proc.stdout else "").split()
+            if first[:1] != ["pid"]:
+                proc.wait()
+                raise ValueError("nao consegui iniciar o programa: " + " ".join(first[1:]))
+            pid, lines = int(first[1]), proc.stdout
+            self.nodebug_host = proc
+        self._send({"event": "program_started", "pid": pid, "program": str(self.program)})
 
         def wait() -> None:
-            code = proc.wait()
-            self._send({"event": "program_exited", "pid": proc.pid, "code": code,
+            code = None
+            if lines is not None:
+                for line in lines:              # "exit N" chega quando o programa sai (antes da tecla)
+                    if line.startswith("exit "):
+                        code = int(line.split()[1])
+                        break
+            if code is None:
+                code = proc.wait()
+            self._send({"event": "program_exited", "pid": pid, "code": code,
                         "hex": f"0x{code & 0xFFFFFFFF:08X}"})
 
         threading.Thread(target=wait, daemon=True).start()
-        return {"pid": proc.pid, "cwd": str(cwd), "args": self._run_args()}
+        return {"pid": pid, "cwd": str(cwd), "args": self._run_args()}
 
     def _insert(self, file: str, line: int) -> str | None:
         s = self.session

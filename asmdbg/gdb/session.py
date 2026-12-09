@@ -101,6 +101,8 @@ class Session:
                 self.mi.command(c)
             except MIError:
                 pass
+        self.new_console = new_console and os.name == "nt"
+        self.console_holder = None  # console_host attach: segura o console depois que o programa sai
         if new_console and os.name == "nt":
             # console proprio para o programa: stdin/stdout dele nao sao os pipes do gdb (sem isso um
             # scanf lia os comandos MI e a saida se misturava com a do gdb)
@@ -170,6 +172,7 @@ class Session:
         st = self.wait_stop(timeout)
         if st.exited:
             return st
+        self._hold_console()
         self._resolve_map()
         for f, n in self.pending_asm_breaks:
             self._asm_break(f, n)
@@ -252,7 +255,32 @@ class Session:
             pass
         self.state = "exited"
 
+    def _hold_console(self) -> None:
+        """Parado no main: liga o console_host ao console do programa antes de ele rodar. Assim o
+        console nao fecha quando o programa sai: mostra o codigo de saida e espera uma tecla."""
+        if not self.new_console or self.pid is None or self.console_holder is not None:
+            return
+        import subprocess
+        import sys
+
+        host = Path(__file__).resolve().parents[1] / "console_host.py"
+        try:
+            # Python base (no venv o python.exe e um redirecionador que roda o de verdade como filho)
+            py = getattr(sys, "_base_executable", None) or sys.executable
+            p = subprocess.Popen([py, str(host), "attach", str(self.pid)], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                 creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        except OSError:
+            return
+        if (p.stdout.readline() if p.stdout else "").strip() == "ready":
+            self.console_holder = p
+        else:
+            p.kill()
+
     def close(self) -> None:
+        h, self.console_holder = self.console_holder, None
+        if h is not None and h.poll() is None:
+            h.kill()                        # Parar/Reiniciar: o console antigo fecha junto
         self.mi.close()
 
     # ------------------------------------------------------------ simbolos e mapa

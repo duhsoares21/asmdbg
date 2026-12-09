@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.46 (2026-12-09)
+Versão do documento: 1.47 (2026-12-09)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -413,7 +413,7 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.1.3.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.1.4.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -1542,3 +1542,17 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   `_fill_blank` escrever o main mínimo que o dev escreveria; 24 Linux no WSL archlinux compilam sem
   aviso, PIE e pilha não executável; 8 GUI no Windows e 8 no WSL). Harness C# (platform.inc travado
   pelo exemplo, prévia "em branco", troca entre os dois ⓘ) ok.
+- Ajuste (0.1.4): programa de console abria e fechava (o Windows fecha o console quando o último
+  processo ligado a ele sai). Novo `asmdbg/console_host.py` (só biblioteca padrão): no `Sem
+  depurar` ele é o dono do console (CREATE_NEW_CONSOLE), roda o programa com CONIN$/CONOUT$ e avisa
+  o servidor por pipe (`pid N`, `exit N`: o program_exited chega na hora, antes da tecla); depurando,
+  `Session.start` (parado no main, antes de o programa rodar) liga um `console_host attach PID`
+  (DETACHED_PROCESS + AttachConsole). Nos dois casos, ao terminar: "O programa terminou com código N
+  (0x...). Pressione uma tecla para fechar esta janela..." (teclas digitadas antes são descartadas;
+  Ctrl+C fica com o programa). Parar/Executar de novo (`Session.close`) fecha o console antigo. O host
+  roda no Python base (`sys._base_executable`): o python.exe do venv é um redirecionador e o pid dele
+  não é o do processo que faz o AttachConsole.
+- Verificado: tests/test_console_host.py (consoles escondidos; tela lida por ReadConsoleOutputCharacter
+  e tecla injetada por WriteConsoleInput: run/attach seguram o console e fecham com a tecla, pid morto
+  dá "fail") 3 ok; test_console estendido (depurando: holder vivo após a saída, tela com o código 9,
+  close fecha; sem depurar: código 3 na tela, tecla fecha) ok; suíte 1137 ok + 1 pulado.

@@ -130,7 +130,15 @@ def test_debugged_program_reads_keyboard_in_own_console(echo_project, monkeypatc
     line, argc, arg1, cwd = (echo_project / "wd" / "echo_result.txt").read_text().strip().split("|")
     assert (line, argc, arg1) == ("ola mundo", "2", "primeiro arg") and Path(cwd) == echo_project / "wd"
     assert "digite" not in out.getvalue()      # a saida do programa foi para o console dele
-    srv._close_session()
+    # o console do programa continua aberto, com o codigo de saida, ate uma tecla
+    from test_console_host import _probe, _wait
+
+    holder = srv.session.console_holder
+    assert holder is not None and holder.poll() is None
+    screen = _probe(holder.pid)
+    assert "terminou com código 9 (0x00000009)" in screen, screen
+    srv._close_session()                       # Executar de novo/Parar fecha o console antigo
+    assert _wait(holder, 5) is not None
 
 
 def test_run_without_debugger_and_saved_settings(echo_project, monkeypatch):
@@ -155,5 +163,13 @@ def test_run_without_debugger_and_saved_settings(echo_project, monkeypatch):
             break
         time.sleep(0.1)
     assert done and done[0]["code"] == 3 and done[0]["pid"] == started["pid"]
+    from test_console_host import _probe, _wait
+
+    host = srv.nodebug_host                    # o console espera uma tecla para fechar
+    time.sleep(0.3)
+    assert host.poll() is None
+    screen = _probe(host.pid, key=True)
+    assert "terminou com código 3 (0x00000003)" in screen, screen
+    assert _wait(host) == 3
     line, argc, arg1, cwd = (echo_project / "echo_result.txt").read_text().strip().split("|")
     assert (line, argc, arg1) == ("abc", "3", "outro") and Path(cwd) == echo_project
