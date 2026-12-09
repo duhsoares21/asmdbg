@@ -70,6 +70,25 @@ public sealed class CodeView : Control
     public string SourceText => string.Join(_newline, _lines) + (_endsWithNewline ? _newline : "");
     /// <summary>Linha do cursor (1-based).</summary>
     public int CaretLine => _caretLine + 1;
+    /// <summary>Coluna do cursor (0 = inicio) e texto da linha do cursor (E5: autocompletar).</summary>
+    public int CaretColumn => _caretColumn;
+    public string CaretLineText => _lines.Length == 0 ? "" : _lines[_caretLine];
+    /// <summary>Canto inferior esquerdo do cursor, em coordenadas do controle.</summary>
+    public Point CaretPoint => new(TextLeft + (int)((VisualCol(CaretLineText, _caretColumn) - _hbar.Value) * _charW),
+                                   (_caretLine - _vbar.Value + 1) * _lineH);
+    public int LineHeight => _lineH;
+    /// <summary>Teclas antes do editor (lista de autocompletar aberta): true = consumida.</summary>
+    [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Func<Keys, bool>? KeyInterceptor { get; set; }
+    /// <summary>Caractere digitado (depois de inserido).</summary>
+    public event Action<char>? CharTyped;
+
+    /// <summary>Troca os 'count' caracteres antes do cursor por 'text' (aceitar um item do autocompletar).</summary>
+    public void ReplaceBeforeCaret(int count, string text)
+    {
+        _selectionStart = FlatCaret - Math.Clamp(count, 0, _caretColumn);
+        ReplaceSelection(text);
+    }
     public int LineCount => _lines.Length;
 
     private static readonly Regex Token = new(
@@ -121,7 +140,7 @@ public sealed class CodeView : Control
     protected override bool IsInputKey(Keys keyData)
     {
         return (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.Tab
-            or Keys.PageUp or Keys.PageDown || base.IsInputKey(keyData);
+            or Keys.PageUp or Keys.PageDown or Keys.Escape || base.IsInputKey(keyData);
     }
 
     // ───────────────────────── colunas visuais (tab = proxima parada de 4) ─────────────────────────
@@ -745,12 +764,18 @@ public sealed class CodeView : Control
         if (char.IsControl(e.KeyChar) || (ModifierKeys & (Keys.Control | Keys.Alt)) == Keys.Control) return;
         ReplaceSelection(e.KeyChar.ToString());
         e.Handled = true;
+        CharTyped?.Invoke(e.KeyChar);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
         if (e.Handled) return;
+        if (KeyInterceptor != null && KeyInterceptor(e.KeyData))
+        {
+            e.Handled = e.SuppressKeyPress = true;
+            return;
+        }
         bool shift = e.Shift, ctrl = e.Control, alt = e.Alt;
         string line = _lines[_caretLine];
         switch (e.KeyCode)

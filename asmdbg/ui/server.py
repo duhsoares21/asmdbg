@@ -24,7 +24,7 @@ from asmdbg.config import (SUPPRESS_FILE, ProjectConfig, merge_suppress, read_lo
 EXEC_CMDS = {"run", "start", "cont", "step", "next", "stepi", "nexti", "finish", "align_check"}
 # so leitura e independentes do gdb: atendidos na hora, mesmo com o programa rodando
 INLINE_CMDS = {"interrupt", "docs_status", "docs_search", "docs_page", "docs_lookup", "tools_status", "tools_provider",
-               "run_nodebug", "run_settings"}
+               "run_nodebug", "run_settings", "completions", "signature"}
 
 
 def _new_console() -> bool:
@@ -246,6 +246,35 @@ class Server:
         from asmdbg.navigate import references
 
         return references(self._nav_index(), file, int(line), word)
+
+    # ------------------------------------------------------------ autocompletar (E5)
+    def _completion_env(self):
+        from asmdbg.complete import LibCatalog, _project_text
+
+        index = self._nav_index()
+        if getattr(self, "_catalog", None) is None:
+            try:
+                docs = self._docs_index()
+            except (FileNotFoundError, OSError):
+                docs = None
+            self._catalog = LibCatalog(docs)
+        if getattr(index, "libs", None) is None:
+            index.libs = self._catalog.libraries_for(_project_text(index, self.config.root if self.config else None))
+        return index, self._catalog
+
+    def cmd_completions(self, file: str, line: int, text: str, col: int) -> dict:
+        from asmdbg.complete import completions
+
+        index, catalog = self._completion_env()
+        res = completions(index, catalog, index.libs, file, int(line), text, int(col))
+        res["libraries"] = index.libs
+        return res
+
+    def cmd_signature(self, file: str, name: str) -> dict:
+        from asmdbg.complete import signature
+
+        index, catalog = self._completion_env()
+        return signature(index, catalog, self.config, name, file) or {}
 
     # ------------------------------------------------------------ ferramentas (P1)
     def cmd_tools_status(self, root: str | None = None) -> dict:

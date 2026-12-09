@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.40 (2026-12-04)
+Versão do documento: 1.41 (2026-12-04)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -377,7 +377,7 @@ Nada foi alterado no Brick Smash.
 | E2 | Erros de compilação clicáveis: leitura própria das linhas `arquivo:linha[:coluna]: error/warning` do nasm, gcc e ld (e `undefined reference`, que não traz linha: vai para o arquivo-objeto/símbolo) na saída do build; aba "Erros" com tipo, arquivo, linha e mensagem; clique abre o arquivo na linha; marca vermelha/amarela na margem e sublinhado na linha do editor; a lista some no build seguinte que passar | Teste do leitor com saídas reais gravadas do nasm, gcc e ld (Windows e o formato do elf64); harness: clicar na linha do erro abre o editor na linha certa; build com erro proposital conferido na UI real | Concluída (2026-12-04) |
 | E3 | Console do programa e "Executar sem depurar": o programa depurado ganha janela de console própria (gdb `set new-console on` no Windows), então `scanf`/`ReadConsoleW` recebem teclado e a saída não se mistura com a do gdb; Ctrl+F5 executa sem gdb (CreateProcess, console próprio, código de saída no log); argumentos e pasta de trabalho por projeto no `asmdbg.toml` e editáveis na UI | Programa de teste que lê uma linha e a ecoa: funciona depurando (com breakpoint depois da leitura) e sem depurar; argumentos e pasta chegam ao programa (teste lê `argv` e o diretório atual) | Concluída (2026-12-04) |
 | E4 | Navegação no código: F12 vai para a definição (label, label local `.x` no escopo certo, `extern`/`global` até a unidade que define, `%define`/`%macro`, `struc` e campo, função C via tabela de protótipos), Shift+F12 lista os usos na aba Busca, Alt+← / Alt+→ voltam e avançam na navegação; vale entre `.asm` e `.c` do projeto | Testes no servidor (símbolos do crashdemo e do corpus: global entre unidades, local homônimo em outra função, campo de struc, macro); harness: F12/Shift+F12/Alt+← no editor | Concluída (2026-12-04) |
-| E5 | Autocompletar e dica de assinatura: lista pintada à mão sob o cursor com símbolos do projeto (labels, globais, externs, struc/campos, macros), mnemônicos, registradores e diretivas NASM, e funções C/SDL/Win32 do índice da documentação (só as bibliotecas que o projeto usa); Tab/Enter aceita, Esc fecha; dentro de `call F`/`F(` mostra a assinatura e o parâmetro atual (ABI do projeto: registrador de cada argumento) | Testes do provedor (filtros por contexto: após `call`, após `[`, campo depois de `.`); harness: digitar, abrir lista, aceitar; tempo de resposta < 50 ms medido no projeto Brick Smash | Planejada (~2 sessões) |
+| E5 | Autocompletar e dica de assinatura: lista pintada à mão sob o cursor com símbolos do projeto (labels, globais, externs, struc/campos, macros), mnemônicos, registradores e diretivas NASM, e funções C/SDL/Win32 do índice da documentação (só as bibliotecas que o projeto usa); Tab/Enter aceita, Esc fecha; dentro de `call F`/`F(` mostra a assinatura e o parâmetro atual (ABI do projeto: registrador de cada argumento) | Testes do provedor (filtros por contexto: após `call`, após `[`, campo depois de `.`); harness: digitar, abrir lista, aceitar; tempo de resposta < 50 ms medido no projeto Brick Smash | Concluída (2026-12-04) |
 | E6 | Recursos menores: lista de projetos recentes (menu e tela inicial), configuração Debug/Release (pasta de build por configuração, flags vindas do CMake), análise ao digitar (o analisador roda no texto do editor ainda não salvo, com atraso após parar de digitar, só na unidade alterada) e recolher blocos (função/label global, `%macro`/`%endmacro`, `struc`, `section`, chaves no C) | Testes de cada item no servidor/harness; análise ao digitar sem travar a digitação (medida no Brick Smash) | Planejada (~2 sessões) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
@@ -450,10 +450,10 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação) e P3 (projeto GUI SDL3) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3) e E5 (autocompletar) concluídas
 
 Próximas fases planejadas, nesta ordem (objetivo: usar o asmdbg sozinho para escrever, compilar,
-executar e depurar projetos assembly e C, sem o CLion): E5 (autocompletar), E6 (recursos menores), P5 (instalador) — ~6 sessões.
+executar e depurar projetos assembly e C, sem o CLion): E6 (recursos menores), P5 (instalador) — ~4 sessões.
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
 no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem definição).
 
@@ -1426,3 +1426,31 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   ao libSDL3.so da pasta de build. Harness C# 62 ok. UI real: projeto GUI aberto -> Executar
   compilou (download do SDL), rodou sob o gdb com a janela aberta (EXECUTANDO); fechar a janela ->
   "terminou (código 0)".
+
+### Sessão 13 (cont.) — 2026-12-04 — E5 (autocompletar e dica de assinatura)
+- `asmdbg/complete.py`: contextos asm (início da linha, também depois de `label:` -> instruções e
+  diretivas da lista do NASM 3.02 + %diretivas + macros do projeto; alvo de call/jmp/jcc/loop ->
+  labels, locais da função como `.x`, funções, externs e, no `call`, as funções das bibliotecas;
+  `[...]` -> registradores, dados, equ, define, campos; `Struc.` -> campos; demais operandos ->
+  registradores, tamanhos e símbolos) e C (palavras-chave, definições C do projeto, funções/
+  macros/tipos das bibliotecas). Ordenação: começa igual com a mesma caixa, sem caixa, contém (3+
+  letras); depois tipo e tamanho. `LibCatalog` lê as páginas da documentação (nomes do título; no
+  C os nomes listados juntos, ex. printf/fprintf) e decide as bibliotecas do projeto pelo texto
+  (SDL, TTF_/MIX_/IMG_, nome Win32 inclusive `__imp_X`, user32). `signature`: protótipo da
+  definição C do projeto ou da documentação; `arg_locations` por ABI (SysV com contadores int/xmm
+  separados e pilha; Win64 posicional, 5+ em [rsp+32+8k]); notas de shadow space e variádica.
+  Servidor `completions`/`signature` (inline) com o índice da E4 e o catálogo em cache.
+- UI: `CodeView` ganhou `CaretColumn`, `CaretLineText`, `CaretPoint`, `LineHeight`,
+  `KeyInterceptor`, `CharTyped` e `ReplaceBeforeCaret`; `Completion.cs`: `CompletionPopup` (lista
+  pintada, tag colorida por tipo, até 10 linhas, abre para cima sem espaço), `SignatureTip`
+  (assinatura, parâmetro atual sublinhado, registrador por argumento, notas) e
+  `CompletionController` (atraso de 120 ms, filtro local enquanto o prefixo cresce, Ctrl+Espaço,
+  Ctrl+Shift+Espaço, Enter/Tab/Esc/setas; C: `(` abre, `,` avança, `)` fecha).
+- Verificado: pytest 1163 ok (5 novos em tests/test_complete.py: contextos, tempo < 50 ms por
+  pedido no projeto de teste, ABI dos argumentos, assinatura do projeto e da documentação, catálogo
+  da documentação real). No Brick Smash (só leitura): primeiro pedido ~1,1 s (índice + catálogo),
+  depois 2,7–9,6 ms; bibliotecas detectadas c, sdl3, sdl3_ttf, sdl3_mixer; SDL_RenderLine na Win64
+  -> rcx, xmm1, xmm2, xmm3, [rsp+32]. Harness C# 66 ok (4 novos: digitar/filtrar/aceitar, setas/
+  Esc/Ctrl+Espaço/Enter sem quebrar linha, call + assinatura com registrador, C com vírgula e
+  parêntese). UI real: digitar `mo` abriu a lista de instruções; `call hel` + Tab completou
+  `helper_c` e mostrou "int helper_c(int x) / rcx int x / ABI Win64 · helper.c:3 / shadow space".

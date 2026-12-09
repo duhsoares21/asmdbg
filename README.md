@@ -263,6 +263,16 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   então executa o executável que saiu do build; se a compilação falhar, mostra o erro em Saída e não
   executa. Sem `CMakeLists.txt` (`asmdbg.toml` ou só o executável) executa direto. `Compilar` é
   limpar e compilar.
+- Autocompletar: a lista abre ao digitar 2 letras (ou `.` e depois de `call `/`jmp `), ou com
+  Ctrl+Espaço; ↑/↓ escolhem, Enter/Tab aceitam, Esc fecha. Depende do lugar: começo da linha =
+  instruções, diretivas e macros do projeto; depois de `call`/`jmp`/`jcc` = labels (os locais da
+  função), funções, externs e as funções das bibliotecas que o projeto usa (C, SDL3, Win32, pela
+  documentação offline); dentro de `[...]` = registradores, dados, equ e campos; `Struc.` = os
+  campos dela; no C = palavras-chave, definições do projeto e funções/macros/tipos das bibliotecas.
+  Assinatura: ao aceitar o alvo de um `call` (ou Ctrl+Shift+Espaço) aparece o protótipo com o
+  registrador de cada argumento na ABI do alvo (SysV para `*_sysv`/regras do asmdbg.toml, senão a
+  do projeto) e as notas (shadow space, variádica); no C abre com `(`, a vírgula avança o argumento
+  destacado e `)` fecha.
 - Navegação: F12 vai para a definição do nome sob o cursor (label, label local `.x` da função
   certa, global de outra unidade, `equ`, `struc` e campo `Struc.campo`, `%define`/`%macro`/
   `%assign`, função/`#define`/tipo em C); com mais de uma definição a lista vai para a aba Busca.

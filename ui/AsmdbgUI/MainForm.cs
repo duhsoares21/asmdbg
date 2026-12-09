@@ -971,6 +971,7 @@ public sealed partial class MainForm : Form
             page.Tip = path;
             view.ContentChanged += () => { page.Text = Path.GetFileName(view.FilePath) + " *"; _editorTabs.Refresh(page); };
             view.CaretMoved += UpdateCodeHeader;
+            _ = new CompletionController(view, () => _backend == null || _root == null ? null : (cmd, a) => _backend.Call(cmd, a));
             ed = (page, view);
             _editors[path] = ed;
             RememberFileState(path);
