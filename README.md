@@ -254,6 +254,11 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   então executa o executável que saiu do build; se a compilação falhar, mostra o erro em Saída e não
   executa. Sem `CMakeLists.txt` (`asmdbg.toml` ou só o executável) executa direto. `Compilar` é
   limpar e compilar.
+- Erros do build: as mensagens do nasm, do gcc e do ld vão para a aba `Erros` (tipo, arquivo:linha,
+  mensagem; notas do gcc juntas do erro). Enter ou duplo clique abre o arquivo na linha; o editor
+  marca a margem e sublinha a linha (vermelho = erro, amarelo = aviso; o texto aparece ao passar o
+  mouse). `undefined reference` sem linha vai para o fonte do objeto e para a linha do `call` do
+  símbolo. A lista é refeita a cada build e some quando o build passa sem aviso.
 - O programa roda no console dele (janela própria): `scanf`/`fgets`/`ReadConsoleW` recebem o teclado
   e a saída não se mistura com a do gdb. `Sem depurar` (Ctrl+F5) compila o que mudou e roda sem o
   gdb; o código de saída aparece em Saída e na barra de status. `Execução` (engrenagem): argumentos

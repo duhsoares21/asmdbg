@@ -60,7 +60,10 @@ public sealed partial class MainForm : Form
     private readonly DocView _explain = new();
     private readonly NeonGrid _align = new();
     private readonly NeonTabs _bottomTabs = new() { Dock = DockStyle.Fill };
-    private readonly TabItem _tabOutput, _tabFindings, _tabExplain, _tabMemory, _tabAlign, _tabSearch;
+    private readonly TabItem _tabOutput, _tabFindings, _tabExplain, _tabMemory, _tabAlign, _tabSearch, _tabErrors;
+    private readonly NeonGrid _errors = new();
+    private readonly List<string> _buildLines = [];
+    private List<BuildDiag> _buildDiags = [];
     private readonly FindBar _findBar;
     private readonly TextBox _searchBox = new();
     private readonly NeonButton _searchCase = new("", "Aa");
@@ -187,6 +190,12 @@ public sealed partial class MainForm : Form
         WireFindingsMenu();
         _tabFindings = _bottomTabs.Add("Achados", BuildFindingsTab());
         _tabOutput = _bottomTabs.Add("Saída", Padded(_output));
+        _errors.AddColumn("Tipo", 90);
+        _errors.AddColumn("Arquivo:linha", 260);
+        _errors.AddColumn("Mensagem", 500, flex: true);
+        _errors.ItemActivate += async (_, _) => await Guard(JumpToBuildError);
+        _tabErrors = _bottomTabs.Add("Erros", _errors);
+        _tabErrors.Tip = "Erros e avisos do último build (nasm, gcc, ld); Enter ou duplo clique abre o arquivo na linha";
         _disasm.AddColumn("", 24);
         _disasm.AddColumn("Endereço", 140);
         _disasm.AddColumn("Instrução", 360, flex: true);
@@ -807,6 +816,7 @@ public sealed partial class MainForm : Form
 
     private void ApplyFindings(string path, CodeView view)
     {
+        ApplyBuildErrors(path, view);
         view.Findings.Clear();
         foreach (var f in ActiveFindings)
         {
@@ -1106,12 +1116,13 @@ public sealed partial class MainForm : Form
         {
             var proj = st["project"] as JsonObject;
             string buildDir = proj?["build_dir"]?.GetValue<string>() ?? Path.Combine(_root, "cmake-build-debug");
+            _buildLines.Clear();
             if (proj?["configured"]?.GetValue<bool>() != true)
             {
                 SetState("configurando (cmake -G Ninja)…");
                 Log($"[build] configurando {buildDir}");
-                int code = await RunAsmdbg($"tools configure \"{_root}\"", "[build] ", line => SetState("configurando… " + Clip(line)));
-                if (code != 0) return Failed($"configure falhou (código {code})");
+                int code = await RunAsmdbg($"tools configure \"{_root}\"", "[build] ", line => { _buildLines.Add(line); SetState("configurando… " + Clip(line)); });
+                if (code != 0) { ApplyBuildDiagnostics(buildDir); return Failed($"configure falhou (código {code})"); }
             }
             SetState(clean ? "limpando e compilando…" : "compilando…");
             Log($"[build] cmake --build {buildDir}{(clean ? " --clean-first" : "")}");
@@ -1129,7 +1140,8 @@ public sealed partial class MainForm : Form
             Task stderr = ForwardBuildOutput(process.StandardError, "[build] ");
             await process.WaitForExitAsync();
             await Task.WhenAll(stdout, stderr);
-            if (process.ExitCode != 0) return Failed($"build falhou (código {process.ExitCode})");
+            int nErr = ApplyBuildDiagnostics(buildDir);
+            if (process.ExitCode != 0) return Failed($"build falhou (código {process.ExitCode})" + (nErr > 0 ? $": {nErr} erro{(nErr == 1 ? "" : "s")}" : ""));
             string? exe = PickBuiltExe(buildDir, _program);
             if (exe != null && _backend != null && !string.Equals(exe, _program, StringComparison.OrdinalIgnoreCase))
             {
@@ -1151,10 +1163,65 @@ public sealed partial class MainForm : Form
         bool Failed(string msg)
         {
             SetState(msg);
-            _bottomTabs.Select(_tabOutput);
-            _toast.Show("BUILD FALHOU · VER SAÍDA", 2400);
+            bool listed = _buildDiags.Any(d => d.Severity == "error");
+            _bottomTabs.Select(listed ? _tabErrors : _tabOutput);
+            _toast.Show(listed ? "BUILD FALHOU · VER ERROS" : "BUILD FALHOU · VER SAÍDA", 2400);
             return false;
         }
+    }
+
+    /// <summary>Le a saida do build (E2): aba Erros, selos na arvore e marcas nos editores. Devolve o numero de erros.</summary>
+    private int ApplyBuildDiagnostics(string? buildDir)
+    {
+        List<string> lines;
+        lock (_buildLines) lines = [.. _buildLines];
+        _buildDiags = BuildDiagnostics.Parse(lines, _root, buildDir);
+        var texts = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < _buildDiags.Count; i++)
+        {
+            var d = _buildDiags[i];
+            if (d.Line > 0 || d.File == null || d.Symbol == null) continue;
+            if (!texts.TryGetValue(d.File, out var text))
+                texts[d.File] = text = File.Exists(d.File) ? File.ReadAllText(d.File) : null;
+            int line = text != null ? BuildDiagnostics.SymbolLine(text, d.Symbol) : 0;
+            if (line > 0) { var nd = d with { Line = line }; nd.Notes.AddRange(d.Notes); _buildDiags[i] = nd; }
+        }
+        var rows = new List<GridRow>();
+        foreach (var d in _buildDiags.OrderBy(d => NeonGrid.SeverityRank(d.Severity)))
+        {
+            string where = d.File == null ? "" : (_root != null && d.File.StartsWith(_root, StringComparison.OrdinalIgnoreCase)
+                ? Path.GetRelativePath(_root, d.File).Replace('\\', '/') : d.File) + (d.Line > 0 ? $":{d.Line}" : "");
+            string msg = d.Message + (d.Notes.Count > 0 ? "  (" + string.Join("; ", d.Notes) + ")" : "");
+            rows.Add(new GridRow("", where, msg) { Tag = d, Severity = d.Severity, CellFore = [null, d.File == null ? Theme.Dim : Theme.Mut, null] });
+        }
+        _errors.SetRows(rows);
+        int errors = _buildDiags.Count(d => d.Severity == "error");
+        _tabErrors.Badge = _buildDiags.Count > 0 ? _buildDiags.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
+        _tabErrors.BadgeColor = errors > 0 ? Theme.Err : Theme.Warn;
+        _bottomTabs.Refresh(_tabErrors);
+        foreach (var (path, ed) in _editors) { ApplyBuildErrors(path, ed.View); ed.View.Invalidate(); }
+        return errors;
+    }
+
+    private void ApplyBuildErrors(string path, CodeView view)
+    {
+        view.BuildErrors.Clear();
+        foreach (var d in _buildDiags)
+        {
+            if (d.File == null || d.Line <= 0 || !string.Equals(Path.GetFullPath(d.File), path, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!view.BuildErrors.TryGetValue(d.Line, out var list)) view.BuildErrors[d.Line] = list = [];
+            list.Add((d.Severity, (d.Severity == "error" ? "build: " : "build (aviso): ") + d.Message + (d.Notes.Count > 0 ? "\n   " + string.Join("\n   ", d.Notes) : "")));
+        }
+    }
+
+    private async Task JumpToBuildError()
+    {
+        if (_errors.SelectedRow?.Tag is not BuildDiag d || d.File == null) return;
+        if (!File.Exists(d.File)) { SetState("arquivo não encontrado: " + d.File); return; }
+        var view = await OpenFile(d.File, 0);
+        if (view == null) return;
+        if (d.Line > 0) view.Select(d.Line, Math.Max(0, d.Col - 1), 0);
+        view.Focus();
     }
 
     private static string Clip(string line) => line.Length > 70 ? line[..70] : line;
@@ -1244,6 +1311,7 @@ public sealed partial class MainForm : Form
     {
         while (await reader.ReadLineAsync() is { } line)
         {
+            lock (_buildLines) _buildLines.Add(line);
             Log(prefix + line);
             SetState("compilando… " + Clip(line));
         }

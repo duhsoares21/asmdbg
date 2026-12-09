@@ -57,6 +57,8 @@ public sealed class CodeView : Control
     public HashSet<int> CodeLines { get; private set; } = [];
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Dictionary<int, List<(string Severity, string Text)>> Findings { get; } = [];
+    /// <summary>Erros/avisos do ultimo build (E2): marca na margem e sublinhado ondulado na linha.</summary>
+    public Dictionary<int, List<(string Severity, string Text)>> BuildErrors { get; } = [];
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int CurrentLine { get; private set; } = -1;
     /// <summary>Linha executada no passo anterior (mostra os valores depois da execucao).</summary>
@@ -922,7 +924,8 @@ public sealed class CodeView : Control
         _hoverLine = line;
         _hoverGutter = gutter;
         Invalidate(new Rectangle(0, 0, BpCol, ClientSize.Height));
-        _tip.SetToolTip(this, Findings.TryGetValue(line, out var list) ? string.Join("\n", list.Select(f => f.Text)) : null);
+        var tips = (Findings.TryGetValue(line, out var list) ? list : []).Concat(BuildErrors.TryGetValue(line, out var bel) ? bel : []).ToList();
+        _tip.SetToolTip(this, tips.Count > 0 ? string.Join("\n", tips.Select(f => f.Text)) : null);
     }
 
     protected override void OnMouseLeave(EventArgs e)
@@ -1022,6 +1025,7 @@ public sealed class CodeView : Control
             // marcador: achado (● erro / ▲ aviso) ou ▶ na linha atual
             int mx = BpCol + NumCol;
             Findings.TryGetValue(line, out var fl);
+            if (BuildErrors.TryGetValue(line, out var bl)) fl = fl == null ? bl : [.. fl, .. bl];
             Color sevColor = fl != null && fl.Any(f => f.Severity == "error") ? Theme.Err : Theme.Warn;
             if (line == CurrentLine)
             {
@@ -1040,6 +1044,17 @@ public sealed class CodeView : Control
             int codeX = TextLeft - (int)(_hbar.Value * _charW);
             var oldClip = g.Clip;
             g.SetClip(new Rectangle(gw, y, right - gw, _lineH));
+            // erro/aviso do build: sublinhado ondulado do primeiro caractere ao fim do texto da linha
+            if (bl != null && raw.Trim().Length > 0)
+            {
+                int v0 = VisualCol(raw, raw.Length - raw.TrimStart().Length), v1 = VisualCol(raw, raw.TrimEnd().Length);
+                float x0 = codeX + v0 * _charW, x1 = codeX + v1 * _charW, wy = y + _lineH - Theme.Sf(3);
+                using var wp = new Pen(bl.Any(f => f.Severity == "error") ? Theme.Err : Theme.Warn, Theme.Sf(1.2));
+                var pts = new List<PointF>();
+                float step = Theme.Sf(2.5);
+                for (float x = x0; x <= x1; x += step) pts.Add(new PointF(x, wy + ((int)((x - x0) / step) % 2 == 0 ? 0 : Theme.Sf(2))));
+                if (pts.Count > 1) { g.SmoothingMode = SmoothingMode.AntiAlias; g.DrawLines(wp, pts.ToArray()); g.SmoothingMode = SmoothingMode.None; }
+            }
             // ocorrencias da busca
             if (_search != null)
             {

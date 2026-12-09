@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.37 (2026-12-04)
+Versão do documento: 1.38 (2026-12-04)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -374,7 +374,7 @@ Nada foi alterado no Brick Smash.
 | D2 | Documentação C: importador do html-book do cppreference só com a parte C (linguagem + biblioteca padrão), mesmo modelo e índice | Busca por função/cabeçalho/palavra-chave; F1 num identificador em `.c` abre a página | Concluída (2026-12-04) |
 | D3 | SDL3 + SDL3_ttf + SDL3_mixer + SDL3_image: importador do sdlwiki (markdown); exemplo C = o da página oficial quando existe, senão a chamada montada do protótipo; exemplo NASM = chamada mínima em SysV gerada do protótipo (parâmetros em rdi/rsi/rdx/rcx/r8/r9 e xmm0-7, `call`), sem comentários e sem exemplo novo; seletor C/NASM global (uma vez, todos os exemplos trocam na hora, salvo em ui-settings) | Todo exemplo NASM monta (elf64) em teste; o seletor troca todos os exemplos da página aberta e das seguintes | Concluída (2026-12-04) |
 | D4 | Win32 básico de janelas e botões (MicrosoftDocs/sdk-api): RegisterClassExW, CreateWindowExW, ShowWindow, UpdateWindow, GetMessageW, TranslateMessage, DispatchMessageW, DefWindowProcW, PostQuitMessage, DestroyWindow, GetModuleHandleW, LoadCursorW, LoadIconW, BeginPaint/EndPaint, SendMessageW, SetWindowTextW, GetWindowTextW, MessageBoxW, estruturas (WNDCLASSEXW, MSG, PAINTSTRUCT, CREATESTRUCTW), mensagens (WM_CREATE, WM_COMMAND, WM_PAINT, WM_DESTROY, WM_CLOSE, BN_CLICKED, BM_*) e estilos de botão; exemplo C oficial (ou a chamada do protótipo) e exemplo NASM gerado do protótipo na ABI Win64 (única que o Win32 tem: rcx/rdx/r8/r9, xmm0-3, demais na pilha, shadow space de 32 bytes, rsp alinhado em 16 no call) | Todo exemplo NASM monta (win64) em teste; o seletor C/NASM vale igual à D3 | Concluída (2026-12-04) |
-| E2 | Erros de compilação clicáveis: leitura própria das linhas `arquivo:linha[:coluna]: error/warning` do nasm, gcc e ld (e `undefined reference`, que não traz linha: vai para o arquivo-objeto/símbolo) na saída do build; aba "Erros" com tipo, arquivo, linha e mensagem; clique abre o arquivo na linha; marca vermelha/amarela na margem e sublinhado na linha do editor; a lista some no build seguinte que passar | Teste do leitor com saídas reais gravadas do nasm, gcc e ld (Windows e o formato do elf64); harness: clicar na linha do erro abre o editor na linha certa; build com erro proposital conferido na UI real | Planejada (~1 sessão) |
+| E2 | Erros de compilação clicáveis: leitura própria das linhas `arquivo:linha[:coluna]: error/warning` do nasm, gcc e ld (e `undefined reference`, que não traz linha: vai para o arquivo-objeto/símbolo) na saída do build; aba "Erros" com tipo, arquivo, linha e mensagem; clique abre o arquivo na linha; marca vermelha/amarela na margem e sublinhado na linha do editor; a lista some no build seguinte que passar | Teste do leitor com saídas reais gravadas do nasm, gcc e ld (Windows e o formato do elf64); harness: clicar na linha do erro abre o editor na linha certa; build com erro proposital conferido na UI real | Concluída (2026-12-04) |
 | E3 | Console do programa e "Executar sem depurar": o programa depurado ganha janela de console própria (gdb `set new-console on` no Windows), então `scanf`/`ReadConsoleW` recebem teclado e a saída não se mistura com a do gdb; Ctrl+F5 executa sem gdb (CreateProcess, console próprio, código de saída no log); argumentos e pasta de trabalho por projeto no `asmdbg.toml` e editáveis na UI | Programa de teste que lê uma linha e a ecoa: funciona depurando (com breakpoint depois da leitura) e sem depurar; argumentos e pasta chegam ao programa (teste lê `argv` e o diretório atual) | Concluída (2026-12-04) |
 | E4 | Navegação no código: F12 vai para a definição (label, label local `.x` no escopo certo, `extern`/`global` até a unidade que define, `%define`/`%macro`, `struc` e campo, função C via tabela de protótipos), Shift+F12 lista os usos na aba Busca, Alt+← / Alt+→ voltam e avançam na navegação; vale entre `.asm` e `.c` do projeto | Testes no servidor (símbolos do crashdemo e do corpus: global entre unidades, local homônimo em outra função, campo de struc, macro); harness: F12/Shift+F12/Alt+← no editor | Planejada (~1 sessão) |
 | E5 | Autocompletar e dica de assinatura: lista pintada à mão sob o cursor com símbolos do projeto (labels, globais, externs, struc/campos, macros), mnemônicos, registradores e diretivas NASM, e funções C/SDL/Win32 do índice da documentação (só as bibliotecas que o projeto usa); Tab/Enter aceita, Esc fecha; dentro de `call F`/`F(` mostra a assinatura e o parâmetro atual (ABI do projeto: registrador de cada argumento) | Testes do provedor (filtros por contexto: após `call`, após `[`, campo depois de `.`); harness: digitar, abrir lista, aceitar; tempo de resposta < 50 ms medido no projeto Brick Smash | Planejada (~2 sessões) |
@@ -450,11 +450,11 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI) e E3 (console do programa) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa) e E2 (erros clicáveis) concluídas
 
 Próximas fases planejadas, nesta ordem (objetivo: usar o asmdbg sozinho para escrever, compilar,
-executar e depurar projetos assembly e C, sem o CLion): E2 (erros clicáveis), E4 (navegação), P3
-(projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador) — ~10 sessões.
+executar e depurar projetos assembly e C, sem o CLion): E4 (navegação), P3
+(projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador) — ~9 sessões.
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
 no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem definição).
 
@@ -1355,3 +1355,25 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   saída dele no protocolo; sem depurar com argumentos salvos: código 3, argv e pasta certos. Harness
   C# 57 ok (ArgLine, janela de execução). UI real: "Sem depurar" abriu o console, a linha digitada
   chegou ("terminou com código 6"); "Executar" (com gdb) também ("terminou (código 9)").
+
+### Sessão 13 (cont.) — 2026-12-04 — E2 (erros de compilação clicáveis)
+- `ui/AsmdbgUI/BuildDiagnostics.cs` (leitor próprio, regex): `arquivo:linha[:coluna]: error|warning|
+  note|fatal error:` (nasm e gcc; nota do gcc vai para o erro anterior), ld com linha
+  (`arquivo:linha:(.text+0x..): undefined reference`), ld sem linha (objeto
+  `CMakeFiles/alvo.dir/src/x.asm.obj` -> `src/x.asm`; só o nome `main.c:(.text+..)` -> busca no
+  projeto), aviso do ld sobre objeto, `ld|collect2: error|warning:` sem arquivo. Caminhos C:/,
+  /mnt/c/ (WSL) e relativos (pasta de build, depois raiz). `SymbolLine`: para o ld sem linha, a
+  linha do `call`/uso do símbolo (pula extern/global/comentário). Duplicados (nasm repete por passo)
+  saem.
+- UI: aba "Erros" (selo com a contagem, vermelho se há erro), Enter/duplo clique abre na linha e
+  coluna; `CodeView.BuildErrors` = marca na margem (junto dos achados) + sublinhado ondulado +
+  texto no tooltip; build com erro mostra a aba Erros ("BUILD FALHOU · VER ERROS"); a lista é
+  refeita a cada build (configure incluído).
+- Verificado: harness C# 61 ok (4 novos com saídas reais gravadas: nasm 3.02 + gcc 16 + ld 2.47 do
+  WinLibs no Windows e nasm/gcc/ld do Arch no WSL, com erro de instrução, símbolo não definido,
+  avisos de overflow, undefined reference com e sem linha, DT_TEXTREL, collect2; ruído do ninja/
+  cmake ignorado). UI real: build com 3 erros e 2 avisos -> aba Erros com 5 linhas, errs.asm com
+  marca e sublinhado nas linhas 17 (erro) e 18 (aviso); Enter na linha de main.c:8 abriu main.c com
+  o cursor na linha 8; build corrigido -> lista e marcas somem.
+- Observado (anterior à E2, não mexido): arquivo aberto no editor e alterado fora do asmdbg não é
+  recarregado sozinho; fica para a E6 (recarregar quando o arquivo muda no disco).
