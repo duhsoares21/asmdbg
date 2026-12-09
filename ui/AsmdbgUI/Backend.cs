@@ -62,6 +62,9 @@ public sealed class Backend : IDisposable
     {
         var env = Environment.GetEnvironmentVariable("ASMDBG_ROOT");
         if (!string.IsNullOrEmpty(env) && File.Exists(Path.Combine(env, "asmdbg", "__init__.py"))) return env;
+        // instalado (P5): <instalacao>\python\asmdbg ao lado do AsmdbgUI.exe
+        var bundled = Path.Combine(AppContext.BaseDirectory, "python");
+        if (File.Exists(Path.Combine(bundled, "asmdbg", "__init__.py"))) return bundled;
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null)
         {
@@ -75,6 +78,8 @@ public sealed class Backend : IDisposable
     {
         var env = Environment.GetEnvironmentVariable("ASMDBG_PYTHON");
         if (!string.IsNullOrEmpty(env) && File.Exists(env)) return env;
+        var bundled = Path.Combine(AppContext.BaseDirectory, "python", "python.exe");
+        if (File.Exists(bundled)) return bundled;
         var venv = Path.Combine(root, ".venv", "Scripts", "python.exe");
         if (File.Exists(venv)) return venv;
         return "python";

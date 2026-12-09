@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.42 (2026-12-04)
+Versão do documento: 1.43 (2026-12-04)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -368,7 +368,7 @@ Nada foi alterado no Brick Smash.
 | P3 | Projeto GUI SDL3: obtenção do SDL que funcione sozinha (Windows: pacote mingw oficial via FetchContent com hash, DLL copiada ao lado do exe; Linux: SDL3 do sistema, senão FetchContent do fonte), wrapper SysV com o mínimo para a janela em branco, sample asm | Projeto GUI recém-criado abre a janela no Windows pela UI do asmdbg e compila/roda no WSL; sem sample, arquivos vazios compilam | Concluída (2026-12-04) |
 | P4 | Arquivos na árvore: novo arquivo/pasta, renomear, apagar (com confirmação; editores abertos acompanham) | Testes do FileTree + conferência na UI real; arquivo novo entra no build sem editar o CMake | Feita antes da P1, como B1 (2026-11-25); "entra no build sem editar o CMake" depende do GLOB da P2 |
 | B1 | Recursos base: aba Projeto (árvore do disco com criar/renomear/excluir, editores e breakpoints acompanham, recarga do projeto) e supressão pelo botão direito nos achados (`.asmdbg/suppress.toml`, mostrar/remover suprimidos) | Testes Python (servidor/config) e do harness (árvore, nomes, caminhos, alcances); fluxos conferidos na UI real numa cópia do crashdemo | Concluída (2026-11-25) |
-| P5 | Distribuição: Python embutido, UI self-contained (runtime .NET dentro), instalador com atalho no Menu Iniciar; nenhum pré-requisito além do Windows | Instalação limpa numa conta/VM sem Python, .NET e CLion: cria projeto GUI e depura | Planejada (~2–3 sessões) |
+| P5 | Distribuição: Python embutido, UI self-contained (runtime .NET dentro), instalador com atalho no Menu Iniciar; nenhum pré-requisito além do Windows | Instalação limpa numa conta/VM sem Python, .NET e CLion: cria projeto GUI e depura | Concluída (2026-12-04; VM limpa de verdade fica para o usuário, ver Dúvidas) |
 | E1 | Editor básico no CodeView: seleção por teclado, Tab/Shift+Tab em linhas, operações de linha, comentar, buscar/substituir no arquivo, buscar no projeto, ir para linha | Atalhos cobertos por teste automatizado; busca conferida na UI real | Concluída (2026-11-24) |
 | D1 | Documentação offline, infraestrutura + visualizador nativo + NASM: `asmdbg docs build` baixa as fontes com versão e SHA256 fixos para `%LOCALAPPDATA%\asmdbg\docs` (nada no repo), converte para um modelo único de página (biblioteca, título, tipo, assinatura, blocos: título, parágrafo, lista, tabela, código, link) e indexa em SQLite FTS5; servidor ganha `docs_search`/`docs_page`; aba Docs pintada à mão (sem WebView, controles e tokens do Theme): busca incremental, lista de resultados, voltar/avançar, links internos, blocos de código com destaque e cópia, página de licenças/atribuição; manual do NASM inteiro | Busca por diretiva/instrução/macro acha a página certa (teste do índice); F1 numa palavra do editor `.asm` abre a página; funciona sem rede depois do build; renderização conferida por captura | Concluída (2026-12-03) |
 | D2 | Documentação C: importador do html-book do cppreference só com a parte C (linguagem + biblioteca padrão), mesmo modelo e índice | Busca por função/cabeçalho/palavra-chave; F1 num identificador em `.c` abre a página | Concluída (2026-12-04) |
@@ -413,6 +413,10 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Dúvidas abertas (para o usuário responder)
 
+0. (P5) Instalar `dist/asmdbg-setup-0.1.0.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+   conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
+   simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
+
 1. (F2, resolvida na R1) STK004 do `Continue` compartilhado: continua aviso (um por salto); o
    objeto do achado é o label, então `"src/ball.asm:Continue" = "STK004"` suprime os 11 de uma vez.
 2. (F2) `call` indireto (`call rax`/`call [x]`) é tratado como destino externo com
@@ -450,10 +454,9 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar) e E6 (recursos menores) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores) e P5 (instalador) concluídas
 
-Próximas fases planejadas, nesta ordem (objetivo: usar o asmdbg sozinho para escrever, compilar,
-executar e depurar projetos assembly e C, sem o CLion): P5 (instalador) — ~2–3 sessões.
+Próximas fases planejadas: nenhuma. O plano para usar o asmdbg sozinho (sem o CLion) terminou na P5.
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
 no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem definição).
 
@@ -1487,3 +1490,28 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   (run.toml com build_type); clique no marcador recolheu `Update:` ("⋯ 5 linhas"); digitar
   `push rax` sem salvar -> 1 s depois STK003 em game.asm:9 e :13 com o disco intacto; main.asm
   alterado fora -> "recarregado (mudou no disco)".
+
+### Sessão 13 (cont.) — 2026-12-04 — P5 (distribuição: instalador sem pré-requisitos)
+- `tools/build_dist.py`: `dotnet publish` da UI self-contained (win-x64, runtime do .NET dentro),
+  Python 3.14.11 embutido oficial da python.org (URL + SHA256 fixos, cache em build/dist-cache) em
+  `python\` com o pacote asmdbg dentro (o `python314._pth` já põe a pasta no sys.path),
+  THIRD-PARTY.txt, `payload.zip` e o instalador `ui/AsmdbgSetup` publicado em um arquivo só
+  (self-contained, compactado, payload como recurso embutido) -> `dist/asmdbg-setup-0.1.0.exe`
+  (111 MB; instalado ~260 MB, 235 arquivos).
+- `ui/AsmdbgSetup` (só .NET/WinForms + API do Windows): instala por usuário em
+  `%LOCALAPPDATA%\Programs\asmdbg` sem administrador (manifest asInvoker), proteção contra caminho
+  fora da pasta no zip, atalho no Menu Iniciar por IShellLinkW (COM), entrada em Aplicativos (HKCU
+  Uninstall com DisplayIcon, tamanho e QuietUninstallString), cópia de si como uninstall.exe; janela
+  escura (barra de título pelo DWM) com pasta, atalho, abrir ao terminar e progresso; desinstalação
+  remove atalho, registro e pasta (o uninstall.exe em execução se apaga por um cmd que espera ele
+  sair), `/purge` apaga também `%LOCALAPPDATA%\asmdbg`. Modos silenciosos /S, /D=, /noshortcut.
+- UI: `Backend` acha `python\python.exe` e `python\asmdbg` ao lado do AsmdbgUI.exe (instalado)
+  antes do .venv/PATH.
+- Verificado: instalação silenciosa em pasta de rascunho (registro conferido); com PATH só do
+  Windows, sem variáveis de Python/.NET e sem CLion: o Python embutido criou um projeto GUI
+  (`asmdbg new jogo --gui`), o AsmdbgUI.exe instalado abriu o projeto, Executar compilou com as
+  ferramentas do asmdbg, a janela do SDL abriu sob o gdb e fechar deu "terminou (código 0)";
+  desinstalação silenciosa removeu pasta e registro. tests/test_dist.py (copy_package, Python
+  fixado e, com ASMDBG_TEST_INSTALLER=1, instalar/rodar/desinstalar) 3 ok. Janela do instalador
+  conferida por captura. pytest 1168 ok + 1 pulado (o opt-in do instalador), harness C# 69 ok. Falta só a
+  VM/conta limpa de verdade (Dúvida 0).

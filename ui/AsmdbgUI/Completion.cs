@@ -41,7 +41,7 @@ public sealed class CompletionPopup : Control
         Invalidate();
     }
 
-    public void Move(int delta)
+    public void MoveSelection(int delta)
     {
         if (_items.Count == 0) return;
         _sel = Math.Clamp(_sel + delta, 0, _items.Count - 1);
@@ -240,10 +240,10 @@ public sealed class CompletionController
         {
             switch (key)
             {
-                case Keys.Down: _popup.Move(1); return true;
-                case Keys.Up: _popup.Move(-1); return true;
-                case Keys.PageDown: _popup.Move(CompletionPopup.MaxRows); return true;
-                case Keys.PageUp: _popup.Move(-CompletionPopup.MaxRows); return true;
+                case Keys.Down: _popup.MoveSelection(1); return true;
+                case Keys.Up: _popup.MoveSelection(-1); return true;
+                case Keys.PageDown: _popup.MoveSelection(CompletionPopup.MaxRows); return true;
+                case Keys.PageUp: _popup.MoveSelection(-CompletionPopup.MaxRows); return true;
                 case Keys.Enter:
                 case Keys.Tab: Accept(); return true;
                 case Keys.Escape: Close(); return true;
