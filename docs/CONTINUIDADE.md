@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.47 (2026-12-09)
+Versão do documento: 1.48 (2026-12-09)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -413,7 +413,7 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.1.4.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.1.5.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -1556,3 +1556,12 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   e tecla injetada por WriteConsoleInput: run/attach seguram o console e fecham com a tecla, pid morto
   dá "fail") 3 ok; test_console estendido (depurando: holder vivo após a saída, tela com o código 9,
   close fecha; sem depurar: código 3 na tela, tecla fecha) ok; suíte 1137 ok + 1 pulado.
+- Ajuste (0.1.5): erro de compilação corrigido e salvo continuava na aba Erros e na margem até o
+  próximo build (a lista só era refeita pelo build; o analisador já tirava o BLD001 ao salvar,
+  conferido no servidor). Agora salvar (Ctrl+S, fechar com salvar, salvar tudo antes do build) ou
+  recarregar um arquivo alterado no disco tira os diagnósticos de build daquele arquivo
+  (`BuildDiagnostics.WithoutFile`; se não sobra nenhum com arquivo, sai junto o geral "ld returned 1").
+  Limite: erro de C que continuar só volta no próximo build (o analisador não compila C).
+- Verificado: harness C# (TestBuildDiagnosticsForgetSavedFile) ok; suíte 1136 ok + 1 pulado; test_console
+  (depurando, teclado) falhou 1 vez na suíte com código 10 em vez de 9 (uma tecla a mais no console
+  visível do teste) e passou 4 vezes seguidas sozinho: instável, não ligado a esta mudança.

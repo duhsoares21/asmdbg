@@ -142,6 +142,24 @@ int main(void)
             "error|src/errs.asm|19|0|symbol `nao_existe' not defined");
     }
 
+    private static void TestBuildDiagnosticsForgetSavedFile()
+    {
+        // arquivo salvo: os erros dele (texto antigo) saem; os dos outros ficam ate o proximo build
+        var (root, build) = ErrsProject();
+        var d = ParseOut(WinOut1, root, build);
+        string asm = Path.Combine(root, "src", "errs.asm"), c = Path.Combine(root, "src", "main.c");
+        var rest = BuildDiagnostics.WithoutFile(d, asm.Replace('\\', '/'));
+        Expect(rest, root,
+            "error|src/main.c|7|13|initialization of 'int' from 'char *' makes integer from pointer without a cast [-Wint-conversion]",
+            "error|src/main.c|8|25|'y' undeclared (first use in this function)");
+        if (BuildDiagnostics.WithoutFile(d, Path.Combine(root, "outro.asm")).Count != d.Count) throw new Exception("arquivo sem erro nao muda a lista");
+        // sem nenhum com arquivo, o geral do ld (que so acompanhava) sai junto
+        var link = new List<BuildDiag> { rest[0], new("error", null, 0, 0, "ld returned 1 exit status", "collect2.exe: error: ld returned 1 exit status") };
+        if (BuildDiagnostics.WithoutFile(link, c).Count != 0) throw new Exception("geral do ld devia sair junto");
+        var general = new List<BuildDiag> { new("error", null, 0, 0, "configure falhou", "x") };
+        if (BuildDiagnostics.WithoutFile(general, c).Count != 1) throw new Exception("geral sozinho nao e do arquivo salvo");
+    }
+
     private static void TestBuildDiagnosticsLdWindows()
     {
         var (root, build) = ErrsProject();

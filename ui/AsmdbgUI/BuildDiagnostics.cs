@@ -31,6 +31,19 @@ public static class BuildDiagnostics
     private static readonly Regex General = new(@"^(?:.*?\b(?:ld|collect2)(?:\.exe)?: )" + Sev + @":\s*(?<msg>.*)$");
     private static readonly Regex Undefined = new(@"undefined reference to [`'](?<sym>[^`']+)'");
 
+    /// <summary>Lista sem os diagnosticos de um arquivo que acabou de mudar (salvo ou recarregado do disco):
+    /// eles falam do texto antigo; o proximo build confere de novo e os erros de NASM ja voltam pelo
+    /// analisador (BLD001) logo depois de salvar. Se nao sobra nenhum com arquivo, saem tambem os gerais
+    /// ("ld returned 1 exit status"), que so acompanhavam os removidos.</summary>
+    public static List<BuildDiag> WithoutFile(IReadOnlyList<BuildDiag> diags, string path)
+    {
+        string full = Path.GetFullPath(path);
+        bool Same(BuildDiag d) => d.File != null && string.Equals(Path.GetFullPath(d.File), full, StringComparison.OrdinalIgnoreCase);
+        if (!diags.Any(Same)) return [.. diags];
+        var rest = diags.Where(d => !Same(d)).ToList();
+        return rest.Any(d => d.File != null) ? rest : [];
+    }
+
     public static List<BuildDiag> Parse(IEnumerable<string> lines, string? root, string? buildDir)
     {
         var list = new List<BuildDiag>();

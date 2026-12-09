@@ -1068,6 +1068,7 @@ public sealed partial class MainForm : Form
                     File.WriteAllText(path, ed.View.SourceText);
                     RememberFileState(path);
                     ed.View.MarkSaved();
+                    ForgetBuildDiagnostics(path);
                     saved = true;
                 }
         }
@@ -1122,6 +1123,7 @@ public sealed partial class MainForm : Form
         File.WriteAllText(view.FilePath, view.SourceText);
         RememberFileState(view.FilePath);
         view.MarkSaved();
+        ForgetBuildDiagnostics(view.FilePath);
         var page = _editorTabs.Selected!;
         page.Text = Path.GetFileName(view.FilePath);
         _editorTabs.Refresh(page);
@@ -1139,6 +1141,7 @@ public sealed partial class MainForm : Form
             File.WriteAllText(path, ed.View.SourceText);
             RememberFileState(path);
             ed.View.MarkSaved();
+            ForgetBuildDiagnostics(path);
             ed.Page.Text = Path.GetFileName(path);
             _editorTabs.Refresh(ed.Page);
             Log($"[build] salvo: {path}");
@@ -1303,6 +1306,21 @@ public sealed partial class MainForm : Form
             int line = text != null ? BuildDiagnostics.SymbolLine(text, d.Symbol) : 0;
             if (line > 0) { var nd = d with { Line = line }; nd.Notes.AddRange(d.Notes); _buildDiags[i] = nd; }
         }
+        ShowBuildDiagnostics();
+        return _buildDiags.Count(d => d.Severity == "error");
+    }
+
+    /// <summary>Arquivo salvo ou recarregado: os erros do build anterior nele ja nao valem (o build seguinte confere).</summary>
+    private void ForgetBuildDiagnostics(string path)
+    {
+        var rest = BuildDiagnostics.WithoutFile(_buildDiags, path);
+        if (rest.Count == _buildDiags.Count) return;
+        _buildDiags = rest;
+        ShowBuildDiagnostics();
+    }
+
+    private void ShowBuildDiagnostics()
+    {
         var rows = new List<GridRow>();
         foreach (var d in _buildDiags.OrderBy(d => NeonGrid.SeverityRank(d.Severity)))
         {
@@ -1317,7 +1335,6 @@ public sealed partial class MainForm : Form
         _tabErrors.BadgeColor = errors > 0 ? Theme.Err : Theme.Warn;
         _bottomTabs.Refresh(_tabErrors);
         foreach (var (path, ed) in _editors) { ApplyBuildErrors(path, ed.View); ed.View.Invalidate(); }
-        return errors;
     }
 
     // ───────────────────────── analise ao digitar (E6) ─────────────────────────
@@ -1390,6 +1407,7 @@ public sealed partial class MainForm : Form
         int line = view.CaretLine;
         view.SetText(full, disk, view.CodeLines);
         view.MarkSaved();
+        ForgetBuildDiagnostics(full);
         view.Select(Math.Min(line, disk.Split('\n').Length), 0, 0);
         ApplyFindings(full, view);
         SetState($"{Path.GetFileName(full)} recarregado (mudou no disco)");

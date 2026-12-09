@@ -23,16 +23,16 @@ Três peças:
 
 ### Instalador (Windows, sem pré-requisitos)
 
-`asmdbg-setup-0.1.4.exe` instala só para o usuário (sem administrador) em
+`asmdbg-setup-0.1.5.exe` instala só para o usuário (sem administrador) em
 `%LOCALAPPDATA%\Programs\asmdbg`, com atalho no Menu Iniciar e entrada em Aplicativos
 (desinstalar por lá ou `uninstall.exe /uninstall`). Leva junto a UI com o runtime do .NET e um Python
 3.14 embutido com o asmdbg; compilador, depurador, CMake, Ninja e NASM são baixados na primeira
-compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.1.4.exe /S
+compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.1.5.exe /S
 [/D=pasta] [/noshortcut]`; `uninstall.exe /uninstall /S [/purge]` (`/purge` apaga também
 `%LOCALAPPDATA%\asmdbg`, com as ferramentas e a documentação baixadas).
 
 Montar o instalador a partir do repositório (precisa só do SDK .NET 10): `python
-tools/build_dist.py` -> `dist/asmdbg-setup-0.1.4.exe`. O Python embutido é o pacote oficial da
+tools/build_dist.py` -> `dist/asmdbg-setup-0.1.5.exe`. O Python embutido é o pacote oficial da
 python.org com versão e SHA256 fixos em `tools/build_dist.py`.
 
 ### A partir do repositório
@@ -318,7 +318,9 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   mensagem; notas do gcc juntas do erro). Enter ou duplo clique abre o arquivo na linha; o editor
   marca a margem e sublinha a linha (vermelho = erro, amarelo = aviso; o texto aparece ao passar o
   mouse). `undefined reference` sem linha vai para o fonte do objeto e para a linha do `call` do
-  símbolo. A lista é refeita a cada build e some quando o build passa sem aviso.
+  símbolo. A lista é refeita a cada build e some quando o build passa sem aviso. Ao salvar (ou
+  recarregar do disco) um arquivo, os erros dele saem da lista: eram do texto antigo; erro de NASM
+  que continuar volta logo pelo analisador (BLD001) e o próximo build confere tudo de novo.
 - O programa roda no console dele (janela própria): `scanf`/`fgets`/`ReadConsoleW` recebem o teclado
   e a saída não se mistura com a do gdb. Quando o programa termina, a janela fica aberta com o
   código de saída até você apertar uma tecla (Executar de novo ou Parar fecha a antiga). `Sem depurar` (Ctrl+F5) compila o que mudou e roda sem o
