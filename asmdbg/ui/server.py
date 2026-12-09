@@ -267,12 +267,14 @@ class Server:
         return out
 
     def cmd_new_project(self, name: str, location: str, platforms: list[str], main_lang: str = "asm",
-                        wrapper: bool = False, sample: bool = True, git: bool = False, toml: bool = True) -> dict:
+                        wrapper: bool = False, sample: bool = True, git: bool = False, toml: bool = True,
+                        kind: str = "cli") -> dict:
         """P2: cria o projeto (nao abre: a UI chama open com a pasta devolvida)."""
         from asmdbg.newproject import NewProjectOptions, create
 
         return create(NewProjectOptions(name=name, location=Path(location), platforms=tuple(platforms),
-                                        main_lang=main_lang, wrapper=wrapper, sample=sample, git=git, toml=toml))
+                                        main_lang=main_lang, wrapper=wrapper, sample=sample, git=git, toml=toml,
+                                        kind=kind))
 
     def cmd_tools_provider(self, provider: str) -> dict:
         from asmdbg.toolchain import set_provider

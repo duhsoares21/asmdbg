@@ -5,7 +5,7 @@ namespace AsmdbgUI;
 
 /// <summary>Opcoes do novo projeto (P2), na forma que o servidor (new_project) recebe.</summary>
 public sealed record NewProjectOptions(string Name, string Location, string[] Platforms, string MainLang, bool Wrapper,
-    bool Sample, bool Git, bool Toml)
+    bool Sample, bool Git, bool Toml, string Kind = "cli")
 {
     public string Root => Path.Combine(Location, Name);
 }
@@ -19,7 +19,8 @@ public sealed class NewProjectDialog : Form
     private readonly TextBox _name = new(), _dir = new();
     private readonly NeonButton _browse = new("…", ""), _win = new("", "Windows"), _linux = new("", "Linux"),
         _mainAsm = new("", "main em asm"), _mainC = new("", "main em C"), _wrapper = new("", "Wrapper SysV (padrão Brick Smash)"),
-        _sample = new("", "Exemplo (imprime uma linha)"), _git = new("", "git init"), _toml = new("", "asmdbg.toml"),
+        _cli = new("", "CLI (console)"), _gui = new("", "GUI (SDL3)"),
+        _sample = new("", "Exemplo"), _git = new("", "git init"), _toml = new("", "asmdbg.toml"),
         _create = new("✚", "Criar"), _cancel = new("", "Cancelar");
     private readonly Label _preview = new() { AutoSize = false }, _error = new() { AutoSize = false };
     private readonly Func<NewProjectOptions, Task<string?>> _createFn;
@@ -39,12 +40,13 @@ public sealed class NewProjectDialog : Form
         ClientSize = new Size(Theme.S(640), Theme.S(470));
         _name.Text = "meu_projeto";
         _dir.Text = location;
-        foreach (var b in new[] { _win, _linux, _mainAsm, _sample, _toml }) b.Active = true;
+        foreach (var b in new[] { _cli, _win, _linux, _mainAsm, _sample, _toml }) b.Active = true;
         var nameField = new Field(_name, Theme.S(300)) { BackColor = Theme.Panel };
         var dirField = new Field(_dir, Theme.S(440)) { BackColor = Theme.Panel };
         _browse.Width = Theme.S(34);
         Row("Nome", nameField);
         Row("Pasta", Flow(dirField, _browse));
+        Row("Tipo", Flow(_cli, _gui));
         Row("Plataformas", Flow(_win, _linux));
         Row("main", Flow(_mainAsm, _mainC));
         Row("Opções", Flow(_wrapper, _sample));
@@ -56,6 +58,8 @@ public sealed class NewProjectDialog : Form
         Controls.AddRange([_preview, _error, _create, _cancel]);
         _win.Click += (_, _) => Toggle(_win);
         _linux.Click += (_, _) => Toggle(_linux);
+        _cli.Click += (_, _) => { _cli.Active = true; _gui.Active = false; Changed(); };
+        _gui.Click += (_, _) => { _gui.Active = true; _cli.Active = false; Changed(); };
         _mainAsm.Click += (_, _) => { _mainAsm.Active = true; _mainC.Active = false; Changed(); };
         _mainC.Click += (_, _) => { _mainC.Active = true; _mainAsm.Active = false; Changed(); };
         foreach (var b in new[] { _wrapper, _sample, _git, _toml }) b.Click += (_, _) => Toggle(b);
@@ -76,7 +80,8 @@ public sealed class NewProjectDialog : Form
         _cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
         var tip = Theme.MakeToolTip();
         tip.SetToolTip(_wrapper, "O asm usa SysV nos dois sistemas; no Windows chama as funções de C por wrappers *_sysv (wrapper/wrapper_sysv.c, só compilado no Windows). Sem ele o asm usa a ABI da plataforma.");
-        tip.SetToolTip(_sample, "Com exemplo: imprime uma linha com puts. Sem: só o esqueleto (main que devolve 0), já ligado no CMake.");
+        tip.SetToolTip(_sample, "Com exemplo: CLI imprime uma linha com puts; GUI abre uma janela em branco com o laço de eventos do SDL3. Sem: só o esqueleto (main que devolve 0), já ligado no CMake.");
+        tip.SetToolTip(_gui, "SDL3 obtido pelo CMake: no Windows o pacote oficial para MinGW (SHA256 fixo, DLL copiada para o lado do exe); no Linux o do sistema ou, sem ele, o fonte oficial");
         tip.SetToolTip(_toml, "Grava o asmdbg.toml com a ABI do projeto (sem ele o asmdbg detecta sozinho)");
         HandleCreated += (_, _) => Theme.DarkTitleBar(this);
         Changed();
@@ -93,6 +98,7 @@ public sealed class NewProjectDialog : Form
     public NeonButton MainCButton => _mainC;
     public NeonButton WrapperButton => _wrapper;
     public NeonButton SampleButton => _sample;
+    public NeonButton GuiButton => _gui;
     public NeonButton CreateButton => _create;
     public string ErrorText => _error.Text;
     public string PreviewText => _preview.Text;
@@ -124,7 +130,7 @@ public sealed class NewProjectDialog : Form
         if (_win.Active) plats.Add("windows");
         if (_linux.Active) plats.Add("linux");
         return new NewProjectOptions(_name.Text.Trim(), _dir.Text.Trim(), [.. plats], _mainC.Active ? "c" : "asm",
-            _wrapper.Active && _win.Active, _sample.Active, _git.Active, _toml.Active);
+            _wrapper.Active && _win.Active, _sample.Active, _git.Active, _toml.Active, _gui.Active ? "gui" : "cli");
     }
 
     /// <summary>Erro de preenchimento (o que o servidor tambem recusaria), ou null.</summary>
@@ -142,7 +148,7 @@ public sealed class NewProjectDialog : Form
         _wrapper.Enabled = _win.Active;
         var o = Current();
         string abi = !o.Platforms.Contains("windows") ? "asm em SysV" : o.Wrapper ? "asm em SysV, wrappers C no Windows" : "asm na ABI da plataforma";
-        _preview.Text = $"{o.Root}\n{string.Join(" + ", o.Platforms.Select(p => p == "windows" ? "Windows (win64)" : "Linux (elf64, PIE)"))} · {abi}";
+        _preview.Text = $"{o.Root}\n{(o.Kind == "gui" ? "GUI SDL3 · " : "")}{string.Join(" + ", o.Platforms.Select(p => p == "windows" ? "Windows (win64)" : "Linux (elf64, PIE)"))} · {abi}";
         _error.Text = Validate(o) ?? "";
         _create.Enabled = _error.Text.Length == 0;
     }

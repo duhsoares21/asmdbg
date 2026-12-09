@@ -8,7 +8,12 @@ Opcoes (decisao do usuario: caixas de selecao, a implementacao e do dev):
   usa a ABI da plataforma (Win64 no Windows, SysV no Linux), com os registradores em macros;
 - sample: imprime uma linha com ``puts``; sem sample so o esqueleto (main que devolve 0) ja ligado
   no CMake;
-- git init e asmdbg.toml.
+- git init e asmdbg.toml;
+- tipo CLI ou GUI (P3): GUI liga o SDL3 - no Windows o pacote oficial de desenvolvimento para MinGW
+  (FetchContent com URL e SHA256 fixos, DLL copiada ao lado do exe), no Linux o SDL3 do sistema e,
+  se nao houver, o fonte oficial (FetchContent, tambem com SHA256). O sample abre uma janela em
+  branco com o laco de eventos (SDL_Init, SDL_CreateWindowAndRenderer, SDL_PollEvent, desenho,
+  SDL_Delay, destruir e SDL_Quit); sem sample os arquivos ficam vazios, ja ligados ao SDL.
 
 O CMakeLists usa ``file(GLOB_RECURSE ... CONFIGURE_DEPENDS)``: arquivo novo em src/ entra no
 build sem editar o CMake. No Linux: elf64, DWARF, chamadas externas pela PLT (PIE, padrao do gcc),
@@ -24,6 +29,29 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 PLATFORMS = ("windows", "linux")
+KINDS = ("cli", "gui")
+
+SDL_VERSION = "3.4.22"
+SDL_MINGW_URL = f"https://github.com/libsdl-org/SDL/releases/download/release-{SDL_VERSION}/SDL3-devel-{SDL_VERSION}-mingw.zip"
+SDL_MINGW_SHA256 = "18ae5d4d6fd5ee3d2f1b1333d317f849a3e0ac4dc1c607e2d8adc20a652ad24f"
+SDL_SOURCE_URL = f"https://github.com/libsdl-org/SDL/releases/download/release-{SDL_VERSION}/SDL3-{SDL_VERSION}.tar.gz"
+SDL_SOURCE_SHA256 = "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
+
+# funcoes do SDL usadas pelo sample (ordem do laco); assinatura C para o wrapper
+SDL_FUNCS = [
+    ("bool", "SDL_Init", "SDL_InitFlags flags", "flags"),
+    ("bool", "SDL_CreateWindowAndRenderer",
+     "const char *title, int width, int height, SDL_WindowFlags window_flags, SDL_Window **window, SDL_Renderer **renderer",
+     "title, width, height, window_flags, window, renderer"),
+    ("bool", "SDL_PollEvent", "SDL_Event *event", "event"),
+    ("bool", "SDL_SetRenderDrawColor", "SDL_Renderer *renderer, Uint8 r, Uint8 g, Uint8 b, Uint8 a", "renderer, r, g, b, a"),
+    ("bool", "SDL_RenderClear", "SDL_Renderer *renderer", "renderer"),
+    ("bool", "SDL_RenderPresent", "SDL_Renderer *renderer", "renderer"),
+    ("void", "SDL_Delay", "Uint32 ms", "ms"),
+    ("void", "SDL_DestroyRenderer", "SDL_Renderer *renderer", "renderer"),
+    ("void", "SDL_DestroyWindow", "SDL_Window *window", "window"),
+    ("void", "SDL_Quit", "void", ""),
+]
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
 
 
@@ -37,7 +65,7 @@ class NewProjectOptions:
     sample: bool = True
     git: bool = False
     toml: bool = True
-    kind: str = "cli"                    # "gui" (SDL3) entra na P3
+    kind: str = "cli"                    # "cli" | "gui" (SDL3)
 
     @property
     def root(self) -> Path:
@@ -63,8 +91,8 @@ class NewProjectOptions:
             errs.append("escolha Windows, Linux ou os dois")
         if self.main_lang not in ("asm", "c"):
             errs.append("main deve ser em asm ou em C")
-        if self.kind != "cli":
-            errs.append("projeto GUI (SDL3) ainda nao disponivel")
+        if self.kind not in KINDS:
+            errs.append("tipo deve ser cli ou gui")
         if not str(self.location):
             errs.append("escolha a pasta")
         elif self.root.exists() and any(self.root.iterdir()):
@@ -77,7 +105,7 @@ class NewProjectOptions:
 def _cmake(o: NewProjectOptions) -> str:
     n = o.name
     lines = [
-        "cmake_minimum_required(VERSION 3.20)",
+        f"cmake_minimum_required(VERSION {'3.24' if o.kind == 'gui' else '3.20'})",
         "",
         "# Formato dos objetos do NASM (antes do project(), que habilita a linguagem ASM_NASM)",
         "if(CMAKE_HOST_WIN32)",
@@ -102,6 +130,8 @@ def _cmake(o: NewProjectOptions) -> str:
         "    $<$<COMPILE_LANGUAGE:ASM_NASM>:-I${CMAKE_SOURCE_DIR}/includes/>)",
         "",
     ]
+    if o.kind == "gui":
+        lines += _cmake_sdl(o)
     win = [
         "    # Windows (MinGW-w64): -DWIN32 para os %ifdef dos .asm",
         f"    target_compile_options({n} PRIVATE $<$<COMPILE_LANGUAGE:ASM_NASM>:-DWIN32>)",
@@ -126,6 +156,133 @@ def _cmake(o: NewProjectOptions) -> str:
         lines += ["if(NOT (UNIX AND NOT APPLE))", f'    message(FATAL_ERROR "este projeto foi criado so para {only}")', "endif()",
                   *[l[4:] for l in lin]]
     return "\n".join(lines) + "\n"
+
+
+def _cmake_sdl(o: NewProjectOptions) -> list[str]:
+    n = o.name
+    win = [
+        f"    # SDL3 oficial para MinGW (versao e SHA256 fixos); baixado uma vez por pasta de build",
+        "    FetchContent_Declare(sdl3_mingw",
+        f"        URL {SDL_MINGW_URL}",
+        f"        URL_HASH SHA256={SDL_MINGW_SHA256}",
+        "        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)",
+        "    FetchContent_MakeAvailable(sdl3_mingw)",
+        '    find_package(SDL3 REQUIRED CONFIG PATHS "${sdl3_mingw_SOURCE_DIR}/cmake" NO_DEFAULT_PATH)',
+        "    # a DLL vai para a pasta do exe (o programa roda e depura sem mexer no PATH)",
+        f"    add_custom_command(TARGET {n} POST_BUILD",
+        f"        COMMAND ${{CMAKE_COMMAND}} -E copy_if_different $<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:{n}>",
+        "        VERBATIM)",
+    ]
+    lin = [
+        "    # SDL3 do sistema; se nao houver, o fonte oficial (versao e SHA256 fixos)",
+        "    find_package(SDL3 CONFIG QUIET)",
+        "    if(NOT SDL3_FOUND)",
+        '        message(STATUS "SDL3 nao encontrado no sistema: compilando o fonte oficial")',
+        "        FetchContent_Declare(sdl3_src",
+        f"            URL {SDL_SOURCE_URL}",
+        f"            URL_HASH SHA256={SDL_SOURCE_SHA256}",
+        "            DOWNLOAD_EXTRACT_TIMESTAMP TRUE)",
+        "        set(SDL_SHARED ON CACHE BOOL \"\" FORCE)",
+        "        set(SDL_TEST_LIBRARY OFF CACHE BOOL \"\" FORCE)",
+        "        FetchContent_MakeAvailable(sdl3_src)",
+        "        if(NOT SDL_X11 AND NOT SDL_WAYLAND)",
+        '            message(WARNING "SDL3 compilado sem X11 nem Wayland: a janela nao abre. Instale os headers de '
+        'desenvolvimento (Debian/Ubuntu: libx11-dev libxext-dev libwayland-dev libxkbcommon-dev; Arch: libx11 wayland '
+        'libxkbcommon) e apague a pasta de build.")',
+        "        endif()",
+        "    endif()",
+    ]
+    out = ["# SDL3 (projeto GUI)", "include(FetchContent)"]
+    if o.windows and o.linux:
+        out += ["if(WIN32)", *win, "else()", *lin, "endif()"]
+    elif o.windows:
+        out += [l[4:] for l in win]
+    else:
+        out += [l[4:] for l in lin]
+    out += [f"target_link_libraries({n} PRIVATE SDL3::SDL3)"]
+    out.append("")
+    return out
+
+
+def _sdl_inc(o: NewProjectOptions) -> str:
+    out = ["; sdl.inc - gerado pelo asmdbg (projeto GUI). Constantes e funcoes do SDL3 usadas no projeto;",
+           "; para usar outra funcao, declare aqui (e no wrapper, se o projeto usa wrapper).",
+           "%ifndef SDL_INC", "%define SDL_INC", "",
+           "SDL_INIT_VIDEO      equ 0x00000020", "SDL_EVENT_QUIT      equ 0x100",
+           "SDL_EVENT_SIZE      equ 128             ; sizeof(SDL_Event)", ""]
+    names = [f[1] for f in SDL_FUNCS]
+    c = "" if o.sample else "; "       # sem sample: a lista fica de exemplo (extern sem uso e aviso HYG003)
+    if not o.sample:
+        out.append("; descomente o que for usar:")
+    if o.use_wrapper:
+        out.append("%ifdef WIN32")
+        out += [f"    {c}extern {n}_sysv" for n in names]
+        out += [f"    {c}%define {n.ljust(28)} {n}_sysv" for n in names]
+        out.append("%else")
+        out += [f"    {c}extern {n}" for n in names]
+        out.append("%endif")
+    else:
+        out += [f"{c}extern {n}" for n in names]
+    out += ["", "%endif"]
+    return "\n".join(out) + "\n"
+
+
+def _gui_asm(o: NewProjectOptions) -> str:
+    fn = "main" if o.main_lang == "asm" else "asm_main"
+    head = ['%include "platform.inc"', '%include "sdl.inc"', "", f"global {fn}", ""]
+    if not o.sample:
+        return "\n".join(head + ["section .text", "", f"{fn}:", "    xor eax, eax", "    ret"]) + "\n"
+    body = ["section .data", 'title: db "asmdbg + SDL3", 0', "", "section .bss", "window:   resq 1", "renderer: resq 1",
+            "event:    resb SDL_EVENT_SIZE", "", "section .text", ""]
+    if o.use_wrapper:
+        # asm em SysV nos dois sistemas (rdi, rsi, rdx, rcx, r8, r9)
+        a1, a2, a3, a4 = "rdi", "rsi", "rdx", "rcx"
+        a5 = lambda v: [f"    mov r8, {v}"]            # noqa: E731
+        a6 = lambda v: [f"    mov r9, {v}"]            # noqa: E731
+        if o.main_lang == "asm":
+            enter, leave = ["    SYSV_BRIDGE_ENTER"], ["    SYSV_BRIDGE_LEAVE"]
+            body.append("; main: chamada pela CRT na ABI da plataforma (a ponte guarda o que a Win64 manda preservar)")
+        else:
+            enter, leave = ["    sub rsp, 8                      ; entra com rsp = 8 mod 16: alinha para os calls"], ["    add rsp, 8"]
+            body.append("; asm_main: chamada pelo main.c em SysV")
+    else:
+        a1, a2, a3, a4 = "ARG1", "ARG2", "ARG3", "ARG4"
+        a5 = lambda v: [f"    SET_ARG5 {v}"]         # noqa: E731
+        a6 = lambda v: [f"    SET_ARG6 {v}"]         # noqa: E731
+        enter = ["    sub rsp, SHADOW + 24            ; shadow space (Win64) + argumentos 5 e 6 + alinhamento de 16"]
+        leave = ["    add rsp, SHADOW + 24"]
+        body.append(f"; {fn}: ABI da plataforma (Win64 no Windows, SysV no Linux)")
+    body += [f"{fn}:", *enter,
+             f"    mov {a1}, SDL_INIT_VIDEO", "    call EXTCALL(SDL_Init)", "    test al, al", "    jz .fail", "",
+             f"    lea {a1}, [rel title]", f"    mov {a2}, 800", f"    mov {a3}, 600", f"    xor {a4}, {a4}                    ; SDL_WindowFlags",
+             "    lea rax, [rel window]", *a5("rax"), "    lea rax, [rel renderer]", *a6("rax"),
+             "    call EXTCALL(SDL_CreateWindowAndRenderer)", "    test al, al", "    jz .quit", "",
+             ".loop:", f"    lea {a1}, [rel event]", "    call EXTCALL(SDL_PollEvent)", "    test al, al", "    jz .draw",
+             "    cmp dword [rel event], SDL_EVENT_QUIT  ; SDL_Event.type", "    je .done", "    jmp .loop", "",
+             ".draw:", f"    mov {a1}, [rel renderer]", f"    mov {a2}, 20", f"    mov {a3}, 12", f"    mov {a4}, 40", *a5("255"),
+             "    call EXTCALL(SDL_SetRenderDrawColor)", f"    mov {a1}, [rel renderer]", "    call EXTCALL(SDL_RenderClear)",
+             f"    mov {a1}, [rel renderer]", "    call EXTCALL(SDL_RenderPresent)", f"    mov {a1}, 16",
+             "    call EXTCALL(SDL_Delay)", "    jmp .loop", "",
+             ".done:", f"    mov {a1}, [rel renderer]", "    call EXTCALL(SDL_DestroyRenderer)", f"    mov {a1}, [rel window]",
+             "    call EXTCALL(SDL_DestroyWindow)", ".quit:", "    call EXTCALL(SDL_Quit)", "    xor eax, eax", *leave, "    ret", "",
+             ".fail:", "    mov eax, 1", *leave, "    ret"]
+    return "\n".join(head + body) + "\n"
+
+
+def _gui_wrapper_c(o: NewProjectOptions) -> str:
+    lines = ["/* Wrappers SysV do SDL3 (so compilados no Windows): o asm, escrito em SysV, chama estas funcoes,",
+             " * que chamam o SDL na ABI Win64. Uma por funcao do SDL usada no asm; declare o extern e o %define",
+             " * correspondentes em includes/sdl.inc. */", "", "#include <SDL3/SDL.h>", "",
+             "#ifdef _WIN32", "#define SYSV __attribute__((sysv_abi))", "#else", "#define SYSV", "#endif", ""]
+    funcs = SDL_FUNCS if o.sample else SDL_FUNCS[:1]
+    if not o.sample:
+        lines.append("/* exemplo:")
+    for ret, name, params, args in funcs:
+        call = f"{name}({args})"
+        lines += [f"SYSV {ret} {name}_sysv({params})", "{", f"    {'return ' if ret != 'void' else ''}{call};", "}", ""]
+    if not o.sample:
+        lines.append("*/")
+    return "\n".join(lines).rstrip("\n") + "\n"
 
 
 _XMM_SAVE = "\n".join(f"    movdqa [rsp+{16 * i}], xmm{6 + i}" for i in range(10))
@@ -164,12 +321,17 @@ def _platform_inc(o: NewProjectOptions) -> str:
             "; _sysv): declare aqui o extern e o %define de cada funcao nova, nos dois ramos.",
             "%ifdef WIN32",
         ]
-        if o.sample:
+        if o.kind == "gui":
+            out += ["    ; funcoes do SDL: includes/sdl.inc"]
+        elif o.sample:
             out += ["    extern puts_sysv", "    %define puts puts_sysv"]
         else:
             out += ["    ; extern puts_sysv", "    ; %define puts puts_sysv"]
         out += ["%else"]
-        out += ["    extern puts"] if o.sample else ["    ; extern puts"]
+        if o.kind == "gui":
+            out += ["    ; funcoes do SDL: includes/sdl.inc"]
+        else:
+            out += ["    extern puts"] if o.sample else ["    ; extern puts"]
         out += ["%endif", ""]
         if o.main_lang == "asm":
             out += [
@@ -214,7 +376,16 @@ def _platform_inc(o: NewProjectOptions) -> str:
         regs.append("%endif")
         out += ["; ABI do codigo asm: a da plataforma. Os registradores dos 4 primeiros argumentos e o",
                 "; shadow space ficam nestas macros, para o mesmo codigo servir nos dois sistemas.", *regs, ""]
-        if o.sample:
+        if o.kind == "gui":
+            out += ["; argumentos 5 e 6: na pilha acima do shadow space (Win64) ou em r8/r9 (SysV)"]
+            if o.windows:
+                out += ["%ifdef WIN32", "%macro SET_ARG5 1", "    mov qword [rsp+32], %1", "%endmacro",
+                        "%macro SET_ARG6 1", "    mov qword [rsp+40], %1", "%endmacro"]
+            if o.linux:
+                out += ["%else" if o.windows else "%ifndef WIN32", "%macro SET_ARG5 1", "    mov r8, %1", "%endmacro",
+                        "%macro SET_ARG6 1", "    mov r9, %1", "%endmacro"]
+            out += ["%endif", ""]
+        if o.sample and o.kind == "cli":
             out += ["extern puts", ""]
     out.append("%endif")
     return "\n".join(out) + "\n"
@@ -291,7 +462,7 @@ def _toml(o: NewProjectOptions) -> str:
     plat = "win64" if win else "sysv"
     lines.append(f'default_abi = "{plat}"                 # externos sem regra')
     lines.append(f'internal_abi = "{"sysv" if o.use_wrapper else plat}"                # funcoes asm do projeto')
-    lines.append('known_externs = ["puts"]')
+    lines.append("known_externs = [" + ", ".join(f'"{n}"' for n in (["puts"] if o.kind == "cli" else [f[1] for f in SDL_FUNCS])) + "]")
     if o.use_wrapper:
         lines += ["", "[[abi_rule]]                         # main e chamada pela CRT na ABI da plataforma",
                   'match = "main"', f'abi = "{plat}"', "", "[[abi_rule]]                         # wrappers SysV",
@@ -303,13 +474,15 @@ def files_for(o: NewProjectOptions) -> dict[str, str]:
     out = {
         "CMakeLists.txt": _cmake(o),
         "includes/platform.inc": _platform_inc(o),
-        f"src/{o.name if o.main_lang == 'c' else 'main'}.asm": _asm_file(o),
+        f"src/{o.name if o.main_lang == 'c' else 'main'}.asm": _gui_asm(o) if o.kind == "gui" else _asm_file(o),
         ".gitignore": "cmake-build-*/\nbuild-*/\n",
     }
     if o.main_lang == "c":
         out["src/main.c"] = _main_c(o)
     if o.use_wrapper:
-        out["wrapper/wrapper_sysv.c"] = _wrapper_c(o)
+        out["wrapper/wrapper_sysv.c"] = _gui_wrapper_c(o) if o.kind == "gui" else _wrapper_c(o)
+    if o.kind == "gui":
+        out["includes/sdl.inc"] = _sdl_inc(o)
     if o.toml:
         out["asmdbg.toml"] = _toml(o)
     return out

@@ -114,7 +114,8 @@ def _new(args) -> int:
 
     plats = ("windows", "linux") if args.platform == "both" else (args.platform,)
     o = NewProjectOptions(name=args.name, location=args.dir.resolve(), platforms=plats, main_lang=args.main,
-                          wrapper=args.wrapper, sample=not args.no_sample, git=args.git, toml=not args.no_toml)
+                          wrapper=args.wrapper, sample=not args.no_sample, git=args.git, toml=not args.no_toml,
+                          kind="gui" if args.gui else "cli")
     try:
         info = create(o)
     except (OSError, ValueError) as exc:
@@ -187,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
     p_new.add_argument("--platform", choices=["windows", "linux", "both"], default="both")
     p_new.add_argument("--main", choices=["asm", "c"], default="asm", help="linguagem do main")
     p_new.add_argument("--wrapper", action="store_true", help="asm em SysV com wrappers C no Windows (padrao Brick Smash)")
+    p_new.add_argument("--gui", action="store_true", help="projeto GUI com SDL3 (janela em branco no sample)")
     p_new.add_argument("--no-sample", action="store_true", help="so o esqueleto (main que devolve 0)")
     p_new.add_argument("--git", action="store_true", help="git init")
     p_new.add_argument("--no-toml", action="store_true", help="sem asmdbg.toml (a UI detecta sozinha)")

@@ -16,6 +16,8 @@ internal static partial class Program
             || o.Wrapper || !o.Sample || o.Git || !o.Toml) throw new Exception("padrao: " + o);
         if (!dlg.PreviewText.Contains(Path.Combine(dir, "meu_projeto")) || !dlg.PreviewText.Contains("ABI da plataforma"))
             throw new Exception("previa: " + dlg.PreviewText);
+        Click(dlg.GuiButton);
+        if (dlg.Current().Kind != "gui" || !dlg.PreviewText.Contains("GUI SDL3")) throw new Exception("gui: " + dlg.PreviewText);
         Click(dlg.MainCButton);
         Click(dlg.WrapperButton);
         Click(dlg.SampleButton);
@@ -32,7 +34,7 @@ internal static partial class Program
         dlg.NameBox.Text = "bom-nome";
         if (!dlg.CreateButton.Enabled) throw new Exception("valido devia habilitar Criar: " + dlg.ErrorText);
         dlg.Submit().GetAwaiter().GetResult();          // servidor recusa: erro fica na janela
-        if (sent == null || sent.Name != "bom-nome" || !sent.Wrapper || dlg.Result != null || dlg.ErrorText != serverError)
+        if (sent == null || sent.Name != "bom-nome" || !sent.Wrapper || sent.Kind != "gui" || dlg.Result != null || dlg.ErrorText != serverError)
             throw new Exception("erro do servidor: " + dlg.ErrorText);
         serverError = null;
         dlg.Submit().GetAwaiter().GetResult();

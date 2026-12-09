@@ -30,7 +30,8 @@ def test_validation(tmp_path):
     assert "nome invalido" in _opts(tmp_path, name="1x").validate()[0]
     assert "nome invalido" in _opts(tmp_path, name="a b").validate()[0]
     assert "Windows, Linux" in _opts(tmp_path, platforms=()).validate()[0]
-    assert "GUI" in _opts(tmp_path, kind="gui").validate()[0]
+    assert _opts(tmp_path, kind="gui").validate() == []
+    assert "tipo" in _opts(tmp_path, kind="tui").validate()[0]
     (tmp_path / "demo").mkdir()
     (tmp_path / "demo" / "x.txt").write_text("x")
     assert "nao esta vazia" in _opts(tmp_path).validate()[0]
@@ -185,9 +186,10 @@ def test_generated_linux_projects_build_and_run_in_wsl(tmp_path):
         b = f"/tmp/asmdbg_p2_{k}"
         script.append(
             f"rm -rf {b}; cmake -S '{wp}' -B {b} -G Ninja -DCMAKE_BUILD_TYPE=Debug >/dev/null 2>&1 && "
-            f"cmake --build {b} > {b}.log 2>&1; echo \"R {k} build=$? warn=$(grep -ci warn {b}.log)"
-            f" out=$({b}/l{k} | tr -d '\\n') run=$? stack=$(readelf -lW {b}/l{k} | grep -c 'GNU_STACK.* RW ')"
-            f" pie=$(readelf -h {b}/l{k} | grep -c DYN)\"")
+            f"cmake --build {b} > {b}.log 2>&1; bs=$?; {b}/l{k} > {b}.out; rc=$?; "
+            f"echo \"R {k} build=$bs warn=$(grep -ci warn {b}.log) out=$(tr -d '\\n' < {b}.out) run=$rc"
+            f" stack=$(readelf -lW {b}/l{k} | grep -c 'GNU_STACK.* RW ') pie=$(readelf -h {b}/l{k} | grep -c DYN)\"")
+
     sh = tmp_path / "build_all.sh"
     sh.write_bytes(("\n".join(script) + "\n").encode())                   # LF: roda no bash do WSL
     wsh = "/mnt/" + str(sh)[0].lower() + str(sh)[2:].replace("\\", "/")
@@ -198,3 +200,146 @@ def test_generated_linux_projects_build_and_run_in_wsl(tmp_path):
         want = "out=Ola do asm!" if sample else "out= "
         assert "build=0 warn=0" in row and want in row and "run=0" in row and "stack=1" in row and "pie=1" in row, \
             (row, plats, main, wrapper, sample)
+
+
+# ---------------------------------------------------------------- P3: projeto GUI (SDL3)
+
+GUI = list(itertools.product((("windows", "linux"), ("windows",)), ("asm", "c"), (False, True), (True, False)))
+WINDOW_PROBE = r"""
+import ctypes, os, subprocess, sys, time
+from ctypes import wintypes
+u = ctypes.WinDLL("user32")
+exe, title = sys.argv[1], sys.argv[2]
+p = subprocess.Popen([exe], cwd=os.path.dirname(exe))
+hwnd = None
+Proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+for _ in range(150):
+    found = []
+    def cb(h, l):
+        pid = wintypes.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        if pid.value == p.pid and u.IsWindowVisible(h):
+            buf = ctypes.create_unicode_buffer(256)
+            u.GetWindowTextW(h, buf, 256)
+            if buf.value == title:
+                found.append(h)
+        return True
+    u.EnumWindows(Proc(cb), 0)
+    if found:
+        hwnd = found[0]
+        break
+    if p.poll() is not None:
+        break
+    time.sleep(0.1)
+if hwnd:
+    time.sleep(0.5)
+    u.PostMessageW(hwnd, 0x0010, 0, 0)   # WM_CLOSE -> SDL_EVENT_QUIT
+try:
+    code = p.wait(15)
+except subprocess.TimeoutExpired:
+    p.kill()
+    code = "timeout"
+print(f"window={bool(hwnd)} exit={code}")
+"""
+
+
+def test_gui_files(tmp_path):
+    f = files_for(_opts(tmp_path, kind="gui"))
+    assert sorted(f) == [".gitignore", "CMakeLists.txt", "asmdbg.toml", "includes/platform.inc", "includes/sdl.inc", "src/main.asm"]
+    cm = f["CMakeLists.txt"]
+    assert "cmake_minimum_required(VERSION 3.24)" in cm and "SDL3-devel-3.4.22-mingw.zip" in cm
+    assert "URL_HASH SHA256=18ae5d4d6fd5ee3d2f1b1333d317f849a3e0ac4dc1c607e2d8adc20a652ad24f" in cm
+    assert "find_package(SDL3 CONFIG QUIET)" in cm and "SDL3-3.4.22.tar.gz" in cm and "copy_if_different $<TARGET_FILE:SDL3::SDL3>" in cm
+    assert "target_link_libraries(demo PRIVATE SDL3::SDL3)" in cm and "libx11-dev" in cm
+    inc = f["includes/platform.inc"]
+    assert "mov qword [rsp+32], %1" in inc and "mov r8, %1" in inc and "extern puts" not in inc
+    asm = f["src/main.asm"]
+    assert "SET_ARG5 rax" in asm and "call EXTCALL(SDL_CreateWindowAndRenderer)" in asm and "SDL_EVENT_QUIT" in asm
+    assert "sub rsp, SHADOW + 24" in asm and "SDL_Init" in f["asmdbg.toml"]
+    w = files_for(_opts(tmp_path, kind="gui", wrapper=True, main_lang="c"))
+    assert "SYSV bool SDL_CreateWindowAndRenderer_sysv(" in w["wrapper/wrapper_sysv.c"] and "#include <SDL3/SDL.h>" in w["wrapper/wrapper_sysv.c"]
+    assert "%define SDL_Init                     SDL_Init_sysv" in w["includes/sdl.inc"]
+    assert "mov r8, rax" in w["src/demo.asm"] and "SET_ARG5" not in w["src/demo.asm"]
+    skel = files_for(_opts(tmp_path, kind="gui", sample=False, wrapper=True))
+    assert skel["src/main.asm"].rstrip().endswith("main:\n    xor eax, eax\n    ret")
+    assert "; extern SDL_Init_sysv" in skel["includes/sdl.inc"] and "/* exemplo:" in skel["wrapper/wrapper_sysv.c"]
+    lin = files_for(_opts(tmp_path, kind="gui", platforms=("linux",)))
+    assert "mingw" not in lin["CMakeLists.txt"] and "find_package(SDL3 CONFIG QUIET)" in lin["CMakeLists.txt"]
+
+
+@pytest.mark.skipif(NASM is None, reason="precisa de nasm")
+def test_every_generated_gui_asm_assembles(tmp_path):
+    n = 0
+    for fmt in ("win64", "elf64"):
+        for plats, main, wrapper, sample in GUI + [(("linux",), m, w, s) for _, m, w, s in GUI[:8]]:
+            if ("windows" if fmt == "win64" else "linux") not in plats:
+                continue
+            o = _opts(tmp_path / f"{fmt}{n}", platforms=plats, main_lang=main, wrapper=wrapper, sample=sample, kind="gui")
+            create(o)
+            asm = next((o.root / "src").glob("*.asm"))
+            args = [NASM, "-f", fmt, "-I", str(o.root / "includes") + "/", "-o", str(tmp_path / "x.o"), str(asm)]
+            if fmt == "win64":
+                args.insert(1, "-DWIN32")
+            r = subprocess.run(args, capture_output=True, text=True)
+            assert r.returncode == 0 and not r.stderr.strip(), (fmt, plats, main, wrapper, sample, r.stderr)
+            n += 1
+    assert n == 32
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="so Windows")
+@pytest.mark.parametrize("main, wrapper, sample", [(m, w, s) for m in ("asm", "c") for w in (False, True) for s in (True, False)],
+                         ids=lambda v: str(v))
+def test_gui_project_builds_and_opens_window(tmp_path, main, wrapper, sample):
+    """Criterio da P3 (Windows): baixa o SDL3 (SHA256), compila, a DLL vai para o lado do exe e o sample
+    abre a janela; WM_CLOSE vira SDL_EVENT_QUIT e o programa sai com 0. Sem sample: compila e sai com 0.
+    O analisador nao acha nada no projeto novo."""
+    ts = toolchain.resolve()
+    if not ts.ready:
+        pytest.skip("ferramentas nao instaladas")
+    o = _opts(tmp_path, name="jogo", platforms=("windows", "linux"), main_lang=main, wrapper=wrapper, sample=sample, kind="gui")
+    create(o)
+    out: list[str] = []
+    try:
+        bd = cmakebuild.build(o.root, ts, out=out.append)
+    except RuntimeError:
+        if any("download" in l.lower() and "error" in l.lower() for l in out):
+            pytest.skip("sem rede para baixar o SDL3")
+        raise AssertionError("\n".join(out[-30:]))
+    exe = bd / "jogo.exe"
+    assert (bd / "SDL3.dll").is_file()
+    if sample:
+        r = subprocess.run([sys.executable, "-c", WINDOW_PROBE, str(exe), "asmdbg + SDL3"], capture_output=True, text=True, timeout=60)
+        assert r.stdout.strip() == "window=True exit=0", r.stdout + r.stderr
+    else:
+        assert subprocess.run([str(exe)], timeout=30).returncode == 0
+    from asmdbg import api
+
+    assert api.check(ProjectConfig.load(o.root / "asmdbg.toml")) == []
+
+
+@pytest.mark.skipif(not _wsl_ok(), reason="sem WSL archlinux com cmake/ninja/nasm/gcc")
+def test_gui_projects_build_and_run_in_wsl(tmp_path):
+    """Lado Linux (verificacao): com o SDL3 do sistema compila sem aviso; o sample fica no laco ate o
+    SIGTERM (que o SDL transforma em SDL_EVENT_QUIT) e sai com 0."""
+    r = subprocess.run(["wsl", "-d", "archlinux", "--", "bash", "-lc", "pacman -Q sdl3 || test -d /usr/lib/cmake/SDL3"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        pytest.skip("SDL3 nao instalado no WSL")
+    script = ["set -u"]
+    combos = [c for c in GUI if c[0] == ("windows", "linux")]
+    for k, (plats, main, wrapper, sample) in enumerate(combos):
+        o = _opts(tmp_path, name=f"g{k}", platforms=plats, main_lang=main, wrapper=wrapper, sample=sample, kind="gui")
+        create(o)
+        wp = "/mnt/" + str(o.root)[0].lower() + str(o.root)[2:].replace("\\", "/")
+        b = f"/tmp/asmdbg_p3_{k}"
+        script.append(f"rm -rf {b}; cmake -S '{wp}' -B {b} -G Ninja >/dev/null 2>&1 && cmake --build {b} > {b}.log 2>&1; "
+                      f"bs=$?; timeout --preserve-status -s TERM 3 {b}/g{k} >/dev/null 2>&1; rc=$?; "
+                      f"echo \"R {k} build=$bs warn=$(grep -ci warn {b}.log) run=$rc\"")
+    sh = tmp_path / "gui.sh"
+    sh.write_bytes(("\n".join(script) + "\n").encode())
+    wsh = "/mnt/" + str(sh)[0].lower() + str(sh)[2:].replace("\\", "/")
+    r = subprocess.run(["wsl", "-d", "archlinux", "--", "bash", "-l", wsh], capture_output=True, text=True, timeout=600)
+    rows = [l for l in r.stdout.splitlines() if l.startswith("R ")]
+    assert len(rows) == len(combos) == 8, r.stdout + r.stderr
+    for row in rows:
+        assert row.endswith("build=0 warn=0 run=0"), row

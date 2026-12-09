@@ -49,7 +49,7 @@ asmdbg tools build [pasta] [--clean]
 
 ```
 asmdbg new NOME [--dir PASTA] [--platform windows|linux|both] [--main asm|c] [--wrapper]
-                [--no-sample] [--git] [--no-toml]
+                [--gui] [--no-sample] [--git] [--no-toml]
 ```
 
 Cria `PASTA/NOME` com `CMakeLists.txt`, `src/` (todo `.asm` e `.c` de lá entra no build sem editar o
@@ -64,6 +64,15 @@ sistemas) e, conforme as opções, `wrapper/wrapper_sysv.c` e `asmdbg.toml`:
   asm usa `SYSV_BRIDGE_ENTER/LEAVE` (guarda rdi, rsi e xmm6-xmm15, que a Win64 manda preservar).
 - `--no-sample`: só o esqueleto (main que devolve 0), já ligado no CMake. Com exemplo, imprime uma
   linha com `puts`.
+- `--gui` (botão Novo: Tipo "GUI (SDL3)"): projeto com SDL3 3.4.22. No Windows o CMake baixa o pacote
+  oficial de desenvolvimento para MinGW (FetchContent, SHA256 fixo, uma vez por pasta de build) e
+  copia a `SDL3.dll` para o lado do exe; no Linux usa o SDL3 do sistema e, se não houver, compila o
+  fonte oficial (também com SHA256; sem headers de X11/Wayland o configure avisa o que instalar).
+  O exemplo abre uma janela em branco com o laço de eventos (`SDL_Init`,
+  `SDL_CreateWindowAndRenderer`, `SDL_PollEvent` até `SDL_EVENT_QUIT`, desenho, `SDL_Delay`,
+  destruir e `SDL_Quit`); constantes e externs ficam em `includes/sdl.inc` (com wrapper, os
+  `*_sysv` de `wrapper/wrapper_sysv.c`). Argumentos 5 e 6 sem wrapper: macros `SET_ARG5`/`SET_ARG6`
+  (pilha na Win64, r8/r9 no SysV).
 
 O primeiro Executar da UI configura (`cmake -G Ninja`), compila e roda. No Linux: `cmake -S . -B
 build-linux -G Ninja && cmake --build build-linux`.

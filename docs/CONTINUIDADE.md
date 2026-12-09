@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.39 (2026-12-04)
+Versão do documento: 1.40 (2026-12-04)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -365,7 +365,7 @@ Nada foi alterado no Brick Smash.
 | U1 | Aplicar o visual aprovado ("E · Outrun+Vetor", ver Decisões fechadas) ao WinForms `ui/AsmdbgUI`: tokens de cor/fonte, controles com pintura própria, registradores em blocos, torre da pilha RSP, animações (timer) desligáveis | UI real fiel ao mockup v2 nas capturas, sem perder nenhuma função da F7/F8 | Concluída (2026-11-24; conferida por capturas e entrada simulada, clique humano pendente, ver Dúvidas 9) |
 | P1 | Ferramentas: provedor único (próprias ou CLion), download na primeira vez com progresso e SHA256, tela "Ferramentas" (o que foi achado/falta), configure feito pelo asmdbg (`cmake -G Ninja -B cmake-build-debug` com os caminhos do provedor), sem exigir CMakeCache do CLion | Numa conta sem CLion no PATH: baixa, configura e depura o `examples/crashdemo`; com a opção CLion marcada usa as do CLion | Concluída (2026-12-04) |
 | P2 | Novo projeto CLI: assistente (nome, pasta, plataformas, opções), modelos de CMakeLists com `file(GLOB ... CONFIGURE_DEPENDS)`, ramo Windows (win64, `-DWIN32`, wrapper SysV opcional) e Linux (elf64, PIE resolvido, `.note.GNU-stack`), `asmdbg.toml` coerente com a ABI | Cada combinação de opções: gerar, configurar, compilar, executar e parar num breakpoint `.asm` no Windows; o lado Linux compila e roda no WSL (archlinux) como verificação, teste pulado sem WSL | Concluída (2026-12-04) |
-| P3 | Projeto GUI SDL3: obtenção do SDL que funcione sozinha (Windows: pacote mingw oficial via FetchContent com hash, DLL copiada ao lado do exe; Linux: SDL3 do sistema, senão FetchContent do fonte), wrapper SysV com o mínimo para a janela em branco, sample asm | Projeto GUI recém-criado abre a janela no Windows pela UI do asmdbg e compila/roda no WSL; sem sample, arquivos vazios compilam | Planejada (~2 sessões) |
+| P3 | Projeto GUI SDL3: obtenção do SDL que funcione sozinha (Windows: pacote mingw oficial via FetchContent com hash, DLL copiada ao lado do exe; Linux: SDL3 do sistema, senão FetchContent do fonte), wrapper SysV com o mínimo para a janela em branco, sample asm | Projeto GUI recém-criado abre a janela no Windows pela UI do asmdbg e compila/roda no WSL; sem sample, arquivos vazios compilam | Concluída (2026-12-04) |
 | P4 | Arquivos na árvore: novo arquivo/pasta, renomear, apagar (com confirmação; editores abertos acompanham) | Testes do FileTree + conferência na UI real; arquivo novo entra no build sem editar o CMake | Feita antes da P1, como B1 (2026-11-25); "entra no build sem editar o CMake" depende do GLOB da P2 |
 | B1 | Recursos base: aba Projeto (árvore do disco com criar/renomear/excluir, editores e breakpoints acompanham, recarga do projeto) e supressão pelo botão direito nos achados (`.asmdbg/suppress.toml`, mostrar/remover suprimidos) | Testes Python (servidor/config) e do harness (árvore, nomes, caminhos, alcances); fluxos conferidos na UI real numa cópia do crashdemo | Concluída (2026-11-25) |
 | P5 | Distribuição: Python embutido, UI self-contained (runtime .NET dentro), instalador com atalho no Menu Iniciar; nenhum pré-requisito além do Windows | Instalação limpa numa conta/VM sem Python, .NET e CLion: cria projeto GUI e depura | Planejada (~2–3 sessões) |
@@ -401,9 +401,9 @@ ausência de falso positivo das famílias já implementadas.
   shadow space corretas; o Brick Smash só exercita SysV via wrappers (STK005 é sintético).
 - HYG002 precisa do fonte antes do `nasm -E` (o pré-processador some com os `%define`);
   a F1 tem de guardar também as diretivas com o estado dos `%if`.
-- (P3) SDL3 no Linux compilado do fonte só tem vídeo se o sistema tiver os headers de
-  X11/Wayland; sem eles a janela falha em runtime. Conferir no WSL na P3 e, se for o caso,
-  a mensagem do configure deve dizer o pacote que falta (instalar é do dev, decisão 5a).
+- (P3, resolvido) SDL3 no Linux compilado do fonte só tem vídeo com os headers de X11/Wayland:
+  o CMakeLists gerado avisa no configure (SDL_X11 e SDL_WAYLAND desligados) com os pacotes de
+  Debian/Ubuntu e Arch. No WSL archlinux o fonte compilou com X11 e o sample rodou.
 - (P1, medido) Toolchain próprio: ~320 MB baixados, ~830 MB instalados (WinLibs sem LLVM 263 MB ->
   773 MB sem cmake/ninja/nasm/doxygen/cppcheck/docs; CMake 54 MB; Ninja e NASM < 3 MB). No CLion
   eram ~1,1 GB.
@@ -450,11 +450,10 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis) e E4 (navegação) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação) e P3 (projeto GUI SDL3) concluídas
 
 Próximas fases planejadas, nesta ordem (objetivo: usar o asmdbg sozinho para escrever, compilar,
-executar e depurar projetos assembly e C, sem o CLion): P3
-(projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador) — ~8 sessões.
+executar e depurar projetos assembly e C, sem o CLion): E5 (autocompletar), E6 (recursos menores), P5 (instalador) — ~6 sessões.
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
 no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem definição).
 
@@ -1403,3 +1402,27 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   selecionado na linha 7 e a barra "Update: label em game.asm:7". Alt+←/→ e Shift+F12 não foram
   acionados na UI real (o driver não manda tecla com Alt/Shift); cobertos pelo harness e pelos
   testes do servidor.
+
+### Sessão 13 (cont.) — 2026-12-04 — P3 (projeto GUI SDL3)
+- `newproject`: tipo `gui` (CLI `asmdbg new --gui`, servidor `kind`, assistente com "Tipo: CLI /
+  GUI (SDL3)"). CMakeLists (mínimo 3.24): Windows = `FetchContent` do SDL3-devel-3.4.22-mingw.zip
+  oficial (URL + SHA256 fixos, DOWNLOAD_EXTRACT_TIMESTAMP), `find_package(SDL3 CONFIG PATHS
+  <pacote>/cmake NO_DEFAULT_PATH)`, `SDL3.dll` copiada para o lado do exe (POST_BUILD); Linux =
+  `find_package(SDL3 CONFIG QUIET)` e, sem ele, o fonte oficial 3.4.22 (SHA256) com aviso se ficou
+  sem X11 e sem Wayland. `includes/sdl.inc`: constantes (SDL_INIT_VIDEO, SDL_EVENT_QUIT, tamanho do
+  SDL_Event) e externs (com wrapper, `*_sysv` + %define no ramo WIN32; sem sample a lista fica
+  comentada, para não dar HYG001/HYG003). Sem wrapper: `SET_ARG5`/`SET_ARG6` em platform.inc
+  (pilha [rsp+32]/[rsp+40] na Win64, r8/r9 no SysV) e quadro `SHADOW + 24`. Wrapper GUI: uma
+  função `*_sysv` por função do SDL usada. Sample: janela "asmdbg + SDL3" 800x600, laço
+  PollEvent até SDL_EVENT_QUIT, cor de fundo, RenderClear/Present, SDL_Delay(16), destruir e Quit.
+- Corrigido nos testes da P2: o lado Linux lia `run=$?` depois de uma substituição de comando (o
+  status era o do `tr`/`grep`, não o do programa); agora guarda o código antes.
+- Verificado: pytest 1158 ok (5 novos: arquivos GUI, todo .asm GUI monta em win64 e elf64 sem
+  aviso (32), as 8 combinações main×wrapper×sample no Windows baixam o SDL3, compilam, a DLL vai
+  para o lado do exe, o sample abre a janela (EnumWindows pelo título), WM_CLOSE -> sai com 0, sem
+  sample sai com 0, analisador sem achados; no WSL as 8 compilam sem aviso com o SDL3 do sistema e
+  o sample fica no laço até o SIGTERM e sai com 0). Conferido à mão no WSL o caminho do fonte
+  (`-DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON`): baixou, compilou o SDL com X11 e o sample rodou ligado
+  ao libSDL3.so da pasta de build. Harness C# 62 ok. UI real: projeto GUI aberto -> Executar
+  compilou (download do SDL), rodou sob o gdb com a janela aberta (EXECUTANDO); fechar a janela ->
+  "terminou (código 0)".
