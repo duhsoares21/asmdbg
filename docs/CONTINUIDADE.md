@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.34 (2026-12-04)
+Versão do documento: 1.35 (2026-12-04)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -34,6 +34,7 @@ Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplata
 | Testes de detecção | corpus com marcadores no fonte; comparação exata (sem achado a mais nem a menos) |
 | Sem bibliotecas de terceiros | Decisão do usuário (2026-12-04): o código do asmdbg não usa biblioteca de terceiros; só a biblioteca padrão do Python, o .NET/WinForms e a API do Windows (P/Invoke). Tudo que faltar (editor, autocompletar, leitor de erros, parser C, conversores da documentação, console) é escrito no projeto. Não entram: pacotes pip de runtime (o extra opcional `libclang` foi retirado do pyproject), pacotes NuGet, WebView, componentes de editor prontos. Fora da regra por não serem código do asmdbg: as ferramentas externas que ele executa (NASM, GCC/binutils, GDB, CMake, Ninja, baixadas com versão e SHA256 fixos na P1), as bibliotecas dos projetos do usuário (SDL3 da P3), o conteúdo da documentação (D1–D4) e o pytest, que só roda os testes e não vai no software |
 | Ferramentas (P1) | asmdbg independente do CLion: por padrão usa ferramentas próprias (MinGW-w64/GCC, binutils, GDB, CMake, Ninja, NASM) baixadas na primeira vez que forem necessárias, de lançamentos oficiais com versão e SHA256 fixos, em `%LOCALAPPDATA%\asmdbg\toolchain`, com `licenses/` e link do fonte das versões GPL. Opção nas configurações "Usar as ferramentas do CLion" (só habilitada se o CLion for encontrado). Não copiar a pasta do CLion (o gdb dele é build da JetBrains) |
+| Pasta de build (P1) | `cmake-build-debug`, a mesma do CLion; se ela já tem CMakeCache com outro compilador/ninja/nasm, o asmdbg usa `cmake-build-asmdbg` e não toca na do CLion (os dois não se reconfiguram). Provedor único: o build nunca usa ferramenta do PATH |
 | Novo projeto (P2–P3) | O asmdbg é responsável pela configuração: projeto em branco recém-criado compila no Windows e no Linux sem intervenção do dev. Plataforma: Windows, Linux ou os dois. Linux = só o CMake pronto (elf64, PIE, `.note.GNU-stack`); compilar/rodar no Linux (WSL ou nativo) é do dev; o asmdbg não depura Linux e a UI continua só Windows |
 | Opções do novo projeto | Caixas de seleção (decisão de implementação é do dev): tipo CLI ou GUI (SDL3), arquivo de wrapper C SysV (padrão do Brick Smash: asm em SysV, wrapper só no Windows), sample (GUI: janela em branco com as funções SDL básicas no wrapper; sem sample, só cria os arquivos vazios ligados no CMake), main em C ou asm, git init, `asmdbg.toml` |
 | Visual da UI | Aprovado pelo usuário na sessão 7: direção "E · Outrun+Vetor" do mockup `docs/design/asmdbg Synthwave Layouts v2.html` (synthwave retro-futurista). Pele Outrun (sol listrado animado, logo cromado com reflexo, grade em perspectiva sob o código, linha do horizonte com pulso, linha atual em gradiente magenta→ciano com rastro a cada passo) + registradores em blocos de 2 colunas e coluna própria "Pilha · RSP" em torre por frame, ambos vindos da direção Vetor. Sol reage ao estado (parado / executando / crash / sem processo). Decoração e movimento desligáveis. Implementado no WinForms na U1 (sessão 8) |
@@ -361,7 +362,7 @@ Nada foi alterado no Brick Smash.
 | R1 | Revisão das regras existentes (sem regras novas): falsos positivos/negativos, especificação única, corpus completo, base de regressão congelada | Todo ID com caso bad/good; FPs e FNs da revisão cobertos por teste; docs sincronizados por teste | Concluída (2026-11-24) |
 | R2 | Regras novas genéricas a partir dos problemas reais do Brick Smash; orientação de correção em toda regra | Cada regra com caso bad/good; achados no Brick Smash vivo e na cópia conferidos no fonte, sem falso positivo conhecido | Concluída (2026-11-24) |
 | U1 | Aplicar o visual aprovado ("E · Outrun+Vetor", ver Decisões fechadas) ao WinForms `ui/AsmdbgUI`: tokens de cor/fonte, controles com pintura própria, registradores em blocos, torre da pilha RSP, animações (timer) desligáveis | UI real fiel ao mockup v2 nas capturas, sem perder nenhuma função da F7/F8 | Concluída (2026-11-24; conferida por capturas e entrada simulada, clique humano pendente, ver Dúvidas 9) |
-| P1 | Ferramentas: provedor único (próprias ou CLion), download na primeira vez com progresso e SHA256, tela "Ferramentas" (o que foi achado/falta), configure feito pelo asmdbg (`cmake -G Ninja -B cmake-build-debug` com os caminhos do provedor), sem exigir CMakeCache do CLion | Numa conta sem CLion no PATH: baixa, configura e depura o `examples/crashdemo`; com a opção CLion marcada usa as do CLion | Planejada (~2 sessões) |
+| P1 | Ferramentas: provedor único (próprias ou CLion), download na primeira vez com progresso e SHA256, tela "Ferramentas" (o que foi achado/falta), configure feito pelo asmdbg (`cmake -G Ninja -B cmake-build-debug` com os caminhos do provedor), sem exigir CMakeCache do CLion | Numa conta sem CLion no PATH: baixa, configura e depura o `examples/crashdemo`; com a opção CLion marcada usa as do CLion | Concluída (2026-12-04) |
 | P2 | Novo projeto CLI: assistente (nome, pasta, plataformas, opções), modelos de CMakeLists com `file(GLOB ... CONFIGURE_DEPENDS)`, ramo Windows (win64, `-DWIN32`, wrapper SysV opcional) e Linux (elf64, PIE resolvido, `.note.GNU-stack`), `asmdbg.toml` coerente com a ABI | Cada combinação de opções: gerar, configurar, compilar, executar e parar num breakpoint `.asm` no Windows; o lado Linux compila e roda no WSL (archlinux) como verificação, teste pulado sem WSL | Planejada (~2 sessões) |
 | P3 | Projeto GUI SDL3: obtenção do SDL que funcione sozinha (Windows: pacote mingw oficial via FetchContent com hash, DLL copiada ao lado do exe; Linux: SDL3 do sistema, senão FetchContent do fonte), wrapper SysV com o mínimo para a janela em branco, sample asm | Projeto GUI recém-criado abre a janela no Windows pela UI do asmdbg e compila/roda no WSL; sem sample, arquivos vazios compilam | Planejada (~2 sessões) |
 | P4 | Arquivos na árvore: novo arquivo/pasta, renomear, apagar (com confirmação; editores abertos acompanham) | Testes do FileTree + conferência na UI real; arquivo novo entra no build sem editar o CMake | Feita antes da P1, como B1 (2026-11-25); "entra no build sem editar o CMake" depende do GLOB da P2 |
@@ -402,8 +403,9 @@ ausência de falso positivo das famílias já implementadas.
 - (P3) SDL3 no Linux compilado do fonte só tem vídeo se o sistema tiver os headers de
   X11/Wayland; sem eles a janela falha em runtime. Conferir no WSL na P3 e, se for o caso,
   a mensagem do configure deve dizer o pacote que falta (instalar é do dev, decisão 5a).
-- (P1) Tamanho do toolchain: no CLion são ~1,1 GB (mingw 604 MB, gdb 407 MB, cmake 142 MB);
-  o pacote próprio deve ser bem menor, mas isso não foi medido.
+- (P1, medido) Toolchain próprio: ~320 MB baixados, ~830 MB instalados (WinLibs sem LLVM 263 MB ->
+  773 MB sem cmake/ninja/nasm/doxygen/cppcheck/docs; CMake 54 MB; Ninja e NASM < 3 MB). No CLion
+  eram ~1,1 GB.
 - Os casos do corpus marcados "antigo" foram reconstruídos a partir do `git diff` atual do
   Brick Smash e do catálogo da sessão 0, com os nomes da API atual; não são cópias
   literais de um commit.
@@ -447,10 +449,10 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico) e D1–D4 (docs offline: NASM, C, SDL3 e Win32) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32) e P1 (ferramentas próprias) concluídas
 
 Próximas fases planejadas, nesta ordem (objetivo: usar o asmdbg sozinho para escrever, compilar,
-executar e depurar projetos assembly e C, sem o CLion): P1 (ferramentas próprias), P2 (novo projeto
+executar e depurar projetos assembly e C, sem o CLion): P2 (novo projeto
 CLI), E3 (console do programa e executar sem depurar), E2 (erros clicáveis), E4 (navegação), P3
 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador) — ~15 sessões.
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
@@ -1269,3 +1271,41 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   (`dependencies = []`, nenhum PackageReference nos .csproj, nenhum import fora da stdlib); o extra
   opcional `c = ["libclang>=18"]` do pyproject, que nenhum código usa (o leitor de protótipos é
   próprio), foi retirado.
+
+### Sessão 13 — 2026-12-04 — P1 (ferramentas próprias, sem depender do CLion)
+- Pacotes (asmdbg/toolchain/packages.py), cada um com URL, versão, tamanho e SHA256 fixos, baixados
+  com urllib e extraídos com zipfile (só stdlib): WinLibs MinGW-w64 UCRT r3 (GCC 16.2.0, binutils
+  2.47, GDB 18.1; sem LLVM; o zip também traz cmake/ninja/nasm/doxygen/cppcheck, que não são
+  extraídos), CMake 4.5.1, Ninja 1.13.2 e NASM 3.02 dos lançamentos oficiais. Extração numa pasta
+  `.part` com proteção contra caminho fora da pasta, marcador `.asmdbg-package.json` com o SHA256,
+  zip apagado no fim, `licenses/README.txt` com licença e fonte de cada componente (GPL com link do
+  fonte; texto da licença do CMake copiado). Pasta: `%LOCALAPPDATA%\asmdbg\toolchain`
+  (`ASMDBG_TOOLCHAIN_DIR`).
+- Provedor (toolset.py): `asmdbg` (padrão) ou `clion` (`settings.json` na pasta das ferramentas; só
+  aceito se o CLion for achado em Program Files, %LOCALAPPDATA%\Programs ou Toolbox, o mais novo
+  com MinGW; `ASMDBG_CLION_HOME` força/desliga). Com o CLion: gcc/gdb/cmake/ninja dele e NASM do
+  asmdbg. Nada do PATH no conjunto. O gdb do servidor (`find_gdb`) e o NASM do analisador usam o
+  provedor primeiro; o gdb roda com as pastas do toolchain na frente do PATH (dlls).
+- Configure/build (cmakebuild.py): `cmake -S -B -G Ninja -DCMAKE_BUILD_TYPE=Debug` com
+  CMAKE_C_COMPILER/MAKE_PROGRAM/ASM_NASM_COMPILER do provedor e compile_commands; escolha da pasta
+  de build (ver Decisões). CLI `asmdbg tools status|install|use|configure|build`; servidor
+  `tools_status`/`tools_provider` (inline). Sem NASM o projeto abre mesmo assim (fontes listadas,
+  nota "NASM nao encontrado: baixe as ferramentas...").
+- UI: botão e aba "Ferramentas" (provedor, tabela ferramenta/origem/versão/estado/caminho, baixar o
+  que falta com progresso, pasta de build do projeto, licenças). Executar/Compilar: tools_status ->
+  se faltar, abre a aba e pergunta se baixa -> `asmdbg tools configure` na primeira vez -> `cmake
+  --build` com o PATH do provedor -> troca o executável para o que saiu da pasta de build
+  (`PickBuiltExe`). Saiu a busca de cmake.exe no PATH/registro/CLion e a mensagem "configure no
+  CLion primeiro". Executar fica habilitado num projeto CMake ainda sem executável.
+- `examples/crashdemo` ganhou CMakeLists.txt (o build.py continua para os testes).
+- Verificado: download real pela rede dos 4 pacotes (`asmdbg tools install`, SHA256 conferido);
+  pytest 1116 ok com o gdb 18.1 do WinLibs no lugar do gdb do CLion (11 novos em
+  tests/test_toolchain.py: catálogo, instalação/rejeição de SHA errado, zip-slip e pacote
+  incompleto, provedor CLion falso, escolha do CLion mais novo, pasta de build, CLI/servidor, open
+  sem NASM; critério real: PATH só com o Windows e sem CLion -> configura, compila e depura o
+  crashdemo até o crash explicado com STK001; com as ferramentas do CLion compila e a pasta passa a
+  ser dele). Harness C# 53 ok (aba Ferramentas, troca de provedor, PickBuiltExe). UI real (PATH
+  limpo, sem CLion, NASM faltando): Executar abriu a aba Ferramentas, perguntou, baixou o NASM da
+  rede, configurou, compilou e parou no crash (CRASH, main.c:16, explicação com game.asm:36).
+- Pendências: escolha Debug/Release fica para a E6. Atualização de versão das ferramentas = trocar
+  o catálogo (a versão nova vai para outra pasta; a antiga pode ser apagada à mão).

@@ -69,6 +69,8 @@ public sealed partial class MainForm : Form
     private readonly List<string> _projectFiles = [];
     private readonly DocsPanel _docs;
     private TabItem? _docsPage;
+    private readonly ToolsPanel _tools;
+    private TabItem? _toolsPage;
 
     private sealed record SearchHit(string Path, int Line, int Col, int Length, int VisualCol, int VisualLength);
     private readonly BarButton _btnRun, _btnRestart, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish, _btnRebuild;
@@ -110,12 +112,13 @@ public sealed partial class MainForm : Form
         var attach = B("⎆", "Anexar", "Anexar a um processo em execução (PID)", AttachDialog, "", 1);
         var clion = B("⧉", "CLion", "Abre o arquivo/linha atual no CLion", OpenInClion, "", 2);
         var regMap = B("▦", "Registradores", "Mapa interativo dos registradores x86-64: aliases, larguras, bits, ABI e o valor atual de cada um", OpenRegisterMap, "", 2);
+        var toolsBtn = B("⚒", "Ferramentas", "Ferramentas de build e depuração: as do asmdbg (baixadas uma vez) ou as do CLion; o que foi achado e o que falta", OpenTools, "", 1);
         var docsBtn = B("?", "Docs", "Documentação offline (NASM, C, SDL3 e Win32); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
         _top.SetGroups([
             [open, openExe, check, save, _btnRebuild],
             [_btnRun, _btnRestart, _btnPause, _btnStop],
             [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI],
-            [alignBtn, attach, clion, regMap, docsBtn],
+            [alignBtn, attach, clion, regMap, toolsBtn, docsBtn],
         ]);
         _top.ButtonClicked += async b => await Guard(b.Action);
 
@@ -146,6 +149,9 @@ public sealed partial class MainForm : Form
         _docs = new DocsPanel(() => _backend == null ? null : (cmd, a) => _backend.Call(cmd, a));
         _docs.Status += SetState;
         _docs.InstallRequested += InstallDocs;
+        _tools = new ToolsPanel(() => _backend == null ? null : (cmd, a) => _backend.Call(cmd, a));
+        _tools.Status += SetState;
+        _tools.InstallRequested += async () => await InstallTools();
 
         // direita: registradores em blocos; pilha de chamadas; torre RSP
         _paneRegs.Controls.Add(_registers);
@@ -514,9 +520,10 @@ public sealed partial class MainForm : Form
     private void UpdateButtons()
     {
         bool has = _backend != null && !_busy;
-        _btnRun.Enabled = has && (_stopped || _program != null);
+        bool runnable = _program != null || IsCMakeProject;
+        _btnRun.Enabled = has && (_stopped || runnable);
         _btnRun.Label = _stopped ? "Continuar" : "Executar";
-        _btnRestart.Enabled = has && _program != null;
+        _btnRestart.Enabled = has && runnable;
         _btnRebuild.Enabled = has && _root != null;
         _btnPause.Enabled = _busy;
         _btnStop.Enabled = _stopped || _busy;
@@ -538,6 +545,7 @@ public sealed partial class MainForm : Form
     {
         var view = CurrentView;
         if (view == null && _docsPage != null && _editorTabs.Selected == _docsPage) { _paneCode.Title = "Documentação"; _paneCode.Note = ""; return; }
+        if (view == null && _toolsPage != null && _editorTabs.Selected == _toolsPage) { _paneCode.Title = "Ferramentas"; _paneCode.Note = ""; return; }
         if (view == null) { _paneCode.Title = "Código"; _paneCode.Note = ""; _files.ActivePath = null; _project.ActivePath = null; return; }
         string path = view.FilePath;
         _paneCode.Title = _root != null && path.StartsWith(_root, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(_root, path).Replace('\\', '/') : Path.GetFileName(path);
@@ -684,7 +692,12 @@ public sealed partial class MainForm : Form
         SetRun(RunState.None);
         _statusView.Set(right: "gdb/mi · " + (_root != null ? Path.GetFileName(_root) : Path.GetFileName(_program ?? "")));
         UpdateButtons();
-        if (_root != null) await RunCheck();
+        if (_root != null)
+        {
+            // sem ferramentas a analise falha, mas o projeto continua aberto (o build oferece o download)
+            try { await RunCheck(); }
+            catch (BackendException ex) { SetState("análise indisponível: " + ex.Message); Log("[análise] " + ex.Message); }
+        }
         var first = res["files"]?.AsArray().FirstOrDefault()?.GetValue<string>();
         if (first != null) await OpenFile(first, 0);
     }
@@ -865,6 +878,12 @@ public sealed partial class MainForm : Form
             _docsPage = null;
             UpdateCodeHeader();
         }
+        if (_toolsPage != null && pages.Contains(_toolsPage))
+        {
+            _editorTabs.Remove(_toolsPage);
+            _toolsPage = null;
+            UpdateCodeHeader();
+        }
         var closing = _editors.Where(kv => pages.Contains(kv.Value.Page)).ToList();
         if (closing.Count == 0) return;
         var dirty = closing.Where(kv => kv.Value.View.IsDirty).ToList();
@@ -945,18 +964,6 @@ public sealed partial class MainForm : Form
         else SetState($"salvo: {view.FilePath}");
     }
 
-    /// <summary>Pasta de build CMake configurada (a do executavel ou cmake-build-*), ou null.</summary>
-    private string? FindBuildDir()
-    {
-        if (_root == null) return null;
-        var buildDirs = new List<string>();
-        if (_program != null && Directory.Exists(Path.GetDirectoryName(_program)))
-            buildDirs.Add(Path.GetDirectoryName(_program)!);
-        buildDirs.AddRange(Directory.GetDirectories(_root, "cmake-build-*"));
-        return buildDirs.Distinct(StringComparer.OrdinalIgnoreCase)
-            .FirstOrDefault(d => File.Exists(Path.Combine(d, "CMakeCache.txt")));
-    }
-
     /// <summary>Salva todos os editores com alteracao (como o CLion antes de compilar).</summary>
     private void SaveAllDirty()
     {
@@ -972,52 +979,124 @@ public sealed partial class MainForm : Form
         }
     }
 
-    /// <summary>cmake --build (incremental: so recompila o que mudou; clean = --clean-first).</summary>
-    private async Task<bool> BuildAsync(string buildDir, bool clean)
+    /// <summary>Projeto com CMakeLists.txt na raiz: o asmdbg configura e compila com o provedor de ferramentas.</summary>
+    private bool IsCMakeProject => _root != null && File.Exists(Path.Combine(_root, "CMakeLists.txt"));
+
+    /// <summary>tools_status do servidor para o projeto aberto; se faltar ferramenta, oferece o download.
+    /// Devolve null quando o usuario recusa ou o download falha.</summary>
+    private async Task<JsonObject?> EnsureTools()
     {
+        if (_backend == null) return null;
+        var st = await _backend.Call("tools_status", new { root = _root }) as JsonObject;
+        if (st == null) return null;
+        _tools.ApplyStatus(st);
+        if (st["ready"]?.GetValue<bool>() == true) return st;
+        await OpenTools();
+        var missing = string.Join(", ", st["missing_packages"]?.AsArray().Select(x => x?.GetValue<string>()) ?? []);
+        long size = st["download_size"]?.GetValue<long>() ?? 0;
+        var answer = MessageBox.Show(this,
+            $"Para compilar faltam ferramentas: {missing}.\n\nBaixar agora? São {ToolsPanel.Human(size)}, uma vez só, " +
+            "de lançamentos oficiais com versão e SHA256 fixos.\n\n(Na aba Ferramentas dá para usar as do CLion, se ele estiver instalado.)",
+            "Ferramentas", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (answer != DialogResult.Yes) { SetState("compilação cancelada: faltam ferramentas"); return null; }
+        if (!await InstallTools()) return null;
+        st = await _backend.Call("tools_status", new { root = _root }) as JsonObject;
+        _tools.ApplyStatus(st);
+        return st?["ready"]?.GetValue<bool>() == true ? st : null;
+    }
+
+    /// <summary>Roda 'asmdbg tools install' mostrando o progresso na aba Ferramentas e na Saída.</summary>
+    private async Task<bool> InstallTools()
+    {
+        if (_backend == null || _tools.Installing) return false;
+        _tools.Installing = true;
         _busy = true;
         UpdateButtons();
-        SetState(clean ? "limpando e compilando…" : "compilando…");
-        Log($"[build] cmake --build {buildDir}{(clean ? " --clean-first" : "")}");
+        SetState("ferramentas: baixando…");
+        Log("[ferramentas] asmdbg tools install");
         try
         {
-            string? cmake = FindCMakeExecutable();
-            if (cmake == null)
-                throw new FileNotFoundException("Não encontrei cmake.exe no PATH nem na instalação do CLion.");
-            var start = new ProcessStartInfo(cmake)
+            int code = await RunAsmdbg("tools install", "[ferramentas] ", line =>
             {
-                WorkingDirectory = _root,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
+                _tools.SetProgress(line);
+                SetState("ferramentas: " + line);
+            });
+            SetState(code == 0 ? "ferramentas instaladas" : "ferramentas: falhou (veja a aba Saída)");
+            if (code != 0) { _bottomTabs.Select(_tabOutput); _toast.Show("DOWNLOAD FALHOU · VER SAÍDA", 2400); }
+            else if (_root != null) await AfterDiskChange(true);   // com o NASM a analise e a lista de funcoes voltam
+            return code == 0;
+        }
+        finally
+        {
+            _tools.Installing = false;
+            _busy = false;
+            UpdateButtons();
+            await _tools.Reload(_root);
+        }
+    }
+
+    /// <summary>Outro comando do asmdbg (mesmo Python do servidor), saida linha a linha na aba Saida.</summary>
+    private async Task<int> RunAsmdbg(string args, string prefix, Action<string>? onLine = null)
+    {
+        var psi = _backend!.AsmdbgCommand(args);
+        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("nao consegui iniciar o Python");
+        void Line(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            BeginInvoke(() => { Log(prefix + text); onLine?.Invoke(text); });
+        }
+        proc.OutputDataReceived += (_, ev) => Line(ev.Data);
+        proc.ErrorDataReceived += (_, ev) => Line(ev.Data);
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+        await proc.WaitForExitAsync();
+        await Task.Delay(50);   // ultimas linhas chegam pelo BeginInvoke
+        return proc.ExitCode;
+    }
+
+    /// <summary>Configura (se preciso) e compila com o provedor de ferramentas; clean = --clean-first.
+    /// Depois aponta o executavel para o que saiu da pasta de build.</summary>
+    private async Task<bool> BuildAsync(bool clean)
+    {
+        var st = await EnsureTools();
+        if (st == null || _root == null) return false;
+        _busy = true;
+        UpdateButtons();
+        try
+        {
+            var proj = st["project"] as JsonObject;
+            string buildDir = proj?["build_dir"]?.GetValue<string>() ?? Path.Combine(_root, "cmake-build-debug");
+            if (proj?["configured"]?.GetValue<bool>() != true)
+            {
+                SetState("configurando (cmake -G Ninja)…");
+                Log($"[build] configurando {buildDir}");
+                int code = await RunAsmdbg($"tools configure \"{_root}\"", "[build] ", line => SetState("configurando… " + Clip(line)));
+                if (code != 0) return Failed($"configure falhou (código {code})");
+            }
+            SetState(clean ? "limpando e compilando…" : "compilando…");
+            Log($"[build] cmake --build {buildDir}{(clean ? " --clean-first" : "")}");
+            var start = new ProcessStartInfo(st["cmake"]!.GetValue<string>())
+            {
+                WorkingDirectory = _root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
             };
             start.ArgumentList.Add("--build");
             start.ArgumentList.Add(buildDir);
             if (clean) start.ArgumentList.Add("--clean-first");
+            string prefix = st["path_prefix"]?.GetValue<string>() ?? "";
+            start.Environment["PATH"] = prefix + Path.PathSeparator + (Environment.GetEnvironmentVariable("PATH") ?? "");
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Não foi possível iniciar o CMake.");
             Task stdout = ForwardBuildOutput(process.StandardOutput, "[build] ");
             Task stderr = ForwardBuildOutput(process.StandardError, "[build] ");
             await process.WaitForExitAsync();
             await Task.WhenAll(stdout, stderr);
-            if (process.ExitCode != 0)
+            if (process.ExitCode != 0) return Failed($"build falhou (código {process.ExitCode})");
+            string? exe = PickBuiltExe(buildDir, _program);
+            if (exe != null && _backend != null && !string.Equals(exe, _program, StringComparison.OrdinalIgnoreCase))
             {
-                SetState($"build falhou (código {process.ExitCode})");
-                _bottomTabs.Select(_tabOutput);
-                _toast.Show("BUILD FALHOU · VER SAÍDA", 2400);
-                return false;
-            }
-            if (_program == null || !File.Exists(_program))
-            {
-                string? exe = Directory.GetFiles(buildDir, "*.exe", SearchOption.TopDirectoryOnly)
-                    .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
-                if (exe != null && _backend != null)
-                {
-                    // o executavel nasceu agora (projeto aberto antes do primeiro build): avisa o backend
-                    _program = exe;
-                    await _backend.Call("set_program", new { program = exe });
-                    Log($"[build] executável: {exe}");
-                }
+                // executavel novo ou de outra pasta de build: so troca o programa (breakpoints ficam)
+                _program = exe;
+                await _backend.Call("set_program", new { program = exe });
+                Log($"[build] executável: {exe}");
             }
             SetState(clean ? "limpeza e compilação concluídas" : "compilação concluída");
             Log("[build] concluído; iniciando aplicação…");
@@ -1028,34 +1107,56 @@ public sealed partial class MainForm : Form
             _busy = false;
             UpdateButtons();
         }
+
+        bool Failed(string msg)
+        {
+            SetState(msg);
+            _bottomTabs.Select(_tabOutput);
+            _toast.Show("BUILD FALHOU · VER SAÍDA", 2400);
+            return false;
+        }
+    }
+
+    private static string Clip(string line) => line.Length > 70 ? line[..70] : line;
+
+    /// <summary>Executavel que o build gerou: o de mesmo nome do atual, senao o mais novo da pasta.</summary>
+    internal static string? PickBuiltExe(string buildDir, string? current)
+    {
+        if (!Directory.Exists(buildDir)) return null;
+        if (current != null)
+        {
+            string same = Path.Combine(buildDir, Path.GetFileName(current));
+            if (File.Exists(same)) return same;
+        }
+        return Directory.GetFiles(buildDir, "*.exe", SearchOption.TopDirectoryOnly)
+            .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
     }
 
     private async Task RebuildProject()
     {
         if (_root == null) return;
-        string? buildDir = FindBuildDir();
-        if (buildDir == null)
+        if (!IsCMakeProject)
         {
-            MessageBox.Show(this, "Não encontrei uma pasta de build CMake configurada (CMakeCache.txt). Abra/configure o projeto no CLion primeiro.",
+            MessageBox.Show(this, "Este projeto não tem CMakeLists.txt na pasta: não há o que compilar pelo asmdbg.",
                 "Limpar e compilar", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         await StopSessionForBuild();
         SaveAllDirty();
-        if (await BuildAsync(buildDir, clean: true)) await Exec("run");
+        if (await BuildAsync(clean: true)) await Exec("run");
     }
 
     /// <summary>Executar (como o Debug do CLion): salva, compila o que mudou e so entao executa.
-    /// Sem pasta de build CMake (asmdbg.toml, so executavel) executa direto, como antes.</summary>
+    /// Sem CMakeLists.txt (asmdbg.toml, so executavel) executa direto, como antes.</summary>
     private async Task RunWithBuild()
     {
-        string? buildDir = FindBuildDir();
-        if (buildDir != null)
+        if (IsCMakeProject)
         {
             await StopSessionForBuild();
             SaveAllDirty();
-            if (!await BuildAsync(buildDir, clean: false)) return;
+            if (!await BuildAsync(clean: false)) return;
         }
+        if (_program == null) { SetState("sem executável para rodar"); return; }
         await Exec("run");
     }
 
@@ -1071,69 +1172,17 @@ public sealed partial class MainForm : Form
         while (await reader.ReadLineAsync() is { } line)
         {
             Log(prefix + line);
-            SetState(line.Length > 70 ? "compilando… " + line[..70] : "compilando… " + line);
+            SetState("compilando… " + Clip(line));
         }
     }
 
-    private static string? FindCMakeExecutable()
+    /// <summary>Aba Ferramentas no lugar dos editores (como a Docs).</summary>
+    private async Task OpenTools()
     {
-        var candidates = new List<string>();
-        string? configured = Environment.GetEnvironmentVariable("CMAKE_EXECUTABLE");
-        if (!string.IsNullOrWhiteSpace(configured)) candidates.Add(configured);
-
-        foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-            candidates.Add(Path.Combine(Environment.ExpandEnvironmentVariables(dir.Trim().Trim('"')), "cmake.exe"));
-
-        foreach (var hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
-        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
-        {
-            try
-            {
-                using var root = RegistryKey.OpenBaseKey(hive, view);
-                using var appPath = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\cmake.exe");
-                if (appPath?.GetValue(null) is string appExe) candidates.Add(appExe);
-                using var uninstall = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
-                if (uninstall == null) continue;
-                foreach (string subkeyName in uninstall.GetSubKeyNames())
-                {
-                    using var app = uninstall.OpenSubKey(subkeyName);
-                    string display = app?.GetValue("DisplayName") as string ?? "";
-                    if (!display.Contains("CLion", StringComparison.OrdinalIgnoreCase) &&
-                        !display.Contains("CMake", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (app?.GetValue("InstallLocation") is string installDir && Directory.Exists(installDir))
-                    {
-                        candidates.AddRange(FindExecutables(Path.Combine(installDir, "bin"), "cmake.exe"));
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-            {
-            }
-        }
-        return candidates.Select(Path.GetFullPath).FirstOrDefault(File.Exists);
-    }
-
-    private static IEnumerable<string> FindExecutables(string root, string name)
-    {
-        var pending = new Stack<string>();
-        pending.Push(root);
-        while (pending.Count > 0)
-        {
-            string dir = pending.Pop();
-            IEnumerable<string> files;
-            IEnumerable<string> subdirs;
-            try
-            {
-                files = Directory.EnumerateFiles(dir, name, SearchOption.TopDirectoryOnly).ToArray();
-                subdirs = Directory.EnumerateDirectories(dir).ToArray();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-            {
-                continue;
-            }
-            foreach (string file in files) yield return file;
-            foreach (string subdir in subdirs) pending.Push(subdir);
-        }
+        _toolsPage ??= _editorTabs.Add("Ferramentas", _tools);
+        _editorTabs.Select(_toolsPage);
+        UpdateCodeHeader();
+        await _tools.Reload(_root);
     }
 
     private async Task ToggleBreakpoint(CodeView view, int line)

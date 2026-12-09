@@ -154,14 +154,27 @@ def parse_line(line: str) -> Record | None:
 
 # ------------------------------------------------------------------ processo
 def find_gdb(explicit: str | None = None) -> str | None:
+    """gdb a usar: o pedido, ASMDBG_GDB, o do provedor de ferramentas (asmdbg/CLion), o do PATH."""
     for cand in (explicit, os.environ.get("ASMDBG_GDB")):
         if cand and (os.path.isfile(cand) or shutil.which(cand)):
             return cand
+    from asmdbg.toolchain import resolve
+
+    own = resolve().get("gdb")
+    if own:
+        return own
     found = shutil.which("gdb")
     if found:
         return found
     hits = sorted(glob.glob("C:/Program Files/JetBrains/CLion*/bin/gdb/win/x64/bin/gdb.exe"), reverse=True)
     return hits[0] if hits else None
+
+
+def _gdb_env() -> dict:
+    """PATH com as pastas do toolchain na frente: dlls do gdb e do programa depurado (libgcc, winpthread)."""
+    from asmdbg.toolchain import resolve
+
+    return resolve().env()
 
 
 class GdbMI:
@@ -174,7 +187,7 @@ class GdbMI:
         self.path = path
         self.proc = subprocess.Popen(
             [path, "-q", "-nx", "--interpreter=mi3"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd, env=_gdb_env(),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
         )
         self.token = 0

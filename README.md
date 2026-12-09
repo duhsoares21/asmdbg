@@ -10,15 +10,42 @@ Três peças:
 - `asmdbg check` — análise estática (50 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções e montagem real).
 - `asmdbg run` — executa sob o gdb e explica o crash (instrução, alinhamento, cadeia de chamadas
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
-- `asmdbg ui` — interface desktop (Windows) que trabalha junto do CLion: abre a pasta do projeto
-  do CLion ou só o executável.
+- `asmdbg ui` — interface desktop (Windows): abre a pasta do projeto (CMake, com ou sem CLion) ou
+  só o executável, compila, executa e depura.
+- `asmdbg tools` — ferramentas de build e depuração próprias (MinGW-w64 GCC + binutils + GDB, CMake,
+  Ninja, NASM), baixadas uma vez com versão e SHA256 fixos; ou, por opção, as do CLion.
 - `asmdbg docs` — documentação offline (manual do NASM, referência C do cppreference, SDL Wiki:
   SDL3, SDL3_ttf, SDL3_image, SDL3_mixer, e Win32 básico de janelas e botões), também na aba Docs da UI.
 
 ## Instalação
 
-Requisitos: Python 3.11+, NASM no PATH, gdb (o do CLion serve: é encontrado sozinho em
-`Program Files/JetBrains/CLion*/bin/gdb`). Para a UI: SDK .NET 10.
+Requisitos: Python 3.11+. Para a UI: SDK .NET 10. Compilador, gdb, CMake, Ninja e NASM não
+precisam estar instalados: `asmdbg tools install` (ou o primeiro Executar da UI) baixa as próprias
+do asmdbg para `%LOCALAPPDATA%\asmdbg\toolchain` (~320 MB baixados, ~830 MB instalados):
+
+| Pacote | Versão | Licença |
+|---|---|---|
+| WinLibs MinGW-w64 UCRT (GCC, binutils, GDB) | GCC 16.2.0, binutils 2.47, GDB 18.1, r3 | GPL-3.0+ (runtime do GCC com exceção), mingw-w64 ZPL |
+| CMake | 4.5.1 | BSD-3-Clause |
+| Ninja | 1.13.2 | Apache-2.0 |
+| NASM | 3.02 | BSD-2-Clause |
+
+Com o CLion instalado dá para usar as ferramentas dele (`asmdbg tools use clion` ou a aba
+Ferramentas da UI); o NASM continua sendo o do asmdbg, porque o CLion não traz. O asmdbg não
+mistura: usa o conjunto escolhido e não o que estiver no PATH. Licenças e links do fonte das
+versões GPL ficam em `%LOCALAPPDATA%\asmdbg\toolchain\licenses`.
+
+```
+asmdbg tools status            # provedor, o que foi achado e o que falta
+asmdbg tools install           # baixa o que falta (SHA256 conferido) e extrai
+asmdbg tools use asmdbg|clion  # escolhe o provedor
+asmdbg tools configure [pasta] # cmake -G Ninja -B cmake-build-debug com as ferramentas do provedor
+asmdbg tools build [pasta] [--clean]
+```
+
+A pasta de build é a `cmake-build-debug` (a mesma do CLion). Se ela já foi configurada com outro
+compilador (o CLion com as ferramentas dele e o asmdbg com as próprias), o asmdbg não mexe nela e
+usa `cmake-build-asmdbg`.
 
 ```
 git clone <repositorio> asmdbg
@@ -27,7 +54,8 @@ pipx install .            # ou: python -m pip install .
 python -m asmdbg ui --build # compila e instala a UI em %LOCALAPPDATA%\asmdbg\ui (uma vez)
 ```
 
-Variáveis opcionais: `ASMDBG_GDB` (gdb), `ASMDBG_UI` (executável da UI), `ASMDBG_PYTHON`
+Variáveis opcionais: `ASMDBG_TOOLCHAIN_DIR` (pasta das ferramentas), `ASMDBG_CLION_HOME`
+(instalação do CLion; vazio = ignorar o CLion), `ASMDBG_GDB` (gdb), `ASMDBG_UI` (executável da UI), `ASMDBG_PYTHON`
 (Python usado pela UI), `ASMDBG_GCC` (só para montar o exemplo).
 
 ## Configuração (`asmdbg.toml`)
@@ -196,9 +224,14 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   `decoração` liga/desliga sol, grade, estrelas, horizonte e a tela de abertura, e `movimento`
   liga/desliga as animações (preferências em `%LOCALAPPDATA%\asmdbg\ui-settings.json`).
 - Executar (F5, e também Reiniciar) funciona como o Debug do CLion: salva os arquivos alterados,
-  roda `cmake --build` na pasta de build do CLion (só recompila o que mudou) e só então executa;
-  se a compilação falhar, mostra o erro em Saída e não executa. Sem pasta de build CMake
-  (`asmdbg.toml` ou só o executável) executa direto. `Compilar` continua sendo limpar e compilar.
+  confere as ferramentas (se faltar alguma, abre a aba Ferramentas e oferece o download), configura
+  o CMake na primeira vez (`cmake -G Ninja`), roda `cmake --build` (só recompila o que mudou) e só
+  então executa o executável que saiu do build; se a compilação falhar, mostra o erro em Saída e não
+  executa. Sem `CMakeLists.txt` (`asmdbg.toml` ou só o executável) executa direto. `Compilar` é
+  limpar e compilar.
+- Ferramentas (barra de cima): provedor (as do asmdbg ou as do CLion, se ele estiver instalado),
+  tabela com cada ferramenta (origem, versão, caminho, ok/falta), "Baixar o que falta" com o
+  progresso, a pasta de build do projeto e as licenças.
 - Teclas: F5 executar/continuar, Shift+F5 parar, F10 passar, F11 entrar, Shift+F11 sair da
   função, F7/F8 uma instrução (entrando/sem entrar), Ctrl+O abrir projeto, Ctrl+S salvar.
   Duplo clique numa palavra seleciona e abre a memória do símbolo.

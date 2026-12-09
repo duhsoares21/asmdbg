@@ -23,7 +23,7 @@ from asmdbg.config import (SUPPRESS_FILE, ProjectConfig, merge_suppress, read_lo
 
 EXEC_CMDS = {"run", "start", "cont", "step", "next", "stepi", "nexti", "finish", "align_check"}
 # so leitura e independentes do gdb: atendidos na hora, mesmo com o programa rodando
-INLINE_CMDS = {"interrupt", "docs_status", "docs_search", "docs_page", "docs_lookup"}
+INLINE_CMDS = {"interrupt", "docs_status", "docs_search", "docs_page", "docs_lookup", "tools_status", "tools_provider"}
 
 
 def _loc(f) -> dict:
@@ -171,7 +171,15 @@ class Server:
             from asmdbg.frontend.symbols import load_unit
             from asmdbg.frontend.units import load_units
 
-            tables = [load_unit(u) for u in load_units(self.config)]
+            try:
+                tables = [load_unit(u) for u in load_units(self.config)]
+            except FileNotFoundError as e:
+                # sem NASM (ferramentas ainda nao baixadas): o projeto abre com a lista de fontes, sem funcoes
+                info["notes"].append(str(e))
+                info.update({"root": str(self.config.root), "program": str(self.program) if self.program else None,
+                             "files": [str(p) for p in [*self.config.sources, *self.config.c_sources]],
+                             "functions": []})
+                return info
             seen = set()
             for t in tables:
                 for f in t.parsed.pp.scan.files:
@@ -192,6 +200,31 @@ class Server:
             "functions": functions,
         })
         return info
+
+    # ------------------------------------------------------------ ferramentas (P1)
+    def cmd_tools_status(self, root: str | None = None) -> dict:
+        """Ferramentas do provedor atual e, para o projeto, a pasta de build e se ja foi configurada."""
+        from asmdbg.toolchain import resolve
+        from asmdbg.toolchain.cmakebuild import build_dir_for, has_cmake
+
+        ts = resolve()
+        out = ts.as_dict()
+        out["path_prefix"] = os.pathsep.join(str(d) for d in ts.bin_dirs)
+        out["cmake"] = ts.get("cmake")
+        base = Path(root) if root else (self.config.root if self.config is not None else None)
+        if base is not None:
+            proj = {"root": str(base), "has_cmake": has_cmake(base)}
+            if proj["has_cmake"] and ts.ready:
+                bd, ok = build_dir_for(base, ts)
+                proj.update(build_dir=str(bd), configured=ok)
+            out["project"] = proj
+        return out
+
+    def cmd_tools_provider(self, provider: str) -> dict:
+        from asmdbg.toolchain import set_provider
+
+        set_provider(provider)
+        return self.cmd_tools_status()
 
     def cmd_check(self) -> dict:
         from asmdbg import api

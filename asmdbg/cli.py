@@ -1,4 +1,4 @@
-"""CLI: asmdbg check | run | serve | ui | docs."""
+"""CLI: asmdbg check | run | serve | ui | docs | tools."""
 
 from __future__ import annotations
 
@@ -62,6 +62,53 @@ def _docs(args) -> int:
         return 2
 
 
+def _tools(args) -> int:
+    import json
+
+    from asmdbg import toolchain
+    from asmdbg.toolchain import cmakebuild
+    from asmdbg.toolchain.packages import human, print_progress
+
+    try:
+        if args.tools_cmd == "status":
+            ts = toolchain.resolve()
+            d = ts.as_dict()
+            if args.json:
+                print(json.dumps(d, indent=1, ensure_ascii=False))
+                return 0 if ts.ready else 1
+            print(f"provedor: {d['provider']}" + (f" (CLion em {d['clion']})" if d["clion"] else " (CLion nao encontrado)"))
+            for row in d["tools"]:
+                where = row["path"] or f"falta (pacote {row['package']})"
+                print(f"  {row['tool']:<6} {row['source']:<7} {where}")
+            if not ts.ready:
+                print(f"faltam {', '.join(ts.missing)}: 'asmdbg tools install' baixa {human(d['download_size'])}")
+            return 0 if ts.ready else 1
+        if args.tools_cmd == "install":
+            ts = toolchain.resolve()
+            keys = args.only or ts.missing_packages
+            if not keys:
+                print("nada a instalar: todas as ferramentas do provedor atual estao presentes")
+                return 0
+            done = toolchain.install(keys, progress=print_progress())
+            print("instalado: " + (", ".join(done) or "nada (ja estava)"))
+            return 0
+        if args.tools_cmd == "use":
+            toolchain.set_provider(args.provider)
+            print(f"provedor: {args.provider}")
+            return 0
+        ts = toolchain.resolve()
+        root = args.root.resolve()
+        if args.tools_cmd == "configure":
+            bd = cmakebuild.configure(root, ts, out=lambda line: print(line, flush=True))
+        else:
+            bd = cmakebuild.build(root, ts, out=lambda line: print(line, flush=True), clean=args.clean)
+        print(f"pasta de build: {bd}")
+        return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"asmdbg: {exc}", file=sys.stderr)
+        return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="asmdbg")
     parser.add_argument("--version", action="version", version=f"asmdbg {__version__}")
@@ -101,6 +148,20 @@ def main(argv: list[str] | None = None) -> int:
     for p_ in (p_db, p_ds, p_dp):
         p_.add_argument("--dir", type=Path, default=None, help="pasta da documentacao (padrao: %%LOCALAPPDATA%%\\asmdbg\\docs)")
 
+    p_tools = sub.add_parser("tools", help="ferramentas de build/depuracao (proprias ou do CLion)")
+    tools_sub = p_tools.add_subparsers(dest="tools_cmd", required=True)
+    p_ts = tools_sub.add_parser("status", help="o que foi achado e o que falta")
+    p_ts.add_argument("--json", action="store_true")
+    p_ti = tools_sub.add_parser("install", help="baixa (versao e SHA256 fixos) o que falta")
+    p_ti.add_argument("--only", action="append", default=[], choices=["mingw", "cmake", "ninja", "nasm"])
+    p_tu = tools_sub.add_parser("use", help="escolhe o provedor das ferramentas")
+    p_tu.add_argument("provider", choices=["asmdbg", "clion"])
+    p_tc = tools_sub.add_parser("configure", help="cmake -G Ninja com as ferramentas do provedor")
+    p_tc.add_argument("root", type=Path, nargs="?", default=Path("."))
+    p_tb = tools_sub.add_parser("build", help="configura se preciso e compila")
+    p_tb.add_argument("root", type=Path, nargs="?", default=Path("."))
+    p_tb.add_argument("--clean", action="store_true")
+
     args = parser.parse_args(argv)
 
     if args.command == "check":
@@ -111,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_cli(args)
     if args.command == "docs":
         return _docs(args)
+    if args.command == "tools":
+        return _tools(args)
     if args.command == "serve":
         from asmdbg.ui.server import serve_main
 

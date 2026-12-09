@@ -161,7 +161,12 @@ def read_compile_commands(build_dir: Path) -> list[NasmUnit]:
 def _nasm_executable(candidate: str | None) -> str:
     if candidate and (Path(candidate).is_file() or shutil.which(candidate)):
         return candidate
-    return shutil.which("nasm") or "nasm"
+    from asmdbg.toolchain import resolve
+
+    found = resolve().get("nasm") or shutil.which("nasm")
+    if not found:
+        raise FileNotFoundError("NASM nao encontrado: baixe as ferramentas (aba Ferramentas da UI ou 'asmdbg tools install')")
+    return found
 
 
 def load_units(cfg: ProjectConfig) -> list[NasmUnit]:
