@@ -21,8 +21,8 @@
 Escrever assembly que conversa com C é fácil de errar e difícil de depurar. Um `call` com a pilha
 desalinhada em 8 bytes não quebra na sua linha: quebra três funções depois, dentro de uma
 biblioteca, num `movaps` que você nunca escreveu. Um registrador que o `call` destruiu, um ponteiro
-passado no lugar do valor, um `mov [x], 1` que o NASM montou como byte: os depuradores comuns
-mostram o sintoma, não a causa.
+passado no lugar do valor, um `mov [x], 1` que o NASM montou como byte: o sintoma aparece
+longe da causa.
 
 O asmdbg encontra a causa **antes** de rodar e, se o programa cair, **explica** o crash em
 português, apontando a linha `.asm` de onde ele veio.
@@ -49,9 +49,9 @@ assembly sem frame pointer.
 Quando o programa cai, o asmdbg diz qual instrução falhou, por quê (ex.: `movaps` exige 16 bytes e
 o endereço está 8 mod 16), qual `call` desalinhou a pilha e se a análise estática já tinha avisado.
 
-### 🕹️ Programas DOS .COM, sem DOSBox
+### 🕹️ Programas DOS .COM no emulador 8086 nativo
 
-Um emulador 8086/80186 embutido roda e depura programas `.COM` de 16 bits: registradores AX…DI,
+O emulador 8086/80186 nativo do asmdbg roda e depura programas `.COM` de 16 bits: registradores AX…DI,
 segmentos e FLAGS, pilha SS:SP, endereços `CS:offset`, e a janela **Tela DOS** com o modo texto
 80x25 em 16 cores ou o modo 13h (320x200, 256 cores). O que você digita nela vai direto para o
 teclado do programa.

@@ -453,7 +453,7 @@ _HINTS = {
                "um lugar errado (pilha desequilibrada antes do RET, dados no meio do codigo sem um jmp "
                "por cima, ou o programa caiu no fim do codigo sem terminar com INT 21h/4Ch).",
     "unsupported": "O emulador do asmdbg cobre o 8086/80186. Para instrucoes de 386+ use as equivalentes de "
-                   "16 bits (ou um emulador completo, como o DOSBox).",
+                   "16 bits.",
     "dos": "A funcao do DOS usada nao e implementada pelo emulador do asmdbg.",
     "bound": "BOUND achou o indice fora dos limites declarados.",
     "overflow": "INTO executado com OF=1.",

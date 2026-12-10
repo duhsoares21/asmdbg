@@ -382,7 +382,7 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
 ### Depurar programas DOS (.COM)
 
 - Projeto DOS .COM (`target = "com"`): Executar compila com `nasm -f bin` e roda o .COM no emulador
-  de DOS do asmdbg, sem DOSBox. Breakpoints na margem, passos por linha (`call` e `int` por cima com
+  8086 nativo do asmdbg. Breakpoints na margem, passos por linha (`call` e `int` por cima com
   Passar), Sair da função, Pausar e Parar funcionam como no x86-64.
 - Registradores em 16 bits: AX…DI, SP (com SS:SP), CS/DS/ES/SS (com a base linear), IP (com CS:IP e a
   linha) e FLAGS. A coluna "Pilha · SP" mostra as words a partir de SS:SP, marcando endereços de

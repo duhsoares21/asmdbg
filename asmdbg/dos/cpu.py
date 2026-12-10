@@ -2,7 +2,7 @@
 
 Conjunto: todo o 8086 mais as instrucoes do 80186 que o NASM gera em ``bits 16`` sem ``cpu``
 (push imediato, imul de 3 operandos, shifts com imediato, pusha/popa, enter/leave, bound,
-ins/outs). Comportamento nos detalhes como o de um 286+ em modo real (o mesmo do DOSBox):
+ins/outs). Comportamento nos detalhes como o de um 286+ em modo real:
 contagem de shift mascarada em 5 bits, ``push sp`` empilha o valor antigo, divisao por zero
 para com CS:IP na propria instrucao de divisao.
 
