@@ -128,6 +128,8 @@ internal static partial class Program
         Click(dlg.GuiButton);                            // voltar: asmdbg.toml volta a ser o que o usuario escolheu
         if (!dlg.TomlButton.Enabled || dlg.TomlButton.Active || dlg.Current().Kind != "gui" || !dlg.WindowsButton.Enabled)
             throw new Exception("voltar do .COM");
-        if (!MainForm.ComBuiltMessage(null).Contains("DOSBox")) throw new Exception("mensagem do build");
+        if (!MainForm.ComBuiltMessage(null).StartsWith("compilado:") || MainForm.ComBuiltMessage(null).Contains("não executa"))
+            throw new Exception("mensagem do build: " + MainForm.ComBuiltMessage(null));
+        if (!NewProjectDialog.ComInfo.Contains("Tela DOS") || NewProjectDialog.ComInfo.Contains("só compila")) throw new Exception("ⓘ do .COM: depuração");
     }
 }

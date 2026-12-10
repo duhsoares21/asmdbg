@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.54 (2026-12-10)
+Versão do documento: 1.55 (2026-12-10)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -95,7 +95,8 @@ asmdbg/
     Theme.cs      # tokens do mockup, fontes embutidas, escala DPI, preferências, relógio das animações
     Controls.cs   # NeonScrollBar, Pane, NeonTabs, NeonButton, SideBySide
     Grid.cs       # NeonGrid (tabelas), FileTree
-    Panels.cs     # RegisterView (blocos, flags, xmm, anel RSP), StackTower, DocView
+    Panels.cs     # RegisterView (blocos, flags, xmm, anel RSP; 16 bits no DOS), StackTower, DocView
+    DosScreen.cs  # X3: Tela DOS (texto CP437/CGA, modo 13h, teclado -> dos_key); MainForm.Dos.cs: estado x86-16
     Chrome.cs     # TopBar (sol, logo, botões, estado), StatusView, Toast, BootOverlay, ShellLayout
     CodeView.cs, FindBar.cs, MainForm.cs, Backend.cs, Fonts/ (Orbitron, JetBrains Mono, OFL)
   ui/AsmdbgUI.Tests/  # E1: testes do editor (console C#, rodado por tests/test_ui_editor.py)
@@ -384,7 +385,7 @@ Nada foi alterado no Brick Smash.
 | E5 | Autocompletar e dica de assinatura: lista pintada à mão sob o cursor com símbolos do projeto (labels, globais, externs, struc/campos, macros), mnemônicos, registradores e diretivas NASM, e funções C/SDL/Win32 do índice da documentação (só as bibliotecas que o projeto usa); Tab/Enter aceita, Esc fecha; dentro de `call F`/`F(` mostra a assinatura e o parâmetro atual (ABI do projeto: registrador de cada argumento) | Testes do provedor (filtros por contexto: após `call`, após `[`, campo depois de `.`); harness: digitar, abrir lista, aceitar; tempo de resposta < 50 ms medido no projeto Brick Smash | Concluída (2026-12-04) |
 | X1 | Depuração DOS, núcleo: CPU 8086/186 em Python, máquina DOS (PSP, IVT com stubs, INT 21h de console/arquivos/memória, INT 10h texto e 13h, INT 16h, INT 1Ah, timer com INT 8/1Ch, portas VGA/PIT), tela de texto em B800, teclado com espera bloqueante interrompível, laço com breakpoints/passo; mapa .asm↔endereço do .COM | ULA, shifts, mul/div conferidos contra a CPU real do host (oráculo em C); programas de teste cobrindo DOS/BIOS, ganchos de interrupção, faltas e breakpoint por linha | Concluída (2026-12-10) |
 | X2 | Depuração DOS, sessão e servidor: `DosSession` com a interface que o `server.py` usa (start/cont/step_line/nexti/finish, breakpoints por linha, registradores, memória, pilha de 16 bits, disassembly 8086, explicação de falta); Executar/Depurar/Sem depurar em projeto .COM deixam de ser recusados; saída e teclado do programa pelo protocolo | Testes no servidor: parar em breakpoint de linha, passos, registradores mudando, entrada de teclado, falta explicada com a linha | Concluída (2026-12-10) |
-| X3 | Depuração DOS, UI: painel de registradores de 16 bits (AX..DI, segmentos, IP, FLAGS de 16 bits), pilha SS:SP em words, janela "Tela DOS" (texto 80x25 com cores e modo 13h) que recebe o teclado | Harness C# + conferência por captura com um programa de texto e um de modo 13h | Planejada |
+| X3 | Depuração DOS, UI: painel de registradores de 16 bits (AX..DI, segmentos, IP, FLAGS de 16 bits), pilha SS:SP em words, janela "Tela DOS" (texto 80x25 com cores e modo 13h) que recebe o teclado | Harness C# + conferência por captura com um programa de texto e um de modo 13h | Concluída (2026-12-10) |
 | E6 | Recursos menores: lista de projetos recentes (menu e tela inicial), configuração Debug/Release (pasta de build por configuração, flags vindas do CMake), análise ao digitar (o analisador roda no texto do editor ainda não salvo, com atraso após parar de digitar, só na unidade alterada) e recolher blocos (função/label global, `%macro`/`%endmacro`, `struc`, `section`, chaves no C) | Testes de cada item no servidor/harness; análise ao digitar sem travar a digitação (medida no Brick Smash) | Concluída (2026-12-04) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
@@ -465,9 +466,10 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1 (emulador DOS) e X2 (sessão de depuração DOS no servidor) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1–X3 (depuração de DOS .COM no emulador próprio) concluídas
 
-Próximas fases planejadas: X3 (UI de 16 bits e tela DOS).
+Próximas fases planejadas: nenhuma. Sugestões para o DOS: .EXE MZ, instruções de 386 em modo real,
+INT 9/porta 60h para jogos, fonte de 8x16 na Tela DOS, regerar o instalador com a depuração DOS.
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
 no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem definição).
 
@@ -1720,3 +1722,32 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   sem código no log; protocolo JSON de ponta a ponta com `dos_key` durante o `run`; tamanhos do
   disassembler iguais à listagem do NASM em 47 formas de instrução e textos). test_newproject: o
   projeto .COM (com e sem exemplo) agora executa pelo servidor. Suíte inteira 1221 ok + 1 pulado.
+
+### Sessão 15 (cont.) — 2026-12-10 — X3 (UI da depuração DOS) — concluída
+- Executar (F5) num projeto .COM: compila (`nasm -f bin`) e depura no emulador; Sem depurar roda no
+  emulador sem breakpoints; Compilar só compila. A mensagem do build perdeu o "teste no DOSBox" e o
+  ⓘ do Novo projeto/README explicam a depuração (DOSBox fica só para o que o emulador não cobre).
+- `DosScreen.cs`: `DosScreenView` pinta a memória B800 (página de código 437 em Unicode, 16 cores do
+  CGA, bit 7 do atributo = fundo claro, cursor piscando, proporção 4:3) ou o modo 13h (bitmap
+  320x200 da paleta do DAC de 6 bits, ampliado sem suavizar); `DosScreenForm` (janela "Tela DOS",
+  owned pela principal, abre sozinha ao executar e pelo botão novo "Tela DOS"): texto digitado e
+  setas/F1–F10/Esc/Enter/Backspace/Tab/Home/End/PgUp/PgDn/Ins/Del vão por `dos_key`; rodapé com o
+  estado (executando / parado no breakpoint / terminou), "esperando tecla" e o modo de vídeo. A tela é
+  lida por `dos_screen` a cada 100 ms enquanto o programa roda e uma vez em cada parada/fim.
+- `MainForm.Dos.cs`: estado `arch = x86-16`: blocos de 16 bits (4 algarismos; IP e FLAGS largos; CS/DS/
+  ES/SS com a base linear; IP com arquivo:linha), chips de flags, coluna "Pilha · SP" com SS:SP e
+  "sp+N", grade da pilha com `SSSS:OOOO`, pilha de chamadas e disassembly em `CS:offset`, status com
+  SS:SP; o editor mostra os valores (ax/al/ah... vêm das famílias rax... preenchidas com os 16 bits).
+  "Sem depurar" de .COM: evento `program_exited` com `dos` mostra código ou a falta (com a explicação
+  na aba). `RegisterView.Reg` ganhou `Digits`; `StackTower.SpName`; `ShowLocation` saiu do `ShowState`
+  para os dois caminhos.
+- Verificado: harness C# 75 ok (+4: CP437/cores, texto e teclas da Tela DOS, bitmap do modo 13h e
+  estado no rodapé, painel de 16 bits e `SegOff`). UI real (exe de Release com o .venv, janelas reais,
+  teclas por PostMessage, capturas com PrintWindow): programa de texto (título colorido por INT 10h/13h
+  com caracteres de moldura do CP437, nome digitado na Tela DOS, "Ola, Eduardo", parada no `int3` com os
+  registradores de 16 bits, `ax = 0xc` no editor, pilha SS:SP com o retorno ao DOS, F10 andando com AX
+  e IP destacados) e programa de modo 13h (degradê com a paleta programada nas portas do DAC, tecla
+  encerra com código 0). Ajustado depois das capturas: extras dos blocos cortados (base do segmento
+  só `08000h`, IP só arquivo:linha) e o rodapé da Tela DOS acompanhando as paradas. Suíte 1221 ok + 1
+  pulado.
+- Não feito: versão do app e instalador não foram regerados (continua 0.2.1).

@@ -123,13 +123,14 @@ public sealed partial class MainForm : Form
         var alignBtn = B("⌖", "Alinhamento", "Verificar alinhamento: executa com breakpoints silenciosos conferindo RSP mod 16 em cada função e call externo", RunAlignCheck, "", 3);
         var attach = B("⎆", "Anexar", "Anexar a um processo em execução (PID)", AttachDialog, "", 1);
         var regMap = B("▦", "Registradores", "Mapa interativo dos registradores x86-64: aliases, larguras, bits, ABI e o valor atual de cada um", OpenRegisterMap, "", 2);
+        var dosBtn = B("▤", "Tela DOS", "Tela e teclado do programa DOS (.COM) no emulador do asmdbg", () => { ShowDosScreen(); return Task.CompletedTask; }, "", 0);
         var toolsBtn = B("⚒", "Ferramentas", "Ferramentas de build e depuração do asmdbg (baixadas uma vez): o que foi achado e o que falta", OpenTools, "", 1);
         var docsBtn = B("?", "Docs", "Documentação offline (NASM, C, SDL3 e Win32); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
         _top.SetGroups([
             [home, newProj, open, openExe, check, save, _btnRebuild],
             [_btnRun, runNoDbg, _btnRestart, _btnPause, _btnStop, runCfg, _btnBuildType],
             [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI],
-            [alignBtn, attach, regMap, toolsBtn, docsBtn],
+            [alignBtn, attach, regMap, dosBtn, toolsBtn, docsBtn],
         ]);
         _top.ButtonClicked += async b => await Guard(b.Action);
 
@@ -677,6 +678,9 @@ public sealed partial class MainForm : Form
             case "log":
                 Log(ev["text"]?.GetValue<string>() ?? "");
                 break;
+            case "program_exited" when ev["dos"]?.GetValue<bool>() == true:
+                OnDosProgramExited(ev);
+                break;
             case "program_exited":
             {
                 int code = ev["code"]?.GetValue<int>() ?? 0;
@@ -830,7 +834,7 @@ public sealed partial class MainForm : Form
         _root = res["root"]?.GetValue<string>();
         _target = res["target"]?.GetValue<string>();
         _comOutput = res["output"]?.GetValue<string>();
-        _program = IsComProject ? null : res["program"]?.GetValue<string>() ?? _program;
+        _program = IsComProject ? res["program"]?.GetValue<string>() : res["program"]?.GetValue<string>() ?? _program;
         if (_root != null) { Theme.AddRecentProject(_root); _start.Reload(); }
         WatchProject(_root);
         if (_startPage != null) { _editorTabs.Remove(_startPage); _startPage = null; }
@@ -841,10 +845,10 @@ public sealed partial class MainForm : Form
         _bpIds.Clear();
         _project.SetRoot(_root ?? (_program != null ? Path.GetDirectoryName(_program) : null));
         ApplyProjectInfo(res);
-        SetState(IsComProject ? "projeto DOS .COM: Executar compila (nasm -f bin)" : _program != null ? "pronto" : "projeto aberto (escolha o executável)");
+        SetState(IsComProject ? "projeto DOS .COM: Executar compila (nasm -f bin) e roda no emulador de DOS" : _program != null ? "pronto" : "projeto aberto (escolha o executável)");
         _stopped = false;
         SetRun(RunState.None);
-        _statusView.Set(right: "gdb/mi · " + (_root != null ? Path.GetFileName(_root) : Path.GetFileName(_program ?? "")));
+        _statusView.Set(right: (IsComProject ? "emulador 8086 · " : "gdb/mi · ") + (_root != null ? Path.GetFileName(_root) : Path.GetFileName(_program ?? "")));
         UpdateButtons();
         if (_root != null)
         {
@@ -1152,12 +1156,12 @@ public sealed partial class MainForm : Form
     /// <summary>Projeto com CMakeLists.txt na raiz: o asmdbg configura e compila com o provedor de ferramentas.</summary>
     private bool IsCMakeProject => _root != null && !IsComProject && File.Exists(Path.Combine(_root, "CMakeLists.txt"));
 
-    /// <summary>Projeto DOS .COM (target = "com" no asmdbg.toml): o asmdbg so compila (nasm -f bin).</summary>
+    /// <summary>Projeto DOS .COM (target = "com" no asmdbg.toml): nasm -f bin e o emulador de DOS do asmdbg.</summary>
     private bool IsComProject => _target == "com";
     private string? _target, _comOutput;
 
-    /// <summary>Executar/Sem depurar/Compilar num projeto DOS .COM: so monta o .COM ('asmdbg tools build') e
-    /// mostra onde ficou; executar e testar fica com o dev, num emulador de DOS.</summary>
+    /// <summary>Executar/Sem depurar/Compilar num projeto DOS .COM: monta o .COM ('asmdbg tools build');
+    /// Executar e Sem depurar rodam o resultado no emulador de DOS do servidor.</summary>
     private async Task<bool> BuildComAsync(bool clean)
     {
         if (_backend == null || _root == null) return false;
@@ -1203,8 +1207,7 @@ public sealed partial class MainForm : Form
     {
         string where = output == null ? "build/" : root != null ? Path.GetRelativePath(root, output).Replace('\\', '/') : output;
         long size = output != null && File.Exists(output) ? new FileInfo(output).Length : -1;
-        return $"compilado: {where}" + (size >= 0 ? $" ({size} bytes)" : "") +
-               " · o asmdbg não executa programas DOS: teste num emulador (ex.: DOSBox)";
+        return $"compilado: {where}" + (size >= 0 ? $" ({size} bytes)" : "");
     }
 
     /// <summary>tools_status do servidor para o projeto aberto; se faltar ferramenta, oferece o download.
@@ -1543,7 +1546,13 @@ public sealed partial class MainForm : Form
     /// Sem CMakeLists.txt (asmdbg.toml, so executavel) executa direto, como antes.</summary>
     private async Task RunWithBuild()
     {
-        if (IsComProject) { await BuildComAsync(clean: false); return; }
+        if (IsComProject)
+        {
+            await StopSessionForBuild();
+            if (!await BuildComAsync(clean: false)) return;
+            await Exec("run");
+            return;
+        }
         if (IsCMakeProject)
         {
             await StopSessionForBuild();
@@ -1559,7 +1568,18 @@ public sealed partial class MainForm : Form
     private async Task RunNoDebug()
     {
         if (_backend == null) return;
-        if (IsComProject) { await BuildComAsync(clean: false); return; }
+        if (IsComProject)
+        {
+            await StopSessionForBuild();
+            if (!await BuildComAsync(clean: false)) return;
+            ShowDosScreen();
+            await _backend.Call("run_nodebug");
+            Log($"[programa] {Path.GetFileName(_program)} no emulador de DOS (sem depurar)");
+            SetState("executando sem depurador (Tela DOS)…");
+            _dosScreen?.SetState("executando sem depurador");
+            StartDosPolling();
+            return;
+        }
         if (IsCMakeProject)
         {
             await StopSessionForBuild();
@@ -1676,6 +1696,12 @@ public sealed partial class MainForm : Form
         }
         if (cmd is "step" or "next" or "stepi" or "nexti" or "finish") _steps++;
         _statusView.Set(steps: _steps);
+        if (IsComProject)
+        {
+            if (cmd == "run" || _dosScreen == null || _dosScreen.IsDisposed) ShowDosScreen();
+            _dosScreen?.SetState("executando");
+            StartDosPolling();
+        }
         try
         {
             var res = await _backend.Call(cmd) as JsonObject;
@@ -1683,6 +1709,7 @@ public sealed partial class MainForm : Form
         }
         finally
         {
+            if (IsComProject) await RefreshDosScreen(final: true);
             _busy = false;
             if (_run == RunState.Running) SetRun(_stopped ? RunState.Stopped : RunState.None);
             UpdateButtons();
@@ -1704,6 +1731,7 @@ public sealed partial class MainForm : Form
         if (exited)
         {
             Stopped(null);
+            if (IsComProject) _dosScreen?.SetState($"terminou (código {res["exit_code"]})");
             string sig = res["signal"]?.GetValue<string>() ?? "";
             SetState(reason == "exited-signalled" ? $"terminou por {sig}" : $"terminou (código {res["exit_code"]})");
             Log($"[asmdbg] programa terminou: {reason} {sig}");
@@ -1722,6 +1750,7 @@ public sealed partial class MainForm : Form
             _ => "parado: " + reason,
         };
         SetState(what);
+        if (IsComProject) _dosScreen?.SetState(what);
         // SIGINT/SIGTRAP do Pausar nao sao crash: vale o "crashed" do backend
         bool crash = res["crashed"]?.GetValue<bool>() == true || res["explanation"] is JsonObject;
         SetRun(crash ? RunState.Crash : RunState.Stopped);
@@ -1812,6 +1841,9 @@ public sealed partial class MainForm : Form
 
     private async void ShowState(JsonObject st, bool hit = false)
     {
+        if (st["arch"]?.GetValue<string>() == "x86-16") { await ShowDosState(st, hit); return; }
+        _tower.SpName = "rsp";
+        _paneStack.Title = "Pilha · RSP";
         // registradores em blocos
         var regs = new List<RegisterView.Reg>();
         long? eflags = null;
@@ -1901,7 +1933,13 @@ public sealed partial class MainForm : Form
         }
         _stack.SetRows(stack);
         _tower.SetCells(cells);
-        // linha atual (o editor do local atual nao e zerado: guarda a linha anterior para os valores)
+        await ShowLocation(st, hit);
+    }
+
+    /// <summary>Linha atual no editor e na barra de status (o editor do local atual nao e zerado: guarda a
+    /// linha anterior para os valores).</summary>
+    private async Task ShowLocation(JsonObject st, bool hit)
+    {
         string? locFile = st["location"] is JsonObject lf && lf["file"] != null ? Path.GetFullPath(lf["file"]!.GetValue<string>()) : null;
         foreach (var (p, ed) in _editors)
             if (!string.Equals(p, locFile, StringComparison.OrdinalIgnoreCase)) ed.View.SetCurrentLine(-1, false);
@@ -1928,7 +1966,7 @@ public sealed partial class MainForm : Form
         {
             _curFile = null;
             _curLine = 0;
-            _statusView.Set(loc: st["pc"] != null ? Hex(ToLong(st["pc"])) : "");
+            _statusView.Set(loc: st["cs_ip"]?.GetValue<string>() ?? (st["pc"] != null ? Hex(ToLong(st["pc"])) : ""));
         }
     }
 

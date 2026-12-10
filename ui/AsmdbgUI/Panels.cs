@@ -37,7 +37,8 @@ public abstract class ScrollPainted : NeonControl
 /// <summary>Registradores em blocos de 2 colunas (direcao Vetor), flags, XMM e anel RSP mod 16.</summary>
 public sealed class RegisterView : ScrollPainted
 {
-    public sealed record Reg(string Name, long Value, string Extra, bool Changed);
+    /// <summary>Digits: algarismos hex do valor (16 no x86-64, 8 no eflags, 4 nos registradores do 8086).</summary>
+    public sealed record Reg(string Name, long Value, string Extra, bool Changed, int Digits = 16);
     public sealed record Xmm(string Name, double[] Floats, bool Changed);
 
     private List<Reg> _regs = [];
@@ -104,10 +105,11 @@ public sealed class RegisterView : ScrollPainted
         int half = (w - gap) / 2;
         foreach (var r in _regs)
         {
-            bool wide = r.Name is "rip" or "eflags";
+            bool wide = r.Name is "rip" or "eflags" or "ip" or "flags";
             if (wide && col == 1) { col = 0; y += TileH + gap; }
             var rect = new Rectangle(pad + (wide ? 0 : col * (half + gap)), y, wide ? w : half, TileH);
-            DrawTile(g, rect, r.Name, HexParts(r.Value, r.Name == "eflags" ? 8 : 16), r.Extra, r.Changed, r.Name == "rsp", flash);
+            int digits = r.Name == "eflags" && r.Digits == 16 ? 8 : r.Digits;
+            DrawTile(g, rect, r.Name, HexParts(r.Value, digits), r.Extra, r.Changed, r.Name is "rsp" or "sp", flash);
             if (wide || col == 1) { col = 0; y += TileH + gap; }
             else col = 1;
         }
@@ -245,6 +247,10 @@ public sealed class StackTower : ScrollPainted
 
     public void SetCells(List<Cell> cells) { _cells = cells; Invalidate(); }
 
+    /// <summary>Nome do ponteiro da pilha nos rotulos ("rsp" no x86-64, "sp" no DOS de 16 bits).</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string SpName { get; set; } = "rsp";
+
     private static bool IsRet(Cell c) => c.Note.StartsWith("retorno", StringComparison.Ordinal);
 
     protected override void OnPaint(PaintEventArgs e)
@@ -289,7 +295,7 @@ public sealed class StackTower : ScrollPainted
                 g.FillRectangle(b, padX + 1, y + Theme.S(2), Theme.S(3), h - Theme.S(4));
             }
             int tx = padX + Theme.S(8), ty = y + Theme.S(5);
-            Theme.Text(g, "rsp+" + c.Offset.ToString(CultureInfo.InvariantCulture), Theme.Cell, Theme.Mut, tx, ty);
+            Theme.Text(g, SpName + "+" + c.Offset.ToString(CultureInfo.InvariantCulture), Theme.Cell, Theme.Mut, tx, ty);
             string v = "0x" + c.Value.ToString("x", CultureInfo.InvariantCulture);
             Theme.Text(g, v, Theme.Cell, Theme.Ink, new Rectangle(tx + Theme.S(68), ty - Theme.S(1), w - Theme.S(68) - Theme.S(30), Theme.S(16)));
             if (c.Aligned16) Theme.Text(g, "16", Theme.Micro, Theme.Acc2, padX + w - Theme.S(16), y + Theme.S(5));

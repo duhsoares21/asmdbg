@@ -96,9 +96,9 @@ CMake: `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`) e, conforme as opções, `inc
 - `--com` (botão Novo: Tipo "DOS .COM", com ⓘ explicando): programa MS-DOS de 16 bits no formato .COM.
   Gera só `src/main.asm` (com exemplo: `bits 16`, `org 100h` e uma linha impressa pelo INT 21h/09h;
   sem exemplo: vazio), `.gitignore` e o `asmdbg.toml` com `target = "com"`, que marca o projeto (vem
-  sempre). Sem CMake, C, linker, plataforma, wrapper ou platform.inc. Executar, Sem depurar e Compilar
-  (ou `asmdbg tools build`) só rodam `nasm -f bin -o build/NOME.com src/main.asm` e mostram onde ficou
-  o arquivo; o asmdbg não executa nem depura programas DOS (teste num emulador, ex.: DOSBox). Erros do
+  sempre). Sem CMake, C, linker, plataforma, wrapper ou platform.inc. Compilar
+  (ou `asmdbg tools build`) roda `nasm -f bin -o build/NOME.com src/main.asm`; Executar e Sem depurar
+  compilam e rodam o .COM no emulador de DOS do próprio asmdbg (ver "Depurar programas DOS"). Erros do
   NASM vão para a aba Erros. A análise só roda as regras que não dependem de arquitetura (montagem
   real com `-f bin`, includes, símbolos); as de pilha, ABI e fluxo são de x86-64. Só o NASM é
   necessário (o asmdbg oferece baixar só ele). F1 num `.asm` procura no NASM e na documentação do DOS.
@@ -377,6 +377,26 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
 - No Windows o NASM só gera CodeView, que o gdb não lê: um gdb sozinho não para em linhas `.asm`.
   O asmdbg monta o mapa endereço ↔ linha sozinho, então breakpoints e passos por linha `.asm`
   funcionam.
+
+### Depurar programas DOS (.COM)
+
+- Projeto DOS .COM (`target = "com"`): Executar compila com `nasm -f bin` e roda o .COM no emulador
+  de DOS do asmdbg, sem DOSBox. Breakpoints na margem, passos por linha (`call` e `int` por cima com
+  Passar), Sair da função, Pausar e Parar funcionam como no x86-64.
+- Registradores em 16 bits: AX…DI, SP (com SS:SP), CS/DS/ES/SS (com a base linear), IP (com CS:IP e a
+  linha) e FLAGS. A coluna "Pilha · SP" mostra as words a partir de SS:SP, marcando endereços de
+  retorno de `call` e o retorno ao DOS; disassembly e pilha de chamadas usam endereços `CS:offset`.
+- Janela **Tela DOS** (abre sozinha ao executar; botão `Tela DOS` reabre): a tela do programa em texto
+  80x25 com as 16 cores ou no modo 13h (320x200, paleta do DAC), atualizada enquanto ele roda. O que
+  se digita nela vai para o teclado do programa (INT 16h/INT 21h), inclusive setas, F1–F10, Esc,
+  Enter e Backspace. A saída de texto também aparece na aba Saída.
+- Sem depurar (Ctrl+F5) roda o .COM no emulador com a Tela DOS; o código de saída (ou a falha
+  explicada) aparece no log.
+- O emulador cobre o 8086/80186 em modo real, o PSP, as funções mais usadas do INT 21h (console,
+  arquivos na pasta do programa, memória, vetores, data/hora), o INT 10h (texto e modo 13h), o INT 16h,
+  o INT 1Ah, o timer (INT 8/1Ch) e as portas do DAC do VGA. Divisão por zero, opcode inválido,
+  instrução de 386+ ou de ponto flutuante e função do DOS não implementada param o programa na linha,
+  com a explicação na aba "Explicação do crash".
 
 ### Abrir de fora e anexar
 

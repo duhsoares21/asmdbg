@@ -1,0 +1,301 @@
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+
+namespace AsmdbgUI;
+
+/// <summary>Tela do programa DOS (X3): texto 80x25/40x25 com as 16 cores do CGA (memoria B800 do
+/// emulador) ou o modo 13h (320x200, 256 cores da paleta do DAC).</summary>
+public sealed class DosScreenView : Control
+{
+    /// <summary>Caracteres da pagina de codigo 437 (a do DOS) em Unicode, um por byte.</summary>
+    public const string Cp437 =
+        " ☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼" +
+        " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~⌂" +
+        "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»" +
+        "░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀" +
+        "αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ";
+
+    public static readonly Color[] Cga =
+    [
+        Color.FromArgb(0, 0, 0), Color.FromArgb(0, 0, 0xAA), Color.FromArgb(0, 0xAA, 0), Color.FromArgb(0, 0xAA, 0xAA),
+        Color.FromArgb(0xAA, 0, 0), Color.FromArgb(0xAA, 0, 0xAA), Color.FromArgb(0xAA, 0x55, 0), Color.FromArgb(0xAA, 0xAA, 0xAA),
+        Color.FromArgb(0x55, 0x55, 0x55), Color.FromArgb(0x55, 0x55, 0xFF), Color.FromArgb(0x55, 0xFF, 0x55), Color.FromArgb(0x55, 0xFF, 0xFF),
+        Color.FromArgb(0xFF, 0x55, 0x55), Color.FromArgb(0xFF, 0x55, 0xFF), Color.FromArgb(0xFF, 0xFF, 0x55), Color.FromArgb(0xFF, 0xFF, 0xFF),
+    ];
+
+    private int _mode = 3, _cols = 80, _rows = 25, _curRow, _curCol;
+    private byte[] _cells = new byte[80 * 25 * 2];
+    private Bitmap? _gfx;
+    private Font? _font;
+    private float _fontFor;
+    private bool _blink = true;
+    private readonly System.Windows.Forms.Timer _blinkTimer = new() { Interval = 450 };
+
+    public DosScreenView()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Selectable, true);
+        BackColor = Color.Black;
+        for (int i = 1; i < _cells.Length; i += 2) _cells[i] = 0x07;
+        _blinkTimer.Tick += (_, _) => { _blink = !_blink; if (_mode != 0x13) Invalidate(CursorRect()); };
+        _blinkTimer.Start();
+        Disposed += (_, _) => { _blinkTimer.Dispose(); _gfx?.Dispose(); _font?.Dispose(); };
+    }
+
+    public int Mode => _mode;
+    public int Columns => _cols;
+    public int Rows => _rows;
+
+    /// <summary>Texto de uma linha da tela (CP437 convertido), como o usuario ve.</summary>
+    public string RowText(int row)
+    {
+        var chars = new char[_cols];
+        for (int c = 0; c < _cols; c++) chars[c] = Cp437[_cells[(row * _cols + c) * 2]];
+        return new string(chars).TrimEnd();
+    }
+
+    public void SetText(int mode, int cols, int rows, byte[] cells, int curRow, int curCol)
+    {
+        _mode = mode;
+        _cols = Math.Max(1, cols);
+        _rows = Math.Max(1, rows);
+        _cells = cells.Length >= _cols * _rows * 2 ? cells : new byte[_cols * _rows * 2];
+        _curRow = curRow;
+        _curCol = curCol;
+        Invalidate();
+    }
+
+    public void SetGraphics(byte[] pixels, IReadOnlyList<(int R, int G, int B)> palette)
+    {
+        _mode = 0x13;
+        var old = _gfx;
+        _gfx = Mode13(pixels, palette);
+        old?.Dispose();
+        Invalidate();
+    }
+
+    /// <summary>Bitmap 320x200 do modo 13h; a paleta do DAC tem 6 bits por componente (0..63).</summary>
+    public static Bitmap Mode13(byte[] pixels, IReadOnlyList<(int R, int G, int B)> palette)
+    {
+        var argb = new int[256];
+        for (int i = 0; i < 256; i++)
+        {
+            var (r, g, b) = i < palette.Count ? palette[i] : (0, 0, 0);
+            argb[i] = unchecked((int)0xFF000000) | (Six(r) << 16) | (Six(g) << 8) | Six(b);
+        }
+        var bmp = new Bitmap(320, 200, PixelFormat.Format32bppRgb);
+        var data = bmp.LockBits(new Rectangle(0, 0, 320, 200), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+        try
+        {
+            var row = new int[320];
+            for (int y = 0; y < 200; y++)
+            {
+                for (int x = 0; x < 320; x++)
+                {
+                    int k = y * 320 + x;
+                    row[x] = argb[k < pixels.Length ? pixels[k] : 0];
+                }
+                Marshal.Copy(row, 0, data.Scan0 + y * data.Stride, 320);
+            }
+        }
+        finally { bmp.UnlockBits(data); }
+        return bmp;
+    }
+
+    private static int Six(int v) => Math.Clamp(v, 0, 63) * 255 / 63;
+
+    /// <summary>Area da tela (proporcao 4:3 de um monitor CRT) centrada no controle.</summary>
+    private Rectangle ScreenRect()
+    {
+        int w = Width, h = Height;
+        if (w * 3 > h * 4) w = h * 4 / 3; else h = w * 3 / 4;
+        return new Rectangle((Width - w) / 2, (Height - h) / 2, w, h);
+    }
+
+    private Rectangle CursorRect()
+    {
+        var s = ScreenRect();
+        float cw = s.Width / (float)_cols, ch = s.Height / (float)_rows;
+        return Rectangle.Inflate(new Rectangle((int)(s.X + _curCol * cw), (int)(s.Y + _curRow * ch), (int)cw + 1, (int)ch + 1), 1, 1);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Color.Black);
+        var s = ScreenRect();
+        if (_mode == 0x13)
+        {
+            if (_gfx == null) return;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.DrawImage(_gfx, s);
+            return;
+        }
+        float cw = s.Width / (float)_cols, ch = s.Height / (float)_rows;
+        if (_font == null || Math.Abs(_fontFor - ch) > 0.5f)
+        {
+            _font?.Dispose();
+            // fonte do tamanho da celula: a altura manda; a largura do glifo cabe em 80 colunas com folga
+            float px = ch * 0.78f;
+            using (var probe = new Font(Theme.MonoFamily, px, GraphicsUnit.Pixel))
+            {
+                float gw = TextRenderer.MeasureText("M", probe, Size.Empty, TextFormatFlags.NoPadding).Width;
+                if (gw > cw) px *= cw / gw;
+            }
+            _font = new Font(Theme.MonoFamily, Math.Max(4f, px), GraphicsUnit.Pixel);
+            _fontFor = ch;
+        }
+        for (int r = 0; r < _rows; r++)
+        {
+            int y0 = (int)(s.Y + r * ch), y1 = (int)(s.Y + (r + 1) * ch);
+            for (int c = 0; c < _cols; c++)
+            {
+                int k = (r * _cols + c) * 2;
+                byte chr = _cells[k], attr = _cells[k + 1];
+                int x0 = (int)(s.X + c * cw), x1 = (int)(s.X + (c + 1) * cw);
+                var cell = new Rectangle(x0, y0, x1 - x0, y1 - y0);
+                var bg = Cga[(attr >> 4) & 0x0F];    // bit 7 = fundo claro (sem piscar)
+                if (bg.ToArgb() != Color.Black.ToArgb())
+                    using (var b = new SolidBrush(bg)) g.FillRectangle(b, cell);
+                if (chr is 0 or 0x20 or 0xFF) continue;
+                char glyph = Cp437[chr];
+                if (glyph == '█') { using var b = new SolidBrush(Cga[attr & 0x0F]); g.FillRectangle(b, cell); continue; }
+                TextRenderer.DrawText(g, glyph.ToString(), _font, cell, Cga[attr & 0x0F],
+                    TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+        }
+        if (_blink && _curRow < _rows && _curCol < _cols && Focused)
+        {
+            int k = (_curRow * _cols + _curCol) * 2 + 1;
+            var color = Cga[_cells[k] & 0x0F];
+            float cy = s.Y + (_curRow + 1) * ch;
+            using var b = new SolidBrush(color);
+            g.FillRectangle(b, s.X + _curCol * cw, cy - Math.Max(2, ch / 8), cw, Math.Max(2, ch / 8));
+        }
+    }
+
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); Focus(); }
+
+    /// <summary>Tecla especial do PC (nome do protocolo dos_key) ou null para as que viram texto.</summary>
+    public static string? KeyName(Keys k) => (k & Keys.KeyCode) switch
+    {
+        Keys.Up => "up", Keys.Down => "down", Keys.Left => "left", Keys.Right => "right",
+        Keys.Home => "home", Keys.End => "end", Keys.PageUp => "pgup", Keys.PageDown => "pgdn",
+        Keys.Insert => "ins", Keys.Delete => "del", Keys.Escape => "esc", Keys.Enter => "enter",
+        Keys.Back => "backspace", Keys.Tab => "tab",
+        Keys.F1 => "f1", Keys.F2 => "f2", Keys.F3 => "f3", Keys.F4 => "f4", Keys.F5 => "f5",
+        Keys.F6 => "f6", Keys.F7 => "f7", Keys.F8 => "f8", Keys.F9 => "f9", Keys.F10 => "f10",
+        _ => null,
+    };
+}
+
+/// <summary>Janela "Tela DOS": a tela do programa e o teclado dele (o que for digitado aqui vai para o
+/// emulador pelo dos_key). Fica sobre a janela principal (owned) e sobrevive entre execucoes.</summary>
+public sealed class DosScreenForm : Form
+{
+    private readonly DosScreenView _view = new() { Dock = DockStyle.Fill };
+    private readonly Label _status = new() { Dock = DockStyle.Bottom, Height = Theme.S(24), ForeColor = Theme.Mut, Font = Theme.UiSmall, BackColor = Theme.Panel, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Theme.S(8), 0, 0, 0) };
+    private readonly Func<string?, string?, Task> _send;
+    private string _program = "", _state = "";
+    private bool _waiting;
+
+    /// <param name="send">(texto, tecla especial) -> dos_key no servidor</param>
+    public DosScreenForm(Func<string?, string?, Task> send)
+    {
+        _send = send;
+        Text = "asmdbg — Tela DOS";
+        BackColor = Color.Black;
+        ForeColor = Theme.Ink;
+        Font = Theme.Ui;
+        StartPosition = FormStartPosition.Manual;
+        var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1600, 1000);
+        ClientSize = new Size(Theme.S(720), Theme.S(540) + Theme.S(24));
+        Location = new Point(area.Right - Width - Theme.S(24), area.Top + Theme.S(80));
+        using (var ico = typeof(MainForm).Assembly.GetManifestResourceStream("asmdbg.ico"))
+            if (ico != null) Icon = new Icon(ico);
+        HandleCreated += (_, _) => Theme.DarkTitleBar(this);
+        Controls.Add(_view);
+        Controls.Add(_status);
+        _view.KeyPress += (_, e) =>
+        {
+            e.Handled = true;
+            if (e.KeyChar >= ' ' && e.KeyChar != (char)127) _ = Send(e.KeyChar.ToString(), null);
+        };
+        Shown += (_, _) => _view.Focus();
+        Activated += (_, _) => _view.Focus();
+        UpdateStatus();
+    }
+
+    public DosScreenView View => _view;
+    public string StatusText => _status.Text;
+
+    /// <summary>Teclas especiais (setas, Tab, Enter, F1…) chegam aqui antes da navegacao do WinForms.</summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if ((keyData & (Keys.Control | Keys.Alt)) == 0 && DosScreenView.KeyName(keyData) is { } name)
+        {
+            _ = Send(null, name);
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    private async Task Send(string? text, string? key)
+    {
+        try { await _send(text, key); }
+        catch (Exception ex) { _state = ex.Message; UpdateStatus(); }
+    }
+
+    public void SetProgram(string program, string state)
+    {
+        _program = program;
+        _state = state;
+        Text = $"asmdbg — Tela DOS · {program}";
+        UpdateStatus();
+    }
+
+    public void SetState(string state)
+    {
+        _state = state;
+        UpdateStatus();
+    }
+
+    /// <summary>Resposta do comando dos_screen do servidor.</summary>
+    public void Apply(System.Text.Json.Nodes.JsonObject res)
+    {
+        int mode = res["mode"]?.GetValue<int>() ?? 3;
+        var cur = res["cursor"]?.AsArray();
+        _waiting = res["waiting_input"]?.GetValue<bool>() == true;
+        if (mode == 0x13)
+        {
+            if (res["pixels"] is { } px)
+            {
+                var pal = (res["palette"]?.AsArray() ?? []).Select(c => (c![0]!.GetValue<int>(), c[1]!.GetValue<int>(), c[2]!.GetValue<int>())).ToList();
+                _view.SetGraphics(Convert.FromBase64String(px.GetValue<string>()), pal);
+            }
+        }
+        else if (res["cells"] is { } cells)
+        {
+            _view.SetText(mode, res["cols"]?.GetValue<int>() ?? 80, res["rows"]?.GetValue<int>() ?? 25,
+                Convert.FromBase64String(cells.GetValue<string>()), cur?[0]?.GetValue<int>() ?? 0, cur?[1]?.GetValue<int>() ?? 0);
+        }
+        UpdateStatus();
+    }
+
+    private void UpdateStatus()
+    {
+        string mode = _view.Mode == 0x13 ? "modo 13h · 320×200 · 256 cores" : $"modo {_view.Mode:X2}h · texto {_view.Columns}×{_view.Rows}";
+        string wait = _waiting ? " · esperando tecla (digite aqui)" : "";
+        _status.Text = $"  {_state}{wait}   ·   {mode}";
+        _status.ForeColor = _waiting ? Theme.Acc2 : Theme.Mut;
+    }
+}
