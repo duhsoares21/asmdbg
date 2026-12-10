@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import concurrent.futures as cf
-import glob
 import hashlib
 import re
 import shutil
@@ -23,7 +22,11 @@ def _mingw_include() -> Path | None:
     cands = []
     if gcc:
         cands.append(Path(gcc).parent.parent / "x86_64-w64-mingw32" / "include")
-    cands += [Path(p) for p in glob.glob(r"C:\Program Files\JetBrains\CLion*\bin\mingw\x86_64-w64-mingw32\include")]
+    from asmdbg.toolchain import resolve
+
+    own = resolve().get("gcc")                 # o MinGW das ferramentas do asmdbg
+    if own:
+        cands.append(Path(own).parent.parent / "x86_64-w64-mingw32" / "include")
     for c in cands:
         if (c / "winuser.h").exists():
             return c

@@ -1,4 +1,4 @@
-"""Deteccao automatica de projeto a partir de uma pasta (projeto aberto no CLion / CMake)."""
+"""Deteccao automatica de projeto a partir de uma pasta (projeto CMake)."""
 
 from __future__ import annotations
 

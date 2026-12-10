@@ -1,6 +1,6 @@
 """Mapa endereco <-> linha do fonte asm, sem depender de informacao de depuracao.
 
-No Windows o NASM so gera CodeView (-F cv8), que o gdb nao le: o CLion/gdb nao mostram
+No Windows o NASM so gera CodeView (-F cv8), que o gdb nao le: o gdb sozinho nao mostra
 linhas de .asm. Aqui o texto do 'nasm -E' (ja com cada linha ligada ao fonte original) e
 montado de novo com listagem (-l): a linha k da listagem e a linha k do texto
 pre-processado, com offset na secao. O endereco de carga de cada secao vem de um label do

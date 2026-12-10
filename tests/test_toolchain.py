@@ -1,4 +1,4 @@
-"""P1: ferramentas proprias (download com SHA256, extracao, provedor asmdbg/CLion, configure/build)."""
+"""P1: ferramentas proprias (download com SHA256, extracao, configure/build)."""
 
 from __future__ import annotations
 
@@ -44,7 +44,6 @@ def _pkg(tmp_path: Path, key: str, files: dict[str, bytes], tools: dict[str, str
 def fake_env(tmp_path, monkeypatch):
     root = tmp_path / "toolchain"
     monkeypatch.setenv("ASMDBG_TOOLCHAIN_DIR", str(root))
-    monkeypatch.setenv("ASMDBG_CLION_HOME", "")
     return root
 
 
@@ -90,7 +89,7 @@ def test_install_extract_and_resolve(fake_packages, fake_env):
     readme = (fake_env / "licenses" / "README.txt").read_text()
     assert "mingw 1.0" in readme and "source:  y" in readme and (fake_env / "licenses" / "mingw-gcc.exe").exists()
     ts = toolchain.resolve()
-    assert ts.ready and ts.provider == "asmdbg" and ts.get("nasm") == str(fake_env / "nasm-1.0" / "nasm.exe")
+    assert ts.ready and ts.get("nasm") == str(fake_env / "nasm-1.0" / "nasm.exe")
     assert ts.bin_dirs[0] == m / "bin"
     env = ts.env({"PATH": r"C:\x"})
     assert env["PATH"].split(os.pathsep)[0] == str(m / "bin") and env["PATH"].endswith(r"C:\x")
@@ -115,51 +114,6 @@ def test_install_rejects_bad_sha_and_zip_slip(tmp_path, fake_packages, fake_env,
     assert not packages.is_installed(missing)
 
 
-def _fake_clion(tmp_path: Path) -> Path:
-    home = tmp_path / "CLion 2099.1"
-    for rel in toolset.CLION_TOOLS.values():
-        (home / rel).parent.mkdir(parents=True, exist_ok=True)
-        (home / rel).write_bytes(b"x")
-    return home
-
-
-def test_provider_clion(tmp_path, fake_packages, fake_env, monkeypatch):
-    assert toolchain.get_provider() == "asmdbg"
-    with pytest.raises(ValueError, match="CLion nao encontrado"):
-        toolchain.set_provider("clion")
-    home = _fake_clion(tmp_path)
-    monkeypatch.setenv("ASMDBG_CLION_HOME", str(home))
-    toolchain.set_provider("clion")
-    assert json.loads((fake_env / "settings.json").read_text())["provider"] == "clion"
-    ts = toolchain.resolve()
-    assert ts.provider == "clion" and ts.get("gcc") == str(home / toolset.CLION_TOOLS["gcc"])
-    assert ts.missing == ["nasm"] and ts.missing_packages == ["nasm"]      # o CLion nao traz NASM
-    toolchain.install(ts.missing_packages)
-    ts = toolchain.resolve()
-    assert ts.ready and ts.source["nasm"] == "asmdbg" and ts.source["gdb"] == "clion"
-    assert ts.bin_dirs[0] == home / "bin" / "mingw" / "bin"
-    # CLion removido depois de escolhido: volta para as ferramentas do asmdbg
-    monkeypatch.setenv("ASMDBG_CLION_HOME", "")
-    assert toolchain.resolve().provider == "asmdbg"
-    with pytest.raises(ValueError, match="desconhecido"):
-        toolchain.set_provider("path")
-
-
-def test_find_clion_picks_newest(tmp_path, monkeypatch):
-    monkeypatch.delenv("ASMDBG_CLION_HOME", raising=False)
-    pf = tmp_path / "pf"
-    for v in ("CLion 2025.3", "CLion 2026.2.3.1", "CLion 2026.10"):
-        home = pf / "JetBrains" / v
-        for rel in toolset.CLION_TOOLS.values():
-            (home / rel).parent.mkdir(parents=True, exist_ok=True)
-            (home / rel).write_bytes(b"x")
-    (pf / "JetBrains" / "CLion 2099 sem mingw").mkdir()
-    monkeypatch.setenv("ProgramFiles", str(pf))
-    monkeypatch.setenv("ProgramW6432", str(pf))
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "none"))
-    assert toolchain.find_clion().name == "CLion 2026.10"
-
-
 def _cache(d: Path, gcc: str, ninja: str, nasm: str | None = None) -> None:
     d.mkdir(parents=True, exist_ok=True)
     lines = ["# comment", "//doc", f"CMAKE_C_COMPILER:FILEPATH={gcc}", f"CMAKE_MAKE_PROGRAM:FILEPATH={ninja}"]
@@ -176,8 +130,8 @@ def test_build_dir_choice(tmp_path, fake_packages, fake_env):
     assert cmakebuild.build_dir_for(root, ts) == (root / "cmake-build-debug", False)
     _cache(root / "cmake-build-debug", ts.get("gcc"), ts.get("ninja"), ts.get("nasm"))
     assert cmakebuild.build_dir_for(root, ts) == (root / "cmake-build-debug", True)
-    # pasta do CLion (outro compilador): o asmdbg nao mexe nela e usa a propria
-    _cache(root / "cmake-build-debug", r"C:\CLion\bin\mingw\bin\gcc.exe", r"C:\CLion\ninja.exe")
+    # pasta de outra IDE (outro compilador): o asmdbg nao mexe nela e usa a propria
+    _cache(root / "cmake-build-debug", r"C:\OutraIDE\bin\mingw\bin\gcc.exe", r"C:\OutraIDE\ninja.exe")
     assert cmakebuild.build_dir_for(root, ts) == (root / "cmake-build-asmdbg", False)
     _cache(root / "cmake-build-asmdbg", ts.get("gcc"), ts.get("ninja"))
     assert cmakebuild.build_dir_for(root, ts) == (root / "cmake-build-asmdbg", True)
@@ -261,25 +215,21 @@ def test_open_without_nasm_lists_sources(tmp_path, fake_env, monkeypatch):
 
 # ---------------------------------------------------------------- ferramentas reais (instaladas)
 
-def _real_toolset(provider: str = "asmdbg"):
+def _real_toolset():
     if sys.platform != "win32":
         pytest.skip("so Windows")
-    ts = toolchain.resolve(provider)
-    if provider == "clion" and ts.provider != "clion":
-        pytest.skip("CLion nao encontrado")
+    ts = toolchain.resolve()
     if not ts.ready:
         pytest.skip("ferramentas nao instaladas (rode 'asmdbg tools install')")
     return ts
 
 
 @pytest.fixture
-def no_clion_env(monkeypatch):
-    """Conta sem CLion e sem ferramentas no PATH: so o Windows."""
+def clean_env(monkeypatch):
+    """Conta sem ferramentas no PATH: so o Windows."""
     monkeypatch.setenv("PATH", CLEAN_PATH)
-    monkeypatch.setenv("ASMDBG_CLION_HOME", "")
     monkeypatch.delenv("ASMDBG_GDB", raising=False)
     monkeypatch.delenv("ASMDBG_TOOLCHAIN_DIR", raising=False)
-    monkeypatch.setattr(toolset, "get_provider", lambda: "asmdbg")
 
 
 def _copy_demo(dst: Path) -> Path:
@@ -287,8 +237,8 @@ def _copy_demo(dst: Path) -> Path:
     return dst
 
 
-def test_real_own_tools_build_and_debug_crashdemo(tmp_path, no_clion_env):
-    """Criterio da P1: sem CLion e sem nada no PATH, configura, compila e depura o crashdemo."""
+def test_real_own_tools_build_and_debug_crashdemo(tmp_path, clean_env):
+    """Criterio da P1: sem nada no PATH, configura, compila e depura o crashdemo."""
     ts = _real_toolset()
     assert shutil.which("gcc") is None and shutil.which("gdb") is None and shutil.which("cmake") is None
     proj = _copy_demo(tmp_path / "crashdemo")
@@ -319,20 +269,3 @@ def test_real_own_tools_build_and_debug_crashdemo(tmp_path, no_clion_env):
     assert hit["reason"] == "breakpoint-hit" and hit["state"]["location"]["line"] == 22
     crash = _resp(msgs, 6) if _resp(msgs, 5)["reason"] == "breakpoint-hit" else _resp(msgs, 5)
     assert crash["crashed"] and "STK001" in crash["explanation"]["text"]
-
-
-def test_real_clion_provider_builds(tmp_path, monkeypatch):
-    """Com a opcao CLion: gcc/gdb/cmake/ninja do CLion, NASM do asmdbg."""
-    monkeypatch.delenv("ASMDBG_CLION_HOME", raising=False)
-    ts = _real_toolset("clion")
-    assert all(ts.source[t] == "clion" for t in ("gcc", "gdb", "cmake", "ninja")) and ts.source["nasm"] == "asmdbg"
-    monkeypatch.setenv("PATH", CLEAN_PATH)
-    proj = _copy_demo(tmp_path / "crashdemo")
-    lines: list[str] = []
-    bd = cmakebuild.build(proj, ts, out=lines.append)
-    assert (bd / "crashdemo.exe").is_file()
-    assert cmakebuild.read_cache(bd)["CMAKE_C_COMPILER"].lower().startswith(str(ts.clion).replace("\\", "/").lower())
-    # a pasta agora e do CLion; com as ferramentas do asmdbg o build vai para cmake-build-asmdbg
-    own = toolchain.resolve("asmdbg")
-    if own.ready:
-        assert cmakebuild.build_dir_for(proj, own) == (proj / "cmake-build-asmdbg", False)

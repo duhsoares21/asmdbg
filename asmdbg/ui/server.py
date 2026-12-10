@@ -23,7 +23,7 @@ from asmdbg.config import (SUPPRESS_FILE, ProjectConfig, merge_suppress, read_lo
 
 EXEC_CMDS = {"run", "start", "cont", "step", "next", "stepi", "nexti", "finish", "align_check"}
 # so leitura e independentes do gdb: atendidos na hora, mesmo com o programa rodando
-INLINE_CMDS = {"interrupt", "docs_status", "docs_search", "docs_page", "docs_lookup", "tools_status", "tools_provider",
+INLINE_CMDS = {"interrupt", "docs_status", "docs_search", "docs_page", "docs_lookup", "tools_status",
                "run_nodebug", "run_settings", "completions", "signature"}
 
 
@@ -121,7 +121,7 @@ class Server:
     # ------------------------------------------------------------ projeto
     def cmd_open(self, config: str | None = None, root: str | None = None, program: str | None = None,
                  args: list[str] | None = None, folder: str | None = None) -> dict:
-        """Abre um projeto: asmdbg.toml, pasta (CLion/CMake) ou so um executavel."""
+        """Abre um projeto: asmdbg.toml, pasta (CMake) ou so um executavel."""
         self._close_session()
         self._opened = {"config": config, "root": root, "program": program, "folder": folder}
         info = {"notes": []}
@@ -307,12 +307,6 @@ class Server:
         return create(NewProjectOptions(name=name, location=Path(location), platforms=tuple(platforms),
                                         main_lang=main_lang, wrapper=wrapper, sample=sample, git=git, toml=toml,
                                         kind=kind, platform_inc=platform_inc))
-
-    def cmd_tools_provider(self, provider: str) -> dict:
-        from asmdbg.toolchain import set_provider
-
-        set_provider(provider)
-        return self.cmd_tools_status()
 
     def cmd_check(self, texts: dict | None = None) -> dict:
         """Analisa o projeto. texts = {caminho: texto do editor ainda nao salvo} (analise ao digitar)."""

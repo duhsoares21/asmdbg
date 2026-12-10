@@ -1,6 +1,6 @@
 """Monta e linka o crashdemo: python build.py <pasta de saida> [--fixed].
 
-Precisa de nasm e gcc (MinGW, ex.: o do CLion) no PATH ou em ASMDBG_GCC.
+Precisa de nasm e gcc (MinGW): ASMDBG_GCC, o do PATH ou o das ferramentas do asmdbg.
 --fixed troca o 'sub rsp, 32' de Step por 40 (versao sem o bug).
 """
 
@@ -13,7 +13,6 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CLION_GCC = Path("C:/Program Files/JetBrains/CLion 2026.2.3.1/bin/mingw/bin/gcc.exe")
 
 
 def find_gcc() -> str | None:
@@ -22,7 +21,11 @@ def find_gcc() -> str | None:
         return env
     if shutil.which("gcc"):
         return shutil.which("gcc")
-    return str(CLION_GCC) if CLION_GCC.is_file() else None
+    try:
+        from asmdbg.toolchain import resolve
+    except ImportError:
+        return None
+    return resolve().get("gcc")
 
 
 def build(out: Path, fixed: bool = False) -> Path:

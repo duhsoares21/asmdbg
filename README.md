@@ -10,12 +10,12 @@ Três peças:
 - `asmdbg check` — análise estática (50 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções e montagem real).
 - `asmdbg run` — executa sob o gdb e explica o crash (instrução, alinhamento, cadeia de chamadas
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
-- `asmdbg ui` — interface desktop (Windows): abre a pasta do projeto (CMake, com ou sem CLion) ou
+- `asmdbg ui` — interface desktop (Windows): abre a pasta do projeto (CMake) ou
   só o executável, compila, executa e depura.
 - `asmdbg new` — novo projeto NASM + C com CMake pronto para Windows e/ou Linux (também pelo botão
   `Novo` da UI).
 - `asmdbg tools` — ferramentas de build e depuração próprias (MinGW-w64 GCC + binutils + GDB, CMake,
-  Ninja, NASM), baixadas uma vez com versão e SHA256 fixos; ou, por opção, as do CLion.
+  Ninja, NASM), baixadas uma vez com versão e SHA256 fixos.
 - `asmdbg docs` — documentação offline (manual do NASM, referência C do cppreference, SDL Wiki:
   SDL3, SDL3_ttf, SDL3_image, SDL3_mixer, e Win32 básico de janelas e botões), também na aba Docs da UI.
 
@@ -23,16 +23,16 @@ Três peças:
 
 ### Instalador (Windows, sem pré-requisitos)
 
-`asmdbg-setup-0.1.6.exe` instala só para o usuário (sem administrador) em
+`asmdbg-setup-0.1.7.exe` instala só para o usuário (sem administrador) em
 `%LOCALAPPDATA%\Programs\asmdbg`, com atalho no Menu Iniciar e entrada em Aplicativos
 (desinstalar por lá ou `uninstall.exe /uninstall`). Leva junto a UI com o runtime do .NET e um Python
 3.14 embutido com o asmdbg; compilador, depurador, CMake, Ninja e NASM são baixados na primeira
-compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.1.6.exe /S
+compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.1.7.exe /S
 [/D=pasta] [/noshortcut]`; `uninstall.exe /uninstall /S [/purge]` (`/purge` apaga também
 `%LOCALAPPDATA%\asmdbg`, com as ferramentas e a documentação baixadas).
 
 Montar o instalador a partir do repositório (precisa só do SDK .NET 10): `python
-tools/build_dist.py` -> `dist/asmdbg-setup-0.1.6.exe`. O Python embutido é o pacote oficial da
+tools/build_dist.py` -> `dist/asmdbg-setup-0.1.7.exe`. O Python embutido é o pacote oficial da
 python.org com versão e SHA256 fixos em `tools/build_dist.py`.
 
 ### A partir do repositório
@@ -48,16 +48,14 @@ do asmdbg para `%LOCALAPPDATA%\asmdbg\toolchain` (~320 MB baixados, ~830 MB inst
 | Ninja | 1.13.2 | Apache-2.0 |
 | NASM | 3.02 | BSD-2-Clause |
 
-Com o CLion instalado dá para usar as ferramentas dele (`asmdbg tools use clion` ou a aba
-Ferramentas da UI); o NASM continua sendo o do asmdbg, porque o CLion não traz. O asmdbg não
-mistura: usa o conjunto escolhido e não o que estiver no PATH. Licenças e links do fonte das
+O asmdbg usa só esse conjunto, nunca o que estiver no PATH: o build não muda conforme o que
+estiver instalado na máquina. Licenças e links do fonte das
 versões GPL ficam em `%LOCALAPPDATA%\asmdbg\toolchain\licenses`.
 
 ```
-asmdbg tools status            # provedor, o que foi achado e o que falta
+asmdbg tools status            # o que foi achado e o que falta
 asmdbg tools install           # baixa o que falta (SHA256 conferido) e extrai
-asmdbg tools use asmdbg|clion  # escolhe o provedor
-asmdbg tools configure [pasta] # cmake -G Ninja -B cmake-build-debug com as ferramentas do provedor
+asmdbg tools configure [pasta] # cmake -G Ninja -B cmake-build-debug com as ferramentas do asmdbg
 asmdbg tools build [pasta] [--clean]
 ```
 
@@ -98,9 +96,8 @@ CMake: `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`) e, conforme as opções, `inc
 O primeiro Executar da UI configura (`cmake -G Ninja`), compila e roda. No Linux: `cmake -S . -B
 build-linux -G Ninja && cmake --build build-linux`.
 
-A pasta de build é a `cmake-build-debug` (a mesma do CLion). Se ela já foi configurada com outro
-compilador (o CLion com as ferramentas dele e o asmdbg com as próprias), o asmdbg não mexe nela e
-usa `cmake-build-asmdbg`.
+A pasta de build é a `cmake-build-debug`. Se ela já foi configurada com outro compilador (por
+outra IDE, por exemplo), o asmdbg não mexe nela e usa `cmake-build-asmdbg`.
 
 ```
 git clone <repositorio> asmdbg
@@ -109,8 +106,7 @@ pipx install .            # ou: python -m pip install .
 python -m asmdbg ui --build # compila e instala a UI em %LOCALAPPDATA%\asmdbg\ui (uma vez)
 ```
 
-Variáveis opcionais: `ASMDBG_TOOLCHAIN_DIR` (pasta das ferramentas), `ASMDBG_CLION_HOME`
-(instalação do CLion; vazio = ignorar o CLion), `ASMDBG_GDB` (gdb), `ASMDBG_UI` (executável da UI), `ASMDBG_PYTHON`
+Variáveis opcionais: `ASMDBG_TOOLCHAIN_DIR` (pasta das ferramentas), `ASMDBG_GDB` (gdb), `ASMDBG_UI` (executável da UI), `ASMDBG_PYTHON`
 (Python usado pela UI), `ASMDBG_GCC` (só para montar o exemplo).
 
 ## Configuração (`asmdbg.toml`)
@@ -171,7 +167,7 @@ nada vai para o repositório. Depois do `build` funciona sem rede. Fontes, vers�
 licenças: página "Licenças" da aba Docs.
 
 `check` sai com 0 (limpo), 1 (achados) ou 2 (erro). O SARIF abre no VS Code (extensão SARIF
-Viewer) e no CLion (plugin Qodana/SARIF).
+Viewer) e em outros leitores de SARIF.
 
 ### Regras
 
@@ -278,7 +274,7 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
 - Os vãos entre os painéis são arrastáveis (o tamanho fica salvo). Na barra de status,
   `decoração` liga/desliga sol, grade, estrelas, horizonte e a tela de abertura, e `movimento`
   liga/desliga as animações (preferências em `%LOCALAPPDATA%\asmdbg\ui-settings.json`).
-- Executar (F5, e também Reiniciar) funciona como o Debug do CLion: salva os arquivos alterados,
+- Executar (F5, e também Reiniciar) funciona como o Debug de uma IDE: salva os arquivos alterados,
   confere as ferramentas (se faltar alguma, abre a aba Ferramentas e oferece o download), configura
   o CMake na primeira vez (`cmake -G Ninja`), roda `cmake --build` (só recompila o que mudou) e só
   então executa o executável que saiu do build; se a compilação falhar, mostra o erro em Saída e não
@@ -288,7 +284,7 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   pasta; abre sozinha quando a UI começa sem projeto.
 - Configuração (◆ na barra): Debug ou Release, salva em `.asmdbg/run.toml` (`build_type`); cada uma
   tem a pasta de build dela (`cmake-build-debug`/`cmake-build-release`, ou `cmake-build-asmdbg[-release]`
-  quando a do CLion usa outro compilador). Linha de comando: `asmdbg tools build --release`.
+  quando a padrão foi configurada com outro compilador). Linha de comando: `asmdbg tools build --release`.
 - Análise ao digitar: ~1 s depois de parar de digitar, o projeto é analisado com o texto ainda não
   salvo dos editores (no lugar do arquivo do disco, que não muda); os achados e as marcas aparecem
   na hora. Não roda com o programa executando.
@@ -328,8 +324,7 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   (como no terminal, aspas agrupam) e pasta de trabalho, salvos em `.asmdbg/run.toml`; no
   `asmdbg.toml` valem `args = [...]` e `workdir = "pasta"` (o run.toml vale por cima). Padrão: sem
   argumentos, na pasta do executável.
-- Ferramentas (barra de cima): provedor (as do asmdbg ou as do CLion, se ele estiver instalado),
-  tabela com cada ferramenta (origem, versão, caminho, ok/falta), "Baixar o que falta" com o
+- Ferramentas (barra de cima): tabela com cada ferramenta do asmdbg (versão, caminho, ok/falta), "Baixar o que falta" com o
   progresso, a pasta de build do projeto e as licenças.
 - Teclas: F5 executar/continuar, Ctrl+F5 executar sem depurar, Shift+F5 parar, F10 passar, F11 entrar, Shift+F11 sair da
   função, F7/F8 uma instrução (entrando/sem entrar), Ctrl+O abrir projeto, Ctrl+S salvar.
@@ -363,18 +358,15 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   exemplos NASM trazem notas sobre o que é opcional em cada caso; busca incremental, voltar/avançar (Alt+←/→ ou
   botões do mouse), links internos, blocos de código com destaque e botão "Copiar". Sem o índice,
   o botão "Instalar documentação" roda o `asmdbg docs build`.
-- No Windows o NASM só gera CodeView, que o gdb não lê: o CLion não para em linhas `.asm`.
+- No Windows o NASM só gera CodeView, que o gdb não lê: um gdb sozinho não para em linhas `.asm`.
   O asmdbg monta o mapa endereço ↔ linha sozinho, então breakpoints e passos por linha `.asm`
   funcionam.
 
-### Junto do CLion
+### Abrir de fora e anexar
 
-- **Abrir o projeto do CLion**: botão `Projeto` e escolher a pasta aberta no CLion.
-- **Do CLion para o asmdbg** (Settings → Tools → External Tools → `+`):
-  Program `asmdbg`, Arguments `ui "$ProjectFileDir$" --line "$FilePath$:$LineNumber$"`.
-  (Se o `asmdbg` não estiver no PATH, use o `AsmdbgUI.exe` instalado com os mesmos argumentos.)
-- **Do asmdbg para o CLion**: botão `CLion` abre o arquivo/linha atual.
-- **Processo já rodando** (aberto pelo CLion ou fora dele): botão `Anexar` com o PID.
+- `asmdbg ui PASTA --line ARQUIVO:LINHA` abre o projeto já no arquivo e na linha (o `AsmdbgUI.exe`
+  instalado aceita os mesmos argumentos).
+- **Processo já rodando**: botão `Anexar` com o PID.
 
 ## Exemplo
 

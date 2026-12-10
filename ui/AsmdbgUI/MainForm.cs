@@ -103,7 +103,7 @@ public sealed partial class MainForm : Form
             new(icon, label, tip, act, kbd, pri, prime);
         var home = B("☰", "Início", "Tela inicial: projetos recentes", ShowStart, "", 0);
         var newProj = B("✚", "Novo", "Novo projeto NASM + C com CMake pronto para Windows e/ou Linux (Ctrl+N)", NewProject, "", 4);
-        var open = B("⌂", "Projeto", "Abrir projeto: pasta (CLion/CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog, "", 5);
+        var open = B("⌂", "Projeto", "Abrir projeto: pasta (CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog, "", 5);
         var openExe = B("▣", "Executável", "Escolher o executável a depurar", OpenExeDialog, "", 0);
         var check = B("◎", "Analisar", "Rodar o analisador estático (asmdbg check)", RunCheck, "", 5);
         var save = B("⤓", "Salvar", "Salvar arquivo atual (Ctrl+S)", SaveCurrentFile, "", 1);
@@ -122,15 +122,14 @@ public sealed partial class MainForm : Form
         _btnNextI = B("⇢", "Instr →", "Uma instrução, sem entrar em calls (F8)", () => Exec("nexti"), "F8", 0);
         var alignBtn = B("⌖", "Alinhamento", "Verificar alinhamento: executa com breakpoints silenciosos conferindo RSP mod 16 em cada função e call externo", RunAlignCheck, "", 3);
         var attach = B("⎆", "Anexar", "Anexar a um processo em execução (PID)", AttachDialog, "", 1);
-        var clion = B("⧉", "CLion", "Abre o arquivo/linha atual no CLion", OpenInClion, "", 2);
         var regMap = B("▦", "Registradores", "Mapa interativo dos registradores x86-64: aliases, larguras, bits, ABI e o valor atual de cada um", OpenRegisterMap, "", 2);
-        var toolsBtn = B("⚒", "Ferramentas", "Ferramentas de build e depuração: as do asmdbg (baixadas uma vez) ou as do CLion; o que foi achado e o que falta", OpenTools, "", 1);
+        var toolsBtn = B("⚒", "Ferramentas", "Ferramentas de build e depuração do asmdbg (baixadas uma vez): o que foi achado e o que falta", OpenTools, "", 1);
         var docsBtn = B("?", "Docs", "Documentação offline (NASM, C, SDL3 e Win32); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
         _top.SetGroups([
             [home, newProj, open, openExe, check, save, _btnRebuild],
             [_btnRun, runNoDbg, _btnRestart, _btnPause, _btnStop, runCfg, _btnBuildType],
             [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI],
-            [alignBtn, attach, clion, regMap, toolsBtn, docsBtn],
+            [alignBtn, attach, regMap, toolsBtn, docsBtn],
         ]);
         _top.ButtonClicked += async b => await Guard(b.Action);
 
@@ -692,7 +691,7 @@ public sealed partial class MainForm : Form
     // ───────────────────────── projeto ─────────────────────────
     private async Task OpenProjectDialog()
     {
-        using var dlg = new FolderBrowserDialog { Description = "Pasta do projeto (a mesma aberta no CLion)", UseDescriptionForTitle = true };
+        using var dlg = new FolderBrowserDialog { Description = "Pasta do projeto", UseDescriptionForTitle = true };
         if (dlg.ShowDialog(this) == DialogResult.OK) await OpenTarget(dlg.SelectedPath);
     }
 
@@ -1132,7 +1131,7 @@ public sealed partial class MainForm : Form
         else SetState($"salvo: {view.FilePath}");
     }
 
-    /// <summary>Salva todos os editores com alteracao (como o CLion antes de compilar).</summary>
+    /// <summary>Salva todos os editores com alteracao antes de compilar.</summary>
     private void SaveAllDirty()
     {
         foreach (var (path, ed) in _editors)
@@ -1166,7 +1165,7 @@ public sealed partial class MainForm : Form
         long size = st["download_size"]?.GetValue<long>() ?? 0;
         var answer = MessageBox.Show(this,
             $"Para compilar faltam ferramentas: {missing}.\n\nBaixar agora? São {ToolsPanel.Human(size)}, uma vez só, " +
-            "de lançamentos oficiais com versão e SHA256 fixos.\n\n(Na aba Ferramentas dá para usar as do CLion, se ele estiver instalado.)",
+            "de lançamentos oficiais com versão e SHA256 fixos.",
             "Ferramentas", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (answer != DialogResult.Yes) { SetState("compilação cancelada: faltam ferramentas"); return null; }
         if (!await InstallTools()) return null;
@@ -1481,7 +1480,7 @@ public sealed partial class MainForm : Form
         if (await BuildAsync(clean: true)) await Exec("run");
     }
 
-    /// <summary>Executar (como o Debug do CLion): salva, compila o que mudou e so entao executa.
+    /// <summary>Executar (como o Debug de uma IDE): salva, compila o que mudou e so entao executa.
     /// Sem CMakeLists.txt (asmdbg.toml, so executavel) executa direto, como antes.</summary>
     private async Task RunWithBuild()
     {
@@ -2053,25 +2052,6 @@ public sealed partial class MainForm : Form
         f.Controls.AddRange([new Label { Text = label, Left = Theme.S(14), Top = Theme.S(12), AutoSize = true, ForeColor = Theme.Mut }, field, ok, cancel]);
         f.Shown += (_, _) => tb.Focus();
         return f.ShowDialog(this) == DialogResult.OK ? tb.Text : null;
-    }
-
-    private Task OpenInClion()
-    {
-        if (CurrentView is not CodeView view) return Task.CompletedTask;
-        int line = view.CurrentLine > 0 ? view.CurrentLine : Math.Max(1, view.MarkedLine);
-        var exe = FindClion();
-        if (exe == null) { MessageBox.Show(this, "CLion não encontrado em Program Files\\JetBrains.", "asmdbg"); return Task.CompletedTask; }
-        Process.Start(new ProcessStartInfo(exe, $"--line {line} \"{view.FilePath}\"") { UseShellExecute = false });
-        return Task.CompletedTask;
-    }
-
-    private static string? FindClion()
-    {
-        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        var jb = Path.Combine(pf, "JetBrains");
-        if (!Directory.Exists(jb)) return null;
-        return Directory.GetDirectories(jb, "CLion*").OrderDescending()
-            .Select(d => Path.Combine(d, "bin", "clion64.exe")).FirstOrDefault(File.Exists);
     }
 
     protected override async void OnKeyDown(KeyEventArgs e)

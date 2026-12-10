@@ -86,7 +86,7 @@ def test_server_debug_session(tmp_path):
 
 
 @needs_bricksmash_live
-def test_autodetect_clion_project():
+def test_autodetect_cmake_project():
     det = autodetect(BRICK_SMASH_LIVE)
     cfg = det["cfg"]
     assert det["program"].endswith("BrickSmash.exe")

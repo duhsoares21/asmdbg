@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.49 (2026-12-09)
+Versão do documento: 1.50 (2026-12-09)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -413,7 +413,7 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.1.6.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.1.7.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -1575,3 +1575,25 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Verificado: test_new_projects_open_without_findings (CLI e GUI x main x wrapper x exemplo, com e sem
   toml: nenhum achado; sem a correção falha com os 10 HYG001) e test_autodetect_accepts_only_libraries
   (extern inexistente continua HYG001); projeto HelloGui64 do usuário abre sem achados.
+- Ajuste (0.1.7, decisão do usuário: o app é independente): removida a ligação com o CLion. UI: sem o
+  botão "CLion" (abrir arquivo/linha no CLion) e, na aba Ferramentas, sem a escolha de provedor
+  ("Ferramentas do asmdbg/do CLion"), sem a coluna Origem e sem a linha "CLion encontrado"; a aba
+  fica com a lista das ferramentas do asmdbg, Atualizar e Baixar o que falta. Backend: fim do
+  provedor (`toolset.resolve()` só monta as ferramentas do asmdbg; sem `find_clion`,
+  `get/set_provider`, `CLION_TOOLS`, `ASMDBG_CLION_HOME`; settings.json antigo com
+  provider=clion é ignorado), sem `asmdbg tools use`, sem o comando `tools_provider` do servidor,
+  sem o gdb do CLion como alternativa no `find_gdb`; o crashdemo/build.py e o teste de docs Win32
+  usam o MinGW do asmdbg em vez do do CLion. A proteção da pasta de build configurada por outro
+  compilador (cmake-build-asmdbg) continua, agora descrita como "outra IDE". README sem CLion
+  (seção "Junto do CLion" virou "Abrir de fora e anexar"). Pergunta sobre o escopo expirou sem
+  resposta: aplicada a opção recomendada (aba fica, só sem o CLion; remoção também no backend).
+- Achado ao tirar o CLion: tests/test_runtime.py (verificador de alinhamento x análise estática no
+  STK001-bad) montava com o gcc 15.2 do CLion. Com o MinGW 16.2 do asmdbg (UCRT) o sprintf do
+  IntToString usa SSE alinhado e o programa cai no primeiro call desalinhado (score.asm:31), antes
+  de chegar ao hud.asm:14. É o comportamento real; o teste agora exige igualdade quando o programa
+  termina e, se cair, que tudo o que o runtime viu (e o call do crash) esteja entre os achados
+  estáticos. Passa com os dois gcc.
+- Verificado: suíte sem test_newproject 1133 ok + 1 pulado (a falha era o test_runtime acima, já
+  ajustado: 2 ok com o gcc do asmdbg e com o do CLion via ASMDBG_GCC); test_newproject 45 ok; harness
+  C# ok (aba Ferramentas só com Atualizar/Baixar); `asmdbg tools status` lista só as do asmdbg e
+  `asmdbg tools use` não existe mais.

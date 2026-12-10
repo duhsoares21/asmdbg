@@ -71,13 +71,23 @@ def test_runtime_alignment_matches_static(tmp_path):
     s = Session(exe, config=cfg)
     try:
         checker = AlignmentChecker(s)
-        checker.run()
+        end = checker.run()
     finally:
         s.close()
     got_calls = {(v.file, v.line) for v in checker.violations if v.kind == "call"}
     got_entries = {v.func for v in checker.violations if v.kind == "entry"}
-    assert got_calls == want_calls
-    assert got_entries == want_entries == {"Process_Ball", "AddScore", "UpdateScore", "UpdateText"}
+    assert want_entries == {"Process_Ball", "AddScore", "UpdateScore", "UpdateText"}
+    if getattr(end, "signal", None) is None:
+        assert got_calls == want_calls
+        assert got_entries == want_entries
+    else:
+        # o desalinhamento derrubou o programa antes do fim (depende da CRT: o sprintf da UCRT do
+        # MinGW do asmdbg usa SSE alinhado e cai no IntToString; o MinGW antigo do CLion passava).
+        # Tudo o que o runtime viu ate o crash tem de ter sido apontado pela analise estatica.
+        assert got_calls and got_calls <= want_calls, (got_calls, want_calls)
+        assert got_entries and got_entries <= want_entries, (got_entries, want_entries)
+        last_call = [v for v in checker.violations if v.kind == "call"][-1]
+        assert (last_call.file, last_call.line) in want_calls
 
 
 @needs_nasm

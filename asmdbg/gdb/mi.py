@@ -7,7 +7,6 @@ Streams:            ~"console"  @"target"  &"log"
 
 from __future__ import annotations
 
-import glob
 import os
 import queue
 import shutil
@@ -154,7 +153,7 @@ def parse_line(line: str) -> Record | None:
 
 # ------------------------------------------------------------------ processo
 def find_gdb(explicit: str | None = None) -> str | None:
-    """gdb a usar: o pedido, ASMDBG_GDB, o do provedor de ferramentas (asmdbg/CLion), o do PATH."""
+    """gdb a usar: o pedido, ASMDBG_GDB, o das ferramentas do asmdbg, o do PATH."""
     for cand in (explicit, os.environ.get("ASMDBG_GDB")):
         if cand and (os.path.isfile(cand) or shutil.which(cand)):
             return cand
@@ -163,11 +162,7 @@ def find_gdb(explicit: str | None = None) -> str | None:
     own = resolve().get("gdb")
     if own:
         return own
-    found = shutil.which("gdb")
-    if found:
-        return found
-    hits = sorted(glob.glob("C:/Program Files/JetBrains/CLion*/bin/gdb/win/x64/bin/gdb.exe"), reverse=True)
-    return hits[0] if hits else None
+    return shutil.which("gdb")
 
 
 def _gdb_env() -> dict:

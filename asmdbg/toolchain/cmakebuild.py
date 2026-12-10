@@ -1,8 +1,8 @@
-"""Configure e build CMake feitos pelo asmdbg com o conjunto de ferramentas escolhido.
+"""Configure e build CMake feitos pelo asmdbg com as proprias ferramentas.
 
-Pasta de build: cmake-build-debug (a mesma do CLion). Se ela ja existe configurada com outro
-compilador (ex.: pelo CLion, com o asmdbg usando as proprias ferramentas), o asmdbg nao mexe nela
-e usa cmake-build-asmdbg; assim os dois nao reconfiguram a pasta um do outro.
+Pasta de build: cmake-build-debug. Se ela ja existe configurada com outro compilador (ex.: por
+outra IDE), o asmdbg nao mexe nela e usa cmake-build-asmdbg; assim um nao reconfigura a pasta do
+outro.
 """
 
 from __future__ import annotations
@@ -20,7 +20,8 @@ BUILD_TYPES = ("Debug", "Release")
 
 
 def dir_names(build_type: str = "Debug") -> tuple[str, str]:
-    """(pasta do CLion, pasta propria do asmdbg) para a configuracao: Debug mantem os nomes antigos."""
+    """(pasta padrao, pasta propria do asmdbg se a padrao for de outro compilador) para a configuracao:
+    Debug mantem os nomes antigos."""
     if build_type == "Debug":
         return PRIMARY, OWN
     low = build_type.lower()
