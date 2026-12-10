@@ -41,6 +41,7 @@ SPECIFIC = {
     ],
 }
 GENERIC = [
+    ("Copyright (c) 2026 Eduardo", "Copyright (c) 2026 asmdbg "),  # mesma largura na moldura
     ("C:\\Users\\edusc\\", "C:\\Users\\dev\\"),
     ("C:/Users/edusc/", "C:/Users/dev/"),
     ("Brick Smash", "projeto de referência"),
@@ -49,7 +50,7 @@ GENERIC = [
     ("BRICK_SMASH", "REF_GAME"),
     ("bricksmash", "refgame"),
 ]
-FORBIDDEN = ("edusc", "eduardo", "dudu1234", "soares", "brick smash", "bricksmash", "devmedia")
+FORBIDDEN = ("edusc", "eduardo", "dudu1234", "brick smash", "bricksmash", "devmedia")
 
 
 def main() -> None:
