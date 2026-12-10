@@ -61,6 +61,29 @@ def parse_listing(text: str) -> dict[int, tuple[int, int]]:
     return out
 
 
+def code_lines(index: int, table: SymbolTable, listing: dict[int, tuple[int, int]]) -> list[CodeLine]:
+    """Linhas de instrucao da unidade: linha k da listagem = linha k do texto pre-processado."""
+    pp = table.parsed.pp
+    # linha do texto pre-processado -> statement (parse_lines pula linhas vazias)
+    stmt_of: dict[int, int] = {}
+    k = 0
+    for n, ln in enumerate(pp.lines, 1):
+        if ln.text.strip():
+            stmt_of[n] = k
+            k += 1
+    out = []
+    for n, (off, size) in sorted(listing.items()):
+        si = stmt_of.get(n)
+        if si is None or si >= len(table.statements):
+            continue
+        st = table.statements[si]
+        sec = table.placement[si][0]
+        if not isinstance(st.op, Instruction) or size == 0:
+            continue
+        out.append(CodeLine(index, si, sec, off, size, st.site, st.line.text.strip()))
+    return out
+
+
 def build_unit_map(index: int, table: SymbolTable, workdir: Path | None = None) -> UnitMap:
     pp = table.parsed.pp
     unit = pp.unit
@@ -77,22 +100,7 @@ def build_unit_map(index: int, table: SymbolTable, workdir: Path | None = None) 
         listing = parse_listing(lst.read_text(encoding="utf-8", errors="replace"))
         data = obj.read_bytes()
         syms = read_elf64(data) if data[:4] == b"\x7fELF" else read_coff(data)
-    # linha do texto pre-processado -> statement (parse_lines pula linhas vazias)
-    stmt_of: dict[int, int] = {}
-    k = 0
-    for n, ln in enumerate(pp.lines, 1):
-        if ln.text.strip():
-            stmt_of[n] = k
-            k += 1
-    for n, (off, size) in sorted(listing.items()):
-        si = stmt_of.get(n)
-        if si is None or si >= len(table.statements):
-            continue
-        st = table.statements[si]
-        sec = table.placement[si][0]
-        if not isinstance(st.op, Instruction) or size == 0:
-            continue
-        um.lines.append(CodeLine(index, si, sec, off, size, st.site, st.line.text.strip()))
+    um.lines = code_lines(index, table, listing)
     for name, (sec, val) in syms.symbols.items():
         if sec not in (ABS, UND):
             um.labels[name] = (sec, val)
@@ -136,6 +144,10 @@ class SourceMap:
                     if a is not None:
                         self.bases[(um.unit, sec)] = a - um.labels[name][1]
                         break
+        self.reindex()
+
+    def reindex(self) -> None:
+        """Refaz a busca por endereco a partir de ``bases``."""
         pairs = []
         for um in self.units:
             for cl in um.lines:

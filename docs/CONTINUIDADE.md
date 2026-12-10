@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.52 (2026-12-09)
+Versão do documento: 1.53 (2026-12-10)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -38,6 +38,7 @@ Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplata
 | Novo projeto (P2–P3) | O asmdbg é responsável pela configuração: projeto em branco recém-criado compila no Windows e no Linux sem intervenção do dev. Plataforma: Windows, Linux ou os dois. Linux = só o CMake pronto (elf64, PIE, `.note.GNU-stack`); compilar/rodar no Linux (WSL ou nativo) é do dev; o asmdbg não depura Linux e a UI continua só Windows |
 | Opções do novo projeto | Caixas de seleção (decisão de implementação é do dev): tipo CLI ou GUI (SDL3), arquivo de wrapper C SysV (asm em SysV, wrapper só no Windows), `platform.inc` opcional com ⓘ explicando (o sample traz junto), sample (GUI: janela em branco com as funções SDL básicas no wrapper; sem sample = projeto em branco: só configuração de build e fontes vazios ligados no CMake, nenhum código; decisão do usuário 2026-12-09), main em C ou asm, git init, `asmdbg.toml` |
 | Modelo do novo projeto (P2) | `src/` (GLOB_RECURSE CONFIGURE_DEPENDS), `includes/platform.inc` opcional (EXTCALL, ARG1-4/SHADOW sem wrapper, externs `_sysv` e ponte Win64->SysV com wrapper, `.note.GNU-stack`), `wrapper/wrapper_sysv.c` só no Windows, `LINKER_LANGUAGE C` (link pelo gcc mesmo só com .asm). Sem sample = fontes vazios (em branco). Windows sem `-Fcv8` (o gdb não lê CodeView e o NASM 3.02 já quebrou com ele, S1); Linux com `-g -Fdwarf` e `-z noexecstack` |
+| Depuração de DOS .COM (X1–X3) | Decisão do usuário (2026-12-10, opção B): emulador próprio em Python (CPU 8086/80186 em modo real + BIOS/DOS mínimos), não DOSBox (sem protocolo de depuração remota; o depurador do DOSBox-X é só interativo) nem QEMU+FreeDOS+gdb (gdb não entende modo real, três peças externas). Respeita a regra sem bibliotecas de terceiros e não baixa nada. Mapa linha↔endereço pela listagem do NASM (-f bin) + `[map all]`. Fora do conjunto (386+, x87, INT/função DOS não implementada) a execução para explicando, nunca segue com resultado errado |
 | Visual da UI | Aprovado pelo usuário na sessão 7: direção "E · Outrun+Vetor" do mockup `docs/design/asmdbg Synthwave Layouts v2.html` (synthwave retro-futurista). Pele Outrun (sol listrado animado, logo cromado com reflexo, grade em perspectiva sob o código, linha do horizonte com pulso, linha atual em gradiente magenta→ciano com rastro a cada passo) + registradores em blocos de 2 colunas e coluna própria "Pilha · RSP" em torre por frame, ambos vindos da direção Vetor. Sol reage ao estado (parado / executando / crash / sem processo). Decoração e movimento desligáveis. Implementado no WinForms na U1 (sessão 8) |
 
 ## Ambiente verificado
@@ -86,6 +87,8 @@ asmdbg/
     cprotos/      # F3: leitura de protótipos C via libclang
     report/       # texto, JSON, SARIF
     gdb/          # F5–F6: sessão MI, explicar crash, checagem em runtime
+    dos/          # X1: emulador para depurar .COM: cpu.py (8086/186), machine.py (memória, PSP, BIOS/DOS,
+                  # tela B800, teclado, timer, laço com breakpoints), srcmap.py (listagem -f bin + map)
     ui/           # F7–F8: servidor JSON (asmdbg serve), autodetect, launcher
   ui/AsmdbgUI/    # F7–F8 + U1: UI desktop C#/WinForms .NET 10 (visual synthwave)
     Theme.cs      # tokens do mockup, fontes embutidas, escala DPI, preferências, relógio das animações
@@ -378,6 +381,9 @@ Nada foi alterado no Brick Smash.
 | E3 | Console do programa e "Executar sem depurar": o programa depurado ganha janela de console própria (gdb `set new-console on` no Windows), então `scanf`/`ReadConsoleW` recebem teclado e a saída não se mistura com a do gdb; Ctrl+F5 executa sem gdb (CreateProcess, console próprio, código de saída no log); argumentos e pasta de trabalho por projeto no `asmdbg.toml` e editáveis na UI | Programa de teste que lê uma linha e a ecoa: funciona depurando (com breakpoint depois da leitura) e sem depurar; argumentos e pasta chegam ao programa (teste lê `argv` e o diretório atual) | Concluída (2026-12-04) |
 | E4 | Navegação no código: F12 vai para a definição (label, label local `.x` no escopo certo, `extern`/`global` até a unidade que define, `%define`/`%macro`, `struc` e campo, função C via tabela de protótipos), Shift+F12 lista os usos na aba Busca, Alt+← / Alt+→ voltam e avançam na navegação; vale entre `.asm` e `.c` do projeto | Testes no servidor (símbolos do crashdemo e do corpus: global entre unidades, local homônimo em outra função, campo de struc, macro); harness: F12/Shift+F12/Alt+← no editor | Concluída (2026-12-04) |
 | E5 | Autocompletar e dica de assinatura: lista pintada à mão sob o cursor com símbolos do projeto (labels, globais, externs, struc/campos, macros), mnemônicos, registradores e diretivas NASM, e funções C/SDL/Win32 do índice da documentação (só as bibliotecas que o projeto usa); Tab/Enter aceita, Esc fecha; dentro de `call F`/`F(` mostra a assinatura e o parâmetro atual (ABI do projeto: registrador de cada argumento) | Testes do provedor (filtros por contexto: após `call`, após `[`, campo depois de `.`); harness: digitar, abrir lista, aceitar; tempo de resposta < 50 ms medido no projeto Brick Smash | Concluída (2026-12-04) |
+| X1 | Depuração DOS, núcleo: CPU 8086/186 em Python, máquina DOS (PSP, IVT com stubs, INT 21h de console/arquivos/memória, INT 10h texto e 13h, INT 16h, INT 1Ah, timer com INT 8/1Ch, portas VGA/PIT), tela de texto em B800, teclado com espera bloqueante interrompível, laço com breakpoints/passo; mapa .asm↔endereço do .COM | ULA, shifts, mul/div conferidos contra a CPU real do host (oráculo em C); programas de teste cobrindo DOS/BIOS, ganchos de interrupção, faltas e breakpoint por linha | Concluída (2026-12-10) |
+| X2 | Depuração DOS, sessão e servidor: `DosSession` com a interface que o `server.py` usa (start/cont/step_line/nexti/finish, breakpoints por linha, registradores, memória, pilha de 16 bits, disassembly 8086, explicação de falta); Executar/Depurar/Sem depurar em projeto .COM deixam de ser recusados; saída e teclado do programa pelo protocolo | Testes no servidor: parar em breakpoint de linha, passos, registradores mudando, entrada de teclado, falta explicada com a linha | Planejada |
+| X3 | Depuração DOS, UI: painel de registradores de 16 bits (AX..DI, segmentos, IP, FLAGS de 16 bits), pilha SS:SP em words, janela "Tela DOS" (texto 80x25 com cores e modo 13h) que recebe o teclado | Harness C# + conferência por captura com um programa de texto e um de modo 13h | Planejada |
 | E6 | Recursos menores: lista de projetos recentes (menu e tela inicial), configuração Debug/Release (pasta de build por configuração, flags vindas do CMake), análise ao digitar (o analisador roda no texto do editor ainda não salvo, com atraso após parar de digitar, só na unidade alterada) e recolher blocos (função/label global, `%macro`/`%endmacro`, `struc`, `section`, chaves no C) | Testes de cada item no servidor/harness; análise ao digitar sem travar a digitação (medida no Brick Smash) | Concluída (2026-12-04) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
@@ -407,6 +413,10 @@ ausência de falso positivo das famílias já implementadas.
 - (P1, medido) Toolchain próprio: ~320 MB baixados, ~830 MB instalados (WinLibs sem LLVM 263 MB ->
   773 MB sem cmake/ninja/nasm/doxygen/cppcheck/docs; CMake 54 MB; Ninja e NASM < 3 MB). No CLion
   eram ~1,1 GB.
+- (X1) Emulador DOS: só .COM; 8086/80186 (sem 386+, sem x87, sem modos EGA/VGA planares, sem
+  IRQ de teclado/INT 9, sem som); programas que dependem disso param com a explicação. Velocidade
+  medida ~750 mil instruções/s (Python 3.14): texto e laços curtos rodam na hora, jogos em modo 13h
+  com muito trabalho por quadro ficam lentos.
 - Os casos do corpus marcados "antigo" foram reconstruídos a partir do `git diff` atual do
   Brick Smash e do catálogo da sessão 0, com os nomes da API atual; não são cópias
   literais de um commit.
@@ -454,9 +464,9 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores) e P5 (instalador) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador) e X1 (emulador DOS) concluídas
 
-Próximas fases planejadas: nenhuma. O plano para usar o asmdbg sozinho (sem o CLion) terminou na P5.
+Próximas fases planejadas: X2 (sessão de depuração DOS no servidor) e X3 (UI de 16 bits e tela DOS).
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
 no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem definição).
 
@@ -1639,3 +1649,44 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   .COM) dava SEC002 "dados caem na .text". SEC001/SEC002 descrevem seções de objeto win64/elf64; no
   .COM só BLD001 fica de `check_sections` (`api.COM_SECTION_RULES`). Teste com o fonte no estilo do
   usuário (sem section, `int 0x21`, call/push/pop) abre sem achados; falha sem a correção.
+
+### Sessão 15 — 2026-12-10 — X1 (emulador DOS para depurar .COM: núcleo) — concluída
+- Decisão do usuário: depurar os .COM dentro do asmdbg com um emulador próprio (opção B; DOSBox
+  não tem como ser controlado de fora e QEMU+FreeDOS+gdb sofre com o modo real). Plano em 3 fases
+  (X1 núcleo, X2 sessão/servidor, X3 UI), ver tabela.
+- `asmdbg/dos/cpu.py`: 8086 inteiro + 186 (push imm, imul 3 operandos, shifts com imediato,
+  pusha/popa, enter/leave, bound, ins/outs), detalhes de 286+ em modo real como o DOSBox (contagem
+  de shift em 5 bits, push sp antigo, divisão por zero com CS:IP na própria divisão). 0Fh, 66h,
+  67h, FS/GS, x87 e opcode inválido viram `CpuFault` com a explicação (CS:IP volta para a instrução).
+- `asmdbg/dos/machine.py`: 1 MiB; IVT com stubs em F000:1000+n: vetor ainda no stub é tratado em
+  Python dentro da própria INT (o passo a passo não entra no BIOS); vetor instalado pelo programa
+  desvia de verdade; encadear para o vetor antigo cai no stub e o tratador nativo roda ali (flags
+  aritméticos do tratador voltam ao programa). PSP como o DOS (INT 20h em PSP:0, cauda de comando,
+  ambiente, FCBs), registradores iniciais como o DOSBox. INT 21h: console (01/02/06/07/08/09/0A/0B/0C,
+  TAB expandido), arquivos (3C/3D/3E/3F/40/41/42/44, stdin/stdout por handle), memória (48/49/4A),
+  vetores (25/35), data/hora, versão 5.0, PSP, saída (00/4C/31). INT 10h: modos 00–03 e 13h, cursor,
+  rolagem, 08/09/0A/0E/13, pixel, DAC. INT 16h, INT 1Ah, INT 33h (sem mouse), INT 11/12/15/29. Timer
+  (opcional) com INT 8 -> contador do BIOS -> INT 1Ch do programa. Portas 3DAh (retraço alternando),
+  DAC 3C7/3C8/3C9, PIT, 60h/61h. A tela é a memória B800 (`screen_text`), e todo caractere do DOS/BIOS
+  também vai para `output`/`on_output`. Teclado: `feed_key`/`feed_text`; sem tecla, `run` espera
+  (interrompível por `interrupt()` de outra thread, com a instrução refeita depois) ou, com
+  `blocking_input` falso, volta com "input". A linha do 0Ah guarda o estado entre interrupções.
+  `run(limit)` para em breakpoint (endereços lineares; não no CS:IP inicial), fim, falta, int3,
+  interrupção ou após `limit` instruções.
+- `asmdbg/dos/srcmap.py`: `ComSourceMap` monta de novo o texto do `nasm -E` com `-f bin -l` e um
+  `[map all]` no fim (não muda a numeração); vstart de cada seção e labels vêm do map; endereços
+  lineares (PSP*16 + offset). `gdb/srcmap.py` ganhou `code_lines` e `reindex` (extraídos, sem mudar
+  o comportamento) para os dois mapas usarem o mesmo código.
+- Verificado: tests/test_dos_cpu.py 24 ok. Teste diferencial: `tests/dos_oracle.c` (compilado com o
+  gcc do asmdbg) executa add/or/adc/sbb/and/sub/xor/cmp/inc/dec/neg, os 7 shifts/rotates (contagens
+  0–255) e mul/imul/div/idiv de 8 e 16 bits na CPU real; ~9 mil casos por largura com os mesmos
+  resultados e flags (só os flags que a Intel define). Programas montados com o NASM: hello com
+  código de saída e tela, RET para o PSP, estado inicial, teclado (01/08/0Ah com backspace e linha
+  cheia, INT 16h com scancode), espera de tecla não bloqueante e bloqueante com Parar de outra
+  thread, divisão por zero e overflow parando no div, INT 0 do próprio programa, instruções/funções
+  não suportadas com mensagem, strings/pilha/endereçamento/186, INT 21h encadeado no original,
+  rolagem e funções do INT 10h, arquivos, breakpoint e passo, int3, timer com INT 1Ch, modo 13h e
+  DAC, mapa .asm (labels, .data alinhada, linha no meio da instrução, breakpoint por linha).
+  Velocidade ~750 mil instruções/s. Suíte (sem test_newproject) 1164 ok + 1 pulado.
+- Pendente (X2): o servidor continua recusando executar projeto .COM; a UI ainda não mostra nada
+  disso.
