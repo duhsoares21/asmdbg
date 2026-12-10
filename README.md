@@ -112,3 +112,17 @@ Step:
 O asmdbg marca a linha do `call` antes de compilar. Executando, o programa cai num `movaps` dentro
 de `Render`, e o asmdbg liga o crash de volta a este `call`. O projeto completo está em
 [`examples/crashdemo`](examples/crashdemo).
+
+## Licença
+
+O asmdbg tem **código aberto para estudo**, mas **não é software livre para uso comercial**. Ele é
+distribuído sob a [PolyForm Noncommercial License 1.0.0](LICENSE.md):
+
+- ✅ Usar para estudo, ensino, pesquisa, hobby e projetos pessoais, e em instituições de ensino e
+  organizações sem fins lucrativos.
+- ✅ Ler, modificar e redistribuir o código, com ou sem alterações, mantendo a licença.
+- ❌ Usar, vender ou incorporar o asmdbg em produtos ou serviços comerciais.
+
+O **nome "asmdbg" e o logotipo não estão incluídos na licença**: versões modificadas precisam de
+outro nome e outro logotipo e devem dizer que não são a versão oficial. Detalhes em
+[TRADEMARK.md](TRADEMARK.md). Para licença comercial, abra uma issue.

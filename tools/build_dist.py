@@ -82,6 +82,8 @@ def build(out: Path) -> Path:
     with zipfile.ZipFile(fetch_python(REPO / "build" / "dist-cache")) as z:
         z.extractall(py)
     copy_package(py / "asmdbg")
+    for name in ("LICENSE.md", "TRADEMARK.md"):    # licenca do asmdbg e politica do nome
+        shutil.copyfile(REPO / name, app / name)
     (app / "THIRD-PARTY.txt").write_text(
         "Componentes de terceiros distribuidos com o asmdbg (programas separados, nao bibliotecas do codigo):\n"
         f"- Python {PY_VERSION} embutido (python.org), licenca PSF: python\\LICENSE.txt\n"
