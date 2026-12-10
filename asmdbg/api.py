@@ -48,6 +48,10 @@ def validate_suppress(cfg: ProjectConfig) -> None:
             raise ValueError(f"[suppress] {key!r}: ID desconhecido {sorted(unknown)}")
 
 
+# regras que valem num projeto DOS .COM (alem das de higiene/includes)
+COM_SECTION_RULES = {"BLD001"}
+
+
 def check(config: ProjectConfig, keep_suppressed: bool = False) -> list[Finding]:
     """Analisa o projeto e devolve os achados (ordem: arquivo, linha, id).
 
@@ -72,8 +76,10 @@ def check(config: ProjectConfig, keep_suppressed: bool = False) -> list[Finding]
         # DOS .COM (16 bits): as regras de pilha, ABI, fluxo e memoria descrevem x86-64 (alinhamento de
         # 16 bytes, shadow space, Win64/SysV, fim de funcao sem saber que INT 21h/4Ch encerra). So ficam
         # as que nao dependem de arquitetura: higiene/includes e a montagem real (BLD001 com -f bin).
+        # SEC001/SEC002 tambem ficam de fora: falam das secoes de um objeto win64/elf64 (dados na .text
+        # viram codigo executavel); um .COM e uma imagem crua, onde dados junto do codigo sao o normal.
         findings += check_hygiene(prog, protos)
-        findings += check_sections(prog)
+        findings += [f for f in check_sections(prog) if f.id in COM_SECTION_RULES]
         return _finish(config, findings, keep_suppressed)
     findings += check_stack(prog)
     findings += check_flags(prog)

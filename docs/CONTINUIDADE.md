@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.51 (2026-12-09)
+Versão do documento: 1.52 (2026-12-09)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -413,7 +413,7 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.2.0.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.2.1.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -1635,3 +1635,7 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   interrupções e página de entrada legíveis.
 - Pendência: os arquivos baixados do MS-DOS e do RBIL já estão em %LOCALAPPDATA%\asmdbg\docs\downloads;
   o índice instalado do usuário só ganha as páginas quando ele clicar em "Instalar documentação".
+- Ajuste (0.2.1): projeto .COM do usuário sem `section` (dados depois do código, como é normal num
+  .COM) dava SEC002 "dados caem na .text". SEC001/SEC002 descrevem seções de objeto win64/elf64; no
+  .COM só BLD001 fica de `check_sections` (`api.COM_SECTION_RULES`). Teste com o fonte no estilo do
+  usuário (sem section, `int 0x21`, call/push/pop) abre sem achados; falha sem a correção.

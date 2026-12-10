@@ -364,6 +364,13 @@ def test_dos_com_project(tmp_path, sample, monkeypatch):
     opened = srv.cmd_open(folder=str(o.root))
     assert opened["target"] == "com" and opened["output"] == str(cfg.output) and opened["program"] is None
     assert srv.cmd_check()["findings"] == []
+    # .COM sem 'section': dados junto do codigo sao o normal na imagem crua (antes: SEC002 de win64/elf64)
+    (o.root / "src" / "main.asm").write_text(
+        "bits 16\norg 100h\n\nstart:\n    mov ah, 0x09\n    mov dx, msg\n    int 0x21\n    call print\n"
+        "    mov ax, 0x4C00\n    int 0x21\n\nprint:\n    push bx\n    pop bx\n    ret\n\n"
+        "msg db \"Hello, DOS!\", 13, 10, \"$\"\n", newline="\n")
+    assert srv.cmd_check()["findings"] == []
+    (o.root / "src" / "main.asm").write_text(src, newline="\n")
     for run in (srv.cmd_run, srv.cmd_run_nodebug):
         with pytest.raises(ValueError, match="emulador de DOS"):
             run()
