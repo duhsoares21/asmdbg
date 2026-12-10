@@ -23,7 +23,7 @@ EXCLUDE_FILES = {
     "transcript.html", "teste.txt", "norel.asm", "norel.nopie", "norel.o", "asmdbg.toml",
     "docs/CONTINUIDADE.md", "tools/export_public.py",
 }
-EXCLUDE_DIRS = ("tests/fixtures/bricksmash_c524549/",)
+EXCLUDE_DIRS = ("tests/fixtures/bricksmash_c524549/", "docs/design/")  # mockups mostram o projeto de referencia
 
 # Trocas especificas antes das genericas.
 SPECIFIC = {
@@ -36,6 +36,7 @@ SPECIFIC = {
     ],
     "tests/corpus_lib.py": [("docs/CONTINUIDADE.md, secao Corpus", "docs/REGRAS.md")],
     "asmdbg/cprotos/cparse.py": [(" (ver CONTINUIDADE)", "")],
+    "ui/AsmdbgUI/Theme.cs": [(" (docs/design/asmdbg Synthwave Layouts v2.html)", "")],
     "docs/GUIA.md": [
         ("O `asmdbg.toml` deste repositório é o do Brick Smash (`--root` aponta para a pasta dele).\n", ""),
     ],
