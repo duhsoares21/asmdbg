@@ -59,6 +59,7 @@ class Cpu:
         self.start_ip = 0
         self.seg_ovr: int | None = None
         self.rep = 0                  # 0, 0xF2 (repne) ou 0xF3 (rep/repe)
+        self.last_op = 0              # opcode da ultima instrucao (sem prefixos)
         self.ea_reg: int | None = None
         self.ea_seg = 0
         self.ea_off = 0
@@ -371,6 +372,7 @@ class Cpu:
             elif op != 0xF0:          # lock: sem efeito aqui
                 break
             op = self.fb()
+        self.last_op = op
         self.ops[op](op)
         self.count += 1
 

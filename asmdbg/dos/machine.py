@@ -424,8 +424,9 @@ class Machine:
         with self._cond:
             self._cond.notify_all()
 
-    def run(self, limit: int | None = None, skip_breakpoint: bool = True) -> RunStop:
-        """Executa a partir de CS:IP. ``skip_breakpoint``: nao para num breakpoint no CS:IP inicial."""
+    def run(self, limit: int | None = None, skip_breakpoint: bool = True, until=None) -> RunStop:
+        """Executa a partir de CS:IP. ``skip_breakpoint``: nao para num breakpoint no CS:IP inicial.
+        ``until()``: conferido depois de cada instrucao; verdadeiro para com "step"."""
         if self.exited:
             return RunStop("exited", code=self.exit_code)
         cpu = self.cpu
@@ -447,6 +448,8 @@ class Machine:
                     cpu.step()
                 n += 1
                 if limit is not None and n >= limit:
+                    return RunStop("step")
+                if until is not None and until():
                     return RunStop("step")
                 if not n & 0xFF:
                     if self._stop.is_set():

@@ -338,7 +338,7 @@ def test_new_projects_open_without_findings(tmp_path, toml):
 @pytest.mark.parametrize("sample", [True, False], ids=["exemplo", "branco"])
 def test_dos_com_project(tmp_path, sample, monkeypatch):
     """Tipo DOS .COM: sem CMake/C; 'tools build' so roda o nasm -f bin; analise sem regras de x86-64;
-    executar/depurar recusados com a mensagem do emulador."""
+    executar roda no emulador de DOS do asmdbg."""
     import io
 
     from asmdbg.toolchain import combuild
@@ -362,7 +362,7 @@ def test_dos_com_project(tmp_path, sample, monkeypatch):
         assert data == b""
     srv = Server(out=io.StringIO())
     opened = srv.cmd_open(folder=str(o.root))
-    assert opened["target"] == "com" and opened["output"] == str(cfg.output) and opened["program"] is None
+    assert opened["target"] == "com" and opened["output"] == str(cfg.output) and opened["program"] == str(cfg.output)
     assert srv.cmd_check()["findings"] == []
     # .COM sem 'section': dados junto do codigo sao o normal na imagem crua (antes: SEC002 de win64/elf64)
     (o.root / "src" / "main.asm").write_text(
@@ -371,9 +371,11 @@ def test_dos_com_project(tmp_path, sample, monkeypatch):
         "msg db \"Hello, DOS!\", 13, 10, \"$\"\n", newline="\n")
     assert srv.cmd_check()["findings"] == []
     (o.root / "src" / "main.asm").write_text(src, newline="\n")
-    for run in (srv.cmd_run, srv.cmd_run_nodebug):
-        with pytest.raises(ValueError, match="emulador de DOS"):
-            run()
+    # X2: o .COM roda no emulador do asmdbg (antes: recusado)
+    res = srv.cmd_run()
+    assert res["exited"] and res["exit_code"] == 0, res
+    assert "".join(srv.session.stdout) == ("Ola do DOS!\r\n" if sample else "")
+    srv._close_session()
     # erro de montagem: o build falha sem deixar .COM e o analisador ja acusa ao salvar (BLD001 com -f bin)
     (o.root / "src" / "main.asm").write_text(src + "    movx ax, bx\n", newline="\n")
     bad_line = (src + "    movx ax, bx\n").count("\n")

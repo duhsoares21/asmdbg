@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.53 (2026-12-10)
+Versão do documento: 1.54 (2026-12-10)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -89,6 +89,7 @@ asmdbg/
     gdb/          # F5–F6: sessão MI, explicar crash, checagem em runtime
     dos/          # X1: emulador para depurar .COM: cpu.py (8086/186), machine.py (memória, PSP, BIOS/DOS,
                   # tela B800, teclado, timer, laço com breakpoints), srcmap.py (listagem -f bin + map)
+                  # X2: disasm.py (8086/186), session.py (DosSession: a interface da sessão do gdb)
     ui/           # F7–F8: servidor JSON (asmdbg serve), autodetect, launcher
   ui/AsmdbgUI/    # F7–F8 + U1: UI desktop C#/WinForms .NET 10 (visual synthwave)
     Theme.cs      # tokens do mockup, fontes embutidas, escala DPI, preferências, relógio das animações
@@ -382,7 +383,7 @@ Nada foi alterado no Brick Smash.
 | E4 | Navegação no código: F12 vai para a definição (label, label local `.x` no escopo certo, `extern`/`global` até a unidade que define, `%define`/`%macro`, `struc` e campo, função C via tabela de protótipos), Shift+F12 lista os usos na aba Busca, Alt+← / Alt+→ voltam e avançam na navegação; vale entre `.asm` e `.c` do projeto | Testes no servidor (símbolos do crashdemo e do corpus: global entre unidades, local homônimo em outra função, campo de struc, macro); harness: F12/Shift+F12/Alt+← no editor | Concluída (2026-12-04) |
 | E5 | Autocompletar e dica de assinatura: lista pintada à mão sob o cursor com símbolos do projeto (labels, globais, externs, struc/campos, macros), mnemônicos, registradores e diretivas NASM, e funções C/SDL/Win32 do índice da documentação (só as bibliotecas que o projeto usa); Tab/Enter aceita, Esc fecha; dentro de `call F`/`F(` mostra a assinatura e o parâmetro atual (ABI do projeto: registrador de cada argumento) | Testes do provedor (filtros por contexto: após `call`, após `[`, campo depois de `.`); harness: digitar, abrir lista, aceitar; tempo de resposta < 50 ms medido no projeto Brick Smash | Concluída (2026-12-04) |
 | X1 | Depuração DOS, núcleo: CPU 8086/186 em Python, máquina DOS (PSP, IVT com stubs, INT 21h de console/arquivos/memória, INT 10h texto e 13h, INT 16h, INT 1Ah, timer com INT 8/1Ch, portas VGA/PIT), tela de texto em B800, teclado com espera bloqueante interrompível, laço com breakpoints/passo; mapa .asm↔endereço do .COM | ULA, shifts, mul/div conferidos contra a CPU real do host (oráculo em C); programas de teste cobrindo DOS/BIOS, ganchos de interrupção, faltas e breakpoint por linha | Concluída (2026-12-10) |
-| X2 | Depuração DOS, sessão e servidor: `DosSession` com a interface que o `server.py` usa (start/cont/step_line/nexti/finish, breakpoints por linha, registradores, memória, pilha de 16 bits, disassembly 8086, explicação de falta); Executar/Depurar/Sem depurar em projeto .COM deixam de ser recusados; saída e teclado do programa pelo protocolo | Testes no servidor: parar em breakpoint de linha, passos, registradores mudando, entrada de teclado, falta explicada com a linha | Planejada |
+| X2 | Depuração DOS, sessão e servidor: `DosSession` com a interface que o `server.py` usa (start/cont/step_line/nexti/finish, breakpoints por linha, registradores, memória, pilha de 16 bits, disassembly 8086, explicação de falta); Executar/Depurar/Sem depurar em projeto .COM deixam de ser recusados; saída e teclado do programa pelo protocolo | Testes no servidor: parar em breakpoint de linha, passos, registradores mudando, entrada de teclado, falta explicada com a linha | Concluída (2026-12-10) |
 | X3 | Depuração DOS, UI: painel de registradores de 16 bits (AX..DI, segmentos, IP, FLAGS de 16 bits), pilha SS:SP em words, janela "Tela DOS" (texto 80x25 com cores e modo 13h) que recebe o teclado | Harness C# + conferência por captura com um programa de texto e um de modo 13h | Planejada |
 | E6 | Recursos menores: lista de projetos recentes (menu e tela inicial), configuração Debug/Release (pasta de build por configuração, flags vindas do CMake), análise ao digitar (o analisador roda no texto do editor ainda não salvo, com atraso após parar de digitar, só na unidade alterada) e recolher blocos (função/label global, `%macro`/`%endmacro`, `struc`, `section`, chaves no C) | Testes de cada item no servidor/harness; análise ao digitar sem travar a digitação (medida no Brick Smash) | Concluída (2026-12-04) |
 
@@ -464,9 +465,9 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador) e X1 (emulador DOS) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1 (emulador DOS) e X2 (sessão de depuração DOS no servidor) concluídas
 
-Próximas fases planejadas: X2 (sessão de depuração DOS no servidor) e X3 (UI de 16 bits e tela DOS).
+Próximas fases planejadas: X3 (UI de 16 bits e tela DOS).
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
 no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem definição).
 
@@ -1690,3 +1691,32 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   Velocidade ~750 mil instruções/s. Suíte (sem test_newproject) 1164 ok + 1 pulado.
 - Pendente (X2): o servidor continua recusando executar projeto .COM; a UI ainda não mostra nada
   disso.
+
+### Sessão 15 (cont.) — 2026-12-10 — X2 (sessão de depuração DOS no servidor) — concluída
+- `asmdbg/dos/disasm.py`: disassembler 8086/186 (sintaxe NASM, números 0x..), com o tipo da instrução
+  (call/int/ret/jmp/jcc/loop/string) para o "passar por cima".
+- `asmdbg/dos/session.py`: `DosSession` com a interface da `Session` do gdb que o servidor usa. Paradas no
+  mesmo `Stop` (breakpoint-hit, end-stepping-range, exited*, signal-received: SIGFPE na divisão,
+  SIGILL nas outras faltas, SIGTRAP no int3, SIGINT no Pausar). Breakpoint por arquivo:linha (linha sem
+  instrução = erro, como no gdb), `*endereço` ou label. `nexti` executa call/int inteiros (até a
+  instrução seguinte com SP de volta); `finish` roda até um ret/retf/iret que deixe SP acima do atual
+  (`Machine.run(until=...)`, `Cpu.last_op`); passo por linha do .asm. Pilha de chamadas: palavras da
+  pilha que são retorno de um `call` mapeado, mais o frame "DOS" do 0000 inicial; `stack_words` com
+  SS:SP e papel de cada palavra. `explain` com a linha, a instrução e uma dica por tipo de falta.
+  Saída do programa em eventos `output` (por linha, 512 caracteres ou a cada 0,1 s rodando) e
+  `dos_input` (esperando tecla ou não).
+- Servidor: projeto .COM agora tem `program` = saída do build; `_ensure_session` cria a `DosSession`;
+  `state` devolve `arch: "x86-16"`, os 14 registradores (ax..di, sp, cs/ds/es/ss, ip, flags), `cs_ip`,
+  `sp` e a pilha em words (`rsp` nulo); `explain` usa a da sessão DOS; Executar sem depurar roda o
+  emulador numa thread (`program_started`/`program_exited` com `dos: true`; falta vem com a
+  explicação). Comandos novos atendidos na hora: `dos_key` (texto, Enter = \n, ou tecla especial
+  up/down/f1/esc...) e `dos_screen` (texto + células base64 do B800, cursor; no modo 13h, pixels e
+  paleta com `pixels: true`). Console do gdb, alinhamento e anexar recusam com mensagem.
+- A UI ainda trata projeto .COM como "só compila" (X3).
+- Verificado: tests/test_dos_session.py 9 ok (breakpoint de linha com teclado digitado durante o run,
+  registradores e "changed", disassembly com a linha atual, step para dentro do call, pilha com frames e
+  notas, finish, next por cima do call, saída com o código; símbolo/memória/evaluate; divisão por zero
+  explicada na linha com frames; Pausar num laço e tela B800; sem depurar com teclado e com falta; linha
+  sem código no log; protocolo JSON de ponta a ponta com `dos_key` durante o `run`; tamanhos do
+  disassembler iguais à listagem do NASM em 47 formas de instrução e textos). test_newproject: o
+  projeto .COM (com e sem exemplo) agora executa pelo servidor. Suíte inteira 1221 ok + 1 pulado.

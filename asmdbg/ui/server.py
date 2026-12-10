@@ -24,7 +24,7 @@ from asmdbg.config import (SUPPRESS_FILE, ProjectConfig, merge_suppress, read_lo
 EXEC_CMDS = {"run", "start", "cont", "step", "next", "stepi", "nexti", "finish", "align_check"}
 # so leitura e independentes do gdb: atendidos na hora, mesmo com o programa rodando
 INLINE_CMDS = {"interrupt", "docs_status", "docs_search", "docs_page", "docs_lookup", "tools_status",
-               "run_nodebug", "run_settings", "completions", "signature"}
+               "run_nodebug", "run_settings", "completions", "signature", "dos_key", "dos_screen"}
 
 
 def _new_console() -> bool:
@@ -43,6 +43,7 @@ class Server:
         self.config: ProjectConfig | None = None
         self.session = None
         self.nodebug_host = None  # console_host do "Executar sem depurar" (segura o console ate uma tecla)
+        self.nodebug_dos = None   # DosSession do "Executar sem depurar" de um projeto .COM
         self.program: Path | None = None
         self.args: list[str] = []
         self.breakpoints: dict[str, dict] = {}  # id -> {file, line, gdb}
@@ -178,7 +179,8 @@ class Server:
 
             info["target"] = "com"
             info["output"] = str(com_output(self.config)) if self.config.sources else None
-            self.program = None              # DOS .COM: o asmdbg so compila, nao executa
+            # DOS .COM: roda no emulador do asmdbg (asmdbg/dos); o programa e a saida do build
+            self.program = com_output(self.config) if self.config.sources else None
         if self.config is not None:
             from asmdbg.analysis.program import Program
             from asmdbg.frontend.symbols import load_unit
@@ -390,11 +392,25 @@ class Server:
         return out
 
     # ------------------------------------------------------------ sessao
+    def _is_com(self) -> bool:
+        return self.config is not None and self.config.is_com
+
+    def _dos(self):
+        """Sessao DOS ativa (None se a sessao for do gdb)."""
+        s = self.session
+        return s if getattr(s, "kind", "") == "dos" else None
+
     def _ensure_session(self):
         from asmdbg.gdb.session import Session
 
+        if self.session is None and self._is_com():
+            from asmdbg.dos.session import DosSession
+
+            if self.program is None:
+                raise ValueError("projeto .COM sem 'sources' no asmdbg.toml")
+            self.session = DosSession(self.program, self._run_args(), cwd=self._run_cwd(), config=self.config)
+            self.session.on_event = self._send
         if self.session is None:
-            self._refuse_com()
             if self.program is None:
                 raise ValueError("escolha o executavel (Abrir executavel)")
             self.session = Session(self.program, self._run_args(), cwd=self._run_cwd(), config=self.config,
@@ -403,9 +419,78 @@ class Server:
         return self.session
 
     # ------------------------------------------------------------ execucao do programa (E3)
-    def _refuse_com(self) -> None:
-        if self.config is not None and self.config.is_com:
-            raise ValueError("projeto DOS .COM: o asmdbg so compila; execute o .COM num emulador de DOS (ex.: DOSBox)")
+    def _refuse_dos(self, what: str) -> None:
+        if self._is_com():
+            raise ValueError(f"{what} nao existe na depuracao de DOS (.COM)")
+
+    def _run_nodebug_dos(self) -> dict:
+        """'Executar sem depurar' de um .COM: o emulador roda numa thread, sem breakpoints."""
+        from asmdbg.dos.session import DosSession
+
+        if self.program is None:
+            raise ValueError("projeto .COM sem 'sources' no asmdbg.toml")
+        old = self.nodebug_dos
+        if old is not None:
+            old.close()
+        s = DosSession(self.program, self._run_args(), cwd=self._run_cwd())
+        s.on_event = self._send
+        s.start()
+        self.nodebug_dos = s
+        self._send({"event": "program_started", "pid": 0, "program": str(self.program), "dos": True})
+
+        def run() -> None:
+            st = s.cont()
+            ev = {"event": "program_exited", "pid": 0, "dos": True}
+            if st.exited:
+                code = st.exit_code or 0
+                ev.update({"code": code, "hex": f"0x{code:02X}"})
+            else:
+                fault = s.last_fault
+                ev.update({"code": None, "hex": "", "reason": st.reason, "signal": st.signal,
+                           "message": (fault.message if fault else st.meaning) or ""})
+                if st.signal != "SIGINT":
+                    try:
+                        ev["explanation"] = s.explain()["text"]
+                    except Exception:  # noqa: BLE001
+                        pass
+            self._send(ev)
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"pid": 0, "cwd": str(s.cwd), "args": self._run_args(), "dos": True}
+
+    def _dos_target(self):
+        """Maquina que recebe teclado/tela: a sessao de depuracao DOS ou a do 'sem depurar'."""
+        s = self._dos()
+        if s is not None and s.machine is not None:
+            return s
+        s = self.nodebug_dos
+        if s is not None and s.machine is not None:
+            return s
+        raise ValueError("nenhum programa DOS em execucao")
+
+    def cmd_dos_key(self, text: str = "", key: str | None = None) -> dict:
+        """Teclado do programa DOS: texto (Enter = \\n) e/ou uma tecla especial (up, f1, esc...)."""
+        self._dos_target().feed_keys(text, key)
+        return {}
+
+    def cmd_dos_screen(self, pixels: bool = False) -> dict:
+        """Tela do programa DOS: texto (caracteres e atributos) ou, no modo 13h, os pixels e a paleta."""
+        import base64
+
+        m = self._dos_target().machine
+        row, col = m.cursor()
+        res = {"mode": m.video_mode, "cursor": [row, col], "waiting_input": m.waiting_input}
+        if m.video_mode == 0x13:
+            res.update({"width": 320, "height": 200})
+            if pixels:
+                res["pixels"] = base64.b64encode(m.read(0xA0000, 64000)).decode("ascii")
+                res["palette"] = [list(c) for c in m.dac]
+        else:
+            cols, rows = m.columns, m.rows
+            raw = m.read(0xB8000, cols * rows * 2)
+            res.update({"cols": cols, "rows": rows, "text": m.screen_text(),
+                        "cells": base64.b64encode(raw).decode("ascii")})
+        return res
 
     def _run_args(self) -> list[str]:
         if self.args:
@@ -460,7 +545,8 @@ class Server:
 
         from asmdbg.toolchain import resolve
 
-        self._refuse_com()
+        if self._is_com():
+            return self._run_nodebug_dos()
         if self.program is None:
             raise ValueError("escolha o executavel (Abrir executavel)")
         cwd = self._run_cwd() or self.program.parent
@@ -518,6 +604,9 @@ class Server:
             self._send({"event": "running"})
 
     def _close_session(self) -> None:
+        if self.nodebug_dos is not None:
+            self.nodebug_dos.close()
+            self.nodebug_dos = None
         if self.session is not None:
             try:
                 self.session.close()
@@ -637,6 +726,7 @@ class Server:
     def cmd_align_check(self) -> dict:
         from asmdbg.gdb.aligncheck import AlignmentChecker
 
+        self._refuse_dos("a checagem de alinhamento")
         self._close_session()
         s = self._ensure_session()
         checker = AlignmentChecker(s)
@@ -650,6 +740,7 @@ class Server:
         return res
 
     def cmd_attach(self, pid: int) -> dict:
+        self._refuse_dos("anexar a um processo")
         s = self._ensure_session()
         s.mi.command(f"-target-attach {int(pid)}")
         st = s.wait_stop(30)
@@ -663,6 +754,8 @@ class Server:
         s = self.session
         if s is None or s.state in ("idle", "exited"):
             return {"running": False}
+        if getattr(s, "kind", "") == "dos":
+            return self._dos_state(s)
         regs = s.registers()
         names = ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13",
                  "r14", "r15", "rip", "eflags"]
@@ -713,6 +806,36 @@ class Server:
                 "disassembly": disasm, "rsp": rsp, "rsp_mod16": (rsp % 16) if rsp is not None else None,
                 "stack": self.stack_view(rsp, frames) if rsp is not None else []}
 
+    def _dos_state(self, s) -> dict:
+        """Estado de um .COM parado: registradores de 16 bits, pilha SS:SP em words, CS:IP."""
+        from asmdbg.dos.session import REGISTERS
+
+        regs = s.registers()
+        reg_list = [{"name": n, "value": regs[n], "changed": n in self.prev_regs and self.prev_regs[n] != regs[n]}
+                    for n in REGISTERS]
+        self.prev_regs = regs
+        pc = s.pc()
+        loc = None
+        cl = s.asm_line(pc)
+        if cl is not None:
+            loc = {"file": str(cl.site.file), "line": cl.site.line, "text": cl.text, "asm": True}
+        frames = []
+        for f in s.full_backtrace(32):
+            fr = {"level": f.level, "addr": f.addr, "func": f.func, "where": f.where()}
+            if f.asm is not None:
+                fr.update({"file": str(f.asm.site.file), "line": f.asm.site.line})
+            frames.append(fr)
+        disasm = []
+        for a, txt in s.disassemble(max(pc - 32, 0), pc + 48):
+            al = s.asm_line(a)
+            disasm.append({"addr": a, "text": txt, "current": a == pc,
+                           "src": f"{al.site.file.name}:{al.site.line}" if al else ""})
+        sp = regs["sp"]
+        return {"running": True, "arch": "x86-16", "misaligned": False, "registers": reg_list, "xmm": [], "pc": pc,
+                "cs_ip": f"{regs['cs']:04X}:{regs['ip']:04X}", "location": loc, "frames": frames,
+                "disassembly": disasm, "rsp": None, "rsp_mod16": None, "sp": sp,
+                "stack": [w | {"frame": "", "aligned16": False} for w in s.stack_words()]}
+
     def stack_view(self, rsp: int, frames: list[dict], qwords: int = 24) -> list[dict]:
         """Pilha visual: qwords a partir de RSP, com alinhamento e enderecos de retorno."""
         s = self.session
@@ -742,6 +865,8 @@ class Server:
         s = self.session
         if s is None or s.last_stop is None:
             raise ValueError("nada para explicar")
+        if getattr(s, "kind", "") == "dos":
+            return s.explain()
         ex = explain(s, s.last_stop)
         return {"text": ex.text(), "cause": ex.cause, "address": ex.address, "instruction": ex.instruction,
                 "findings": [_loc(f) | {"id": f.id} for f in ex.related_findings]}
@@ -803,6 +928,7 @@ class Server:
         return {"value": s.evaluate(expr)}
 
     def cmd_console(self, command: str) -> dict:
+        self._refuse_dos("o console do gdb")
         s = self._ensure_session()
         return {"text": s.mi.console_command(command)}
 
