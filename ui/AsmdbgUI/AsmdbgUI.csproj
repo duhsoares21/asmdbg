@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyTitle>asmdbg - depurador NASM + C</AssemblyTitle>
+    <RootNamespace>AsmdbgUI</RootNamespace>
+    <Version>0.3.0</Version>
+    <ApplicationIcon>asmdbg.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AsmdbgUI.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Fontes OFL embutidas (licencas em Fonts/*OFL*) -->
+    <EmbeddedResource Include="Fonts\*.ttf" LogicalName="Fonts.%(Filename)%(Extension)" />
+    <None Include="Fonts\*OFL*" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="asmdbg.ico" LogicalName="asmdbg.ico" />
+  </ItemGroup>
+
+</Project>

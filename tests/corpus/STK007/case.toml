@@ -1,0 +1,14 @@
+id = "STK007"
+title = "escrita sobrescreve endereco de retorno salvo"
+origin = """Projeto real, versao antiga de powerup.asm: o argumento de Initialize_Orb era escrito sobre o endereco de retorno de State_Machine (reconstrucao sintetica)."""
+notes = """Escrita via [rsp+k] ou [rbp+k] que, com a profundidade rastreada, cobre os 8 bytes do retorno."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

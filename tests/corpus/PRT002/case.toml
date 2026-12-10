@@ -1,0 +1,30 @@
+id = "PRT002"
+title = "nivel de ponteiro trocado (valor vs endereco)"
+origin = """Projeto real: (1) src/HUD.asm InitText com 'mov rdi, [renderer]' enquanto o
+wrapper TTF_CreateRendererTextEngine_sysv recebe SDL_Renderer**; (2) estado antigo de
+src/score.asm com 'lea rdi, [ScoreValueOutput]' onde UpdateText repassa um TTF_Text*."""
+notes = """Tipo do conteudo de um simbolo inferido pelos usos: lea [renderer] passado em
+SDL_Renderer** => renderer guarda SDL_Renderer*; 'mov [ScoreValueOutput], rax' apos
+TTF_CreateText_sysv => guarda TTF_Text*. Parametro repassado intacto por uma funcao asm
+(UpdateText: rdi -> TTF_SetTextString_sysv) herda o tipo; o achado vai para o call site
+que criou o valor errado."""
+
+[project]
+entry_points = ["CreateWindow", "InitText", "CreateScore", "UpdateScore"]
+default_abi = "win64"
+internal_abi = "sysv"
+c_sources = ["../_shared/wrapper_sysv.c"]
+abi_rule = [{ match = "*_sysv", abi = "sysv" }]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]
+
+[project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
+"*bad.asm:TTF_Text" = "RES002"
+"*bad.asm:TTF_TextEngine" = "RES002"
+"*good.asm:TTF_Text" = "RES002"
+"*good.asm:TTF_TextEngine" = "RES002"
+"*.asm:.rodata" = "SEC001"

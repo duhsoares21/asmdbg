@@ -1,0 +1,15 @@
+id = "ABI003"
+title = "direction flag ativo em call ou retorno"
+origin = """Caso sintetico: copia para tras com std/rep movsb sem cld antes do call."""
+notes = """Vale para call, ret e tail call. popf deixa DF desconhecido (nao acusa); depois de um call o DF volta limpo."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+known_externs = ["consume"]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

@@ -1,0 +1,25 @@
+id = "SEC001"
+title = "seção desconhecida no win64 vira seção de código"
+origin = """Projeto real (2026-11-30): section .rodata em audio/HUD/main_menu/score/window.asm. No
+win64 o NASM so conhece .text/.data/.rdata/.bss/.pdata/.xdata; .rodata recebe as flags de
+codigo (0x60500020) e, junto com dados de include na .text, derrubou o NASM com -F cv8 (BLD001)."""
+notes = """Sintetico. good: .rdata; good_ifdef: %ifdef WIN32 .rdata / %else .rodata (o projeto
+tambem compila em elf64, onde .rodata e o nome certo); good_attr: o nome com atributo rdata."""
+
+[project]
+format = "win64"
+defines = ["WIN32"]
+default_abi = "win64"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]
+
+[variants.good_ifdef]
+files = ["good_ifdef.asm"]
+
+[variants.good_attr]
+files = ["good_attr.asm"]

@@ -1,0 +1,44 @@
+id = "STK001"
+title = "call com RSP desalinhado (cadeia interprocedural completa)"
+origin = """Projeto real, versao antiga (antes do commit c524549 + correcoes locais):
+GameLoop -> Process_Orb -> Orb_Tile_Collision -> AddScore -> ... -> chamada TTF
+com RSP desalinhado (crash no harfbuzz). Reconstruido com os nomes da API atual
+(UpdateScore/UpdateText/TTF_SetTextString_sysv no lugar de CreateText/TTF_RenderText)."""
+notes = """Orb_Tile_Collision chama AddScore sem 'sub rsp, 8': dali para baixo todas as
+funcoes fazem o ajuste 'correto' e mesmo assim chegam desalinhadas nas chamadas externas.
+GameLoop -> Process_Orb tambem esta desalinhado, mas Process_Orb compensa (STK002).
+origin = o call onde o desalinhamento foi introduzido sem compensacao."""
+
+[project]
+entry_points = ["GameLoop"]
+default_abi = "win64"
+internal_abi = "sysv"
+include_dirs = ["../_shared"]
+c_sources = ["../_shared/wrapper_sysv.c"]
+abi_rule = [{ match = "*_sysv", abi = "sysv" }, { match = "IntToString", abi = "sysv" }]
+
+[variants.bad]
+files = ["bad/game.asm", "bad/orb.asm", "bad/score.asm", "bad/hud.asm"]
+
+[[variants.bad.detail]]
+label = "crash"
+id = "STK001"
+chain = ["GameLoop", "Process_Orb", "Orb_Tile_Collision", "AddScore", "UpdateScore", "UpdateText", "TTF_SetTextString_sysv"]
+origin = "origin"
+
+[[variants.bad.detail]]
+label = "int"
+id = "STK001"
+chain = ["GameLoop", "Process_Orb", "Orb_Tile_Collision", "AddScore", "UpdateScore", "IntToString"]
+origin = "origin"
+
+[[variants.bad.detail]]
+label = "accident"
+id = "STK002"
+related = ["compensates"]
+
+[variants.good]
+files = ["good/game.asm", "good/orb.asm", "good/score.asm", "good/hud.asm"]
+
+[project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
+"*game.asm:edi" = "REG001"

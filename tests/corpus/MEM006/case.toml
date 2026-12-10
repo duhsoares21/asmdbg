@@ -1,0 +1,13 @@
+id = "MEM006"
+title = "acesso indexado excede o stride do elemento"
+origin = "Caso sintético genérico de array de dd com índice calculado por imul."
+notes = "A largura do operando é comparada ao stride comprovado; o registrador de índice não determina o tamanho do dado."
+
+[project]
+default_abi = "win64"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

@@ -1,0 +1,22 @@
+id = "STK005"
+title = "call Win64 sem shadow space (32 bytes)"
+origin = """Sem ocorrencia no projeto real (o projeto so chama SysV via wrappers). Sintetico:
+PrintError chamando SDL_Log direto pela ABI Win64, com o alinhamento certo mas sem
+reservar os 32 bytes de shadow space."""
+notes = """Exige >= 32 bytes reservados por sub rsp (ou equivalente) depois do ultimo push,
+no momento de um call cujo destino segue Win64."""
+
+[project]
+entry_points = ["PrintError"]
+default_abi = "win64"
+internal_abi = "sysv"
+c_sources = ["../_shared/wrapper_sysv.c"]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]
+
+[project.suppress]  # artefato do recorte: section .rodata copiada do projeto de origem (SEC001 tem caso proprio)
+"*.asm:.rodata" = "SEC001"

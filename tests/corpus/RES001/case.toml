@@ -1,0 +1,15 @@
+id = "RES001"
+title = "resultado de função falível ignorado ou usado sem verificação"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """Ponteiro de um construtor (pode ser NULL) passado adiante sem teste, ou descartado."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+c_sources = ["api.c"]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

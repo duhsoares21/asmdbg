@@ -1,0 +1,804 @@
+using System.ComponentModel;
+using System.Drawing.Drawing2D;
+using System.Reflection;
+
+namespace AsmdbgUI;
+
+/// <summary>Botao da barra superior (.btn dentro de .grp).</summary>
+public sealed class BarButton
+{
+    public BarButton(string icon, string label, string tip, Func<Task> action, string kbd = "", int labelPriority = 1, bool prime = false)
+    {
+        Icon = icon; Label = label; Tip = tip; Action = action; Kbd = kbd; LabelPriority = labelPriority; Prime = prime;
+    }
+    public string Icon { get; set; }
+    public string Label { get; set; }
+    public string Tip { get; set; }
+    public string Kbd { get; set; }
+    public Func<Task> Action { get; }
+    /// <summary>0 = so icone; maior = rotulo mantido por mais tempo quando falta espaco.</summary>
+    public int LabelPriority { get; }
+    public bool Prime { get; }
+    public bool Enabled { get; set; } = true;
+    internal Rectangle Bounds;
+    internal bool ShowLabel, ShowKbd;
+}
+
+/// <summary>Barra superior Outrun: sol listrado, logo cromado, grupos de botoes, pilula de estado e horizonte.</summary>
+public sealed class TopBar : NeonControl
+{
+    private readonly List<List<BarButton>> _groups = [];
+    private readonly List<Rectangle> _groupRects = [];
+    private RunState _state = RunState.None;
+    private Rectangle _sun, _logo, _pill;
+    private GraphicsPath? _logoPath;
+    private BarButton? _hover, _down;
+    private readonly ToolTip _tip = Theme.MakeToolTip();
+    private string? _tipText;
+    private bool _layoutDirty = true;
+    private int _tick;
+
+    public TopBar()
+    {
+        BackColor = Color.Transparent;
+        Theme.OnTick(OnTick);
+        Disposed += (_, _) => Theme.OffTick(OnTick);
+        Theme.SettingsChanged += OnSettings;
+        Disposed += (_, _) => Theme.SettingsChanged -= OnSettings;
+    }
+
+    private void OnSettings() { _layoutDirty = true; Invalidate(); }
+
+    /// <summary>Altura do conteudo (linha "top" do grid); o controle e um pouco mais alto para o horizonte.</summary>
+    public static int BarH => Theme.S(54);
+    public event Action<BarButton>? ButtonClicked;
+
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public RunState State { get => _state; set { if (_state != value) { _state = value; _layoutDirty = true; Invalidate(); } } }
+
+    public void SetGroups(IEnumerable<IEnumerable<BarButton>> groups)
+    {
+        _groups.Clear();
+        foreach (var g in groups) _groups.Add(g.ToList());
+        _layoutDirty = true;
+        Invalidate();
+    }
+
+    public void Refresh(bool relayout = false) { if (relayout) _layoutDirty = true; Invalidate(); }
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); _layoutDirty = true; }
+
+    private static string StateText(RunState s) => s switch
+    {
+        RunState.Stopped => "PARADO",
+        RunState.Running => "EXECUTANDO",
+        RunState.Crash => "CRASH",
+        _ => "SEM PROCESSO",
+    };
+
+    private static Font IconFont => Theme.Icon;
+
+    private int ButtonWidth(BarButton b, bool label, bool kbd)
+    {
+        int w = Theme.S(label ? 20 : 18) + Theme.Measure(b.Icon, IconFont).Width;
+        if (label && b.Label.Length > 0) w += Theme.S(6) + Theme.Measure(b.Label, Theme.UiSmall).Width;
+        if (label && kbd && b.Kbd.Length > 0) w += Theme.S(6) + Theme.Measure(b.Kbd, Theme.UiTiny).Width + Theme.S(6);
+        return w;
+    }
+
+    private void DoLayout()
+    {
+        _layoutDirty = false;
+        int cy = BarH / 2;
+        int x = Theme.S(4);
+        if (Theme.Decoration)
+        {
+            _sun = new Rectangle(x + Theme.S(6), cy - Theme.S(21), Theme.S(42), Theme.S(42));
+            x = _sun.Right;
+        }
+        else _sun = Rectangle.Empty;
+        // logo: Orbitron Black 22px, letter-spacing .16em, italico por cisalhamento
+        _logoPath?.Dispose();
+        _logoPath = new GraphicsPath();
+        float size = Theme.Sf(22);
+        float lx = x + Theme.S(4) + Theme.S(4), sp = size * 0.16f;
+        using (var fmt = StringFormat.GenericTypographic)
+        {
+            foreach (char ch in "ASMDBG")
+            {
+                using var gp = new GraphicsPath();
+                gp.AddString(ch.ToString(), Theme.LogoFamily, (int)FontStyle.Regular, size, new PointF(lx, 0), fmt);
+                var b = gp.GetBounds();
+                _logoPath.AddPath(gp, false);
+                lx = Math.Max(lx + size * 0.5f, b.Right) + sp;
+            }
+        }
+        var lb = _logoPath.GetBounds();
+        using (var m = new Matrix())
+        {
+            m.Translate(0, cy - (lb.Top + lb.Height / 2));
+            _logoPath.Transform(m);
+        }
+        lb = _logoPath.GetBounds();
+        using (var shear = new Matrix(1, 0, -0.2f, 1, 0.2f * (lb.Top + lb.Height / 2), 0)) _logoPath.Transform(shear);
+        lb = _logoPath.GetBounds();
+        _logo = Rectangle.Inflate(Rectangle.Ceiling(lb), Theme.S(8), Theme.S(6));
+        x = (int)lb.Right + Theme.S(14);
+        // pilula de estado a direita
+        int pw = Theme.SpacedWidth(StateText(_state), Theme.State, 0.1) + Theme.S(24) + Theme.S(16);
+        _pill = new Rectangle(Width - Theme.S(4) - pw, cy - Theme.S(16), pw, Theme.S(32));
+        // grupos de botoes; sem espaco: tira atalhos, depois rotulos (menor prioridade primeiro)
+        int avail = _pill.X - Theme.S(12) - x;
+        int maxPri = _groups.SelectMany(g => g).Select(b => b.LabelPriority).DefaultIfEmpty(0).Max();
+        bool kbd = true;
+        int threshold = 0;
+        int Total()
+        {
+            int t = 0;
+            foreach (var g in _groups)
+                t += Theme.S(8) + g.Sum(b => ButtonWidth(b, b.LabelPriority > threshold, kbd)) + Theme.S(2) * (g.Count - 1) + Theme.S(6);
+            return t;
+        }
+        while (Total() > avail)
+        {
+            if (kbd) kbd = false;
+            else if (threshold < maxPri) threshold++;
+            else break;
+        }
+        _groupRects.Clear();
+        int gh = Theme.S(38);
+        foreach (var g in _groups)
+        {
+            int gx = x;
+            x += Theme.S(4);
+            foreach (var b in g)
+            {
+                b.ShowLabel = b.LabelPriority > threshold && b.Label.Length > 0;
+                b.ShowKbd = b.ShowLabel && kbd && b.Kbd.Length > 0;
+                int w = ButtonWidth(b, b.ShowLabel, b.ShowKbd);
+                b.Bounds = new Rectangle(x, cy - Theme.S(15), w, Theme.S(30));
+                x += w + Theme.S(2);
+            }
+            x += Theme.S(2);
+            _groupRects.Add(new Rectangle(gx, cy - gh / 2, x - gx, gh));
+            x += Theme.S(6);
+        }
+    }
+
+    private double SunPeriod => _state == RunState.Running ? 0.35 : 1.6;
+    private double GlowPeriod => _state switch { RunState.Running => 1, RunState.Crash => 0.5, _ => 4 };
+
+    private void OnTick()
+    {
+        if (!Visible) return;
+        _tick++;
+        // parado o sol anda devagar (5 px/s): 15 quadros/s bastam; executando, 30
+        bool sunFrame = _state == RunState.Running || (_tick & 1) == 0;
+        if (Theme.Decoration && !_sun.IsEmpty && _state != RunState.None && sunFrame) Invalidate(Rectangle.Inflate(_sun, Theme.S(18), Theme.S(18)));
+        if (Theme.Decoration) Invalidate(new Rectangle(0, Height - Theme.S(9), Width, Theme.S(9)));
+        double p = Theme.Time % 7 / 7;
+        if (p > 0.70) Invalidate(_logo);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (_layoutDirty) DoLayout();
+        var g = e.Graphics;
+        var clip = e.ClipRectangle;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        // as animacoes invalidam so o sol, o logo e o horizonte: desenha apenas o que cruza o recorte
+        if (Theme.Decoration && !_sun.IsEmpty && clip.IntersectsWith(Rectangle.Inflate(_sun, Theme.S(18), Theme.S(18)))) DrawSun(g);
+        if (clip.IntersectsWith(_logo)) DrawLogo(g);
+        for (int i = 0; i < _groups.Count; i++)
+        {
+            if (!clip.IntersectsWith(_groupRects[i])) continue;
+            var gr = new RectangleF(_groupRects[i].X + 0.5f, _groupRects[i].Y + 0.5f, _groupRects[i].Width - 1, _groupRects[i].Height - 1);
+            Theme.FillRound(g, Theme.Panel, gr, Theme.S(8));
+            Theme.DrawRound(g, Theme.Line, gr, Theme.S(8));
+            foreach (var b in _groups[i]) DrawButton(g, b);
+        }
+        if (clip.IntersectsWith(_pill)) DrawPill(g);
+        if (Theme.Decoration && clip.Bottom > BarH) DrawHorizon(g);
+    }
+
+    private void DrawButton(Graphics g, BarButton b)
+    {
+        var r = b.Bounds;
+        if (b.Enabled && (b == _hover || b == _down))
+            Theme.FillRound(g, b == _down ? Theme.Alpha(Theme.Acc2, 0.24) : Theme.Sel, r, Theme.S(5));
+        int x = r.X + Theme.S(b.ShowLabel ? 10 : 9);
+        int cy = r.Y + r.Height / 2;
+        var isz = Theme.Measure(b.Icon, IconFont);
+        Color ic = !b.Enabled ? Theme.Alpha(Theme.Dim, 0.6) : b.Prime ? Theme.Ok : Theme.Acc2;
+        Theme.Text(g, b.Icon, IconFont, ic, x, cy - isz.Height / 2);
+        x += isz.Width;
+        if (b.ShowLabel)
+        {
+            x += Theme.S(6);
+            var lsz = Theme.Measure(b.Label, Theme.UiSmall);
+            Theme.Text(g, b.Label, Theme.UiSmall, b.Enabled ? Theme.Ink : Theme.Dim, x, cy - lsz.Height / 2);
+            x += lsz.Width;
+        }
+        if (b.ShowKbd)
+        {
+            x += Theme.S(6);
+            var ksz = Theme.Measure(b.Kbd, Theme.UiTiny);
+            var kr = new Rectangle(x, cy - ksz.Height / 2 - Theme.S(1), ksz.Width + Theme.S(6), ksz.Height + Theme.S(2));
+            Theme.DrawRound(g, Theme.Line, kr, Theme.S(3));
+            Theme.Text(g, b.Kbd, Theme.UiTiny, Theme.Mut, kr.X + Theme.S(3), kr.Y + Theme.S(1));
+        }
+    }
+
+    private void DrawSun(Graphics g)
+    {
+        var r = _sun;
+        bool anim = Theme.Motion && _state != RunState.None;
+        double t = Theme.Time;
+        double pulse = anim ? 0.5 - 0.5 * Math.Cos(2 * Math.PI * t / GlowPeriod) : 0.25;
+        double alpha = _state == RunState.None ? 0.45 : 1;
+        // brilho (drop-shadow que pulsa de magenta para laranja)
+        Color glow = _state == RunState.Crash ? Theme.Err : Theme.Mix(Theme.Acc, Theme.Rgb(0xff8a3d), (float)pulse);
+        float spread = Theme.Sf(6 + 10 * pulse);
+        for (int i = 6; i >= 1; i--)
+        {
+            float k = spread * i / 6;
+            using var b = new SolidBrush(Theme.Alpha(glow, alpha * (0.10 + 0.06 * pulse) * (1 - i / 7.0)));
+            g.FillEllipse(b, r.X - k, r.Y - k, r.Width + 2 * k, r.Height + 2 * k);
+        }
+        // corpo: metade de cima cheia, metade de baixo em faixas de 5 px a cada 8 px descendo
+        float band = Theme.Sf(8), solid = Theme.Sf(5);
+        double off = anim ? (t / SunPeriod % 1) * band : 0;
+        using var clip = new Region(new RectangleF(r.X, r.Y, r.Width, r.Height * 0.48f));
+        for (float y = r.Y - band + (float)off; y < r.Bottom; y += band)
+            clip.Union(new RectangleF(r.X, y, r.Width, solid));
+        var oldClip = g.Clip;
+        g.SetClip(clip, CombineMode.Intersect);
+        Color[] cols = _state == RunState.Crash
+            ? [Theme.Rgb(0xff9a9a), Theme.Rgb(0xff4d6d), Theme.Rgb(0x8a0030)]
+            : [Theme.Rgb(0xffe14d), Theme.Rgb(0xff8a3d), Theme.Rgb(0xff3ea5)];
+        using (var lg = new LinearGradientBrush(new Rectangle(r.X, r.Y - 1, r.Width, r.Height + 2), Color.White, Color.White, 90f))
+        {
+            lg.InterpolationColors = new ColorBlend
+            {
+                Colors = cols.Select(c => Theme.Alpha(c, alpha)).ToArray(),
+                Positions = [0f, _state == RunState.Crash ? 0.5f : 0.45f, 1f],
+            };
+            g.FillEllipse(lg, r);
+        }
+        g.Clip = oldClip;
+        oldClip.Dispose();
+    }
+
+    private void DrawLogo(Graphics g)
+    {
+        if (_logoPath == null) return;
+        var lb = _logoPath.GetBounds();
+        // drop-shadow magenta
+        for (int w = 8; w >= 2; w -= 2)
+        {
+            using var pen = new Pen(Theme.Alpha(Theme.Acc, 0.07), Theme.Sf(w)) { LineJoin = LineJoin.Round };
+            g.DrawPath(pen, _logoPath);
+        }
+        using (var lg = new LinearGradientBrush(new RectangleF(lb.X, lb.Y - 1, lb.Width, lb.Height + 2), Color.White, Color.White, 90f))
+        {
+            lg.InterpolationColors = new ColorBlend
+            {
+                Colors = [Theme.Rgb(0xffffff), Theme.Rgb(0xc9f4ff), Theme.Rgb(0x38c8ff), Theme.Rgb(0x2a0b4a), Theme.Rgb(0x7a2cff), Theme.Rgb(0xff3ea5), Theme.Rgb(0xffd1f0)],
+                Positions = [0f, 0.28f, 0.50f, 0.51f, 0.62f, 0.80f, 1f],
+            };
+            g.FillPath(lg, _logoPath);
+        }
+        // reflexo que atravessa o logo (ultimos 28% de um ciclo de 7 s)
+        if (!Theme.Motion) return;
+        double p = Theme.Time % 7 / 7;
+        if (p < 0.72) return;
+        double k = Theme.EaseOut((p - 0.72) / 0.28);
+        float bw = lb.Width * 0.22f;
+        float cx = (float)(lb.Left - bw + k * (lb.Width + 2 * bw));
+        var br = new RectangleF(cx - bw / 2, lb.Top - 4, bw, lb.Height + 8);
+        using var shine = new LinearGradientBrush(br, Color.Transparent, Color.Transparent, 15f)
+        {
+            InterpolationColors = new ColorBlend
+            {
+                Colors = [Color.Transparent, Color.FromArgb(242, 255, 255, 255), Color.Transparent],
+                Positions = [0f, 0.5f, 1f],
+            },
+        };
+        var old = g.Clip;
+        g.SetClip(_logoPath, CombineMode.Intersect);
+        g.FillRectangle(shine, br);
+        g.Clip = old;
+        old.Dispose();
+    }
+
+    private void DrawPill(Graphics g)
+    {
+        var r = new RectangleF(_pill.X + 0.5f, _pill.Y + 0.5f, _pill.Width - 1, _pill.Height - 1);
+        float rad = r.Height / 2;
+        Theme.FillRound(g, Theme.Panel, r, rad);
+        Theme.InnerGlow(g, Theme.Acc, r, rad, Theme.S(12), 0.25);
+        Theme.DrawRound(g, Theme.Alpha(Theme.Acc, 0.5), r, rad);
+        Color dot = _state switch { RunState.Running => Theme.Ok, RunState.Crash => Theme.Err, RunState.Stopped => Theme.Warn, _ => Theme.Dim };
+        float cx = _pill.X + Theme.S(16), cy = _pill.Y + _pill.Height / 2f, d = Theme.Sf(8);
+        for (int i = 4; i >= 1; i--)
+        {
+            float k = Theme.Sf(2.5 * i);
+            using var gb = new SolidBrush(Theme.Alpha(dot, 0.12));
+            g.FillEllipse(gb, cx - d / 2 - k, cy - d / 2 - k, d + 2 * k, d + 2 * k);
+        }
+        using (var b = new SolidBrush(dot)) g.FillEllipse(b, cx - d / 2, cy - d / 2, d, d);
+        int ty = _pill.Y + (_pill.Height - Theme.Measure("A", Theme.State).Height) / 2;
+        Theme.Spaced(g, StateText(_state), Theme.State, Theme.Ink, (int)(cx + Theme.S(12)), ty, 0.1);
+    }
+
+    private void DrawHorizon(Graphics g)
+    {
+        int y = BarH + Theme.S(4);
+        var lr = new Rectangle(0, y, Math.Max(1, Width), 1);
+        using (var lg = new LinearGradientBrush(lr, Color.Transparent, Color.Transparent, 0f))
+        {
+            lg.InterpolationColors = new ColorBlend
+            {
+                Colors = [Color.Transparent, Theme.Alpha(Theme.Acc, 0.45), Theme.Alpha(Theme.Acc2, 0.45), Color.Transparent],
+                Positions = [0f, 0.2f, 0.8f, 1f],
+            };
+            g.FillRectangle(lg, lr);
+        }
+        if (!Theme.Motion) return;
+        double p = Theme.Time % 5.5 / 5.5;
+        float w = Theme.Sf(180), h = Theme.Sf(4);
+        float x = (float)(-Theme.Sf(200) + p * (Width + Theme.Sf(220)));
+        using var path = new GraphicsPath();
+        path.AddEllipse(x, y - h / 2 + 0.5f, w, h);
+        using var pg = new PathGradientBrush(path)
+        {
+            CenterColor = Color.White,
+            SurroundColors = [Color.Transparent],
+            FocusScales = new PointF(0.2f, 0.2f),
+        };
+        g.FillPath(pg, path);
+    }
+
+    private BarButton? Hit(Point p) => _groups.SelectMany(gr => gr).FirstOrDefault(b => b.Bounds.Contains(p));
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        var h = Hit(e.Location);
+        if (h != _hover) { _hover = h; Invalidate(); }
+        Cursor = h != null && h.Enabled ? Cursors.Hand : Cursors.Default;
+        string? tip = h == null ? null : h.Tip + (h.Kbd.Length > 0 && !h.Tip.Contains(h.Kbd, StringComparison.Ordinal) ? $" ({h.Kbd})" : "");
+        if (tip != _tipText) { _tipText = tip; _tip.SetToolTip(this, tip); }
+    }
+
+    protected override void OnMouseLeave(EventArgs e) { _hover = _down = null; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { _down = Hit(e.Location); Invalidate(); }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        var b = Hit(e.Location);
+        bool fire = b != null && b == _down && b.Enabled;
+        _down = null;
+        Invalidate();
+        if (fire) ButtonClicked?.Invoke(b!);
+    }
+}
+
+/// <summary>Barra de status (gradiente magenta→ciano), com os interruptores de decoracao e movimento.</summary>
+public sealed class StatusView : NeonControl
+{
+    private string _state = "sem projeto", _loc = "", _rsp = "", _right = "gdb/mi · nasm";
+    private bool _rspBad;
+    private int _steps;
+    private Rectangle _decoChip, _motionChip;
+    private readonly ToolTip _tip = Theme.MakeToolTip();
+
+    public StatusView()
+    {
+        BackColor = Color.Transparent;
+        Font = Theme.Mono(11);
+        _tip.SetToolTip(this, "Clique em decoração / movimento para ligar ou desligar os efeitos");
+        Theme.SettingsChanged += Invalidate;
+        Disposed += (_, _) => Theme.SettingsChanged -= Invalidate;
+    }
+
+    public void Set(string? state = null, string? loc = null, string? rsp = null, bool? rspBad = null, int? steps = null, string? right = null)
+    {
+        _state = state ?? _state; _loc = loc ?? _loc; _rsp = rsp ?? _rsp; _rspBad = rspBad ?? _rspBad; _steps = steps ?? _steps; _right = right ?? _right;
+        Invalidate();
+    }
+
+    public string StateText => _state;
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var r = new RectangleF(0, 0, Width, Height);
+        using (var lg = new LinearGradientBrush(r, Theme.Alpha(Theme.Acc, 0.12), Theme.Alpha(Theme.Acc2, 0.08), 0f))
+        using (var p = Theme.Round(r, Theme.S(4)))
+            g.FillPath(lg, p);
+        int x = Theme.S(10);
+        int cy = Height / 2;
+        int th = Theme.Measure("A", Font).Height;
+        int ty = cy - th / 2;
+        if (Theme.Decoration)
+        {
+            Theme.Text(g, "●", Font, Theme.Err, x, cy - Theme.Measure("●", Font).Height / 2);
+            x += Theme.Measure("●", Font).Width + Theme.S(5);
+            x = Theme.Spaced(g, "REC", Theme.TitleSmall, Theme.Acc2, x, cy - Theme.Measure("R", Theme.TitleSmall).Height / 2, 0.14) + Theme.S(18);
+        }
+        // direita primeiro, para saber quanto sobra
+        int rx = Width - Theme.S(10);
+        var rsz = Theme.Measure(_right, Font);
+        rx -= rsz.Width;
+        Theme.Text(g, _right, Font, Theme.Dim, rx, ty);
+        rx -= Theme.S(18);
+        _motionChip = Chip(g, ref rx, "movimento", Theme.Motion, cy);
+        rx -= Theme.S(6);
+        _decoChip = Chip(g, ref rx, "decoração", Theme.Decoration, cy);
+        int limit = rx - Theme.S(18);
+        foreach (var (text, color) in new[] { (_state, Theme.Ink), (_loc, Theme.Mut), (_rsp, _rspBad ? Theme.Err : Theme.Mut), ($"passos: {_steps}", Theme.Mut) })
+        {
+            if (text.Length == 0) continue;
+            int w = Theme.Measure(text, Font).Width;
+            if (x >= limit) break;
+            Theme.Text(g, text, Font, color, new Rectangle(x, 0, Math.Min(w + 2, limit - x), Height));
+            x += w + Theme.S(18);
+        }
+    }
+
+    private Rectangle Chip(Graphics g, ref int right, string text, bool on, int cy)
+    {
+        string t = (on ? "■ " : "□ ") + text;
+        var sz = Theme.Measure(t, Font);
+        var r = new Rectangle(right - sz.Width - Theme.S(12), cy - Theme.S(9), sz.Width + Theme.S(12), Theme.S(18));
+        Theme.DrawRound(g, on ? Theme.Alpha(Theme.Acc2, 0.5) : Theme.Line, r, Theme.S(4));
+        Theme.Text(g, t, Font, on ? Theme.Acc2 : Theme.Dim, r.X + Theme.S(6), cy - sz.Height / 2);
+        right = r.X;
+        return r;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e) =>
+        Cursor = _decoChip.Contains(e.Location) || _motionChip.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (_decoChip.Contains(e.Location)) Theme.Decoration = !Theme.Decoration;
+        else if (_motionChip.Contains(e.Location)) Theme.Motion = !Theme.Motion;
+    }
+}
+
+/// <summary>Aviso passageiro no alto (.toast): BREAKPOINT, ANALISE COMPLETA, CRASH.</summary>
+public sealed class Toast : NeonControl
+{
+    private string _text = "";
+    private double _shownAt, _until;
+    private readonly System.Windows.Forms.Timer _hide = new();
+
+    public Toast()
+    {
+        Visible = false;
+        SetStyle(ControlStyles.Selectable, false);
+        _hide.Tick += (_, _) => { _hide.Stop(); Visible = false; };
+        Theme.OnTick(OnTick);
+        Disposed += (_, _) => { Theme.OffTick(OnTick); _hide.Dispose(); };
+    }
+
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Top0 { get; set; }
+
+    public void Show(string text, int ms = 1800)
+    {
+        _text = text;
+        var sz = Theme.Measure(text, Theme.State);
+        int w = Theme.SpacedWidth(text, Theme.State, 0.14) + Theme.S(44);
+        Size = new Size(w, sz.Height + Theme.S(22));
+        _shownAt = Theme.Time;
+        _until = _shownAt + ms / 1000.0;
+        Place();
+        Visible = true;
+        BringToFront();
+        _hide.Stop();
+        _hide.Interval = ms;
+        _hide.Start();
+        Invalidate();
+    }
+
+    public void Place()
+    {
+        if (Parent == null) return;
+        double k = Theme.Motion ? Theme.EaseOut((Theme.Time - _shownAt) / 0.35) : 1;
+        Location = new Point((Parent.ClientSize.Width - Width) / 2, Top0 - (int)(Theme.S(20) * (1 - k)));
+    }
+
+    private void OnTick()
+    {
+        if (Visible && Theme.Time - _shownAt < 0.4) Place();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+        Theme.FillRound(g, Theme.Panel, r, Theme.S(6));
+        Theme.InnerGlow(g, Theme.Acc2, r, Theme.S(6), Theme.S(12), 0.4);
+        Theme.DrawRound(g, Theme.Acc2, r, Theme.S(6));
+        int ty = (Height - Theme.Measure("A", Theme.State).Height) / 2;
+        Theme.Spaced(g, _text, Theme.State, Theme.Ink, Theme.S(22), ty, 0.14);
+    }
+}
+
+/// <summary>Tela de abertura (boot) do mockup; qualquer tecla ou clique pula.</summary>
+public sealed class BootOverlay : NeonControl
+{
+    private readonly string[] _lines;
+    private int _shown;
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 90 };
+    public event Action? Finished;
+
+    public BootOverlay(string[] lines)
+    {
+        _lines = lines;
+        BackColor = Theme.Bg;
+        Dock = DockStyle.Fill;
+        Font = Theme.Mono(15);
+        _timer.Tick += (_, _) =>
+        {
+            if (_shown < _lines.Length) { _shown++; Invalidate(); }
+            else if (_shown++ > _lines.Length + 7) Close();
+        };
+        Disposed += (_, _) => _timer.Dispose();
+    }
+
+    public void Start() { _timer.Start(); }
+
+    public void Close()
+    {
+        if (IsDisposed) return;
+        _timer.Stop();
+        Finished?.Invoke();
+        Parent?.Controls.Remove(this);
+        Dispose();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e) => Close();
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Theme.Bg);
+        int lh = (int)(Font.Height * 1.25);
+        int w = Math.Min(Theme.S(720), (int)(Width * 0.9));
+        int x = (Width - w) / 2, y = (Height - lh * _lines.Length) / 2 - Theme.S(20);
+        for (int i = 0; i < Math.Min(_shown, _lines.Length); i++)
+        {
+            string l = _lines[i];
+            Color c = l.Contains(">>>", StringComparison.Ordinal) ? Theme.Acc : l.Contains('█') || l.Contains('▀') ? Theme.Acc2 : Theme.Ink;
+            Theme.Text(g, l, Font, c, x, y + i * lh);
+        }
+        string skip = "qualquer tecla para pular";
+        var sz = Theme.Measure(skip, Theme.UiTiny);
+        Theme.Text(g, skip, Theme.UiTiny, Theme.Mut, (Width - sz.Width) / 2, Height - Theme.S(36));
+    }
+
+    public static string Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.0";
+}
+
+/// <summary>Grid da direcao E (4 colunas): topo, lateral, codigo, registradores/pilha de chamadas, torre RSP,
+/// abas de baixo e status. Os vaos de 8 px entre os paineis sao arrastaveis. Pinta o fundo (gradientes,
+/// estrelas e sombras dos paineis) num bitmap em cache.</summary>
+public sealed class ShellLayout : Control
+{
+    private readonly TopBar _top;
+    private readonly StatusView _status;
+    private readonly Pane _side, _code, _regs, _frames, _stack, _bottom;
+    private Bitmap? _bg;
+    private int _sideW, _rightW, _stackW, _bottomH, _regsPct;
+    private string? _drag;
+    private Point _dragStart;
+    private int _dragValue;
+    private Point _offset;
+    private Rectangle _rSide, _rCode, _rRegs, _rFrames, _rStack, _rBottom;
+
+    public ShellLayout(TopBar top, StatusView status, Pane side, Pane code, Pane regs, Pane frames, Pane stack, Pane bottom)
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = Theme.Bg;
+        (_top, _status, _side, _code, _regs, _frames, _stack, _bottom) = (top, status, side, code, regs, frames, stack, bottom);
+        Controls.AddRange([stack, bottom, frames, regs, code, side, status, top]);
+        _sideW = Theme.LayoutValue("side", 230);
+        _rightW = Theme.LayoutValue("right", 340);
+        _stackW = Theme.LayoutValue("stack", 260);
+        _bottomH = Theme.LayoutValue("bottom", 270);
+        _regsPct = Theme.LayoutValue("regs", 644); // flex 1.45 : 0.8
+        Theme.SettingsChanged += OnSettings;
+        Disposed += (_, _) => { Theme.SettingsChanged -= OnSettings; _bg?.Dispose(); };
+    }
+
+    private void OnSettings() { InvalidateBackground(); }
+
+    private void InvalidateBackground() { _bg?.Dispose(); _bg = null; Invalidate(true); }
+
+    private static int Pad => Theme.S(8);
+    private static int Gap => Theme.S(8);
+
+    protected override void OnLayout(LayoutEventArgs levent)
+    {
+        if (_top == null) return; // chamado pelo construtor base
+        int pad = Pad, gap = Gap;
+        int W = Width - 2 * pad;
+        int topH = TopBar.BarH, statusH = Theme.S(24);
+        int sideW = Theme.S(_sideW), rightW = Theme.S(_rightW), stackW = Theme.S(_stackW);
+        int minCode = Theme.S(280);
+        int over = sideW + rightW + stackW + 3 * gap + minCode - W;
+        if (over > 0)
+        {
+            double k = Math.Max(0.3, 1 - (double)over / Math.Max(1, sideW + rightW + stackW));
+            sideW = (int)(sideW * k); rightW = (int)(rightW * k); stackW = (int)(stackW * k);
+        }
+        int codeW = Math.Max(Theme.S(120), W - sideW - rightW - stackW - 3 * gap);
+        int mainTop = pad + topH + gap;
+        int statusTop = Height - pad - statusH;
+        int contentH = Math.Max(Theme.S(200), statusTop - gap - mainTop);
+        int bottomH = Math.Clamp(Theme.S(_bottomH), Theme.S(90), Math.Max(Theme.S(90), contentH - Theme.S(140)));
+        int midH = contentH - bottomH - gap;
+        int x = pad + _offset.X, y0 = _offset.Y;
+        _rSide = new Rectangle(x, mainTop + y0, sideW, contentH);
+        _rCode = new Rectangle(_rSide.Right + gap, mainTop + y0, codeW, midH);
+        int regsH = Math.Clamp((midH - gap) * _regsPct / 1000, Theme.S(80), Math.Max(Theme.S(80), midH - gap - Theme.S(60)));
+        _rRegs = new Rectangle(_rCode.Right + gap, mainTop + y0, rightW, regsH);
+        _rFrames = new Rectangle(_rRegs.X, _rRegs.Bottom + gap, rightW, midH - regsH - gap);
+        _rStack = new Rectangle(_rRegs.Right + gap, mainTop + y0, stackW, contentH);
+        _rBottom = new Rectangle(_rCode.X, _rCode.Bottom + gap, _rRegs.Right - _rCode.X, bottomH);
+        _top.Bounds = new Rectangle(pad + _offset.X, pad + y0, W, topH + Theme.S(9));
+        _status.Bounds = new Rectangle(pad + _offset.X, statusTop + y0, W, statusH);
+        _side.Bounds = _rSide; _code.Bounds = _rCode; _regs.Bounds = _rRegs; _frames.Bounds = _rFrames; _stack.Bounds = _rStack; _bottom.Bounds = _rBottom;
+        _top.SendToBack();
+        foreach (Control c in Controls) if (c is Toast t) { t.Top0 = Theme.S(150); t.Place(); }
+        _bg?.Dispose();
+        _bg = null;
+        Invalidate();
+    }
+
+    private Bitmap Background()
+    {
+        if (_bg != null && _bg.Size == ClientSize) return _bg;
+        _bg?.Dispose();
+        _bg = new Bitmap(Math.Max(1, Width), Math.Max(1, Height));
+        using var g = Graphics.FromImage(_bg);
+        g.Clear(Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        // radial-gradient(1200x500 at 70% -10%, acc .14) e (900x600 at 0% 110%, acc2 .10)
+        Radial(g, new RectangleF(Width * 0.7f - Theme.S(600), -Height * 0.1f - Theme.S(250), Theme.S(1200), Theme.S(500)), Theme.Alpha(Theme.Acc, 0.14));
+        Radial(g, new RectangleF(-Theme.S(450), Height * 1.1f - Theme.S(300), Theme.S(900), Theme.S(600)), Theme.Alpha(Theme.Acc2, 0.10));
+        if (Theme.Decoration)
+        {
+            foreach (var (px, py, a) in new[] { (0.12f, 0.20f, 0.53), (0.33f, 0.08f, 0.40), (0.64f, 0.14f, 0.53), (0.82f, 0.30f, 0.33), (0.91f, 0.06f, 0.53), (0.47f, 0.93f, 0.33), (0.22f, 0.62f, 0.27) })
+            {
+                using var b = new SolidBrush(Theme.Alpha(Color.White, a));
+                g.FillEllipse(b, Width * px, Height * py, Theme.Sf(1.6), Theme.Sf(1.6));
+            }
+        }
+        // sombra dos paineis: 0 8px 30px rgba(0,0,0,.35) + anel magenta .05
+        foreach (var r in new[] { _rSide, _rCode, _rRegs, _rFrames, _rStack, _rBottom })
+        {
+            for (int i = 6; i >= 1; i--)
+            {
+                float k = Theme.Sf(30) * i / 6f / 2;
+                var rr = new RectangleF(r.X - k, r.Y + Theme.S(8) - k, r.Width + 2 * k, r.Height + 2 * k);
+                Theme.FillRound(g, Color.FromArgb((int)(0.35 * 255 / 7), 0, 0, 0), rr, Theme.S(6) + k);
+            }
+            Theme.DrawRound(g, Theme.Alpha(Theme.Acc, 0.05), new RectangleF(r.X - 1, r.Y - 1, r.Width + 1, r.Height + 1), Theme.S(7));
+        }
+        return _bg;
+    }
+
+    private static void Radial(Graphics g, RectangleF r, Color c)
+    {
+        using var path = new GraphicsPath();
+        path.AddEllipse(r);
+        using var pg = new PathGradientBrush(path)
+        {
+            CenterColor = c,
+            SurroundColors = [Color.FromArgb(0, c)],
+            FocusScales = new PointF(0f, 0f),
+        };
+        // transparente a partir de 60% do raio
+        pg.InterpolationColors = new ColorBlend { Colors = [Color.FromArgb(0, c), Color.FromArgb(0, c), c], Positions = [0f, 0.4f, 1f] };
+        g.FillPath(pg, path);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.DrawImage(Background(), e.ClipRectangle, e.ClipRectangle, GraphicsUnit.Pixel);
+    }
+
+    // ── divisores (vaos entre paineis) ──
+    private string? HitGap(Point p)
+    {
+        int gap = Gap;
+        if (p.Y >= _rSide.Y && p.Y < _rSide.Bottom && p.X >= _rSide.Right && p.X < _rSide.Right + gap) return "side";
+        if (p.Y >= _rCode.Y && p.Y < _rCode.Bottom && p.X >= _rCode.Right && p.X < _rCode.Right + gap) return "right";
+        if (p.Y >= _rStack.Y && p.Y < _rStack.Bottom && p.X >= _rStack.X - gap && p.X < _rStack.X) return "stack";
+        if (p.X >= _rBottom.X && p.X < _rBottom.Right && p.Y >= _rBottom.Y - gap && p.Y < _rBottom.Y) return "bottom";
+        if (p.X >= _rRegs.X && p.X < _rRegs.Right && p.Y >= _rRegs.Bottom && p.Y < _rFrames.Y) return "regs";
+        return null;
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        _drag = HitGap(e.Location);
+        if (_drag == null) return;
+        _dragStart = e.Location;
+        _dragValue = _drag switch { "side" => _sideW, "right" => _rightW, "stack" => _stackW, "bottom" => _bottomH, _ => _regsPct };
+        Capture = true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (_drag != null)
+        {
+            int dx = (int)((e.X - _dragStart.X) / Theme.Scale), dy = (int)((e.Y - _dragStart.Y) / Theme.Scale);
+            switch (_drag)
+            {
+                case "side": _sideW = Math.Clamp(_dragValue + dx, 140, 520); break;
+                case "right": _rightW = Math.Clamp(_dragValue - dx, 220, 700); break;
+                case "stack": _stackW = Math.Clamp(_dragValue - dx, 160, 520); break;
+                case "bottom": _bottomH = Math.Clamp(_dragValue - dy, 90, 900); break;
+                case "regs":
+                    int midH = _rFrames.Bottom - _rRegs.Y;
+                    _regsPct = Math.Clamp(_dragValue + (int)((e.Y - _dragStart.Y) * 1000.0 / Math.Max(1, midH)), 150, 900);
+                    break;
+            }
+            PerformLayout();
+            return;
+        }
+        Cursor = HitGap(e.Location) switch
+        {
+            "side" or "right" or "stack" => Cursors.VSplit,
+            "bottom" or "regs" => Cursors.HSplit,
+            _ => Cursors.Default,
+        };
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        if (_drag == null) Cursor = Cursors.Default;
+        base.OnMouseLeave(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (_drag == null) return;
+        _drag = null;
+        Capture = false;
+        Cursor = HitGap(e.Location) switch
+        {
+            "side" or "right" or "stack" => Cursors.VSplit,
+            "bottom" or "regs" => Cursors.HSplit,
+            _ => Cursors.Default,
+        };
+        Theme.SetLayoutValue("side", _sideW);
+        Theme.SetLayoutValue("right", _rightW);
+        Theme.SetLayoutValue("stack", _stackW);
+        Theme.SetLayoutValue("bottom", _bottomH);
+        Theme.SetLayoutValue("regs", _regsPct);
+        Theme.SaveSettings();
+    }
+
+    /// <summary>Tremida curta da tela no crash (body.glitch do mockup).</summary>
+    public async void Glitch()
+    {
+        if (!Theme.Motion) return;
+        foreach (var (dx, dy) in new[] { (-6, 2), (5, -2), (-3, 1), (2, 0), (0, 0) })
+        {
+            _offset = new Point(Theme.S(dx), Theme.S(dy));
+            PerformLayout();
+            await Task.Delay(100);
+        }
+    }
+}

@@ -1,0 +1,14 @@
+id = "FLAGS001"
+title = "salto condicional usa flags sobrescritas"
+origin = """Caso sintetico: CMP seguido de aritmetica antes do Jcc."""
+notes = """Depois que um Jcc/setcc/cmovcc/adc consome a comparacao, uma nova escrita de flags e deliberada (dec/jnz em laco). inc/dec preservam CF: jc/jae continuam usando o cmp."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

@@ -1,0 +1,1095 @@
+"""Maquina DOS minima para programas .COM: memoria de 1 MiB, PSP, BIOS e DOS em Python.
+
+Layout da memoria:
+    0000:0000  tabela de vetores (IVT); cada vetor aponta para um stub em F000:1000+n
+    0040:0000  area de dados do BIOS (modo de video, cursor, contador do timer em 0040:006C)
+    07F0:0000  ambiente (COMSPEC, PATH, nome do programa)
+    0800:0000  PSP do programa; o .COM em 0800:0100, SP = FFFEh com 0000h empilhado
+    A000:0000  video do modo 13h (320x200, 256 cores)
+    B800:0000  tela de texto 80x25 (caractere + atributo); a "saida" do programa e esta memoria
+    F000:1000  stubs das interrupcoes (IRET)
+
+Interrupcao cujo vetor ainda aponta para o stub e tratada em Python dentro da propria
+instrucao INT (o passo a passo nao entra no BIOS). Se o programa instalar o proprio tratador
+(INT 21h/25h ou escrevendo na IVT) a CPU desvia de verdade; se ele encadear para o vetor
+antigo, a execucao chega ao stub e o tratador nativo roda ali.
+
+Execucao: ``run(limit)`` executa ate breakpoint, fim do programa, falha, pedido de parada,
+falta de tecla (com ``blocking_input`` falso) ou ``limit`` instrucoes. Pode rodar numa thread:
+``interrupt()`` e ``feed_key()`` sao seguros de outra thread.
+"""
+
+from __future__ import annotations
+
+import collections
+import datetime
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from asmdbg.dos.cpu import AX, BP, BX, CF, CS, CX, DI, DS, DX, ES, IF, SI, SP, SS, ZF, Cpu, CpuFault
+
+PSP_SEG = 0x0800
+ENV_SEG = 0x07F0
+MEM_TOP = 0xA000                 # primeiro paragrafo depois da memoria convencional (640 KiB)
+STUB_SEG = 0xF000
+STUB_OFF = 0x1000
+STUB_LIN = (STUB_SEG << 4) + STUB_OFF
+TEXT_SEG = 0xB800
+VGA_SEG = 0xA000
+BDA = 0x400
+TICKS_PER_SEC = 1193182 / 65536  # ~18,2 Hz
+_ARITH = 0x08D5                  # CF PF AF ZF SF OF
+
+# scancode das teclas comuns (ascii -> scan) para INT 16h
+_SCAN = {0x1B: 0x01, 0x08: 0x0E, 0x09: 0x0F, 0x0D: 0x1C, 0x20: 0x39}
+for _i, _c in enumerate("1234567890-="):
+    _SCAN[ord(_c)] = 0x02 + _i
+for _row, _base in (("qwertyuiop[]", 0x10), ("asdfghjkl;'`", 0x1E), ("zxcvbnm,./", 0x2C)):
+    for _i, _c in enumerate(_row):
+        _SCAN[ord(_c)] = _base + _i
+        _SCAN[ord(_c.upper())] = _base + _i
+for _a, _b in zip("!@#$%^&*()_+", "1234567890-="):
+    _SCAN[ord(_a)] = _SCAN[ord(_b)]
+
+# teclas especiais: nome -> (ascii, scan)
+SPECIAL_KEYS = {"up": (0, 0x48), "down": (0, 0x50), "left": (0, 0x4B), "right": (0, 0x4D), "home": (0, 0x47),
+                "end": (0, 0x4F), "pgup": (0, 0x49), "pgdn": (0, 0x51), "ins": (0, 0x52), "del": (0, 0x53),
+                "f1": (0, 0x3B), "f2": (0, 0x3C), "f3": (0, 0x3D), "f4": (0, 0x3E), "f5": (0, 0x3F),
+                "f6": (0, 0x40), "f7": (0, 0x41), "f8": (0, 0x42), "f9": (0, 0x43), "f10": (0, 0x44),
+                "esc": (0x1B, 0x01), "enter": (0x0D, 0x1C), "backspace": (0x08, 0x0E), "tab": (0x09, 0x0F)}
+
+DOS_ERRORS = {1: "funcao invalida", 2: "arquivo nao encontrado", 3: "caminho nao encontrado",
+              4: "arquivos abertos demais", 5: "acesso negado", 6: "handle invalido", 8: "memoria insuficiente",
+              9: "bloco de memoria invalido", 12: "modo de acesso invalido"}
+
+
+@dataclass
+class RunStop:
+    """Por que ``run`` voltou.
+
+    reason: breakpoint | step | exited | fault | int3 | interrupted | input
+    """
+    reason: str
+    code: int | None = None          # exited: codigo de saida
+    kind: str | None = None          # fault: divide, invalid, unsupported, dos, ...
+    message: str | None = None
+
+
+class _Exit(Exception):
+    def __init__(self, code: int, note: str = ""):
+        super().__init__(code)
+        self.code = code
+        self.note = note
+
+
+class _NeedInput(Exception):
+    def __init__(self, interrupted: bool):
+        super().__init__("input")
+        self.interrupted = interrupted
+
+
+class _Trap(Exception):
+    pass
+
+
+def default_palette() -> list[tuple[int, int, int]]:
+    """Paleta padrao do VGA no modo 13h (valores de 6 bits, 0..63)."""
+    ega = [(0, 0, 0), (0, 0, 42), (0, 42, 0), (0, 42, 42), (42, 0, 0), (42, 0, 42), (42, 21, 0), (42, 42, 42),
+           (21, 21, 21), (21, 21, 63), (21, 63, 21), (21, 63, 63), (63, 21, 21), (63, 21, 63), (63, 63, 21),
+           (63, 63, 63)]
+    gray = [0, 5, 8, 11, 14, 17, 20, 24, 28, 32, 36, 40, 45, 50, 56, 63]
+    pal = ega + [(g, g, g) for g in gray]
+    for hi, lo in ((63, 0), (63, 31), (63, 45), (28, 0), (28, 14), (28, 20), (16, 0), (16, 8), (16, 11)):
+        if len(pal) >= 248:
+            break
+        # 24 tons por anel: azul -> magenta -> vermelho -> amarelo -> verde -> ciano -> azul
+        seq = []
+        steps = [lo + (hi - lo) * k // 4 for k in range(5)]
+        for v in steps[:4]:
+            seq.append((v, lo, hi))
+        for v in reversed(steps[1:]):
+            seq.append((hi, lo, v))
+        for v in steps[:4]:
+            seq.append((hi, v, lo))
+        for v in reversed(steps[1:]):
+            seq.append((v, hi, lo))
+        for v in steps[:4]:
+            seq.append((lo, hi, v))
+        for v in reversed(steps[1:]):
+            seq.append((lo, v, hi))
+        pal += seq[:24]
+    pal += [(0, 0, 0)] * (256 - len(pal))
+    return pal[:256]
+
+
+class Machine:
+    def __init__(self, cwd: Path | None = None, timer: bool = True, blocking_input: bool = True):
+        self.mem = bytearray(0x100000)
+        self.cpu = Cpu(self.mem)
+        self.cpu.int_hook = self._int_hook
+        self.cpu.port_in = self._port_in
+        self.cpu.port_out = self._port_out
+        self.cwd = Path(cwd).resolve() if cwd else Path.cwd()
+        self.timer = timer
+        self.blocking_input = blocking_input
+        self.breakpoints: set[int] = set()
+        self.exited = False
+        self.exit_code: int | None = None
+        self.exit_note = ""
+        self.program_size = 0
+        self.output: list[str] = []          # texto que o programa escreveu pelo DOS/BIOS
+        self.on_output = None                # fn(texto)
+        self.on_wait_input = None            # fn(esperando: bool)
+        self.waiting_input = False
+        self.keys: collections.deque[tuple[int, int]] = collections.deque()
+        self._cond = threading.Condition()
+        self._stop = threading.Event()
+        self._pending_scan: int | None = None
+        self._line: list[int] | None = None  # linha sendo digitada (0Ah, 3Fh no stdin)
+        self._stdin_buf = bytearray()
+        self._chain: int | None = None
+        self.files: dict[int, object] = {}
+        self.dta = (PSP_SEG, 0x80)
+        self.blocks: dict[int, int] = {}     # segmento -> paragrafos (memoria do DOS)
+        self.dac = default_palette()
+        self._dac_w = self._dac_r = 0
+        self._dac_comp: list[int] = []
+        self._dac_rcomp = 0
+        self._retrace = 0
+        self._pit_flip = 0
+        self._pit_latch = 0
+        self.last_scan = 0
+        self.port61 = 0
+        self._ticks = 0
+        self._t0 = time.perf_counter()
+        self._init_bios()
+
+    # ------------------------------------------------------------ BIOS
+    def _init_bios(self) -> None:
+        m = self.mem
+        for n in range(256):
+            self.cpu.ww(0, n * 4, STUB_OFF + n)
+            self.cpu.ww(0, n * 4 + 2, STUB_SEG)
+            m[STUB_LIN + n] = 0xCF          # IRET (so para quem ler a memoria do stub)
+        self._wbda16(0x10, 0x0021)         # equipamento: video 80x25 cor, 1 disquete
+        self._wbda16(0x13, 640)            # memoria convencional em KiB
+        self._set_text_mode(3)
+
+    def _wbda(self, off: int, v: int) -> None:
+        self.mem[BDA + off] = v & 0xFF
+
+    def _wbda16(self, off: int, v: int) -> None:
+        self.mem[BDA + off] = v & 0xFF
+        self.mem[BDA + off + 1] = (v >> 8) & 0xFF
+
+    def _rbda(self, off: int) -> int:
+        return self.mem[BDA + off]
+
+    @property
+    def video_mode(self) -> int:
+        return self._rbda(0x49)
+
+    @property
+    def columns(self) -> int:
+        return self._rbda(0x4A)
+
+    @property
+    def rows(self) -> int:
+        return self._rbda(0x84) + 1
+
+    def cursor(self) -> tuple[int, int]:
+        """(linha, coluna) do cursor da pagina 0."""
+        return self._rbda(0x51), self._rbda(0x50)
+
+    def _set_cursor(self, row: int, col: int) -> None:
+        self._wbda(0x50, col)
+        self._wbda(0x51, row)
+
+    def _set_text_mode(self, mode: int, clear: bool = True) -> None:
+        cols = 40 if mode in (0, 1) else 80
+        self._wbda(0x49, mode)
+        self._wbda16(0x4A, cols)
+        self._wbda(0x84, 24)
+        self._wbda16(0x4C, cols * 25 * 2)
+        self._wbda(0x62, 0)
+        self._wbda16(0x63, 0x3D4)
+        self._wbda16(0x60, 0x0607)
+        if clear:
+            base = TEXT_SEG << 4
+            self.mem[base:base + 0x8000] = b"\x20\x07" * 0x4000
+        self._set_cursor(0, 0)
+
+    def _set_mode13(self, clear: bool = True) -> None:
+        self._wbda(0x49, 0x13)
+        self._wbda16(0x4A, 40)
+        self._wbda(0x84, 24)
+        if clear:
+            base = VGA_SEG << 4
+            self.mem[base:base + 0x10000] = bytes(0x10000)
+        self.dac = default_palette()
+        self._set_cursor(0, 0)
+
+    def _cell(self, row: int, col: int) -> int:
+        return (TEXT_SEG << 4) + (row * self.columns + col) * 2
+
+    def _scroll(self, lines: int, attr: int, top: int, left: int, bottom: int, right: int, up: bool = True) -> None:
+        if self.video_mode not in (0, 1, 2, 3, 7):
+            return
+        cols, rows = self.columns, self.rows
+        bottom, right = min(bottom, rows - 1), min(right, cols - 1)
+        if top > bottom or left > right:
+            return
+        height = bottom - top + 1
+        if lines == 0 or lines > height:
+            lines = height
+        m = self.mem
+        width = (right - left + 1) * 2
+        order = range(top, bottom + 1) if up else range(bottom, top - 1, -1)
+        for row in order:
+            src = row + lines if up else row - lines
+            dst = self._cell(row, left)
+            if top <= src <= bottom:
+                s = self._cell(src, left)
+                m[dst:dst + width] = m[s:s + width]
+            else:
+                m[dst:dst + width] = bytes((0x20, attr)) * (right - left + 1)
+
+    def _emit(self, c: int) -> None:
+        ch = bytes((c,)).decode("cp437")
+        self.output.append(ch)
+        cb = self.on_output
+        if cb is not None:
+            cb(ch)
+
+    def tty(self, c: int, attr: int | None = None) -> None:
+        """Escreve um caractere como o INT 10h/0Eh (BEL, BS, LF, CR; rola a tela na ultima linha)."""
+        self._emit(c)
+        row, col = self.cursor()
+        cols, rows = self.columns, self.rows
+        text = self.video_mode in (0, 1, 2, 3, 7)
+        if c == 0x07:
+            return
+        if c == 0x08:
+            col = max(col - 1, 0)
+        elif c == 0x0A:
+            row += 1
+        elif c == 0x0D:
+            col = 0
+        else:
+            if text:
+                a = self._cell(row, col)
+                self.mem[a] = c
+                if attr is not None:
+                    self.mem[a + 1] = attr
+            col += 1
+            if col >= cols:
+                col = 0
+                row += 1
+        if row >= rows:
+            self._scroll(1, 0x07, 0, 0, rows - 1, cols - 1)
+            row = rows - 1
+        self._set_cursor(row, col)
+
+    def _dos_out(self, c: int) -> None:
+        if c == 0x09:                     # o console do DOS expande TAB ate a proxima coluna multipla de 8
+            col = self.cursor()[1]
+            for _ in range(8 - col % 8):
+                self.tty(0x20)
+            return
+        self.tty(c)
+
+    def screen_text(self) -> list[str]:
+        """Linhas da tela de texto (vazio em modo grafico)."""
+        if self.video_mode not in (0, 1, 2, 3, 7):
+            return []
+        out = []
+        for row in range(self.rows):
+            a = self._cell(row, 0)
+            chars = bytes(self.mem[a:a + self.columns * 2:2])
+            out.append(chars.decode("cp437").rstrip())
+        return out
+
+    def output_text(self) -> str:
+        return "".join(self.output)
+
+    # ------------------------------------------------------------ carga
+    def load_com(self, data: bytes, args: str = "", name: str = "PROG.COM") -> None:
+        if len(data) > 0xFF00 - 2:
+            raise ValueError(f"programa .COM grande demais ({len(data)} bytes; o limite e 65278)")
+        cpu = self.cpu
+        psp = PSP_SEG << 4
+        self.mem[psp:psp + 0x100] = bytes(0x100)
+        self.mem[psp + 0x100:psp + 0x100 + len(data)] = data
+        self.program_size = len(data)
+        m = self.mem
+        m[psp:psp + 2] = b"\xCD\x20"                            # INT 20h (RET para PSP:0000 termina)
+        cpu.ww(PSP_SEG, 0x02, MEM_TOP)
+        m[psp + 0x50:psp + 0x53] = b"\xCD\x21\xCB"              # INT 21h / RETF
+        cpu.ww(PSP_SEG, 0x2C, ENV_SEG)
+        m[psp + 0x5C:psp + 0x68] = b"\x00" + b" " * 11
+        m[psp + 0x6C:psp + 0x78] = b"\x00" + b" " * 11
+        tail = (" " + args if args and not args.startswith(" ") else args).encode("cp437", "replace")[:126]
+        m[psp + 0x80] = len(tail)
+        m[psp + 0x81:psp + 0x81 + len(tail)] = tail
+        m[psp + 0x81 + len(tail)] = 0x0D
+        env = b"COMSPEC=C:\\COMMAND.COM\0PATH=C:\\\0\0\x01\0C:\\" + name.upper().encode("ascii", "replace") + b"\0"
+        m[(ENV_SEG << 4):(ENV_SEG << 4) + len(env)] = env
+        self.blocks = {PSP_SEG: MEM_TOP - PSP_SEG}
+        for k in range(4):
+            cpu.s[k] = PSP_SEG
+        cpu.ip = 0x100
+        cpu.r[:] = [0, 0x00FF, PSP_SEG, 0, 0xFFFE, 0x091C, 0x0100, 0xFFFE]   # AX CX DX BX SP BP SI DI (DOSBox)
+        cpu.ww(PSP_SEG, 0xFFFE, 0)
+        cpu.flags = 0x0202
+        self.exited = False
+        self.exit_code = None
+
+    def load_com_file(self, path: Path, args: str = "") -> None:
+        p = Path(path)
+        self.load_com(p.read_bytes(), args, p.name)
+
+    # ------------------------------------------------------------ teclado
+    def feed_key(self, ascii_code: int, scan: int | None = None) -> None:
+        if scan is None:
+            scan = _SCAN.get(ascii_code, 0)
+        with self._cond:
+            self.keys.append((ascii_code & 0xFF, scan & 0xFF))
+            self.last_scan = scan & 0xFF
+            self._cond.notify_all()
+
+    def feed_text(self, text: str) -> None:
+        for ch in text:
+            c = 0x0D if ch == "\n" else ord(ch.encode("cp437", "replace")[:1] or b"?")
+            self.feed_key(c)
+
+    def _take_key(self, remove: bool = True) -> tuple[int, int]:
+        with self._cond:
+            while not self.keys:
+                if not self.blocking_input:
+                    raise _NeedInput(False)
+                if self._stop.is_set():
+                    raise _NeedInput(True)
+                if not self.waiting_input:
+                    self.waiting_input = True
+                    if self.on_wait_input is not None:
+                        self.on_wait_input(True)
+                self._cond.wait(0.05)
+            if self.waiting_input:
+                self.waiting_input = False
+                if self.on_wait_input is not None:
+                    self.on_wait_input(False)
+            return self.keys.popleft() if remove else self.keys[0]
+
+    def _read_char(self) -> int:
+        """Leitura de caractere do DOS: tecla estendida vem como 0 e o scancode na leitura seguinte."""
+        if self._pending_scan is not None:
+            s, self._pending_scan = self._pending_scan, None
+            return s
+        a, s = self._take_key()
+        if a == 0:
+            self._pending_scan = s
+        return a
+
+    def _read_line(self, maxlen: int, echo_lf: bool) -> list[int]:
+        """Linha digitada com eco e backspace (estado guardado: pode ser retomada apos interrupcao)."""
+        if self._line is None:
+            self._line = []
+        while True:
+            a, _s = self._take_key()
+            if a == 0x0D:
+                line, self._line = self._line, None
+                self._dos_out(0x0D)
+                if echo_lf:
+                    self._dos_out(0x0A)
+                return line
+            if a == 0x08:
+                if self._line:
+                    self._line.pop()
+                    for c in (0x08, 0x20, 0x08):
+                        self.tty(c)
+            elif a == 0:
+                continue
+            elif len(self._line) < maxlen:
+                self._line.append(a)
+                self._dos_out(a)
+            else:
+                self._emit(0x07)
+
+    # ------------------------------------------------------------ execucao
+    def interrupt(self) -> None:
+        """Pede para o run em andamento parar (thread-safe)."""
+        self._stop.set()
+        with self._cond:
+            self._cond.notify_all()
+
+    def run(self, limit: int | None = None, skip_breakpoint: bool = True, until=None) -> RunStop:
+        """Executa a partir de CS:IP. ``skip_breakpoint``: nao para num breakpoint no CS:IP inicial.
+        ``until()``: conferido depois de cada instrucao; verdadeiro para com "step"."""
+        if self.exited:
+            return RunStop("exited", code=self.exit_code)
+        cpu = self.cpu
+        s = cpu.s
+        bps = self.breakpoints
+        self._stop.clear()
+        self._t0 = time.perf_counter() - self._ticks / TICKS_PER_SEC
+        n = 0
+        first = skip_breakpoint
+        try:
+            while True:
+                lin = ((s[1] << 4) + cpu.ip) & 0xFFFFF
+                if bps and not first and lin in bps:
+                    return RunStop("breakpoint")
+                first = False
+                if STUB_LIN <= lin < STUB_LIN + 256:
+                    self._stub_call(lin - STUB_LIN)
+                else:
+                    cpu.step()
+                n += 1
+                if limit is not None and n >= limit:
+                    return RunStop("step")
+                if until is not None and until():
+                    return RunStop("step")
+                if not n & 0xFF:
+                    if self._stop.is_set():
+                        return RunStop("interrupted")
+                    if self.timer:
+                        self._timer_poll()
+        except _Exit as e:
+            self.exited = True
+            self.exit_code = e.code
+            self.exit_note = e.note
+            self._close_files()
+            return RunStop("exited", code=e.code, message=e.note or None)
+        except _NeedInput as e:
+            s[CS], cpu.ip = cpu.start_cs, cpu.start_ip
+            return RunStop("interrupted" if e.interrupted else "input")
+        except _Trap:
+            return RunStop("int3")
+        except CpuFault as f:
+            if f.rewind:
+                s[CS], cpu.ip = cpu.start_cs, cpu.start_ip
+            return RunStop("fault", kind=f.kind, message=f.message)
+
+    def _timer_poll(self) -> None:
+        due = int((time.perf_counter() - self._t0) * TICKS_PER_SEC)
+        cpu = self.cpu
+        if due > self._ticks and cpu.flags & IF:
+            self._ticks += 1
+            cpu.start_cs, cpu.start_ip = cpu.s[CS], cpu.ip
+            cpu.interrupt(8)
+
+    def _stub_call(self, n: int) -> None:
+        """Execucao chegou ao stub F000:1000+n (o programa encadeou para o vetor original)."""
+        cpu = self.cpu
+        cpu.start_cs, cpu.start_ip = cpu.s[CS], cpu.ip
+        self._chain = None
+        self._native(n)
+        ip, cs, fl = cpu.pop(), cpu.pop(), cpu.pop()
+        cpu.ip, cpu.s[CS] = ip, cs
+        cpu.flags = (fl & ~_ARITH & 0x0FD5) | (cpu.flags & _ARITH) | 0x0002
+        cpu.count += 1
+        self._after_native()
+
+    def _int_hook(self, n: int) -> bool:
+        cpu = self.cpu
+        if cpu.rw(0, n * 4) != STUB_OFF + n or cpu.rw(0, n * 4 + 2) != STUB_SEG:
+            return False
+        self._chain = None
+        self._native(n)
+        self._after_native()
+        return True
+
+    def _after_native(self) -> None:
+        if self._chain is not None:
+            n, self._chain = self._chain, None
+            self.cpu.interrupt(n)
+
+    # ------------------------------------------------------------ portas
+    def _port_in(self, port: int, w: int) -> int:
+        if port == 0x3DA:
+            self._retrace ^= 1
+            return 0x09 if self._retrace else 0x00
+        if port == 0x3C9:
+            c = self.dac[self._dac_r][self._dac_rcomp]
+            self._dac_rcomp += 1
+            if self._dac_rcomp == 3:
+                self._dac_rcomp = 0
+                self._dac_r = (self._dac_r + 1) & 0xFF
+            return c
+        if port == 0x60:
+            return self.last_scan
+        if port == 0x61:
+            return self.port61
+        if port in (0x40, 0x41, 0x42):
+            if self._pit_flip == 0:
+                self._pit_latch = 0xFFFF - int(time.perf_counter() * 1193182) % 0x10000
+            v = (self._pit_latch >> (8 * self._pit_flip)) & 0xFF
+            self._pit_flip ^= 1
+            return v
+        if port == 0x21:
+            return 0
+        return 0xFFFF if w else 0xFF
+
+    def _port_out(self, port: int, value: int, w: int) -> None:
+        if w and port in (0x3C8, 0x3C7):
+            value &= 0xFF
+        if port == 0x3C8:
+            self._dac_w = value & 0xFF
+            self._dac_comp = []
+        elif port == 0x3C7:
+            self._dac_r = value & 0xFF
+            self._dac_rcomp = 0
+        elif port == 0x3C9:
+            self._dac_comp.append(value & 0x3F)
+            if len(self._dac_comp) == 3:
+                self.dac[self._dac_w] = tuple(self._dac_comp)
+                self._dac_comp = []
+                self._dac_w = (self._dac_w + 1) & 0xFF
+        elif port == 0x61:
+            self.port61 = value & 0xFF
+        elif port == 0x43:
+            self._pit_flip = 0
+
+    # ------------------------------------------------------------ interrupcoes nativas
+    def _native(self, n: int) -> None:
+        cpu = self.cpu
+        if n == 0x21:
+            self._int21()
+        elif n == 0x10:
+            self._int10()
+        elif n == 0x16:
+            self._int16()
+        elif n == 0x20:
+            raise _Exit(0)
+        elif n == 0x1A:
+            self._int1a()
+        elif n == 0x08:
+            self._ticks_bda()
+            self._chain = 0x1C
+        elif n in (0x1C, 0x28, 0x2F, 0x17, 0x1B, 0x23, 0x24):
+            if n == 0x24:
+                cpu.set8(0, 3)            # erro critico: falhar a chamada
+        elif n == 0x29:
+            self.tty(cpu.r[AX] & 0xFF)
+        elif n == 0x33:
+            if cpu.r[AX] == 0:
+                cpu.r[AX] = 0             # sem mouse
+        elif n == 0x11:
+            cpu.r[AX] = self.cpu.rw(0x40, 0x10)
+        elif n == 0x12:
+            cpu.r[AX] = 640
+        elif n == 0x15:
+            ah = cpu.r[AX] >> 8
+            if ah == 0x86:
+                cpu.flags &= ~CF
+            elif ah == 0x88:
+                cpu.r[AX] = 0
+                cpu.flags &= ~CF
+            else:
+                cpu.set8(4, 0x86)
+                cpu.flags |= CF
+        elif n == 0x00:
+            raise CpuFault("divide", "divisao por zero, ou quociente que nao cabe no registrador de destino (INT 0)")
+        elif n == 0x03:
+            raise _Trap()
+        elif n == 0x04:
+            raise CpuFault("overflow", "INTO com OF=1: overflow aritmetico (INT 4)", rewind=False)
+        elif n == 0x05:
+            raise CpuFault("bound", "BOUND: indice fora dos limites (INT 5)")
+        elif n == 0x06:
+            raise CpuFault("invalid", "opcode invalido (INT 6)")
+        else:
+            raise CpuFault("unsupported", f"INT {n:02X}h sem tratador: o emulador nao implementa esta interrupcao "
+                                          "e o programa nao instalou um vetor para ela")
+
+    def _ticks_bda(self) -> None:
+        t = (self.cpu.rw(0x40, 0x6C) | self.cpu.rw(0x40, 0x6E) << 16) + 1
+        if t >= 0x1800B0:
+            t = 0
+            self._wbda(0x70, 1)
+        self._wbda16(0x6C, t & 0xFFFF)
+        self._wbda16(0x6E, t >> 16)
+
+    def _int1a(self) -> None:
+        cpu = self.cpu
+        ah = cpu.r[AX] >> 8
+        now = datetime.datetime.now()
+        bcd = lambda v: ((v // 10) << 4) | (v % 10)  # noqa: E731
+        if ah == 0x00:
+            cpu.r[CX] = cpu.rw(0x40, 0x6E)
+            cpu.r[DX] = cpu.rw(0x40, 0x6C)
+            cpu.set8(0, self._rbda(0x70))
+            self._wbda(0x70, 0)
+        elif ah == 0x02:
+            cpu.r[CX] = bcd(now.hour) << 8 | bcd(now.minute)
+            cpu.r[DX] = bcd(now.second) << 8
+            cpu.flags &= ~CF
+        elif ah == 0x04:
+            cpu.r[CX] = bcd(now.year // 100) << 8 | bcd(now.year % 100)
+            cpu.r[DX] = bcd(now.month) << 8 | bcd(now.day)
+            cpu.flags &= ~CF
+        else:
+            raise CpuFault("unsupported", f"INT 1Ah funcao {ah:02X}h nao suportada pelo emulador")
+
+    def _int16(self) -> None:
+        cpu = self.cpu
+        ah = cpu.r[AX] >> 8
+        if ah in (0x00, 0x10):
+            a, s = self._take_key()
+            cpu.r[AX] = s << 8 | a
+        elif ah in (0x01, 0x11):
+            if self.keys:
+                a, s = self.keys[0]
+                cpu.r[AX] = s << 8 | a
+                cpu.flags &= ~ZF
+            else:
+                cpu.flags |= ZF
+        elif ah in (0x02, 0x12):
+            cpu.set8(0, 0)
+        elif ah == 0x05:
+            self.feed_key(cpu.r[CX] & 0xFF, cpu.r[CX] >> 8)
+            cpu.set8(0, 0)
+        else:
+            raise CpuFault("unsupported", f"INT 16h funcao {ah:02X}h nao suportada pelo emulador")
+
+    def _int10(self) -> None:
+        cpu = self.cpu
+        r = cpu.r
+        ah, al = r[AX] >> 8, r[AX] & 0xFF
+        bh, bl = r[BX] >> 8, r[BX] & 0xFF
+        text = self.video_mode in (0, 1, 2, 3, 7)
+        if ah == 0x00:
+            mode, clear = al & 0x7F, not al & 0x80
+            if mode in (0, 1, 2, 3, 7):
+                self._set_text_mode(mode, clear)
+            elif mode == 0x13:
+                self._set_mode13(clear)
+            else:
+                raise CpuFault("unsupported", f"INT 10h: modo de video {mode:02X}h nao suportado pelo emulador "
+                                              "(so texto 00h-03h e 13h)")
+        elif ah == 0x01:
+            self._wbda16(0x60, r[CX])
+        elif ah == 0x02:
+            self._set_cursor(r[DX] >> 8, r[DX] & 0xFF)
+        elif ah == 0x03:
+            row, col = self.cursor()
+            r[DX] = row << 8 | col
+            r[CX] = cpu.rw(0x40, 0x60)
+        elif ah == 0x05:
+            pass                           # so a pagina 0
+        elif ah in (0x06, 0x07):
+            self._scroll(al, bh, r[CX] >> 8, r[CX] & 0xFF, r[DX] >> 8, r[DX] & 0xFF, up=ah == 0x06)
+        elif ah == 0x08:
+            if text:
+                row, col = self.cursor()
+                a = self._cell(row, col)
+                r[AX] = self.mem[a + 1] << 8 | self.mem[a]
+        elif ah in (0x09, 0x0A):
+            if text:
+                row, col = self.cursor()
+                a = self._cell(row, col)
+                end = (TEXT_SEG << 4) + self.columns * self.rows * 2
+                for _ in range(r[CX]):
+                    if a >= end:
+                        break
+                    self.mem[a] = al
+                    if ah == 0x09:
+                        self.mem[a + 1] = bl
+                    a += 2
+        elif ah == 0x0C:
+            if self.video_mode == 0x13 and r[CX] < 320 and r[DX] < 200:
+                self.mem[(VGA_SEG << 4) + r[DX] * 320 + r[CX]] = al
+        elif ah == 0x0D:
+            if self.video_mode == 0x13 and r[CX] < 320 and r[DX] < 200:
+                cpu.set8(0, self.mem[(VGA_SEG << 4) + r[DX] * 320 + r[CX]])
+        elif ah == 0x0E:
+            self.tty(al)
+        elif ah == 0x0F:
+            r[AX] = self.columns << 8 | self.video_mode
+            cpu.set8(7, 0)
+        elif ah == 0x10:
+            if al == 0x10:
+                self.dac[bl] = ((r[DX] >> 8) & 0x3F, (r[CX] >> 8) & 0x3F, r[CX] & 0x3F)
+            elif al == 0x12:
+                base = r[DX]
+                for k in range(r[CX]):
+                    o = base + 3 * k
+                    self.dac[(r[BX] + k) & 0xFF] = tuple(cpu.rb(cpu.s[ES], o + j) & 0x3F for j in range(3))
+            elif al == 0x15:
+                c = self.dac[bl]
+                r[DX] = c[0] << 8 | (r[DX] & 0xFF)
+                r[CX] = c[1] << 8 | c[2]
+        elif ah == 0x11:
+            if al == 0x30:
+                r[CX] = 16
+                cpu.set8(2, self.rows - 1)
+        elif ah == 0x12:
+            if bl == 0x10:
+                r[BX] = 0x0003
+                r[CX] = 0x0009
+        elif ah == 0x13:
+            row, col = r[DX] >> 8, r[DX] & 0xFF
+            save = self.cursor()
+            self._set_cursor(row, col)
+            off = r[BP]
+            for _ in range(r[CX]):
+                c = cpu.rb(cpu.s[ES], off)
+                off += 1
+                attr = bl
+                if al & 2:
+                    attr = cpu.rb(cpu.s[ES], off)
+                    off += 1
+                self.tty(c, attr)
+            if not al & 1:
+                self._set_cursor(*save)
+        elif ah == 0x1A:
+            if al == 0x00:
+                cpu.set8(0, 0x1A)
+                r[BX] = 0x0008
+        else:
+            raise CpuFault("unsupported", f"INT 10h funcao {ah:02X}h nao suportada pelo emulador")
+
+    # ------------------------------------------------------------ INT 21h
+    def _asciiz(self, seg: int, off: int, limit: int = 128) -> str:
+        out = bytearray()
+        for k in range(limit):
+            c = self.cpu.rb(seg, off + k)
+            if c == 0:
+                break
+            out.append(c)
+        return out.decode("cp437")
+
+    def host_path(self, dos: str) -> Path:
+        p = dos.strip()
+        if len(p) >= 2 and p[1] == ":":
+            p = p[2:]
+        p = p.replace("\\", "/").lstrip("/")
+        return (self.cwd / p).resolve()
+
+    def _ok(self) -> None:
+        self.cpu.flags &= ~CF
+
+    def _err(self, code: int) -> None:
+        self.cpu.r[AX] = code
+        self.cpu.flags |= CF
+
+    def _close_files(self) -> None:
+        for f in self.files.values():
+            try:
+                f.close()
+            except OSError:
+                pass
+        self.files.clear()
+
+    def _new_handle(self) -> int | None:
+        for h in range(5, 255):
+            if h not in self.files:
+                return h
+        return None
+
+    def _int21(self) -> None:
+        cpu = self.cpu
+        r = cpu.r
+        ah, al = r[AX] >> 8, r[AX] & 0xFF
+        if ah == 0x00:
+            raise _Exit(0)
+        if ah == 0x4C:
+            raise _Exit(al)
+        if ah == 0x31:
+            raise _Exit(al, "o programa terminou como residente (INT 21h/31h, TSR)")
+        if ah == 0x01:
+            c = self._read_char()
+            if c:
+                self._dos_out(c)
+            cpu.set8(0, c)
+        elif ah == 0x02:
+            c = r[DX] & 0xFF
+            self._dos_out(c)
+            cpu.set8(0, c)
+        elif ah == 0x06:
+            dl = r[DX] & 0xFF
+            if dl == 0xFF:
+                if self.keys or self._pending_scan is not None:
+                    cpu.set8(0, self._read_char())
+                    cpu.flags &= ~ZF
+                else:
+                    cpu.set8(0, 0)
+                    cpu.flags |= ZF
+            else:
+                self._dos_out(dl)
+                cpu.set8(0, dl)
+        elif ah in (0x07, 0x08):
+            cpu.set8(0, self._read_char())
+        elif ah == 0x09:
+            seg, off = cpu.s[DS], r[DX]
+            for k in range(0x10000):
+                c = cpu.rb(seg, off + k)
+                if c == 0x24:
+                    break
+                self._dos_out(c)
+            else:
+                raise CpuFault("dos", "INT 21h/09h: a string em DS:DX nao termina com '$' (64 KiB lidos)")
+            cpu.set8(0, 0x24)
+        elif ah == 0x0A:
+            seg, off = cpu.s[DS], r[DX]
+            mx = cpu.rb(seg, off)
+            if mx == 0:
+                return
+            line = self._read_line(mx - 1, echo_lf=False)
+            cpu.wb(seg, off + 1, len(line))
+            for k, c in enumerate(line):
+                cpu.wb(seg, off + 2 + k, c)
+            cpu.wb(seg, off + 2 + len(line), 0x0D)
+        elif ah == 0x0B:
+            cpu.set8(0, 0xFF if self.keys or self._pending_scan is not None else 0)
+        elif ah == 0x0C:
+            with self._cond:
+                if self._line is None:
+                    self.keys.clear()
+                    self._pending_scan = None
+            if al in (0x01, 0x06, 0x07, 0x08, 0x0A):
+                r[AX] = al << 8 | al
+                self._int21()
+                r[AX] = (0x0C << 8) | (r[AX] & 0xFF)
+        elif ah == 0x0E:
+            cpu.set8(0, 26)
+        elif ah == 0x19:
+            cpu.set8(0, 2)                 # C:
+        elif ah == 0x1A:
+            self.dta = (cpu.s[DS], r[DX])
+        elif ah == 0x25:
+            cpu.ww(0, al * 4, r[DX])
+            cpu.ww(0, al * 4 + 2, cpu.s[DS])
+        elif ah == 0x2A:
+            now = datetime.date.today()
+            r[CX] = now.year
+            r[DX] = now.month << 8 | now.day
+            cpu.set8(0, (now.weekday() + 1) % 7)
+        elif ah == 0x2C:
+            now = datetime.datetime.now()
+            r[CX] = now.hour << 8 | now.minute
+            r[DX] = now.second << 8 | (now.microsecond // 10000)
+        elif ah == 0x2F:
+            cpu.s[ES], r[BX] = self.dta
+        elif ah == 0x30:
+            r[AX] = 0x0005                 # DOS 5.0
+            r[BX] = 0
+            r[CX] = 0
+        elif ah == 0x33:
+            if al == 0:
+                cpu.set8(2, 0)
+        elif ah == 0x35:
+            r[BX] = cpu.rw(0, al * 4)
+            cpu.s[ES] = cpu.rw(0, al * 4 + 2)
+        elif ah == 0x3C:
+            self._open(self._asciiz(cpu.s[DS], r[DX]), "create")
+        elif ah == 0x3D:
+            self._open(self._asciiz(cpu.s[DS], r[DX]), ("read", "write", "rw")[al & 3] if (al & 3) < 3 else None)
+        elif ah == 0x3E:
+            f = self.files.pop(r[BX], None)
+            if f is None:
+                if r[BX] < 5:
+                    self._ok()
+                else:
+                    self._err(6)
+            else:
+                f.close()
+                self._ok()
+        elif ah == 0x3F:
+            self._read_handle(r[BX], r[CX], cpu.s[DS], r[DX])
+        elif ah == 0x40:
+            self._write_handle(r[BX], r[CX], cpu.s[DS], r[DX])
+        elif ah == 0x41:
+            p = self.host_path(self._asciiz(cpu.s[DS], r[DX]))
+            try:
+                p.unlink()
+                self._ok()
+            except FileNotFoundError:
+                self._err(2)
+            except OSError:
+                self._err(5)
+        elif ah == 0x42:
+            f = self.files.get(r[BX])
+            if f is None:
+                self._err(6)
+                return
+            off = (r[CX] << 16) | r[DX]
+            if al != 0 and off & 0x80000000:
+                off -= 1 << 32
+            try:
+                pos = f.seek(off, al if al in (0, 1, 2) else 0)
+            except OSError:
+                self._err(1)
+                return
+            r[DX], r[AX] = (pos >> 16) & 0xFFFF, pos & 0xFFFF
+            self._ok()
+        elif ah == 0x44:
+            if al == 0x00:
+                r[DX] = 0x80D3 if r[BX] < 3 else 0x0002
+                self._ok()
+            else:
+                self._err(1)
+        elif ah == 0x47:
+            cpu.wb(cpu.s[DS], r[SI], 0)
+            self._ok()
+        elif ah == 0x48:
+            self._alloc(r[BX])
+        elif ah == 0x49:
+            if self.blocks.pop(cpu.s[ES], None) is None:
+                self._err(9)
+            else:
+                self._ok()
+        elif ah == 0x4A:
+            self._resize(cpu.s[ES], r[BX])
+        elif ah in (0x51, 0x62):
+            r[BX] = PSP_SEG
+        else:
+            raise CpuFault("dos", f"INT 21h funcao {ah:02X}h nao suportada pelo emulador")
+
+    def _open(self, name: str, mode: str | None) -> None:
+        if mode is None:
+            self._err(12)
+            return
+        h = self._new_handle()
+        if h is None:
+            self._err(4)
+            return
+        p = self.host_path(name)
+        try:
+            if mode == "create":
+                f = open(p, "w+b")  # noqa: SIM115
+            elif mode == "read":
+                f = open(p, "rb")  # noqa: SIM115
+            else:
+                f = open(p, "r+b")  # noqa: SIM115
+        except FileNotFoundError:
+            self._err(2 if p.parent.is_dir() else 3)
+            return
+        except OSError:
+            self._err(5)
+            return
+        self.files[h] = f
+        self.cpu.r[AX] = h
+        self._ok()
+
+    def _read_handle(self, h: int, n: int, seg: int, off: int) -> None:
+        cpu = self.cpu
+        if h == 0 and h not in self.files:
+            if not self._stdin_buf:
+                line = self._read_line(126, echo_lf=True)
+                self._stdin_buf.extend(line + [0x0D, 0x0A])
+            data = bytes(self._stdin_buf[:n])
+            del self._stdin_buf[:n]
+        else:
+            f = self.files.get(h)
+            if f is None:
+                self._err(6)
+                return
+            try:
+                data = f.read(n)
+            except OSError:
+                self._err(5)
+                return
+        for k, c in enumerate(data):
+            cpu.wb(seg, off + k, c)
+        cpu.r[AX] = len(data)
+        self._ok()
+
+    def _write_handle(self, h: int, n: int, seg: int, off: int) -> None:
+        cpu = self.cpu
+        data = bytes(cpu.rb(seg, off + k) for k in range(n))
+        if h in (1, 2) and h not in self.files:
+            for c in data:
+                self._dos_out(c)
+        elif h in (3, 4) and h not in self.files:
+            pass
+        else:
+            f = self.files.get(h)
+            if f is None:
+                self._err(6)
+                return
+            try:
+                if n == 0:
+                    f.truncate()
+                else:
+                    f.write(data)
+            except OSError:
+                self._err(5)
+                return
+        cpu.r[AX] = n
+        self._ok()
+
+    def _free_ranges(self, ignore: int | None = None) -> list[tuple[int, int]]:
+        """Intervalos livres (inicio, fim) entre os blocos; cada bloco tem 1 paragrafo de MCB antes."""
+        used = sorted((s - 1, s + size) for s, size in self.blocks.items() if s != ignore)
+        out, cur = [], PSP_SEG - 1
+        for a, b in used:
+            if a > cur:
+                out.append((cur, a))
+            cur = max(cur, b)
+        if cur < MEM_TOP:
+            out.append((cur, MEM_TOP))
+        return out
+
+    def _alloc(self, paras: int) -> None:
+        best = 0
+        for a, b in self._free_ranges():
+            avail = b - a - 1
+            if avail >= paras:
+                seg = a + 1
+                self.blocks[seg] = paras
+                self.cpu.r[AX] = seg
+                self._ok()
+                return
+            best = max(best, avail)
+        self.cpu.r[BX] = max(best, 0)
+        self._err(8)
+
+    def _resize(self, seg: int, paras: int) -> None:
+        if seg not in self.blocks:
+            self._err(9)
+            return
+        nxt = min((s - 1 for s in self.blocks if s > seg), default=MEM_TOP)
+        avail = nxt - seg
+        if paras > avail:
+            self.cpu.r[BX] = avail
+            self._err(8)
+            return
+        self.blocks[seg] = paras
+        self._ok()
+
+    # ------------------------------------------------------------ estado para o depurador
+    def registers(self) -> dict[str, int]:
+        c = self.cpu
+        r, s = c.r, c.s
+        return {"ax": r[AX], "bx": r[BX], "cx": r[CX], "dx": r[DX], "si": r[SI], "di": r[DI], "bp": r[BP],
+                "sp": r[SP], "cs": s[CS], "ds": s[DS], "es": s[ES], "ss": s[SS], "ip": c.ip, "flags": c.flags}
+
+    def linear(self, seg: int, off: int) -> int:
+        return ((seg << 4) + (off & 0xFFFF)) & 0xFFFFF
+
+    def pc(self) -> int:
+        return self.linear(self.cpu.s[CS], self.cpu.ip)
+
+    def read(self, lin: int, size: int) -> bytes:
+        lin &= 0xFFFFF
+        end = min(lin + size, len(self.mem))
+        return bytes(self.mem[lin:end])
+
+    def write(self, lin: int, data: bytes) -> None:
+        self.mem[lin:lin + len(data)] = data
+
+
+def run_com(path: Path, keys: str = "", args: str = "", limit: int = 10_000_000) -> tuple[Machine, RunStop]:
+    """Executa um .COM ate o fim (uso em testes e na linha de comando)."""
+    m = Machine(Path(path).parent, timer=False, blocking_input=False)
+    m.load_com_file(Path(path), args)
+    if keys:
+        m.feed_text(keys)
+    st = m.run(limit)
+    return m, st
+
+
+__all__ = ["Machine", "RunStop", "run_com", "SPECIAL_KEYS", "DOS_ERRORS", "PSP_SEG", "default_palette"]

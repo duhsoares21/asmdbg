@@ -1,0 +1,15 @@
+id = "STK008"
+title = "escrita abaixo da area de pilha reservada"
+origin = """Caso sintetico: funcao nao folha grava abaixo de RSP (o call seguinte sobrescreve o dado)."""
+notes = """Inclui escrita que cruza RSP (parte acima, parte abaixo). A red zone SysV de 128 bytes vale so para funcao folha."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+known_externs = ["consume"]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

@@ -1,0 +1,182 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+
+namespace AsmdbgUI;
+
+/// <summary>X3: depuracao de programas DOS .COM no emulador do asmdbg (registradores de 16 bits, pilha
+/// SS:SP em words, janela Tela DOS com o teclado do programa).</summary>
+public sealed partial class MainForm
+{
+    private DosScreenForm? _dosScreen;
+    private System.Windows.Forms.Timer? _dosTimer;
+    private bool _dosPolling, _dosFetching;
+
+    /// <summary>Abre (ou traz para frente) a janela da tela do programa DOS.</summary>
+    private void ShowDosScreen()
+    {
+        if (_dosScreen == null || _dosScreen.IsDisposed)
+        {
+            _dosScreen = new DosScreenForm(async (text, key) =>
+            {
+                if (_backend != null) await _backend.Call("dos_key", new { text = text ?? "", key });
+            });
+            _dosScreen.Show(this);
+        }
+        else
+        {
+            if (_dosScreen.WindowState == FormWindowState.Minimized) _dosScreen.WindowState = FormWindowState.Normal;
+            if (!_dosScreen.Visible) _dosScreen.Show(this);
+            _dosScreen.Activate();
+        }
+        _dosScreen.SetProgram(_program != null ? Path.GetFileName(_program) : "", "");
+    }
+
+    private void StartDosPolling()
+    {
+        _dosPolling = true;
+        if (_dosTimer == null)
+        {
+            _dosTimer = new System.Windows.Forms.Timer { Interval = 100 };
+            _dosTimer.Tick += async (_, _) => { if (_dosPolling) await RefreshDosScreen(); };
+        }
+        _dosTimer.Start();
+    }
+
+    private void StopDosPolling()
+    {
+        _dosPolling = false;
+        _dosTimer?.Stop();
+    }
+
+    /// <summary>Le a tela do emulador (dos_screen). final: ultima leitura desta execucao (para o polling).</summary>
+    private async Task RefreshDosScreen(bool final = false)
+    {
+        if (final) StopDosPolling();
+        if (_backend == null || _dosScreen == null || _dosScreen.IsDisposed || _dosFetching) return;
+        _dosFetching = true;
+        try
+        {
+            if (await _backend.Call("dos_screen", new { pixels = true }) is JsonObject res) _dosScreen.Apply(res);
+        }
+        catch (BackendException)
+        {
+            StopDosPolling();      // nenhum programa DOS (encerrado)
+        }
+        finally { _dosFetching = false; }
+    }
+
+    /// <summary>Fim do "Executar sem depurar" de um .COM: codigo de saida ou a falta com a explicacao.</summary>
+    private void OnDosProgramExited(JsonObject ev)
+    {
+        string msg;
+        if (ev["code"] is JsonNode c)
+        {
+            int code = c.GetValue<int>();
+            msg = $"terminou com código {code}";
+        }
+        else
+        {
+            string why = ev["message"]?.GetValue<string>() ?? ev["reason"]?.GetValue<string>() ?? "?";
+            msg = ev["signal"]?.GetValue<string>() == "SIGINT" ? "interrompido" : "parou: " + why;
+            if (ev["explanation"]?.GetValue<string>() is { } ex)
+            {
+                ShowExplanation(ex);
+                _bottomTabs.Select(_tabExplain);
+                _tabExplain.Text = "Explicação do crash ●";
+                _bottomTabs.Refresh(_tabExplain);
+                _toast.Show("CRASH DETECTADO · VER EXPLICAÇÃO", 2200);
+            }
+        }
+        Log("[programa] " + msg);
+        SetState(msg);
+        _dosScreen?.SetState(msg);
+        _ = RefreshDosScreen(final: true);
+    }
+
+    /// <summary>"CS:offset" quando o endereco linear cai no segmento de codigo; senao o linear em hex.</summary>
+    public static string SegOff(long linear, long cs)
+    {
+        long off = linear - cs * 16;
+        return off is >= 0 and < 0x10000 ? $"{cs:X4}:{off:X4}" : $"{linear:X5}h";
+    }
+
+    /// <summary>Estado de um .COM parado: registradores de 16 bits, pilha SS:SP em words, CS:IP.</summary>
+    private async Task ShowDosState(JsonObject st, bool hit)
+    {
+        var vals = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in st["registers"]?.AsArray() ?? []) vals[r!["name"]!.GetValue<string>()] = ToLong(r["value"]);
+        long V(string n) => vals.GetValueOrDefault(n);
+        long cs = V("cs"), ss = V("ss"), sp = V("sp");
+        string loc0 = st["location"] is JsonObject l0 && l0["file"] != null ? $"{Path.GetFileName(l0["file"]!.GetValue<string>())}:{l0["line"]}" : "";
+        var regs = new List<RegisterView.Reg>();
+        foreach (var r in st["registers"]?.AsArray() ?? [])
+        {
+            string name = r!["name"]!.GetValue<string>();
+            long v = ToLong(r["value"]);
+            string extra = name switch
+            {
+                "ip" => loc0,                                   // CS:IP fica na pilha de chamadas e no status
+                "flags" => Flags(v),
+                "cs" or "ds" or "es" or "ss" => $"{v * 16:X5}h",  // base linear do segmento
+                _ => v.ToString(CultureInfo.InvariantCulture),
+            };
+            regs.Add(new RegisterView.Reg(name, v, extra, r["changed"]?.GetValue<bool>() == true, 4));
+        }
+        long flags = V("flags");
+        _registers.SetState(regs, [], flags, _prevEflags, null, false);
+        _prevEflags = flags;
+        // editor: o CodeView resolve ax/al/ah... pelas familias rax...; no 8086 sao os proprios 16 bits
+        var gp = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["rax"] = V("ax"), ["rbx"] = V("bx"), ["rcx"] = V("cx"), ["rdx"] = V("dx"),
+            ["rsi"] = V("si"), ["rdi"] = V("di"), ["rbp"] = V("bp"), ["rsp"] = sp, ["rip"] = V("ip"),
+        };
+        _lastGp = gp;
+        _lastXmm = null;
+        foreach (var ed in _editors.Values) ed.View.SetRegisterValues(gp, null);
+        _statusView.Set(rsp: $"SS:SP {ss:X4}:{sp:X4}", rspBad: false);
+        _paneStack.Title = "Pilha · SP";
+        _paneStack.Note = $"{ss:X4}:{sp:X4}";
+        _tower.SpName = "sp";
+        var frames = new List<GridRow>();
+        foreach (var f in st["frames"]?.AsArray() ?? [])
+        {
+            var row = new GridRow(f!["level"]!.ToString(), f["func"]?.GetValue<string>() ?? "??", f["where"]?.GetValue<string>() ?? "", SegOff(ToLong(f["addr"]), cs))
+            {
+                CellFore = [null, null, Theme.Mut, Theme.Dim],
+                Current = frames.Count == 0,
+            };
+            if (f["file"] != null && f["line"] != null) row.Tag = (f["file"]!.GetValue<string>(), f["line"]!.GetValue<int>());
+            frames.Add(row);
+        }
+        _frames.SetRows(frames);
+        var dis = new List<GridRow>();
+        foreach (var d in st["disassembly"]?.AsArray() ?? [])
+        {
+            bool cur = d!["current"]?.GetValue<bool>() == true;
+            dis.Add(new GridRow(cur ? "▶" : "", SegOff(ToLong(d["addr"]), cs), d["text"]!.GetValue<string>(), d["src"]?.GetValue<string>() ?? "")
+            { Current = cur, CellFore = [Theme.Acc, Theme.Mut, null, Theme.Dim] });
+        }
+        _disasm.SetRows(dis);
+        int curIdx = dis.FindIndex(r => r.Current);
+        if (curIdx >= 0) _disasm.EnsureVisible(Math.Min(dis.Count - 1, curIdx + 4));
+        var stack = new List<GridRow>();
+        var cells = new List<StackTower.Cell>();
+        long spLin = ss * 16 + sp;
+        foreach (var q in st["stack"]?.AsArray() ?? [])
+        {
+            long a = ToLong(q!["addr"]), v = ToLong(q["value"]);
+            string note = q["note"]?.GetValue<string>() ?? "";
+            long off = a - spLin;
+            stack.Add(new GridRow(q["seg_off"]?.GetValue<string>() ?? $"{a:X5}h", "0x" + v.ToString("x4", CultureInfo.InvariantCulture), $"+{off}", "", "", note)
+            {
+                Current = off == 0,
+                CellFore = [Theme.Mut, null, null, Theme.Ok, null, note.StartsWith("retorno", StringComparison.Ordinal) ? Theme.Warn : Theme.Mut],
+            });
+            cells.Add(new StackTower.Cell(off, v, note, "", false));
+        }
+        _stack.SetRows(stack);
+        _tower.SetCells(cells);
+        await ShowLocation(st, hit);
+    }
+}

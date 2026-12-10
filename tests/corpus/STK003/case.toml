@@ -1,0 +1,20 @@
+id = "STK003"
+title = "profundidade de pilha diferente entre caminhos ate o ret"
+origin = """Sem ocorrencia registrada no projeto real (sintetico). Padrao do projeto: blocos
+'sub rsp, 8 / call / add rsp, 8'; aqui uma saida antecipada pula o 'add rsp, 8'."""
+notes = "Reportado na primeira instrucao do ponto de juncao (ou no ret) com profundidades divergentes."
+
+[project]
+entry_points = ["UpdateLives"]
+default_abi = "win64"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]
+
+[project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
+"*bad.asm:lives" = "HYG007"
+"*good.asm:lives" = "HYG007"

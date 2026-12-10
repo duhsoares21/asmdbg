@@ -1,0 +1,20 @@
+id = "RES002"
+title = "recurso criado sem liberação correspondente no projeto"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """Construtor de T* chamado e nenhum destrutor de T* (parametro T*, verbo Destroy/Close/Free...) chamado.
+Variante good_teardown: MIX_Quit libera todos os objetos do SDL_mixer (falso positivo relatado em src/window.asm)."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+c_sources = ["api.c"]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]
+
+[variants.good_teardown]
+files = ["teardown.asm"]
+c_sources = ["mixer.c"]

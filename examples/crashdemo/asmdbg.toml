@@ -1,0 +1,8 @@
+# Segundo projeto de exemplo: NASM chamando C direto pela ABI Win64.
+sources = ["game.asm"]
+entry_points = ["main"]
+default_abi = "win64"
+internal_abi = "win64"
+c_sources = ["main.c"]
+known_externs = []
+program = "build/crashdemo.exe"           # gerado por: python examples/crashdemo/build.py examples/crashdemo/build

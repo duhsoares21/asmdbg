@@ -1,0 +1,18 @@
+id = "HYG003"
+title = "extern nao usado"
+origin = """Projeto real: 'extern IntToString' em src/render.asm, e
+TTF_UpdateText_sysv / TTF_GetTextSize_sysv em src/HUD.asm, declarados e nunca usados."""
+notes = "Uso = qualquer referencia apos o pre-processamento (inclusive via alias %define)."
+
+[project]
+entry_points = ["Render"]
+default_abi = "win64"
+internal_abi = "sysv"
+c_sources = ["../_shared/wrapper_sysv.c"]
+abi_rule = [{ match = "*_sysv", abi = "sysv" }, { match = "IntToString", abi = "sysv" }]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

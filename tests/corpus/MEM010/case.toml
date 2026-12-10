@@ -1,0 +1,14 @@
+id = "MEM010"
+title = "acesso usa registrador diferente do indice escalado"
+origin = """Caso sintetico: indice escalado em ecx e acesso feito com rax."""
+notes = """Exige base de 'lea [array]', escala por imul/shl/lea com o tamanho da struc e bloco que domina o acesso (para em label alvo de salto)."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

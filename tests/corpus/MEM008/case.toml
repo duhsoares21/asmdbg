@@ -1,0 +1,14 @@
+id = "MEM008"
+title = "acesso SIMD alinhado com endereco desalinhado"
+origin = """Mesma classe do crash antigo do harfbuzz (movaps com RSP desalinhado), em codigo asm proprio."""
+notes = """Legacy SSE com operando de 128 bits exige 16 bytes (exceto movups/movupd/movdqu/lddqu e pcmpXstrX); VEX so em vmovaps/vmovapd/vmovdqa/vmovnt*."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

@@ -1,0 +1,23 @@
+id = "HYG001"
+title = "extern sem global correspondente no projeto nem em bibliotecas"
+origin = """Projeto real, src/render.asm: 'extern ScoreValueTexture' (score.asm exporta
+ScoreValueOutput; o nome sobrou da versao com texturas). Aqui o extern e usado, como na
+versao antiga de RenderScore; no codigo atual ele esta solto (HYG001 + HYG003)."""
+notes = """Resolve um extern: global de outro .asm do projeto, definicao ou declaracao em
+c_sources/c_include_dirs, ou known_externs. Reportado na linha do extern."""
+
+[project]
+entry_points = ["RenderScore"]
+default_abi = "win64"
+internal_abi = "sysv"
+c_sources = ["../_shared/wrapper_sysv.c"]
+abi_rule = [{ match = "*_sysv", abi = "sysv" }]
+
+[variants.bad]
+files = ["bad/render.asm", "bad/score.asm"]
+
+[variants.good]
+files = ["good/render.asm", "good/score.asm"]
+
+[project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
+"*score.asm:ScoreValueOutput" = "HYG006"

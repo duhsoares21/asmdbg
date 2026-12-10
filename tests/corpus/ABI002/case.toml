@@ -1,0 +1,29 @@
+id = "ABI002"
+title = "caller-saved usado depois de um call como se tivesse sido preservado"
+origin = """Projeto real, src/orb.asm (destroy_tile e .reduce_hits): rdx carregado
+antes de 'call AddScore' e reutilizado depois ('mov edi, edx' / 'mov rdi, rdx'), mas
+AddScore -> UpdateScore -> IntToString (C) destroi rdx."""
+notes = """Callee externo: destroi todos os caller-saved da sua ABI. Callee interno: conjunto
+transitivo de registradores que ele (ou o que ele chama) escreve. Registradores de
+retorno (rax, xmm0) sao definidos pelo call."""
+
+[project]
+entry_points = ["Destroy_Tile"]
+default_abi = "win64"
+internal_abi = "sysv"
+c_sources = ["../_shared/wrapper_sysv.c"]
+abi_rule = [{ match = "IntToString", abi = "sysv" }]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[[variants.bad.detail]]
+label = "use"
+id = "ABI002"
+related = ["clobber"]
+
+[variants.good]
+files = ["good.asm"]
+
+[project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
+"*bad.asm:edi" = "REG001"

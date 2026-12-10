@@ -1,0 +1,23 @@
+id = "BLD001"
+title = "o NASM não monta a unidade com as flags do build"
+origin = """Projeto real (2026-11-30): %include "level_1.inc" em main_menu.asm. A unidade monta com
+-f win64, mas o build usa -g -Fcv8 e o NASM 3.02 cai com 0xC0000005 sem mensagem: duas secoes
+executaveis (.text com os dados do include e .rodata, que no win64 e codigo) com linhas de
+arquivos diferentes. O nasm -E da analise nao via nada. Recorte minimo, reduzido por delta."""
+notes = """O caso depende do NASM 3.02 (o instalado): se um NASM novo corrigir a queda com -F cv8,
+a variante bad deixa de dar BLD001 e este caso precisa de outro gatilho. A variante good corrige
+as duas causas (qualquer uma sozinha ja evita a queda)."""
+
+[project]
+format = "win64"
+nasm_flags = ["-g", "-Fcv8"]
+default_abi = "win64"
+internal_abi = "sysv"
+include_dirs = ["."]
+
+[variants.bad]
+files = ["bad/main.asm"]
+markers = ["bad/table.inc"]
+
+[variants.good]
+files = ["good/main.asm"]

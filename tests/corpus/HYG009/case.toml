@@ -1,0 +1,18 @@
+id = "HYG009"
+title = "label local com o nome de um global de outra unidade"
+origin = """Projeto real (2026-11-30): main_menu.asm definia level_tile_count/current_tile_count/
+current_tile_index em .bss sem global; game.asm exporta os tres e render.asm faz extern
+level_tile_count. MainMenu gravava a copia local e o Render lia a de game.asm (0): os blocos do
+menu nunca eram desenhados. Recorte sintetico."""
+notes = """bad: menu.asm grava count local; render.asm le o global de game.asm. good: menu.asm declara
+extern count; um label local de outro nome (menu_tmp) e um .loop local nao sao reportados."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad/game.asm", "bad/menu.asm", "bad/render.asm"]
+
+[variants.good]
+files = ["good/game.asm", "good/menu.asm", "good/render.asm"]

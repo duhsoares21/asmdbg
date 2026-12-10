@@ -1,0 +1,26 @@
+id = "STK002"
+title = "alinhamento correto por acaso (dois erros se anulam)"
+origin = """Projeto real, src/orb.asm (.reduce_hits) + src/audio.asm (PlayAudio):
+Orb_Tile_Collision chama PlayAudio sem 'sub rsp, 8', e PlayAudio faz
+push rbp + sub rsp, 8 (16 bytes). O call de MIX_PlayTrack fica alinhado so porque
+a entrada de PlayAudio ja chega desalinhada. Corrigir um lado so quebra o outro."""
+notes = "Reportado no call que so esta alinhado por acaso; related = o call que compensa."
+
+[project]
+entry_points = ["Orb_Tile_Collision"]
+default_abi = "win64"
+internal_abi = "sysv"
+include_dirs = ["../_shared"]
+c_sources = ["../_shared/wrapper_sysv.c"]
+abi_rule = [{ match = "*_sysv", abi = "sysv" }]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[[variants.bad.detail]]
+label = "accident"
+id = "STK002"
+related = ["compensates"]
+
+[variants.good]
+files = ["good.asm"]

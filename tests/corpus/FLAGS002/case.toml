@@ -1,0 +1,14 @@
+id = "FLAGS002"
+title = "salto condicional com resultado já determinado"
+origin = """Sintetico; padrao observado em codigo real na revisao R2."""
+notes = """Depois de 'jbe X' nao tomado, CF = 0 e ZF = 0: um 'jae Y' em seguida e sempre tomado."""
+
+[project]
+default_abi = "sysv"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

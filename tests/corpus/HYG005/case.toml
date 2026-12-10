@@ -1,0 +1,13 @@
+id = "HYG005"
+title = "label de codigo sem dois-pontos"
+origin = "Caso sintético NASM: label local usado sem ':' antes de uma instrução."
+notes = "A sintaxe é aceita pelo NASM, mas o aviso sugere explicitar o label com dois-pontos."
+
+[project]
+default_abi = "win64"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

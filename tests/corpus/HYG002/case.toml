@@ -1,0 +1,22 @@
+id = "HYG002"
+title = "%define apontando para simbolo nao declarado"
+origin = """Projeto real, versao antiga de src/HUD.asm: 'extern TTF_CloseFont_syv' (erro de
+digitacao) com '%define TTF_CloseFont TTF_CloseFont_sysv'. Latente: o alias nao era usado,
+entao o NASM nao reclamava; o primeiro 'call TTF_CloseFont' quebraria o build."""
+notes = """Avaliado no fonte original (antes do nasm -E), so nos ramos %if ativos com os
+defines do projeto. O extern com o nome errado gera tambem HYG001 e HYG003. A variante
+good usa o alias para o extern corrigido nao virar HYG003."""
+
+[project]
+entry_points = ["ShutdownText"]
+default_abi = "win64"
+internal_abi = "sysv"
+defines = ["WIN32"]
+c_sources = ["../_shared/wrapper_sysv.c"]
+abi_rule = [{ match = "*_sysv", abi = "sysv" }]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

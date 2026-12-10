@@ -1,0 +1,24 @@
+id = "PRT001"
+title = "argumento no registrador errado ou com valor de outro parametro"
+origin = """Projeto real, versao antiga de src/HUD.asm (UpdateText): 'mov rdx, rsi' antes de
+TTF_SetTextString -> length (size_t) recebe o ponteiro do texto."""
+notes = """Reportado no call; related = instrucao que definiu o valor. O mesmo valor passado
+em dois parametros de tipos incompativeis (const char* e size_t) basta para o achado."""
+
+[project]
+entry_points = ["UpdateScore"]
+default_abi = "win64"
+internal_abi = "sysv"
+c_sources = ["../_shared/wrapper_sysv.c"]
+abi_rule = [{ match = "*_sysv", abi = "sysv" }]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[[variants.bad.detail]]
+label = "call"
+id = "PRT001"
+related = ["def"]
+
+[variants.good]
+files = ["good.asm"]

@@ -1,0 +1,26 @@
+id = "PRT003"
+title = "int/float no banco de registradores errado"
+origin = """Sem ocorrencia registrada no projeto real (sintetico sobre src/HUD.asm LoadFont):
+TTF_OpenFont_sysv(const char*, float) com o tamanho carregado em esi em vez de xmm0."""
+notes = """Simbolo inicializado com literal float (dd 16.0) tem conteudo float. Reportado no
+call: parametro float cujo xmm nao foi definido, ou valor float em registrador inteiro."""
+
+[project]
+entry_points = ["LoadFont"]
+default_abi = "win64"
+internal_abi = "sysv"
+c_sources = ["../_shared/wrapper_sysv.c"]
+abi_rule = [{ match = "*_sysv", abi = "sysv" }]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]
+
+[project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
+"*bad.asm:TTF_Font" = "RES002"
+"*bad.asm:defaultFontFace" = "HYG007"
+"*bad.asm:esi" = "REG001"
+"*good.asm:TTF_Font" = "RES002"
+"*good.asm:defaultFontFace" = "HYG007"

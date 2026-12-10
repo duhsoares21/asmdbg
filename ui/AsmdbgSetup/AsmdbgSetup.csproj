@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Instalador do asmdbg (P5): so .NET/WinForms e API do Windows. O pacote (payload.zip, montado por
+       tools/build_dist.py) vai embutido; publicado self-contained em um arquivo so. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyTitle>asmdbg - instalador</AssemblyTitle>
+    <RootNamespace>AsmdbgSetup</RootNamespace>
+    <Version>0.3.0</Version>
+    <ApplicationIcon>..\AsmdbgUI\asmdbg.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup Condition="Exists('$(PayloadZip)')">
+    <EmbeddedResource Include="$(PayloadZip)" LogicalName="payload.zip" />
+  </ItemGroup>
+
+</Project>

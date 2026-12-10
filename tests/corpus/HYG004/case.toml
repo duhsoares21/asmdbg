@@ -1,0 +1,13 @@
+id = "HYG004"
+title = "global declarado sem label correspondente"
+origin = "Caso sintético genérico de declaração global sem definição."
+notes = "O símbolo exportado deve corresponder a um label ou definição na unidade."
+
+[project]
+default_abi = "win64"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

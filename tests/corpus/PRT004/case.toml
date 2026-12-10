@@ -1,0 +1,31 @@
+id = "PRT004"
+title = "retorno testado com largura errada"
+origin = """Projeto real, versao antiga de src/HUD.asm (LoadFont): 'test al, al' depois de
+TTF_OpenFont (retorna TTF_Font*): um ponteiro valido terminado em 0x00 vira erro.
+O caso inverso (bool testado com eax) e sintetico."""
+notes = """bool: so AL e definido pelo callee. Ponteiro/inteiro de 64 bits: testar so parte
+dele. Reportado na instrucao que testa o retorno."""
+
+[project]
+entry_points = ["LoadFont", "RenderText"]
+default_abi = "win64"
+internal_abi = "sysv"
+include_dirs = ["../_shared"]
+c_sources = ["../_shared/wrapper_sysv.c"]
+abi_rule = [{ match = "*_sysv", abi = "sysv" }]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]
+
+[project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
+"*bad.asm:TTF_Font" = "RES002"
+"*bad.asm:defaultFontFace" = "HYG007"
+"*bad.asm:font_failed" = "HYG007"
+"*bad.asm:text_failed" = "HYG007"
+"*good.asm:TTF_Font" = "RES002"
+"*good.asm:defaultFontFace" = "HYG007"
+"*good.asm:font_failed" = "HYG007"
+"*good.asm:text_failed" = "HYG007"

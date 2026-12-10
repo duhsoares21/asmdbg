@@ -1,0 +1,23 @@
+id = "MEM003"
+title = "offset + largura passa do fim do simbolo"
+origin = """Projeto real, versao antiga de src/HUD.asm (CreateText):
+'mov r8d, [textColor + SDL_Color.a]' le 4 bytes a partir do offset 3 de um simbolo de 4."""
+notes = "Acesso com offset constante > 0 (campo de struc) e offset + largura > tamanho."
+
+[project]
+entry_points = ["ApplyColor"]
+default_abi = "win64"
+internal_abi = "sysv"
+include_dirs = ["../_shared"]
+c_sources = ["../_shared/wrapper_sysv.c"]
+abi_rule = [{ match = "*_sysv", abi = "sysv" }]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]
+
+[project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
+"*bad.asm:textOutput" = "HYG006"
+"*good.asm:textOutput" = "HYG006"

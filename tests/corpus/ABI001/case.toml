@@ -1,0 +1,18 @@
+id = "ABI001"
+title = "callee-saved (rbx, rbp, r12-r15) alterado sem salvar"
+origin = """Projeto real, src/tile.asm (Tile): 'lea r12, [material_table]' /
+'mov r12, [r12 + r10 * 8]' sem push/pop de r12. Mesmo padrao com ebx em
+src/orb_animation.asm (Orb_Animation)."""
+notes = """Reportado na primeira escrita do registrador; vale para funcoes do projeto
+(internal_abi) e para funcoes chamadas de C."""
+
+[project]
+entry_points = ["Tile"]
+default_abi = "win64"
+internal_abi = "sysv"
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]
