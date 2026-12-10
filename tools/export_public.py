@@ -36,7 +36,7 @@ GENERIC = [
     ("C:\\Users\\edusc\\", "C:\\Users\\dev\\"),
     ("C:/Users/edusc/", "C:/Users/dev/"),
 ]
-FORBIDDEN = ("edusc", "eduardo", "dudu1234", "smash", "brick", "paddle", "tijolo", "devmedia")
+FORBIDDEN = ("edusc", "eduardo", "dudu1234", "smash", "brick", "paddle", "tijolo", "devmedia", "dosbox")
 
 
 def main() -> None:

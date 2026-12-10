@@ -44,10 +44,10 @@ public sealed class NewProjectDialog : Form
         "Um programa de 16 bits para MS-DOS no formato .COM: a imagem crua que o DOS carrega no endereço CS:0100h, " +
         "por isso o fonte começa com bits 16 e org 100h. Tudo fica num segmento de 64 KB e as chamadas ao sistema " +
         "são interrupções (INT 21h, com o número da função em AH).\n\n" +
-        "nasm -f bin gera build/<nome>.com, sem CMake, C nem linker. Executar compila e depura o .COM no emulador de DOS " +
-        "do próprio asmdbg (8086/80186): breakpoints, passos, registradores de 16 bits, pilha SS:SP e a janela Tela DOS, " +
+        "nasm -f bin gera build/<nome>.com, sem CMake, C nem linker. Executar compila e depura o .COM no emulador 8086 " +
+        "nativo do asmdbg (8086/80186): breakpoints, passos, registradores de 16 bits, pilha SS:SP e a janela Tela DOS, " +
         "que mostra a tela do programa e recebe o teclado dele. Instruções de 386+, ponto flutuante e funções do DOS que o " +
-        "emulador não tem param explicando o que faltou; para esses programas use um emulador completo (DOSBox, por exemplo). " +
+        "emulador não tem param explicando o que faltou. " +
         "A análise só roda as regras que não dependem de arquitetura (montagem real, includes, símbolos); as de pilha, " +
         "ABI e fluxo são de x86-64.\n\n" +
         "Plataformas, main, wrapper e platform.inc não se aplicam; o asmdbg.toml vem sempre, porque é ele que marca o projeto " +

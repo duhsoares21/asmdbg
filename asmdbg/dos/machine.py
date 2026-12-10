@@ -340,7 +340,7 @@ class Machine:
         for k in range(4):
             cpu.s[k] = PSP_SEG
         cpu.ip = 0x100
-        cpu.r[:] = [0, 0x00FF, PSP_SEG, 0, 0xFFFE, 0x091C, 0x0100, 0xFFFE]   # AX CX DX BX SP BP SI DI (DOSBox)
+        cpu.r[:] = [0, 0x00FF, PSP_SEG, 0, 0xFFFE, 0x091C, 0x0100, 0xFFFE]   # AX CX DX BX SP BP SI DI (valores iniciais tipicos)
         cpu.ww(PSP_SEG, 0xFFFE, 0)
         cpu.flags = 0x0202
         self.exited = False
