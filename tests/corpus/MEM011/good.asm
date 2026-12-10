@@ -1,27 +1,27 @@
 bits 64
 default rel
 
-struc Brick
+struc Tile
     .material: resd 1
     .hits: resd 1
 endstruc
 
-global bricks
+global tiles
 global ColorOf
 
 section .data
     palette dd 0xff0000, 0x00ff00, 0x0000ff
 
 section .bss
-    bricks resb Brick_size * 8
+    tiles resb Tile_size * 8
 
 section .text
 
 ColorOf:
-    ; edi = indice do tijolo
-    lea r8, [bricks]
-    imul eax, edi, Brick_size
-    mov ecx, [r8 + rax + Brick.material]
+    ; edi = indice do bloco
+    lea r8, [tiles]
+    imul eax, edi, Tile_size
+    mov ecx, [r8 + rax + Tile.material]
     dec ecx
     cmp ecx, 3
     jae .none

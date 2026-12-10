@@ -11,9 +11,8 @@ from pathlib import Path
 import pytest
 
 from asmdbg.gdb.mi import find_gdb
-from asmdbg.ui.project import SKIP_DIRS, autodetect
+from asmdbg.ui.project import autodetect
 from asmdbg.ui.server import Server
-from test_frontend import BRICK_SMASH, BRICK_SMASH_LIVE, needs_bricksmash, needs_bricksmash_live
 from test_parser import needs_nasm
 
 DEMO = Path(__file__).resolve().parents[1] / "examples" / "crashdemo"
@@ -83,31 +82,6 @@ def test_server_debug_session(tmp_path):
     crash = _resp(msgs, 7) if _resp(msgs, 6)["reason"] == "breakpoint-hit" else _resp(msgs, 6)
     assert crash["crashed"] and "STK001" in crash["explanation"]["text"]
     assert any(m.get("event") == "library" for m in msgs)
-
-
-@needs_bricksmash_live
-def test_autodetect_cmake_project():
-    det = autodetect(BRICK_SMASH_LIVE)
-    cfg = det["cfg"]
-    assert det["program"].endswith("BrickSmash.exe")
-    # o projeto vivo muda (o usuario cria .asm): compara com os .asm que existem fora das pastas ignoradas
-    live = [p for p in BRICK_SMASH_LIVE.rglob("*.asm")
-            if not any(part in SKIP_DIRS or part.startswith("cmake-build") for part in p.relative_to(BRICK_SMASH_LIVE).parts)]
-    assert len(live) >= 16 and sorted(cfg.sources) == sorted(p.resolve() for p in live)
-    assert cfg.defines == ["WIN32"] and cfg.internal_abi == "sysv"
-    assert cfg.cwd is not None and cfg.cwd.name == "cmake-build-debug"
-    assert any(r.match == "*_sysv" for r in cfg.abi_rules)
-
-
-@needs_nasm
-@needs_bricksmash
-def test_autodetect_matches_handwritten_config():
-    from asmdbg import api
-    from asmdbg.config import ProjectConfig
-
-    toml = ProjectConfig.load(Path(__file__).resolve().parents[1] / "asmdbg.toml", root=BRICK_SMASH)
-    auto = autodetect(BRICK_SMASH)["cfg"]
-    assert {f.key() for f in api.check(auto)} == {f.key() for f in api.check(toml)}
 
 
 def test_server_set_program_keeps_breakpoints(tmp_path):

@@ -18,12 +18,10 @@ nos quatro lugares no mesmo commit:
    positivo entram na variante `good`, de falso negativo na `bad`. Atualizar a tabela "Corpus".
 4. `README.md` — tabela resumida de regras.
 
-`tests/test_docs_sync.py` falha se catálogo, este documento, o README e o corpus não listarem o
+`tests/test_docs_sync.py` falha se catálogo, este documento, o guia (docs/GUIA.md) e o corpus não listarem o
 mesmo conjunto de IDs com os mesmos títulos e severidades. `tests/test_corpus_integrity.py`
 exige um caso por ID. Comportamentos que não cabem num caso bad/good (configuração, supressão,
-agrupamento) ficam em `tests/test_rule_hardening.py`. A base de regressão num projeto real é a
-cópia congelada do Brick Smash em `tests/fixtures/bricksmash_c524549` (`test_stack.py`,
-`test_values.py`, `test_report.py` fixam a lista exata de achados, todos conferidos no fonte).
+agrupamento) ficam em `tests/test_rule_hardening.py`. Os casos do corpus foram reduzidos a partir de bugs reais de um projeto NASM + C + SDL3.
 
 ## Princípios
 
@@ -153,7 +151,7 @@ expansão de macro, que não conta como diretiva escrita.
 
 Queda conhecida (NASM 3.02, `-g -Fcv8`, código 0xC0000005 sem mensagem): duas seções executáveis
 com linhas de arquivos diferentes, como a `.text` com dados vindos de um include sem seção e uma
-`.rodata` do `.asm` (reduzido por delta a partir do Brick Smash). A condição exata depende da
+`.rodata` do `.asm` (reduzido por delta a partir de um projeto real). A condição exata depende da
 ordem das seções e dos arquivos, por isso a mensagem do BLD001 só descreve as seções da unidade
 e as correções que a desfazem (SEC001 ou SEC002).
 
@@ -233,7 +231,7 @@ recurso que o trecho copiado não usa) ficam em `[project.suppress]` do caso, pe
 
 | Caso | Achados esperados na variante bad | O que a variante good protege |
 |---|---|---|
-| STK001 | STK001 ×2 (com chain e origin), STK002 (Process_Ball) | a mesma cadeia corrigida |
+| STK001 | STK001 ×2 (com chain e origin), STK002 (Process_Orb) | a mesma cadeia corrigida |
 | STK002 | STK002 (PlayAudio → MIX_PlayTrack_sysv) | entrada alinhada |
 | STK003 | STK003 (ret de UpdateLives) | caminhos com a mesma profundidade |
 | STK004 | STK004 ×3 (jae/jmp Continue; jz para Bounce.skip, local de outra função) | labels locais próprios; tail call para início de função |
@@ -243,7 +241,7 @@ recurso que o trecho copiado não usa) ficam em `[project.suppress]` do caso, pe
 | STK008 | STK008 ×2 (escrita que cruza RSP; escrita abaixo de RSP em função não folha) | red zone SysV em função folha |
 | FLAGS001 | FLAGS001 ×2 (cmp + add + je; cmp + inc + jl) | dec/jnz depois de cmp/je consumidos; inc + jc; soma de 128 bits com adc; ucomiss + ja |
 | FLAGS002 | FLAGS002 (jae depois de jbe sobre o mesmo ucomiss) | jbe com fallthrough útil; cmp com jl/jg (três saídas) |
-| ABI001 | ABI001 (r12 em Brick) | push/pop |
+| ABI001 | ABI001 (r12 em Tile) | push/pop |
 | ABI002 | ABI002 (edx após AddScore) | registrador redefinido |
 | ABI003 | ABI003 ×3 (call, ret e tail call com DF ativo) | cld antes do call; pushfq/std/popfq; tail call limpo |
 | ABI004 | ABI004 (xmm6 temporário) | xmm6 salvo com movdqu; rbx salvo no home area por mov |

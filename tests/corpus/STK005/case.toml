@@ -1,6 +1,6 @@
 id = "STK005"
 title = "call Win64 sem shadow space (32 bytes)"
-origin = """Sem ocorrencia no Brick Smash (o projeto so chama SysV via wrappers). Sintetico:
+origin = """Sem ocorrencia no projeto real (o projeto so chama SysV via wrappers). Sintetico:
 PrintError chamando SDL_Log direto pela ABI Win64, com o alinhamento certo mas sem
 reservar os 32 bytes de shadow space."""
 notes = """Exige >= 32 bytes reservados por sub rsp (ou equivalente) depois do ultimo push,

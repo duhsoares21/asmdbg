@@ -1,6 +1,6 @@
 id = "PRT004"
 title = "retorno testado com largura errada"
-origin = """Brick Smash, estado antigo de src/HUD.asm (LoadFont): 'test al, al' depois de
+origin = """Projeto real, versao antiga de src/HUD.asm (LoadFont): 'test al, al' depois de
 TTF_OpenFont (retorna TTF_Font*): um ponteiro valido terminado em 0x00 vira erro.
 O caso inverso (bool testado com eax) e sintetico."""
 notes = """bool: so AL e definido pelo callee. Ponteiro/inteiro de 64 bits: testar so parte

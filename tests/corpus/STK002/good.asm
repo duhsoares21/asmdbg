@@ -2,16 +2,16 @@
 bits 64
 default rel
 
-global Ball_Brick_Collision
+global Orb_Tile_Collision
 extern MIX_PlayTrack_sysv
 
 section .bss
-    track_brick resq 1
+    track_tile resq 1
 
 section .text
 
-Ball_Brick_Collision:
-    mov rdi, [track_brick]
+Orb_Tile_Collision:
+    mov rdi, [track_tile]
 
     sub rsp, 8
         call PlayAudio

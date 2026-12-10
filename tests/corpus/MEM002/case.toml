@@ -1,6 +1,6 @@
 id = "MEM002"
 title = "leitura maior que o simbolo"
-origin = """Brick Smash, estado antigo de src/ball.asm (Ball_Brick_Collision):
+origin = """Projeto real, versao antiga de src/orb.asm (Orb_Tile_Collision):
 'mov rax, [score]' / 'cmp rax, [hiscore]' com score e hiscore declarados 'dd'."""
 notes = "Leitura com offset 0 e largura > tamanho do simbolo."
 

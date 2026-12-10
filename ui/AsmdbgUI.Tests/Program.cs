@@ -206,13 +206,13 @@ internal static partial class Program
 
     private static void TestWordMoves()
     {
-        var v = View("mov rax, [balls + 8]\n");
+        var v = View("mov rax, [orbs + 8]\n");
         K(v, Keys.Control | Keys.Right, 2);
-        Eq("mov rax|, [balls + 8]\n", Caret(v), "Ctrl+Right");
+        Eq("mov rax|, [orbs + 8]\n", Caret(v), "Ctrl+Right");
         K(v, Keys.Control | Keys.Shift | Keys.Left);
         Eq("rax", v.SelectedText, "Ctrl+Shift+Left");
         K(v, Keys.Control | Keys.Back);
-        Eq("mov , [balls + 8]\n", v.SourceText, "apaga a selecao");
+        Eq("mov , [orbs + 8]\n", v.SourceText, "apaga a selecao");
     }
 
     private static void TestUpDownKeepColumn()
@@ -528,9 +528,9 @@ internal static partial class Program
             t.CommitEdit();
             Eq("", string.Join("|", got), "mesmo nome nao renomeia");
             t.BeginRename(a, n => { got.Add(n); return null; });
-            t.EditBox!.Text = "ball.asm";
+            t.EditBox!.Text = "orb.asm";
             t.CommitEdit();
-            Eq("ball.asm", string.Join("|", got), "renomeado");
+            Eq("orb.asm", string.Join("|", got), "renomeado");
         }
         finally { Directory.Delete(d, true); }
     }

@@ -1,6 +1,6 @@
 id = "STK007"
 title = "escrita sobrescreve endereco de retorno salvo"
-origin = """Brick Smash, estado antigo de powerup.asm: o argumento de Initialize_Ball era escrito sobre o endereco de retorno de State_Machine (reconstrucao sintetica)."""
+origin = """Projeto real, versao antiga de powerup.asm: o argumento de Initialize_Orb era escrito sobre o endereco de retorno de State_Machine (reconstrucao sintetica)."""
 notes = """Escrita via [rsp+k] ou [rbp+k] que, com a profundidade rastreada, cobre os 8 bytes do retorno."""
 
 [project]

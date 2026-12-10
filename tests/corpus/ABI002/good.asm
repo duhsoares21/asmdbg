@@ -2,10 +2,10 @@
 bits 64
 default rel
 
-global Destroy_Brick
+global Destroy_Tile
 extern IntToString
 
-struc BrickMaterial
+struc TileMaterial
     .max_hits: resd 1
     .score_points: resd 1
 endstruc
@@ -21,7 +21,7 @@ section .bss
 
 section .text
 
-Destroy_Brick:
+Destroy_Tile:
     ; edi = material (1..N)
     sub rsp, 8
 
@@ -29,7 +29,7 @@ Destroy_Brick:
     lea r9, [material_table]
     mov rdx, [r9 + rax * 8]
 
-    mov edi, [rdx + BrickMaterial.score_points]
+    mov edi, [rdx + TileMaterial.score_points]
     call AddScore
 
     mov eax, [score]

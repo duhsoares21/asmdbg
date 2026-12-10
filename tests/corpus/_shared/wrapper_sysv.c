@@ -1,6 +1,6 @@
 /*
  * Prototipos minimos para o corpus do asmdbg.
- * Assinaturas copiadas de Brick Smash/wrapper/wrapper_sysv.c (estado atual),
+ * Assinaturas de um wrapper SysV real (wrapper/wrapper_sysv.c de um projeto SDL3),
  * sem depender dos headers do SDL: os tipos do SDL viram structs opacas.
  * Definicoes com corpo = simbolos fornecidos pelo projeto C (resolvem extern).
  * Declaracoes sem corpo = simbolos fornecidos por bibliotecas.

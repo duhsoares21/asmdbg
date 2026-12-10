@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 from pathlib import Path
@@ -17,13 +16,6 @@ from corpus_lib import all_variants
 
 NASM = shutil.which("nasm")
 needs_nasm = pytest.mark.skipif(NASM is None, reason="nasm nao encontrado no PATH")
-# Copia congelada do Brick Smash (commit c524549, antes das correcoes do usuario): base de
-# regressao estavel. O projeto vivo muda e hoje nao tem achados; so os testes que precisam do
-# executavel compilado (autodetect) usam BRICK_SMASH_LIVE.
-BRICK_SMASH = Path(os.environ.get("ASMDBG_BRICKSMASH", Path(__file__).parent / "fixtures" / "bricksmash_c524549"))
-needs_bricksmash = pytest.mark.skipif(not (BRICK_SMASH / "src").is_dir(), reason="Brick Smash ausente")
-BRICK_SMASH_LIVE = Path(os.environ.get("ASMDBG_BRICKSMASH_LIVE", "C:/Users/edusc/Documents/ASM/Brick Smash"))
-needs_bricksmash_live = pytest.mark.skipif(not (BRICK_SMASH_LIVE / "src").is_dir(), reason="Brick Smash ausente")
 
 # Macros embutidas do NASM cuja expansao e marcada com a linha da chamada.
 BUILTIN_MACROS = {"struc", "endstruc", "istruc", "at", "iend", "align", "alignb", "sectalign"}
@@ -195,7 +187,7 @@ def test_strip_comment_respects_strings():
     assert strip_comment("db 'x;' ; y") == "db 'x;' "
 
 
-# ------------------------------------------------------------------ corpus e Brick Smash
+# ------------------------------------------------------------------ corpus
 def _first_token(s: str) -> str:
     s = strip_comment(s).strip().lstrip("[").strip()
     m = re.match(r"[^\s,\[\]:]+:?", s)
@@ -259,54 +251,6 @@ def test_hyg002_directives():
     emitted = {ln.text.strip() for ln in pp.code_lines()}
     assert "[extern TTF_CloseFont_syv]" in emitted
     assert "[extern TTF_CloseFont]" not in emitted  # ramo %else inativo com WIN32
-
-
-def _bricksmash_units(fmt: str, defines: list[str]) -> list[NasmUnit]:
-    # Espelha o CMakeLists.txt (-I includes/, -DWIN32 no Windows). O compile_commands.json
-    # do Brick Smash esta desatualizado (ver CONTINUIDADE.md), por isso nao e usado aqui.
-    return [
-        NasmUnit(src, BRICK_SMASH / "cmake-build-debug", fmt, defines, [str(BRICK_SMASH / "includes") + "/"])
-        for src in sorted((BRICK_SMASH / "src").glob("*.asm"))
-    ]
-
-
-@needs_nasm
-@needs_bricksmash
-@pytest.mark.parametrize("fmt,defines", [("win64", ["WIN32"]), ("elf64", [])], ids=["win64", "elf64"])
-def test_bricksmash_mapping(fmt, defines):
-    units = _bricksmash_units(fmt, defines)
-    assert len(units) == 16
-    for unit in units:
-        assert check_mapping(preprocess(unit)) == [], unit.source.name
-
-
-@needs_nasm
-@needs_bricksmash
-def test_bricksmash_macro_sites():
-    unit = next(u for u in _bricksmash_units("win64", ["WIN32"]) if u.source.name == "score.asm")
-    pp = preprocess(unit)
-    src = unit.source.read_text(encoding="utf-8").splitlines()
-    expected = sorted(n for n, s in enumerate(src, 1) if re.search(r"\bSDL_(FRECT|COLOR)\b", s) and not s.lstrip().startswith("%"))
-    sites = sorted({ln.site.line for ln in pp.code_lines() if ln.site != ln.pos and ln.site.file == unit.source})
-    assert sites == expected
-
-
-@needs_nasm
-@needs_bricksmash
-def test_bricksmash_every_invocation_has_its_expansion():
-    """Cada chamada de %macro (ex.: LEVEL_BRICK em linhas seguidas) recebe a propria expansao."""
-    for unit in _bricksmash_units("win64", ["WIN32"]):
-        pp = preprocess(unit)
-        sites: dict[tuple[Path, int], int] = {}
-        for ln in pp.code_lines():
-            if ln.site != ln.pos:
-                key = (ln.site.file, ln.site.line)
-                sites[key] = sites.get(key, 0) + 1
-        assert set(sites) == pp.scan.invocations, unit.source.name
-        if unit.source.name == "game.asm":
-            level1 = sorted(n for f, n in sites if f.name == "level_1.inc")
-            assert level1[:6] == [15, 16, 17, 18, 19, 20]
-            assert all(sites[k] == 5 for k in sites if k[0].name.startswith("level_"))  # 5 x dd por tijolo
 
 
 def test_parse_line_markers_consecutive_expansions(tmp_path):

@@ -10,7 +10,7 @@ from asmdbg.analysis.program import Program
 from asmdbg.analysis.stack import check_stack
 from asmdbg.config import ProjectConfig
 from asmdbg.frontend.symbols import load_unit
-from test_frontend import BRICK_SMASH, _bricksmash_units, needs_bricksmash
+from test_bricksmash import BRICK_SMASH, _bricksmash_units, needs_bricksmash
 from test_parser import needs_nasm
 
 ROOT = Path(__file__).resolve().parents[1]

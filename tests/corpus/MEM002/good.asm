@@ -1,4 +1,4 @@
-; MEM002 (corrigido) - estado atual de src/ball.asm.
+; MEM002 (corrigido) - estado atual de src/orb.asm.
 bits 64
 default rel
 

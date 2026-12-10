@@ -153,7 +153,7 @@ abi = "sysv"
 # ScoreValueOutput = "TTF_Text*"
 
 [suppress]                       # "arquivo:alvo" = "ID[,ID]"; alvo = * | linha | função | objeto
-# "src/ball.asm:Continue" = "STK004"   # todos os saltos para o label Continue
+# "src/orb.asm:Continue" = "STK004"   # todos os saltos para o label Continue
 # "src/render.asm:212" = "MEM007"      # acesso parcial intencional nesta linha
 # "src/*.asm:printf" = "HYG003"        # arquivo aceita glob
 ```
@@ -161,7 +161,6 @@ abi = "sysv"
 O objeto de um achado (registrador, extern, label, campo/array) aparece na especificação de
 cada regra. Chave de `[suppress]` sem `:` ou com ID inexistente é erro de configuração (exit 2).
 
-O `asmdbg.toml` deste repositório é o do Brick Smash (`--root` aponta para a pasta dele).
 
 ## Uso
 

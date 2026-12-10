@@ -1,6 +1,6 @@
 id = "STK006"
 title = "analise de pilha inconclusiva (salto indireto ou RSP dinamico)"
-origin = """Sem ocorrencia no Brick Smash (sintetico). Aviso definido na F2 para os limites do
+origin = """Sem ocorrencia no projeto real (sintetico). Aviso definido na F2 para os limites do
 modelo estatico: tabela de saltos e RSP alterado por valor de registrador."""
 notes = """Reportado onde o valor importa: o salto indireto, o call cujo alinhamento ficou
 desconhecido, o ret com profundidade desconhecida. 'related' = instrucao que tornou RSP

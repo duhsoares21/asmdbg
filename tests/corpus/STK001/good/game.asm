@@ -3,34 +3,34 @@ bits 64
 default rel
 
 global GameLoop
-extern Ball_Brick_Collision
+extern Orb_Tile_Collision
 
 section .data
-    ball_counter dd 0
-    total_balls dd 1
+    orb_counter dd 0
+    total_orbs dd 1
 
 section .text
 
-Process_Ball:
+Process_Orb:
     sub rsp, 8
-        call Ball_Brick_Collision
+        call Orb_Tile_Collision
     add rsp, 8
     ret
 
 GameLoop:
-    mov dword [ball_counter], 0
+    mov dword [orb_counter], 0
 
-    .ball_loop:
-        mov edi, [ball_counter]
+    .orb_loop:
+        mov edi, [orb_counter]
 
         sub rsp, 8
-            call Process_Ball
+            call Process_Orb
         add rsp, 8
 
-        inc dword [ball_counter]
+        inc dword [orb_counter]
 
-        mov eax, [ball_counter]
-        cmp eax, [total_balls]
-        jl .ball_loop
+        mov eax, [orb_counter]
+        cmp eax, [total_orbs]
+        jl .orb_loop
 
     ret

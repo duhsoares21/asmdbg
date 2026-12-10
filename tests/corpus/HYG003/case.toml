@@ -1,6 +1,6 @@
 id = "HYG003"
 title = "extern nao usado"
-origin = """Brick Smash atual: 'extern IntToString' em src/render.asm, e
+origin = """Projeto real: 'extern IntToString' em src/render.asm, e
 TTF_UpdateText_sysv / TTF_GetTextSize_sysv em src/HUD.asm, declarados e nunca usados."""
 notes = "Uso = qualquer referencia apos o pre-processamento (inclusive via alias %define)."
 

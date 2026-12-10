@@ -1,6 +1,6 @@
 id = "PRT002"
 title = "nivel de ponteiro trocado (valor vs endereco)"
-origin = """Brick Smash: (1) src/HUD.asm InitText com 'mov rdi, [renderer]' enquanto o
+origin = """Projeto real: (1) src/HUD.asm InitText com 'mov rdi, [renderer]' enquanto o
 wrapper TTF_CreateRendererTextEngine_sysv recebe SDL_Renderer**; (2) estado antigo de
 src/score.asm com 'lea rdi, [ScoreValueOutput]' onde UpdateText repassa um TTF_Text*."""
 notes = """Tipo do conteudo de um simbolo inferido pelos usos: lea [renderer] passado em

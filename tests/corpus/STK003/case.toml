@@ -1,6 +1,6 @@
 id = "STK003"
 title = "profundidade de pilha diferente entre caminhos ate o ret"
-origin = """Sem ocorrencia registrada no Brick Smash (sintetico). Padrao do projeto: blocos
+origin = """Sem ocorrencia registrada no projeto real (sintetico). Padrao do projeto: blocos
 'sub rsp, 8 / call / add rsp, 8'; aqui uma saida antecipada pula o 'add rsp, 8'."""
 notes = "Reportado na primeira instrucao do ponto de juncao (ou no ret) com profundidades divergentes."
 

@@ -1,36 +1,36 @@
-; STK004 (bug) - 'Continue' pertence a Ball_Brick_Collision, mas outra funcao salta para ele.
+; STK004 (bug) - 'Continue' pertence a Orb_Tile_Collision, mas outra funcao salta para ele.
 bits 64
 default rel
 
-global Ball_Wall_Collision
-global Ball_Brick_Collision
-global Ball_Paddle_Collision
+global Orb_Wall_Collision
+global Orb_Tile_Collision
+global Orb_Bar_Collision
 global Bounce
 
 section .data
-    ball_x dd 0.0
+    orb_x dd 0.0
     left_wall dd 0.0
-    destroyed_bricks dd 0
+    destroyed_tiles dd 0
 
 section .text
 
-Ball_Wall_Collision:
-    movss xmm0, [ball_x]
+Orb_Wall_Collision:
+    movss xmm0, [orb_x]
     comiss xmm0, [left_wall]
     jae Continue                        ; EXPECT: STK004
 
     movss xmm0, [left_wall]
-    movss [ball_x], xmm0
+    movss [orb_x], xmm0
     jmp Continue                        ; EXPECT: STK004
 
-Ball_Brick_Collision:
-    mov eax, [destroyed_bricks]
+Orb_Tile_Collision:
+    mov eax, [destroyed_tiles]
     inc eax
-    mov [destroyed_bricks], eax
+    mov [destroyed_tiles], eax
 Continue:
     ret
 
-Ball_Paddle_Collision:
+Orb_Bar_Collision:
     test eax, eax
     jz Bounce.skip                      ; EXPECT: STK004
     ret

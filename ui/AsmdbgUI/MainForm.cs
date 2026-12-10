@@ -292,7 +292,7 @@ public sealed partial class MainForm : Form
         memRead.Click += async (_, _) => await Guard(ReadMemory);
         memWatch.Click += async (_, _) => await Guard(WatchSymbol);
         _memAddr.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await Guard(ReadMemory); } };
-        bar.Controls.AddRange([new Label { Text = "Símbolo (ex.: balls@BallDefinition), endereço ou expressão:", AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall, Margin = new Padding(Theme.S(3), Theme.S(9), Theme.S(6), 0) },
+        bar.Controls.AddRange([new Label { Text = "Símbolo (ex.: orbs@OrbDefinition), endereço ou expressão:", AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall, Margin = new Padding(Theme.S(3), Theme.S(9), Theme.S(6), 0) },
             new Field(_memAddr, Theme.S(320)), memRead, memWatch]);
         var body = Padded(_memory);
         body.Dock = DockStyle.Fill;

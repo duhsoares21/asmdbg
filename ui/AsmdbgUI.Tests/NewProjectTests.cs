@@ -25,8 +25,8 @@ internal static partial class Program
         o = dlg.Current();
         if (o.MainLang != "c" || !o.Wrapper || o.Sample) throw new Exception("toggles: " + o);
         if (!dlg.PreviewText.Contains("wrappers C no Windows")) throw new Exception("previa wrapper: " + dlg.PreviewText);
-        if (dlg.WrapperButton.Text.Contains("Brick") || dlg.WrapperInfoButton.Icon != "ⓘ" || !dlg.WrapperInfoButton.Enabled
-            || !NewProjectDialog.WrapperInfo.Contains("wrapper_sysv.c") || NewProjectDialog.WrapperInfo.Contains("Brick"))
+        if (dlg.WrapperInfoButton.Icon != "ⓘ" || !dlg.WrapperInfoButton.Enabled
+            || !NewProjectDialog.WrapperInfo.Contains("wrapper_sysv.c"))
             throw new Exception("info do wrapper: " + dlg.WrapperButton.Text);
         _ = dlg.Handle;                                 // BeginInvoke do filtro precisa da janela
         Click(dlg.WrapperInfoButton);
@@ -118,7 +118,7 @@ internal static partial class Program
             throw new Exception("previa: " + dlg.PreviewText + " / " + dlg.ErrorText);
         Click(dlg.LinuxButton); Click(dlg.WindowsButton);   // desabilitados: sem plataforma continua valido
         if (!dlg.CreateButton.Enabled) throw new Exception("com nao exige plataforma");
-        if (!NewProjectDialog.ComInfo.Contains("org 100h") || !NewProjectDialog.ComInfo.Contains("DOSBox") || NewProjectDialog.ComInfo.Contains("Brick"))
+        if (!NewProjectDialog.ComInfo.Contains("org 100h") || !NewProjectDialog.ComInfo.Contains("DOSBox") || NewProjectDialog.ComInfo.Contains("Tile"))
             throw new Exception("texto do ⓘ do .COM");
         Click(dlg.ComInfoButton);
         if (dlg.OpenInfoButton != dlg.ComInfoButton) throw new Exception("ⓘ do .COM devia abrir");

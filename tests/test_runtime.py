@@ -1,6 +1,6 @@
 """F6: verificador de alinhamento em runtime contra a analise estatica (mesmos casos).
 
-Monta o caso STK001-bad do corpus (cadeia do crash antigo do Brick Smash) num executavel
+Monta o caso STK001-bad do corpus (cadeia de um crash real) num executavel
 de verdade (wrapper C do corpus + main) e compara as violacoes vistas em runtime com o que
 a F2 encontrou estaticamente.
 """
@@ -76,7 +76,7 @@ def test_runtime_alignment_matches_static(tmp_path):
         s.close()
     got_calls = {(v.file, v.line) for v in checker.violations if v.kind == "call"}
     got_entries = {v.func for v in checker.violations if v.kind == "entry"}
-    assert want_entries == {"Process_Ball", "AddScore", "UpdateScore", "UpdateText"}
+    assert want_entries == {"Process_Orb", "AddScore", "UpdateScore", "UpdateText"}
     if getattr(end, "signal", None) is None:
         assert got_calls == want_calls
         assert got_entries == want_entries

@@ -4,9 +4,9 @@ default rel
 
 global NextLevel
 global CheckHits
-global CheckExtraBall
+global CheckExtraOrb
 
-struc BallDefinition
+struc OrbDefinition
     .x: resd 1
     .is_extra: resb 1
     .padding: resb 3
@@ -15,12 +15,12 @@ endstruc
 section .data
     current_level dd 1
     total_levels dd 4
-    total_balls dd 0
+    total_orbs dd 0
     sticky_flag db 0
 
 section .bss
-    bricks_hits resd 8
-    balls resb BallDefinition_size * 4
+    tiles_hits resd 8
+    orbs resb OrbDefinition_size * 4
 
 section .text
 
@@ -36,24 +36,24 @@ NextLevel:
         mov dword [current_level], 1
 
     .done:
-        mov dword [total_balls], 0
+        mov dword [total_orbs], 0
         mov byte [sticky_flag], 1
         ret
 
 CheckHits:
-    ; edi = indice do tijolo
-    lea r9, [bricks_hits]
+    ; edi = indice do bloco
+    lea r9, [tiles_hits]
     mov eax, edi
     cmp dword [r9 + rax * 4], 0
     setle al
     movzx eax, al
     ret
 
-CheckExtraBall:
-    ; edi = indice da bola
-    lea r8, [balls]
-    imul ecx, edi, BallDefinition_size
-    cmp [r8 + rcx + BallDefinition.is_extra], 1
+CheckExtraOrb:
+    ; edi = indice da orbe
+    lea r8, [orbs]
+    imul ecx, edi, OrbDefinition_size
+    cmp [r8 + rcx + OrbDefinition.is_extra], 1
     sete al
     movzx eax, al
     ret

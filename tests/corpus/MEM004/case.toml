@@ -1,9 +1,9 @@
 id = "MEM004"
 title = "operando de memoria sem tamanho explicito: o NASM assume byte"
-origin = """Brick Smash atual (confirmado na listagem nasm -l): game.asm 'mov [current_level], 1'
+origin = """Projeto real (confirmado na listagem nasm -l): game.asm 'mov [current_level], 1'
 (C6 05 .. 01) e 'inc [current_level]' (FE 05) com 'current_level dd 1'; game.asm
-'mov [total_balls], 0'; ball_animation.asm 'mov [ball_counter], 0' e
-'mov [ball_animation_time], 0'; ball.asm 'cmp [r9 + rax], 0' sobre bricks_hits (dd).
+'mov [total_orbs], 0'; orb_animation.asm 'mov [orb_counter], 0' e
+'mov [orb_animation_time], 0'; orb.asm 'cmp [r9 + rax], 0' sobre tiles_hits (dd).
 So o byte baixo e escrito/comparado; o NASM 3 nao avisa."""
 notes = """Instrucao inteira cujo operando de memoria nao tem byte/word/dword/qword e cujo
 tamanho nao vem de outro operando (o outro e imediato, ou nao existe: inc/dec/not/neg,
@@ -13,7 +13,7 @@ da para provar 1 byte). Fora da regra: push/pop/call/jmp [mem] (64 bits por padr
 instrucoes SSE (tamanho vem do xmm)."""
 
 [project]
-entry_points = ["NextLevel", "CheckHits", "CheckExtraBall"]
+entry_points = ["NextLevel", "CheckHits", "CheckExtraOrb"]
 default_abi = "win64"
 internal_abi = "sysv"
 
@@ -25,6 +25,6 @@ files = ["good.asm"]
 
 [project.suppress]  # artefatos do recorte (dado/argumento/recurso que o trecho copiado nao usa)
 "*bad.asm:sticky_flag" = "HYG007"
-"*bad.asm:total_balls" = "HYG007"
+"*bad.asm:total_orbs" = "HYG007"
 "*good.asm:sticky_flag" = "HYG007"
-"*good.asm:total_balls" = "HYG007"
+"*good.asm:total_orbs" = "HYG007"

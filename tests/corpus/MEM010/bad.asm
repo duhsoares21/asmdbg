@@ -1,24 +1,24 @@
 bits 64
 default rel
 
-struc Ball
+struc Orb
     .x: resd 1
     .y: resd 1
 endstruc
 
-global balls
-global MoveBall
+global orbs
+global MoveOrb
 
 section .bss
-    balls resb Ball_size * 8
+    orbs resb Orb_size * 8
 
 section .text
 
-MoveBall:
-    ; edi = indice da bola
-    lea r8, [balls]
+MoveOrb:
+    ; edi = indice da orbe
+    lea r8, [orbs]
     mov ecx, edi
-    imul ecx, Ball_size
+    imul ecx, Orb_size
     mov eax, edi
-    mov dword [r8 + rax + Ball.x], 0    ; EXPECT: MEM010
+    mov dword [r8 + rax + Orb.x], 0    ; EXPECT: MEM010
     ret

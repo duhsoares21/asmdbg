@@ -1,6 +1,6 @@
 id = "MEM001"
 title = "escrita maior que o simbolo (invade o vizinho)"
-origin = """Brick Smash, estado antigo de src/HUD.asm (CreateText): 'mov [textColor], rdx'
+origin = """Projeto real, versao antiga de src/HUD.asm (CreateText): 'mov [textColor], rdx'
 grava 8 bytes em 'textColor resb 4' e sobrescreve metade de textOutput."""
 notes = "Escrita com offset 0 e largura > tamanho do simbolo. Tamanho = bytes ate o proximo label da secao."
 

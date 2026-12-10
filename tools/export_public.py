@@ -2,10 +2,10 @@
 
 Uso: python tools/export_public.py DESTINO
 
-Fica de fora: rascunhos, transcricoes, o diario de desenvolvimento, a configuracao e a copia
-congelada do projeto de jogo usado como referencia, e este proprio script. Nos demais arquivos o
-nome desse projeto e caminhos da maquina de desenvolvimento viram textos genericos. Os testes que
-dependem da copia congelada pulam sozinhos quando ela nao existe.
+Fica de fora: rascunhos, transcricoes, o diario de desenvolvimento, os mockups, a configuracao,
+a copia congelada do projeto de jogo usado como referencia e os testes contra ela
+(tests/test_bricksmash*.py), e este proprio script. Caminhos da maquina de desenvolvimento viram
+genericos; se sobrar algo pessoal ou do jogo, o script para com erro.
 Este script nao vai para o repositorio publico.
 """
 
@@ -24,34 +24,19 @@ EXCLUDE_FILES = {
     "docs/CONTINUIDADE.md", "tools/export_public.py",
 }
 EXCLUDE_DIRS = ("tests/fixtures/bricksmash_c524549/", "docs/design/")  # mockups mostram o projeto de referencia
+EXCLUDE_PREFIXES = ("tests/test_bricksmash",)  # testes contra a copia congelada
 
-# Trocas especificas antes das genericas.
+# Trocas especificas: referencias a arquivos que nao vao para a copia publica.
 SPECIFIC = {
-    "examples/crashdemo/main.c": [
-        ("(mesma classe do crash antigo do\n * Brick Smash).", "(a classe de crash que motivou o asmdbg)."),
-    ],
-    "tests/test_frontend.py": [
-        ('os.environ.get("ASMDBG_BRICKSMASH_LIVE", "C:/Users/edusc/Documents/ASM/Brick Smash")',
-         'os.environ.get("ASMDBG_REFGAME_LIVE", "<ausente>")'),
-    ],
     "tests/corpus_lib.py": [("docs/CONTINUIDADE.md, secao Corpus", "docs/REGRAS.md")],
     "asmdbg/cprotos/cparse.py": [(" (ver CONTINUIDADE)", "")],
     "ui/AsmdbgUI/Theme.cs": [(" (docs/design/asmdbg Synthwave Layouts v2.html)", "")],
-    "docs/GUIA.md": [
-        ("O `asmdbg.toml` deste repositório é o do Brick Smash (`--root` aponta para a pasta dele).\n", ""),
-    ],
 }
 GENERIC = [
-    ("Copyright (c) 2026 Eduardo", "Copyright (c) 2026 asmdbg "),  # mesma largura na moldura
     ("C:\\Users\\edusc\\", "C:\\Users\\dev\\"),
     ("C:/Users/edusc/", "C:/Users/dev/"),
-    ("Brick Smash", "projeto de referência"),
-    ("BrickSmash", "RefGame"),
-    ("BRICKSMASH", "REFGAME"),
-    ("BRICK_SMASH", "REF_GAME"),
-    ("bricksmash", "refgame"),
 ]
-FORBIDDEN = ("edusc", "eduardo", "dudu1234", "brick smash", "bricksmash", "devmedia")
+FORBIDDEN = ("edusc", "eduardo", "dudu1234", "smash", "brick", "paddle", "tijolo", "devmedia")
 
 
 def main() -> None:
@@ -63,7 +48,7 @@ def main() -> None:
     problems = []
     with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
         for m in tf.getmembers():
-            if not m.isfile() or m.name in EXCLUDE_FILES or m.name.startswith(EXCLUDE_DIRS):
+            if not m.isfile() or m.name in EXCLUDE_FILES or m.name.startswith(EXCLUDE_DIRS + EXCLUDE_PREFIXES):
                 continue
             data = tf.extractfile(m).read()
             name = "docs/GUIA.md" if m.name == "docs/GUIA.md" else m.name

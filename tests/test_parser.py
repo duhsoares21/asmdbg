@@ -29,7 +29,6 @@ from asmdbg.frontend.units import NasmUnit, load_units
 from corpus_lib import all_variants
 from objsyms import assemble_symbols
 from symcheck import compare_with_object
-from test_frontend import _bricksmash_units, needs_bricksmash
 
 NASM = shutil.which("nasm")
 needs_nasm = pytest.mark.skipif(NASM is None, reason="nasm nao encontrado no PATH")
@@ -108,7 +107,7 @@ def test_data_and_reserve():
     assert t.label is None and isinstance(t.op, Data) and t.op.times.symbols() == ["S.b", "S", "..@1.strucstart"]
     r = _one(" .x_initial resd 1")
     assert r.label.name == ".x_initial" and isinstance(r.op, Reserve) and r.op.unit == 4
-    assert _one(" balls resb BallDefinition_size * 4").op.count.symbols() == ["BallDefinition_size"]
+    assert _one(" orbs resb OrbDefinition_size * 4").op.count.symbols() == ["OrbDefinition_size"]
 
 
 def test_registers():
@@ -219,7 +218,7 @@ def test_align_nop_in_data():
     assert t.symbols["b"].value == 4 and t.symbols["a"].size == 4
 
 
-# ------------------------------------------------------------------ corpus e Brick Smash
+# ------------------------------------------------------------------ corpus
 def _check_unit(unit: NasmUnit, out_dir: Path) -> list[str]:
     table = load_unit(unit)
     problems = [f"{s.site.file.name}:{s.site.line}: {s.op.text!r} ({s.op.reason})" for s in table.parsed.unknown()]
@@ -242,34 +241,6 @@ def test_corpus_symbols_match_object(variant, fmt, tmp_path):
 
 
 @needs_nasm
-@needs_bricksmash
-@pytest.mark.parametrize("fmt,defines", [("win64", ["WIN32"]), ("elf64", [])], ids=["win64", "elf64"])
-def test_bricksmash_symbols_match_object(fmt, defines, tmp_path):
-    units = _bricksmash_units(fmt, defines)
-    assert len(units) == 16
-    problems = {}
-    for unit in units:
-        p = _check_unit(unit, tmp_path)  # objeto so em tmp_path, nunca na arvore do Brick Smash
-        if p:
-            problems[unit.source.name] = p
-    assert problems == {}
-
-
-@needs_nasm
-@needs_bricksmash
-def test_bricksmash_known_symbols():
-    unit = next(u for u in _bricksmash_units("win64", ["WIN32"]) if u.source.name == "game.asm")
-    t = load_unit(unit)
-    cl = t.symbols["current_level"]
-    assert (cl.section, cl.unit, cl.size) == (".data", 4, 4)  # dd: MEM004 em 'inc [current_level]'
-    assert t.symbols["total_balls"].kind == "extern"
-    bm = t.strucs["BrickMaterial"]
-    assert bm.size == 20 and (bm.fields["color"].offset, bm.fields["color"].size, bm.fields["color"].unit) == (16, 4, 1)
-    assert t.constant("BRICK_HIT_POINTS") == 5
-    assert t.symbols["level_1_bricks"].site.file.name == "level_1.inc"
-
-
-@needs_nasm
 def test_mem004_corpus_has_sizeless_memory():
     """Cada EXPECT MEM004 cai numa instrucao com operando de memoria sem tamanho."""
     variant = next(v for v in all_variants() if str(v) == "MEM004-bad")
@@ -282,5 +253,5 @@ def test_mem004_corpus_has_sizeless_memory():
         mems = [o for o in by_line[n].op.operands if isinstance(o, Mem)]
         assert mems and mems[0].size is None, n
     ok = [s for s in t.statements if isinstance(s.op, Instruction) and "is_extra" in s.line.text]
-    assert ok and t.strucs["BallDefinition"].fields["is_extra"].unit == 1
+    assert ok and t.strucs["OrbDefinition"].fields["is_extra"].unit == 1
     assert t.symbols["sticky_flag"].unit == 1

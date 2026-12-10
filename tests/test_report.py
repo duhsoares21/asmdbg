@@ -1,66 +1,19 @@
-"""F4: regras MEM/HYG no Brick Smash, CLI e relatorios (texto, JSON, SARIF)."""
+"""F4: regras MEM/HYG, CLI e relatorios (texto, JSON, SARIF)."""
 
 from __future__ import annotations
 
 import json
-from collections import Counter
 from pathlib import Path
 
-import pytest
 
 from asmdbg import api
 from asmdbg.cli import main
-from asmdbg.config import ProjectConfig
 from asmdbg.report.formats import to_sarif
 from corpus_lib import all_variants
-from test_frontend import BRICK_SMASH, needs_bricksmash
 from test_parser import needs_nasm
 
 ROOT = Path(__file__).resolve().parents[1]
 
-
-@pytest.fixture(scope="module")
-def bs_all():
-    cfg = ProjectConfig.load(ROOT / "asmdbg.toml", root=BRICK_SMASH)
-    return api.check(cfg)
-
-
-@needs_nasm
-@needs_bricksmash
-def test_bricksmash_full_check(bs_all):
-    counts = Counter(f.id for f in bs_all)
-    assert counts == {"STK001": 4, "STK002": 5, "STK004": 11, "ABI001": 3, "ABI002": 4, "ABI004": 1, "PRT004": 1,
-                      "MEM001": 1, "MEM002": 4, "MEM004": 40, "HYG001": 7, "HYG002": 1, "HYG003": 30, "HYG004": 3,
-                      "HYG005": 1,
-                      # regras R2, todas conferidas no fonte da copia
-                      # RES002: so TTF_Font (TTF_Quit nao fecha fontes); MIX_Quit libera mixer/track/audio
-                      "CFG003": 3, "CFG004": 3, "FLAGS002": 2, "REG001": 5, "RET001": 1, "RES001": 1, "RES002": 1,
-                      "MEM011": 3, "HYG006": 22, "HYG007": 1, "HYG008": 11, "INC001": 4, "INC002": 1,
-                      # S1: os 6 'section .rodata' (no win64 viram secao de codigo); os levels caem em .data
-                      # porque materials.inc declara section .data antes deles (sem SEC002)
-                      "SEC001": 6}
-    keys = {f.key() for f in bs_all}
-    for k in [("HYG001", "src/render.asm", 27), ("HYG003", "src/HUD.asm", 12), ("HYG001", "src/HUD.asm", 16),
-              ("MEM004", "src/game.asm", 273), ("MEM004", "src/ball_animation.asm", 49), ("HYG001", "src/window.asm", 82),
-              ("HYG004", "src/audio.asm", 62), ("HYG005", "src/ball.asm", 230), ("MEM001", "src/score.asm", 16),
-              ("RET001", "src/audio.asm", 139), ("MEM011", "src/ball.asm", 851), ("FLAGS002", "src/ball.asm", 556),
-              ("CFG003", "src/audio.asm", 155), ("RES001", "src/window.asm", 194), ("INC002", "includes/materials.inc", 8),
-              ("HYG008", "wrapper/wrapper_sysv.c", 87), ("REG001", "src/ball.asm", 106),
-              ("SEC001", "src/main_menu.asm", 8)]:
-        assert k in keys, k
-
-@needs_nasm
-@needs_bricksmash
-def test_bricksmash_suppress(bs_all):
-    cfg = ProjectConfig.load(ROOT / "asmdbg.toml", root=BRICK_SMASH)
-    cfg.suppress = {"src/ball.asm:Ball_Paddle_Collision": "STK004", "src/game.asm:*": "MEM004,HYG003"}
-    got = api.check(cfg)
-    gone = [f for f in bs_all if (f.id == "STK004" and f.function == "Ball_Paddle_Collision")
-            or (f.location.file == "src/game.asm" and f.id in ("MEM004", "HYG003"))]
-    assert len(gone) == 7 + 3 + 1
-    assert len(got) == len(bs_all) - len(gone)
-    cfg.suppress = {"src/ball.asm:Continue": "STK004"}  # pelo label alvo: os 11 saltos para Continue
-    assert not [f for f in api.check(cfg) if f.id == "STK004"]
 
 @needs_nasm
 def test_cli_exit_codes_and_formats(tmp_path, capsys):

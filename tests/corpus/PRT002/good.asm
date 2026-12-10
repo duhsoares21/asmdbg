@@ -12,7 +12,7 @@ extern TTF_CreateText_sysv
 extern TTF_SetTextString_sysv
 
 section .rodata
-    title db "Brick Smash", 0
+    title db "Demo", 0
 
 section .bss
     window resq 1

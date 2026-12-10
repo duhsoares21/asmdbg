@@ -1,6 +1,6 @@
 id = "PRT001"
 title = "argumento no registrador errado ou com valor de outro parametro"
-origin = """Brick Smash, estado antigo de src/HUD.asm (UpdateText): 'mov rdx, rsi' antes de
+origin = """Projeto real, versao antiga de src/HUD.asm (UpdateText): 'mov rdx, rsi' antes de
 TTF_SetTextString -> length (size_t) recebe o ponteiro do texto."""
 notes = """Reportado no call; related = instrucao que definiu o valor. O mesmo valor passado
 em dois parametros de tipos incompativeis (const char* e size_t) basta para o achado."""

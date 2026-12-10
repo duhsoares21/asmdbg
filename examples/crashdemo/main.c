@@ -2,8 +2,7 @@
  * crashdemo - segundo projeto de exemplo do asmdbg (Win64 direto, sem wrappers SysV).
  * GameLoop (asm) chama Render (C) com RSP desalinhado em um dos caminhos (Step). Render
  * guarda um vetor SSE num buffer alinhado da pilha com movaps, como o codigo SSE do
- * harfbuzz: com RSP desalinhado a instrucao falha (mesma classe do crash antigo do
- * Brick Smash).
+ * harfbuzz: com RSP desalinhado a instrucao falha (a classe de crash que motivou o asmdbg).
  */
 #include <stdio.h>
 #include <emmintrin.h>

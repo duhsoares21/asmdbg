@@ -1,31 +1,31 @@
-; STK001 (bug) - game.asm: GameLoop chama Process_Ball sem ajustar RSP.
+; STK001 (bug) - game.asm: GameLoop chama Process_Orb sem ajustar RSP.
 bits 64
 default rel
 
 global GameLoop
-extern Ball_Brick_Collision
+extern Orb_Tile_Collision
 
 section .data
-    ball_counter dd 0
-    total_balls dd 1
+    orb_counter dd 0
+    total_orbs dd 1
 
 section .text
 
-Process_Ball:
-    call Ball_Brick_Collision           ; EXPECT: STK002 @accident
+Process_Orb:
+    call Orb_Tile_Collision           ; EXPECT: STK002 @accident
     ret
 
 GameLoop:
-    mov dword [ball_counter], 0
+    mov dword [orb_counter], 0
 
-    .ball_loop:
-        mov edi, [ball_counter]
-        call Process_Ball               ; RSP = 8 mod 16 aqui @compensates
+    .orb_loop:
+        mov edi, [orb_counter]
+        call Process_Orb               ; RSP = 8 mod 16 aqui @compensates
 
-        inc dword [ball_counter]
+        inc dword [orb_counter]
 
-        mov eax, [ball_counter]
-        cmp eax, [total_balls]
-        jl .ball_loop
+        mov eax, [orb_counter]
+        cmp eax, [total_orbs]
+        jl .orb_loop
 
     ret

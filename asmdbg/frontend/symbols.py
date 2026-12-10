@@ -13,7 +13,7 @@ Tamanho de simbolo (regra do catalogo): bytes ate o proximo label nao-local da m
 tamanho do proprio label local vai ate o proximo label de qualquer tipo. Labels '..@'
 (istruc, locais de macro) nao contam como fronteira. Label sem bytes proprios (outro label
 no mesmo offset logo depois) e apelido: o tamanho conta a partir do primeiro label em
-offset maior (ex.: 'level_1_bricks_end:' seguido de 'level_2_bricks:' herda o tamanho deste).
+offset maior (ex.: 'level_1_tiles_end:' seguido de 'level_2_tiles:' herda o tamanho deste).
 """
 
 from __future__ import annotations

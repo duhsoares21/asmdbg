@@ -1,6 +1,6 @@
 id = "SEC002"
 title = "dados caem na .text por falta de diretiva section"
-origin = """Brick Smash (2026-11-30): includes/level_1.inc define level_1_bricks sem diretiva section
+origin = """Projeto real (2026-11-30): includes/level_1.inc define level_1_tiles sem diretiva section
 e e incluido no comeco de main_menu.asm e game.asm, antes de qualquer section: a tabela fica na
 .text. Recorte sintetico."""
 notes = """bad: um dado no proprio .asm antes de qualquer section e um include sem section.

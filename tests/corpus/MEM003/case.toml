@@ -1,6 +1,6 @@
 id = "MEM003"
 title = "offset + largura passa do fim do simbolo"
-origin = """Brick Smash, estado antigo de src/HUD.asm (CreateText):
+origin = """Projeto real, versao antiga de src/HUD.asm (CreateText):
 'mov r8d, [textColor + SDL_Color.a]' le 4 bytes a partir do offset 3 de um simbolo de 4."""
 notes = "Acesso com offset constante > 0 (campo de struc) e offset + largura > tamanho."
 
