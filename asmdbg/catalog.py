@@ -1,7 +1,7 @@
 """Catalogo de deteccoes: fonte de verdade em codigo (ID, titulo, severidade, como corrigir).
 
 A especificacao completa (definicao, onde reporta, o que nao reporta) esta em docs/REGRAS.md;
-tests/test_docs_sync.py garante que o documento, o README e o corpus listam exatamente estas
+tests/test_docs_sync.py garante que o documento, o guia (docs/GUIA.md) e o corpus listam exatamente estas
 regras, com os mesmos titulos, severidades e orientacoes de correcao.
 """
 

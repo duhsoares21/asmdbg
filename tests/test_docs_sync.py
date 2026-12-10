@@ -1,4 +1,4 @@
-"""A especificacao (docs/REGRAS.md), o README e o corpus tem de acompanhar o catalogo.
+"""A especificacao (docs/REGRAS.md), o guia (docs/GUIA.md) e o corpus tem de acompanhar o catalogo.
 
 Falha quando uma regra e criada, removida ou renomeada em asmdbg/catalog.py sem atualizar os
 documentos, ou quando a tabela de corpus do REGRAS.md nao confere com os marcadores EXPECT.
@@ -47,10 +47,11 @@ def test_regras_table_matches_catalog():
         assert len(cells) == 7 and cells[6] == rule.hint, f"{rule.id}: 'Como corrigir' difere do catalogo"
 
 
-def test_readme_table_matches_catalog():
-    rows = _rows((ROOT / "README.md").read_text(encoding="utf-8"))
+def test_guide_table_matches_catalog():
+    guide = (ROOT / "docs" / "GUIA.md").read_text(encoding="utf-8")
+    rows = _rows(guide)
     assert {r[0]: (r[1], r[2], r[3]) for r in rows} == {r.id: (SEV[r.severity], r.title, r.hint) for r in RULES.values()}
-    assert f"({len(RULES)} regras" in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"({len(RULES)} regras" in guide
 
 
 def test_every_rule_has_actionable_hint():
