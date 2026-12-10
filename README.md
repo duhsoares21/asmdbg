@@ -24,16 +24,16 @@ Três peças:
 
 ### Instalador (Windows, sem pré-requisitos)
 
-`asmdbg-setup-0.2.1.exe` instala só para o usuário (sem administrador) em
+`asmdbg-setup-0.3.0.exe` instala só para o usuário (sem administrador) em
 `%LOCALAPPDATA%\Programs\asmdbg`, com atalho no Menu Iniciar e entrada em Aplicativos
 (desinstalar por lá ou `uninstall.exe /uninstall`). Leva junto a UI com o runtime do .NET e um Python
 3.14 embutido com o asmdbg; compilador, depurador, CMake, Ninja e NASM são baixados na primeira
-compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.2.1.exe /S
+compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.3.0.exe /S
 [/D=pasta] [/noshortcut]`; `uninstall.exe /uninstall /S [/purge]` (`/purge` apaga também
 `%LOCALAPPDATA%\asmdbg`, com as ferramentas e a documentação baixadas).
 
 Montar o instalador a partir do repositório (precisa só do SDK .NET 10): `python
-tools/build_dist.py` -> `dist/asmdbg-setup-0.2.1.exe`. O Python embutido é o pacote oficial da
+tools/build_dist.py` -> `dist/asmdbg-setup-0.3.0.exe`. O Python embutido é o pacote oficial da
 python.org com versão e SHA256 fixos em `tools/build_dist.py`.
 
 ### A partir do repositório

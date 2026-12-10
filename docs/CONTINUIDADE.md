@@ -425,7 +425,7 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.2.1.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.3.0.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
