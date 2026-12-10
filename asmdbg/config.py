@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ABIS = ("sysv", "win64")
+TARGETS = ("", "com")   # "" = x86-64 (padrao); "com" = DOS .COM de 16 bits
 
 # Supressoes feitas pela UI (Achados > clique direito), no mesmo formato do [suppress] do asmdbg.toml.
 SUPPRESS_FILE = ".asmdbg/suppress.toml"
@@ -118,6 +119,14 @@ class ProjectConfig:
     args: list[str] = field(default_factory=list)  # argumentos do programa (E3)
     workdir: Path | None = None  # pasta de trabalho do programa (padrao: a do executavel)
     build_type: str = "Debug"  # Debug | Release (E6): pasta de build e CMAKE_BUILD_TYPE
+    # "com" = programa DOS .COM (16 bits): o build so monta sources[0] com -f bin em 'output'; nao
+    # executa/depura e a analise so roda as regras independentes de arquitetura. "" = x86-64.
+    target: str = ""
+    output: Path | None = None
+
+    @property
+    def is_com(self) -> bool:
+        return self.target == "com"
 
     @property
     def nasm_format(self) -> str:
@@ -140,6 +149,9 @@ class ProjectConfig:
         for abi in [data.get("default_abi", "sysv"), data.get("internal_abi", "sysv"), *(r.abi for r in rules)]:
             if abi not in ABIS:
                 raise ValueError(f"ABI desconhecida: {abi!r} (use {ABIS})")
+        target = str(data.get("target", ""))
+        if target not in TARGETS:
+            raise ValueError(f"target desconhecido: {target!r} (use {' ou '.join(repr(t) for t in TARGETS)})")
         build_dir = data.get("build_dir")
         sup_config = {str(k): str(v) for k, v in data.get("suppress", {}).items()}
         sup_local = read_local_suppress(root)
@@ -169,6 +181,8 @@ class ProjectConfig:
             args=[str(a) for a in (local_run["args"] if "args" in local_run else data.get("args", []))],
             workdir=(root / wd).resolve() if (wd := local_run.get("workdir", data.get("workdir"))) else None,
             build_type=local_run.get("build_type", data.get("build_type", "Debug")),
+            target=target,
+            output=(root / data["output"]).resolve() if data.get("output") else None,
         )
 
     @classmethod

@@ -20,7 +20,7 @@ public sealed class NewProjectDialog : Form
     private readonly NeonButton _browse = new("…", ""), _win = new("", "Windows"), _linux = new("", "Linux"),
         _mainAsm = new("", "main em asm"), _mainC = new("", "main em C"), _wrapper = new("", "Wrapper C SysV"),
         _wrapperInfo = new("ⓘ", ""), _platform = new("", "platform.inc"), _platformInfo = new("ⓘ", ""),
-        _cli = new("", "CLI (console)"), _gui = new("", "GUI (SDL3)"),
+        _cli = new("", "CLI (console)"), _gui = new("", "GUI (SDL3)"), _com = new("", "DOS .COM"), _comInfo = new("ⓘ", ""),
         _sample = new("", "Exemplo"), _git = new("", "git init"), _toml = new("", "asmdbg.toml"),
         _create = new("✚", "Criar"), _cancel = new("", "Cancelar");
     private readonly Label _preview = new() { AutoSize = false }, _error = new() { AutoSize = false };
@@ -38,6 +38,20 @@ public sealed class NewProjectDialog : Form
         "esse arquivo só é compilado no Windows. No Linux o asm chama as funções direto.\n\n" +
         "Sem o wrapper, o asm usa a convenção de cada plataforma. Só vale com Windows marcado.";
 
+    /// <summary>Texto do botao de info ao lado do tipo DOS .COM.</summary>
+    public const string ComInfo =
+        "O que é o projeto DOS .COM\n\n" +
+        "Um programa de 16 bits para MS-DOS no formato .COM: a imagem crua que o DOS carrega no endereço CS:0100h, " +
+        "por isso o fonte começa com bits 16 e org 100h. Tudo fica num segmento de 64 KB e as chamadas ao sistema " +
+        "são interrupções (INT 21h, com o número da função em AH).\n\n" +
+        "O asmdbg só compila: nasm -f bin gera build/<nome>.com, sem CMake, C nem linker. Executar e Sem depurar " +
+        "compilam e mostram onde ficou o .COM; executar e testar fica com você, num emulador de DOS (DOSBox, por exemplo). " +
+        "A análise só roda as regras que não dependem de arquitetura (montagem real, includes, símbolos); as de pilha, " +
+        "ABI e fluxo são de x86-64.\n\n" +
+        "Plataformas, main, wrapper e platform.inc não se aplicam; o asmdbg.toml vem sempre, porque é ele que marca o projeto " +
+        "(target = \"com\"). Com Exemplo, main.asm imprime uma linha pelo INT 21h; sem, vem vazio. A documentação do MS-DOS e " +
+        "das interrupções fica na aba Docs.";
+
     /// <summary>Texto do botao de info ao lado do platform.inc.</summary>
     public const string PlatformInfo =
         "O que é o platform.inc\n\n" +
@@ -49,6 +63,7 @@ public sealed class NewProjectDialog : Form
         "marcado ele vem junto.";
 
     private bool _platformChosen;
+    private bool? _tomlBeforeCom;
 
     public NewProjectDialog(Func<NewProjectOptions, Task<string?>> create, string location)
     {
@@ -70,10 +85,10 @@ public sealed class NewProjectDialog : Form
         _browse.Width = Theme.S(34);
         Row("Nome", nameField);
         Row("Pasta", Flow(dirField, _browse));
-        Row("Tipo", Flow(_cli, _gui));
+        Row("Tipo", Flow(_cli, _gui, _com, _comInfo));
         Row("Plataformas", Flow(_win, _linux));
         Row("main", Flow(_mainAsm, _mainC));
-        _wrapperInfo.Width = _platformInfo.Width = Theme.S(28);
+        _wrapperInfo.Width = _platformInfo.Width = _comInfo.Width = Theme.S(28);
         Row("Opções", Flow(_wrapper, _wrapperInfo, _platform, _platformInfo, _sample));
         Row("", Flow(_git, _toml));
         _preview.Font = Theme.UiSmall;
@@ -83,8 +98,8 @@ public sealed class NewProjectDialog : Form
         Controls.AddRange([_preview, _error, _create, _cancel]);
         _win.Click += (_, _) => Toggle(_win);
         _linux.Click += (_, _) => Toggle(_linux);
-        _cli.Click += (_, _) => { _cli.Active = true; _gui.Active = false; Changed(); };
-        _gui.Click += (_, _) => { _gui.Active = true; _cli.Active = false; Changed(); };
+        foreach (var kind in new[] { _cli, _gui, _com })
+            kind.Click += (_, _) => { _cli.Active = kind == _cli; _gui.Active = kind == _gui; _com.Active = kind == _com; Changed(); };
         _mainAsm.Click += (_, _) => { _mainAsm.Active = true; _mainC.Active = false; Changed(); };
         _mainC.Click += (_, _) => { _mainC.Active = true; _mainAsm.Active = false; Changed(); };
         foreach (var b in new[] { _wrapper, _sample, _git, _toml }) b.Click += (_, _) => Toggle(b);
@@ -112,6 +127,9 @@ public sealed class NewProjectDialog : Form
         _infoTip = tip;
         _wrapperInfo.Click += (_, _) => ToggleInfo(_wrapperInfo, WrapperInfo);
         _platformInfo.Click += (_, _) => ToggleInfo(_platformInfo, PlatformInfo);
+        tip.SetToolTip(_com, ComInfo);
+        tip.SetToolTip(_comInfo, ComInfo);
+        _comInfo.Click += (_, _) => ToggleInfo(_comInfo, ComInfo);
         Deactivate += (_, _) => HideInfo();
         Move += (_, _) => HideInfo();
         FormClosed += (_, _) => HideInfo();
@@ -184,6 +202,10 @@ public sealed class NewProjectDialog : Form
     }
     public NeonButton SampleButton => _sample;
     public NeonButton GuiButton => _gui;
+    public NeonButton ComButton => _com;
+    public NeonButton ComInfoButton => _comInfo;
+    public NeonButton TomlButton => _toml;
+    public NeonButton MainAsmButton => _mainAsm;
     public NeonButton CreateButton => _create;
     public string ErrorText => _error.Text;
     public string PreviewText => _preview.Text;
@@ -214,6 +236,8 @@ public sealed class NewProjectDialog : Form
         var plats = new List<string>();
         if (_win.Active) plats.Add("windows");
         if (_linux.Active) plats.Add("linux");
+        if (_com.Active)   // DOS .COM: sem plataforma, main em C, wrapper nem platform.inc; asmdbg.toml sempre
+            return new NewProjectOptions(_name.Text.Trim(), _dir.Text.Trim(), [], "asm", false, _sample.Active, _git.Active, true, "com", false);
         return new NewProjectOptions(_name.Text.Trim(), _dir.Text.Trim(), [.. plats], _mainC.Active ? "c" : "asm",
             _wrapper.Active && _win.Active, _sample.Active, _git.Active, _toml.Active, _gui.Active ? "gui" : "cli",
             _platformChosen || _sample.Active);
@@ -224,17 +248,29 @@ public sealed class NewProjectDialog : Form
     {
         if (!NameRe.IsMatch(o.Name)) return "Nome: letras, números, _ ou -, começando por letra ou _.";
         if (o.Location.Length == 0) return "Escolha a pasta.";
-        if (o.Platforms.Length == 0) return "Escolha Windows, Linux ou os dois.";
+        if (o.Platforms.Length == 0 && o.Kind != "com") return "Escolha Windows, Linux ou os dois.";
         if (Directory.Exists(o.Root) && Directory.EnumerateFileSystemEntries(o.Root).Any()) return $"A pasta {o.Root} já existe e não está vazia.";
         return null;
     }
 
     private void Changed()
     {
-        _wrapper.Enabled = _win.Active;
-        _platform.Enabled = !_sample.Active;                // o exemplo usa as macros: vem junto
-        _platform.Active = _platformChosen || _sample.Active;
+        bool com = _com.Active;
+        if (com && _tomlBeforeCom == null) { _tomlBeforeCom = _toml.Active; _toml.Active = true; }   // obrigatorio no .COM
+        else if (!com && _tomlBeforeCom is bool was) { _toml.Active = was; _tomlBeforeCom = null; }
+        foreach (var b in new[] { _win, _linux, _mainAsm, _mainC, _toml }) b.Enabled = !com;
+        _wrapper.Enabled = _win.Active && !com;
+        _platform.Enabled = !_sample.Active && !com;        // o exemplo usa as macros: vem junto
+        _platform.Active = !com && (_platformChosen || _sample.Active);
         var o = Current();
+        if (com)
+        {
+            _preview.Text = $"{o.Root}\nDOS .COM (16 bits) · só compila: nasm -f bin -> build/{o.Name}.com · " +
+                            (o.Sample ? "com exemplo (INT 21h)" : "em branco (sem código)");
+            _error.Text = Validate(o) ?? "";
+            _create.Enabled = _error.Text.Length == 0;
+            return;
+        }
         string abi = !o.Platforms.Contains("windows") ? "asm em SysV" : o.Wrapper ? "asm em SysV, wrappers C no Windows" : "asm na ABI da plataforma";
         _preview.Text = $"{o.Root}\n{(o.Kind == "gui" ? "GUI SDL3 · " : "")}{string.Join(" + ", o.Platforms.Select(p => p == "windows" ? "Windows (win64)" : "Linux (elf64, PIE)"))} · {abi} · {(o.Sample ? "com exemplo" : o.PlatformInc ? "em branco + platform.inc" : "em branco (sem código)")}";
         _error.Text = Validate(o) ?? "";

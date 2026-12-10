@@ -99,4 +99,35 @@ internal static partial class Program
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    private static void TestNewProjectDosCom()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"asmdbg-new3-{Environment.ProcessId}");
+        NewProjectOptions? sent = null;
+        using var dlg = new NewProjectDialog(o => { sent = o; return Task.FromResult<string?>(null); }, dir);
+        _ = dlg.Handle;
+        Click(dlg.TomlButton);                           // usuario tinha desligado o asmdbg.toml
+        Click(dlg.ComButton);
+        var o = dlg.Current();
+        if (o.Kind != "com" || o.Platforms.Length != 0 || o.MainLang != "asm" || o.Wrapper || o.PlatformInc || !o.Toml)
+            throw new Exception("com: " + o);
+        if (dlg.WindowsButton.Enabled || dlg.MainCButton.Enabled || dlg.WrapperButton.Enabled || dlg.PlatformIncButton.Enabled
+            || dlg.TomlButton.Enabled || !dlg.TomlButton.Active)
+            throw new Exception("opcoes que nao valem no .COM deviam ficar desligadas (asmdbg.toml ligado)");
+        if (!dlg.PreviewText.Contains("DOS .COM (16 bits)") || !dlg.PreviewText.Contains("build/meu_projeto.com") || !dlg.CreateButton.Enabled)
+            throw new Exception("previa: " + dlg.PreviewText + " / " + dlg.ErrorText);
+        Click(dlg.LinuxButton); Click(dlg.WindowsButton);   // desabilitados: sem plataforma continua valido
+        if (!dlg.CreateButton.Enabled) throw new Exception("com nao exige plataforma");
+        if (!NewProjectDialog.ComInfo.Contains("org 100h") || !NewProjectDialog.ComInfo.Contains("DOSBox") || NewProjectDialog.ComInfo.Contains("Brick"))
+            throw new Exception("texto do ⓘ do .COM");
+        Click(dlg.ComInfoButton);
+        if (dlg.OpenInfoButton != dlg.ComInfoButton) throw new Exception("ⓘ do .COM devia abrir");
+        dlg.HideInfo();
+        dlg.Submit().GetAwaiter().GetResult();
+        if (sent?.Kind != "com" || dlg.Result == null) throw new Exception("submit com");
+        Click(dlg.GuiButton);                            // voltar: asmdbg.toml volta a ser o que o usuario escolheu
+        if (!dlg.TomlButton.Enabled || dlg.TomlButton.Active || dlg.Current().Kind != "gui" || !dlg.WindowsButton.Enabled)
+            throw new Exception("voltar do .COM");
+        if (!MainForm.ComBuiltMessage(null).Contains("DOSBox")) throw new Exception("mensagem do build");
+    }
 }

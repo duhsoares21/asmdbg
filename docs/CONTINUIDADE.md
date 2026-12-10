@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.50 (2026-12-09)
+Versão do documento: 1.51 (2026-12-09)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -413,7 +413,7 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.1.7.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.2.0.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -1597,3 +1597,41 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   ajustado: 2 ok com o gcc do asmdbg e com o do CLion via ASMDBG_GCC); test_newproject 45 ok; harness
   C# ok (aba Ferramentas só com Atualizar/Baixar); `asmdbg tools status` lista só as do asmdbg e
   `asmdbg tools use` não existe mais.
+
+### Sessão 14 (cont.) — 2026-12-09 — DOS .COM (16 bits) + documentação do MS-DOS (0.2.0)
+- Decisão do usuário: suporte a DOS mínimo. Tipo de projeto "DOS .COM" só cria e compila; executar,
+  autocompletar e regras continuam focados em x86-64. Na documentação offline entram o MS-DOS, as
+  interrupções e as chamadas de sistema.
+- Projeto: `newproject` kind "com" (CLI `asmdbg new --com`; Novo projeto: Tipo "DOS .COM" + ⓘ
+  `NewProjectDialog.ComInfo`, que desliga plataformas, main, wrapper, platform.inc e força o
+  asmdbg.toml). Arquivos: src/main.asm (exemplo: bits 16, org 100h, INT 21h/09h e 4Ch; sem exemplo:
+  vazio), .gitignore e asmdbg.toml com `target = "com"`, `format = "bin"`, `output`.
+  `ProjectConfig.target/output/is_com` (TARGETS validado).
+- Build: `toolchain/combuild.py` (`nasm -f bin -o output sources[0]`, -D/-I do toml, apaga o .COM
+  parcial se falhar); `asmdbg tools build` usa ele quando o toml é .COM (configure só avisa). UI:
+  Executar, Sem depurar e Compilar chamam `BuildComAsync` (salva, oferece baixar só o NASM, roda
+  `tools build`, erros na aba Erros, status "compilado: build/x.com (N bytes) · ... DOSBox").
+  Servidor: `_project_info` devolve target/output, program = None, e run/run_nodebug recusam
+  ("emulador de DOS").
+- Análise: `api.check` com `is_com` só roda higiene/includes e BLD001 (montagem real, agora com -f
+  bin); pilha/ABI/fluxo/memória desligados (davam STK005 e CFG002 falsos no exemplo).
+- Docs: `docs/dosdocs.py`. Fonte `msdos` (MIT, raw files do microsoft/MS-DOS no commit 2d04cac, um
+  SHA256 por arquivo): SYSCALL.DOC dividido por chamada (36, número AH do DOSSYM.ASM; mapa de nomes
+  `SYSCALL_EQU`), mais INT24/DEVDRIV/ANSI/CONFIG/UTILITY/INCOMP como texto pré-formatado. Fonte
+  `rbil` (Ralf Brown's Interrupt List r61, inter61a-d.zip originais com SHA256; o autor pede
+  redistribuição sem modificação: os zips ficam intactos na pasta de downloads, a conversão é só
+  para exibir): só categorias D/B/C, V no INT 10h e M no INT 33h (984 páginas), "SeeAlso" e tabelas
+  "#nnnnn" viram links (0 quebrados). Bibliotecas "dos" e "dosint"; kinds "syscall"/"interrupt" (não
+  "function", para o autocompletar de C/SDL/Win32 não pegar). Índices por interrupção em lista (a
+  tabela quebrava palavras no painel estreito). F1 em projeto .COM procura "nasm,dos*".
+  `docs_status.missing_sources` + Docs.cs: índice antigo sem as fontes novas mostra o botão de
+  instalar com dica do que falta.
+- Verificado: test_newproject (+3: projeto .COM com e sem exemplo: arquivos, bytes do binário, abre sem
+  achados, run recusado, erro de sintaxe vira BLD001 -f bin e linha certa na saída do build; CLI) 48
+  ok; tests/test_docs_dos.py 6 ok (36 chamadas numeradas, páginas do RBIL, todos os links, busca/F1
+  no índice real, missing_sources); suíte 1140 ok + 1 pulado; harness C# (TestNewProjectDosCom) ok.
+  UI de dev (AsmdbgUIDev, docs em pasta de rascunho): projeto .COM aberto sem achados, Executar
+  compilou (status com o tamanho), página inicial das docs com as duas fontes novas, índice de
+  interrupções e página de entrada legíveis.
+- Pendência: os arquivos baixados do MS-DOS e do RBIL já estão em %LOCALAPPDATA%\asmdbg\docs\downloads;
+  o índice instalado do usuário só ganha as páginas quando ele clicar em "Instalar documentação".

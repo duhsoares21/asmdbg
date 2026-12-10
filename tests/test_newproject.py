@@ -334,6 +334,66 @@ def test_new_projects_open_without_findings(tmp_path, toml):
         assert not found, (kind, main, wrapper, sample, found)
 
 
+@pytest.mark.skipif(NASM is None, reason="precisa de nasm")
+@pytest.mark.parametrize("sample", [True, False], ids=["exemplo", "branco"])
+def test_dos_com_project(tmp_path, sample, monkeypatch):
+    """Tipo DOS .COM: sem CMake/C; 'tools build' so roda o nasm -f bin; analise sem regras de x86-64;
+    executar/depurar recusados com a mensagem do emulador."""
+    import io
+
+    from asmdbg.toolchain import combuild
+    from asmdbg.ui.server import Server
+
+    o = _opts(tmp_path, name="dosprog", kind="com", sample=sample, toml=False, wrapper=True, main_lang="c",
+              platforms=())                              # opcoes que nao valem no .COM sao ignoradas
+    info = create(o)
+    assert info["files"] == [".gitignore", "asmdbg.toml", "src/main.asm"]
+    cfg = ProjectConfig.load(o.root / "asmdbg.toml")
+    assert cfg.is_com and cfg.nasm_format == "bin" and cfg.output == o.root / "build" / "dosprog.com"
+    src = (o.root / "src" / "main.asm").read_text()
+    assert (src.startswith("bits 16\norg 100h") and "int 21h" in src) if sample else src == ""
+    lines: list[str] = []
+    code, out = combuild.build_com(cfg, NASM, out=lines.append)
+    assert code == 0 and out == cfg.output and lines[-1].startswith("compilado:"), lines
+    data = out.read_bytes()
+    if sample:   # mov ah,09h / mov dx,msg (org 100h: msg em 010Ch) / int 21h / mov ax,4C00h / int 21h
+        assert data[:12] == bytes.fromhex("b409ba0c01cd21b8004ccd21") and data.endswith(b"Ola do DOS!\r\n$")
+    else:
+        assert data == b""
+    srv = Server(out=io.StringIO())
+    opened = srv.cmd_open(folder=str(o.root))
+    assert opened["target"] == "com" and opened["output"] == str(cfg.output) and opened["program"] is None
+    assert srv.cmd_check()["findings"] == []
+    for run in (srv.cmd_run, srv.cmd_run_nodebug):
+        with pytest.raises(ValueError, match="emulador de DOS"):
+            run()
+    # erro de montagem: o build falha sem deixar .COM e o analisador ja acusa ao salvar (BLD001 com -f bin)
+    (o.root / "src" / "main.asm").write_text(src + "    movx ax, bx\n", newline="\n")
+    bad_line = (src + "    movx ax, bx\n").count("\n")
+    lines.clear()
+    code, out = combuild.build_com(ProjectConfig.load(o.root / "asmdbg.toml"), NASM, out=lines.append)
+    assert code != 0 and not out.exists()
+    assert any(f"main.asm:{bad_line}: error:" in l for l in lines), lines
+    found = [(f["id"], f["location"]["line"]) for f in srv.cmd_check()["findings"]]
+    assert found == [("BLD001", bad_line)], found
+    assert "-f bin" in srv.cmd_check()["findings"][0]["message"]
+
+
+def test_dos_com_cli(tmp_path):
+    from asmdbg import toolchain
+
+    if toolchain.resolve().get("nasm") is None:
+        pytest.skip("NASM do asmdbg nao instalado")
+    run = lambda *a: subprocess.run([sys.executable, "-m", "asmdbg", *a], capture_output=True, text=True,
+                                    cwd=Path(__file__).resolve().parents[1])
+    r = run("new", "dosprog", "--com", "--dir", str(tmp_path))
+    assert r.returncode == 0 and "asmdbg.toml" in r.stdout, r.stderr
+    r = run("tools", "configure", str(tmp_path / "dosprog"))
+    assert r.returncode == 0 and "nao ha configure" in r.stdout
+    r = run("tools", "build", str(tmp_path / "dosprog"), "--clean")
+    assert r.returncode == 0 and "compilado:" in r.stdout and (tmp_path / "dosprog" / "build" / "dosprog.com").stat().st_size == 26
+
+
 def test_autodetect_accepts_only_libraries_the_cmake_links(tmp_path):
     from asmdbg.ui.project import autodetect, cmake_lib_externs
 

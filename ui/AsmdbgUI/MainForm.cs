@@ -162,7 +162,7 @@ public sealed partial class MainForm : Form
         _docs.InstallRequested += InstallDocs;
         _tools = new ToolsPanel(() => _backend == null ? null : (cmd, a) => _backend.Call(cmd, a));
         _tools.Status += SetState;
-        _tools.InstallRequested += async () => await InstallTools();
+        _tools.InstallRequested += async () => await InstallTools(IsComProject ? "nasm" : null);
 
         // direita: registradores em blocos; pilha de chamadas; torre RSP
         _paneRegs.Controls.Add(_registers);
@@ -550,7 +550,7 @@ public sealed partial class MainForm : Form
     private void UpdateButtons()
     {
         bool has = _backend != null && !_busy;
-        bool runnable = _program != null || IsCMakeProject;
+        bool runnable = _program != null || IsCMakeProject || IsComProject;
         _btnRun.Enabled = has && (_stopped || runnable);
         _btnRun.Label = _stopped ? "Continuar" : "Executar";
         _btnRestart.Enabled = has && runnable;
@@ -828,7 +828,9 @@ public sealed partial class MainForm : Form
         var res = await _backend.Call("open", args) as JsonObject;
         if (res == null) return;
         _root = res["root"]?.GetValue<string>();
-        _program = res["program"]?.GetValue<string>() ?? _program;
+        _target = res["target"]?.GetValue<string>();
+        _comOutput = res["output"]?.GetValue<string>();
+        _program = IsComProject ? null : res["program"]?.GetValue<string>() ?? _program;
         if (_root != null) { Theme.AddRecentProject(_root); _start.Reload(); }
         WatchProject(_root);
         if (_startPage != null) { _editorTabs.Remove(_startPage); _startPage = null; }
@@ -839,7 +841,7 @@ public sealed partial class MainForm : Form
         _bpIds.Clear();
         _project.SetRoot(_root ?? (_program != null ? Path.GetDirectoryName(_program) : null));
         ApplyProjectInfo(res);
-        SetState(_program != null ? "pronto" : "projeto aberto (escolha o executável)");
+        SetState(IsComProject ? "projeto DOS .COM: Executar compila (nasm -f bin)" : _program != null ? "pronto" : "projeto aberto (escolha o executável)");
         _stopped = false;
         SetRun(RunState.None);
         _statusView.Set(right: "gdb/mi · " + (_root != null ? Path.GetFileName(_root) : Path.GetFileName(_program ?? "")));
@@ -1148,7 +1150,62 @@ public sealed partial class MainForm : Form
     }
 
     /// <summary>Projeto com CMakeLists.txt na raiz: o asmdbg configura e compila com o provedor de ferramentas.</summary>
-    private bool IsCMakeProject => _root != null && File.Exists(Path.Combine(_root, "CMakeLists.txt"));
+    private bool IsCMakeProject => _root != null && !IsComProject && File.Exists(Path.Combine(_root, "CMakeLists.txt"));
+
+    /// <summary>Projeto DOS .COM (target = "com" no asmdbg.toml): o asmdbg so compila (nasm -f bin).</summary>
+    private bool IsComProject => _target == "com";
+    private string? _target, _comOutput;
+
+    /// <summary>Executar/Sem depurar/Compilar num projeto DOS .COM: so monta o .COM ('asmdbg tools build') e
+    /// mostra onde ficou; executar e testar fica com o dev, num emulador de DOS.</summary>
+    private async Task<bool> BuildComAsync(bool clean)
+    {
+        if (_backend == null || _root == null) return false;
+        SaveAllDirty();
+        var st = await _backend.Call("tools_status", new { root = _root }) as JsonObject;
+        _tools.ApplyStatus(st);
+        bool hasNasm = st?["tools"]?.AsArray().Any(t => t?["tool"]?.GetValue<string>() == "nasm" && t?["path"] != null) == true;
+        if (!hasNasm)
+        {
+            var answer = MessageBox.Show(this, "Para compilar falta o NASM.\n\nBaixar agora? Só ele, uma vez só, do lançamento oficial com versão e SHA256 fixos.",
+                "Ferramentas", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (answer != DialogResult.Yes) { SetState("compilação cancelada: falta o NASM"); return false; }
+            if (!await InstallTools("nasm")) return false;
+        }
+        _busy = true;
+        UpdateButtons();
+        try
+        {
+            lock (_buildLines) _buildLines.Clear();
+            SetState(clean ? "limpando e compilando (nasm -f bin)…" : "compilando (nasm -f bin)…");
+            int code = await RunAsmdbg($"tools build \"{_root}\"" + (clean ? " --clean" : ""), "[build] ", line => { lock (_buildLines) _buildLines.Add(line); });
+            int nErr = ApplyBuildDiagnostics(null);
+            if (code != 0)
+            {
+                SetState($"build falhou (código {code})" + (nErr > 0 ? $": {nErr} erro{(nErr == 1 ? "" : "s")}" : ""));
+                bool listed = _buildDiags.Any(d => d.Severity == "error");
+                _bottomTabs.Select(listed ? _tabErrors : _tabOutput);
+                _toast.Show(listed ? "BUILD FALHOU · VER ERROS" : "BUILD FALHOU · VER SAÍDA", 2400);
+                return false;
+            }
+            SetState(ComBuiltMessage(_comOutput, _root));
+            Log("[build] " + ComBuiltMessage(_comOutput));
+            return true;
+        }
+        finally
+        {
+            _busy = false;
+            UpdateButtons();
+        }
+    }
+
+    public static string ComBuiltMessage(string? output, string? root = null)
+    {
+        string where = output == null ? "build/" : root != null ? Path.GetRelativePath(root, output).Replace('\\', '/') : output;
+        long size = output != null && File.Exists(output) ? new FileInfo(output).Length : -1;
+        return $"compilado: {where}" + (size >= 0 ? $" ({size} bytes)" : "") +
+               " · o asmdbg não executa programas DOS: teste num emulador (ex.: DOSBox)";
+    }
 
     /// <summary>tools_status do servidor para o projeto aberto; se faltar ferramenta, oferece o download.
     /// Devolve null quando o usuario recusa ou o download falha.</summary>
@@ -1175,17 +1232,18 @@ public sealed partial class MainForm : Form
     }
 
     /// <summary>Roda 'asmdbg tools install' mostrando o progresso na aba Ferramentas e na Saída.</summary>
-    private async Task<bool> InstallTools()
+    private async Task<bool> InstallTools(string? only = null)
     {
         if (_backend == null || _tools.Installing) return false;
         _tools.Installing = true;
         _busy = true;
         UpdateButtons();
         SetState("ferramentas: baixando…");
-        Log("[ferramentas] asmdbg tools install");
+        string cmd = "tools install" + (only != null ? " --only " + only : "");
+        Log("[ferramentas] asmdbg " + cmd);
         try
         {
-            int code = await RunAsmdbg("tools install", "[ferramentas] ", line =>
+            int code = await RunAsmdbg(cmd, "[ferramentas] ", line =>
             {
                 _tools.SetProgress(line);
                 SetState("ferramentas: " + line);
@@ -1469,6 +1527,7 @@ public sealed partial class MainForm : Form
     private async Task RebuildProject()
     {
         if (_root == null) return;
+        if (IsComProject) { await BuildComAsync(clean: true); return; }
         if (!IsCMakeProject)
         {
             MessageBox.Show(this, "Este projeto não tem CMakeLists.txt na pasta: não há o que compilar pelo asmdbg.",
@@ -1484,6 +1543,7 @@ public sealed partial class MainForm : Form
     /// Sem CMakeLists.txt (asmdbg.toml, so executavel) executa direto, como antes.</summary>
     private async Task RunWithBuild()
     {
+        if (IsComProject) { await BuildComAsync(clean: false); return; }
         if (IsCMakeProject)
         {
             await StopSessionForBuild();
@@ -1499,6 +1559,7 @@ public sealed partial class MainForm : Form
     private async Task RunNoDebug()
     {
         if (_backend == null) return;
+        if (IsComProject) { await BuildComAsync(clean: false); return; }
         if (IsCMakeProject)
         {
             await StopSessionForBuild();
@@ -2114,7 +2175,7 @@ public sealed partial class MainForm : Form
     {
         string? library = null;
         // asm: NASM + bibliotecas chamadas por extern (SDL, Win32); C/H: referencia C + SDL + Win32
-        if (CurrentView is CodeView view && word != null) library = view.IsAsm ? "nasm,sdl3*,win32" : "c,sdl3*,win32";
+        if (CurrentView is CodeView view && word != null) library = IsComProject ? (view.IsAsm ? "nasm,dos*" : null) : view.IsAsm ? "nasm,sdl3*,win32" : "c,sdl3*,win32";
         _docsPage ??= _editorTabs.Add("Docs", _docs);
         _editorTabs.Select(_docsPage);
         UpdateCodeHeader();

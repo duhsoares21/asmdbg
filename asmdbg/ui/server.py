@@ -173,6 +173,12 @@ class Server:
     def _project_info(self, info: dict) -> dict:
         files: list[str] = []
         functions = []
+        if self.config is not None and self.config.is_com:
+            from asmdbg.toolchain.combuild import com_output
+
+            info["target"] = "com"
+            info["output"] = str(com_output(self.config)) if self.config.sources else None
+            self.program = None              # DOS .COM: o asmdbg so compila, nao executa
         if self.config is not None:
             from asmdbg.analysis.program import Program
             from asmdbg.frontend.symbols import load_unit
@@ -388,6 +394,7 @@ class Server:
         from asmdbg.gdb.session import Session
 
         if self.session is None:
+            self._refuse_com()
             if self.program is None:
                 raise ValueError("escolha o executavel (Abrir executavel)")
             self.session = Session(self.program, self._run_args(), cwd=self._run_cwd(), config=self.config,
@@ -396,6 +403,10 @@ class Server:
         return self.session
 
     # ------------------------------------------------------------ execucao do programa (E3)
+    def _refuse_com(self) -> None:
+        if self.config is not None and self.config.is_com:
+            raise ValueError("projeto DOS .COM: o asmdbg so compila; execute o .COM num emulador de DOS (ex.: DOSBox)")
+
     def _run_args(self) -> list[str]:
         if self.args:
             return list(self.args)
@@ -449,6 +460,7 @@ class Server:
 
         from asmdbg.toolchain import resolve
 
+        self._refuse_com()
         if self.program is None:
             raise ValueError("escolha o executavel (Abrir executavel)")
         cwd = self._run_cwd() or self.program.parent
@@ -827,8 +839,15 @@ class Server:
         path = index_path()
         if not path.exists():
             return {"installed": False, "path": str(path), "hint": "rode: asmdbg docs build"}
+        from asmdbg.docs.sources import SOURCES
+
         idx = self._docs_index()
-        return {"installed": True, "path": str(path), "libraries": idx.libraries(), "meta": idx.meta()}
+        meta = idx.meta()
+        have = set((meta.get("sources") or {}).keys()) if isinstance(meta, dict) else set()
+        # fontes novas desta versao que o indice instalado ainda nao tem: a UI oferece atualizar
+        missing = [{"key": k, "title": s.title} for k, s in SOURCES.items() if k not in have]
+        return {"installed": True, "path": str(path), "libraries": idx.libraries(), "meta": meta,
+                "missing_sources": missing}
 
     def cmd_docs_search(self, query: str, limit: int = 50, library: str | None = None) -> dict:
         return {"results": self._docs_index().search(query, limit=limit, library=library)}

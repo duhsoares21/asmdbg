@@ -17,22 +17,23 @@ Três peças:
 - `asmdbg tools` — ferramentas de build e depuração próprias (MinGW-w64 GCC + binutils + GDB, CMake,
   Ninja, NASM), baixadas uma vez com versão e SHA256 fixos.
 - `asmdbg docs` — documentação offline (manual do NASM, referência C do cppreference, SDL Wiki:
-  SDL3, SDL3_ttf, SDL3_image, SDL3_mixer, e Win32 básico de janelas e botões), também na aba Docs da UI.
+  SDL3, SDL3_ttf, SDL3_image, SDL3_mixer, Win32 básico de janelas e botões, documentos técnicos do MS-DOS
+  2.0 e a lista de interrupções x86/MS-DOS de Ralf Brown), também na aba Docs da UI.
 
 ## Instalação
 
 ### Instalador (Windows, sem pré-requisitos)
 
-`asmdbg-setup-0.1.7.exe` instala só para o usuário (sem administrador) em
+`asmdbg-setup-0.2.0.exe` instala só para o usuário (sem administrador) em
 `%LOCALAPPDATA%\Programs\asmdbg`, com atalho no Menu Iniciar e entrada em Aplicativos
 (desinstalar por lá ou `uninstall.exe /uninstall`). Leva junto a UI com o runtime do .NET e um Python
 3.14 embutido com o asmdbg; compilador, depurador, CMake, Ninja e NASM são baixados na primeira
-compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.1.7.exe /S
+compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.2.0.exe /S
 [/D=pasta] [/noshortcut]`; `uninstall.exe /uninstall /S [/purge]` (`/purge` apaga também
 `%LOCALAPPDATA%\asmdbg`, com as ferramentas e a documentação baixadas).
 
 Montar o instalador a partir do repositório (precisa só do SDK .NET 10): `python
-tools/build_dist.py` -> `dist/asmdbg-setup-0.1.7.exe`. O Python embutido é o pacote oficial da
+tools/build_dist.py` -> `dist/asmdbg-setup-0.2.0.exe`. O Python embutido é o pacote oficial da
 python.org com versão e SHA256 fixos em `tools/build_dist.py`.
 
 ### A partir do repositório
@@ -63,7 +64,7 @@ asmdbg tools build [pasta] [--clean]
 
 ```
 asmdbg new NOME [--dir PASTA] [--platform windows|linux|both] [--main asm|c] [--wrapper]
-                [--gui] [--no-sample] [--platform-inc] [--git] [--no-toml]
+                [--gui | --com] [--no-sample] [--platform-inc] [--git] [--no-toml]
 ```
 
 Cria `PASTA/NOME` com `CMakeLists.txt`, `src/` (todo `.asm` e `.c` de lá entra no build sem editar o
@@ -92,6 +93,15 @@ CMake: `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`) e, conforme as opções, `inc
   destruir e `SDL_Quit`); constantes e externs ficam em `includes/sdl.inc` (com wrapper, os
   `*_sysv` de `wrapper/wrapper_sysv.c`). Argumentos 5 e 6 sem wrapper: macros `SET_ARG5`/`SET_ARG6`
   (pilha na Win64, r8/r9 no SysV).
+- `--com` (botão Novo: Tipo "DOS .COM", com ⓘ explicando): programa MS-DOS de 16 bits no formato .COM.
+  Gera só `src/main.asm` (com exemplo: `bits 16`, `org 100h` e uma linha impressa pelo INT 21h/09h;
+  sem exemplo: vazio), `.gitignore` e o `asmdbg.toml` com `target = "com"`, que marca o projeto (vem
+  sempre). Sem CMake, C, linker, plataforma, wrapper ou platform.inc. Executar, Sem depurar e Compilar
+  (ou `asmdbg tools build`) só rodam `nasm -f bin -o build/NOME.com src/main.asm` e mostram onde ficou
+  o arquivo; o asmdbg não executa nem depura programas DOS (teste num emulador, ex.: DOSBox). Erros do
+  NASM vão para a aba Erros. A análise só roda as regras que não dependem de arquitetura (montagem
+  real com `-f bin`, includes, símbolos); as de pilha, ABI e fluxo são de x86-64. Só o NASM é
+  necessário (o asmdbg oferece baixar só ele). F1 num `.asm` procura no NASM e na documentação do DOS.
 
 O primeiro Executar da UI configura (`cmake -G Ninja`), compila e roda. No Linux: `cmake -S . -B
 build-linux -G Ninja && cmake --build build-linux`.
@@ -158,7 +168,7 @@ asmdbg check --config asmdbg.toml [--root PASTA] [--format text|json|sarif] [-o 
 asmdbg run   --config asmdbg.toml programa.exe [args...]     # exit 3 = crash explicado
 asmdbg run   --check-alignment --config asmdbg.toml programa.exe
 asmdbg ui    [PASTA | asmdbg.toml | programa.exe]
-asmdbg docs  build [--offline] [--only nasm|c|sdl|win32] # baixa (versão e SHA256 fixos) e indexa
+asmdbg docs  build [--offline] [--only nasm|c|sdl|win32|msdos|rbil] # baixa (versão e SHA256 fixos) e indexa
 asmdbg docs  search TEXTO   |   asmdbg docs page nasm/5.6
 ```
 
@@ -357,7 +367,13 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   estruturas com a `struc` NASM (deslocamentos e preenchimento do x64) e mensagens com `equ`. Os
   exemplos NASM trazem notas sobre o que é opcional em cada caso; busca incremental, voltar/avançar (Alt+←/→ ou
   botões do mouse), links internos, blocos de código com destaque e botão "Copiar". Sem o índice,
-  o botão "Instalar documentação" roda o `asmdbg docs build`.
+  o botão "Instalar documentação" roda o `asmdbg docs build`; ele também aparece quando o índice
+  instalado não tem uma fonte nova desta versão. DOS: os documentos técnicos do MS-DOS 2.0 que a
+  Microsoft publicou sob licença MIT (SYSCALL.DOC com uma página por chamada e o número da função do
+  INT 21h tirado do DOSSYM.ASM, INT24, DEVDRIV, ANSI, CONFIG, UTILITY, INCOMP) e a Ralf Brown's
+  Interrupt List (release 61, pacotes originais baixados sem modificação), só o núcleo: kernel do DOS
+  (INT 20h-2Fh), BIOS, interrupções da CPU, vídeo (INT 10h) e mouse (INT 33h), uma página por função
+  com o texto original e os "SeeAlso" como links. F1 em `21h` abre o índice do INT 21h.
 - No Windows o NASM só gera CodeView, que o gdb não lê: um gdb sozinho não para em linhas `.asm`.
   O asmdbg monta o mapa endereço ↔ linha sozinho, então breakpoints e passos por linha `.asm`
   funcionam.

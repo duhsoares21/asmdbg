@@ -4,18 +4,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from asmdbg.docs import cppref, index, nasm, sdlwiki, win32docs
+from asmdbg.docs import cppref, dosdocs, index, nasm, sdlwiki, win32docs
 from asmdbg.docs.model import Page, span
 from asmdbg.docs.sources import SOURCES, Source, docs_dir, fetch
 
 IMPORTERS = {"nasm": nasm.convert_zip, "c": cppref.convert_archive, "sdl": sdlwiki.convert_archive,
-             "win32": win32docs.convert_folder}
+             "win32": win32docs.convert_folder, "msdos": dosdocs.convert_msdos, "rbil": dosdocs.convert_rbil}
 # pagina inicial de cada biblioteca de uma fonte: (rotulo, pagina); None = titulo da fonte
 ROOTS: dict[str, list[tuple[str | None, str]]] = {
     "nasm": [(None, "nasm")], "c": [(None, "c")],
     "sdl": [("SDL3", "sdl3/FrontPage"), ("SDL3_ttf", "sdl3_ttf/FrontPage"),
             ("SDL3_image", "sdl3_image/FrontPage"), ("SDL3_mixer", "sdl3_mixer/FrontPage")],
     "win32": [("Win32: windows and buttons", "win32/index")],
+    "msdos": [("MS-DOS 2.0: system calls and technical documents", "dos/index")],
+    "rbil": [("x86/MS-DOS interrupts (Ralf Brown's Interrupt List)", "dosint/index")],
 }
 
 

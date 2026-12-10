@@ -68,6 +68,13 @@ def check(config: ProjectConfig, keep_suppressed: bool = False) -> list[Finding]
     validate_suppress(config)
     protos = project_protos(prog)
     findings: list[Finding] = []
+    if config.is_com:
+        # DOS .COM (16 bits): as regras de pilha, ABI, fluxo e memoria descrevem x86-64 (alinhamento de
+        # 16 bytes, shadow space, Win64/SysV, fim de funcao sem saber que INT 21h/4Ch encerra). So ficam
+        # as que nao dependem de arquitetura: higiene/includes e a montagem real (BLD001 com -f bin).
+        findings += check_hygiene(prog, protos)
+        findings += check_sections(prog)
+        return _finish(config, findings, keep_suppressed)
     findings += check_stack(prog)
     findings += check_flags(prog)
     findings += check_decided_branches(prog)
@@ -79,6 +86,10 @@ def check(config: ProjectConfig, keep_suppressed: bool = False) -> list[Finding]
     findings += check_memory(prog)
     findings += check_hygiene(prog, protos)
     findings += check_sections(prog)
+    return _finish(config, findings, keep_suppressed)
+
+
+def _finish(config: ProjectConfig, findings: list[Finding], keep_suppressed: bool) -> list[Finding]:
     for f in findings:
         f.suppressed = suppression_of(config, f)
     if not keep_suppressed:

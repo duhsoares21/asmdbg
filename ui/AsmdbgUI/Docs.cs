@@ -656,6 +656,9 @@ public sealed class DocsPanel : Panel
     private bool _syncingSelection;
     private bool? _installed;
 
+    /// <summary>Fontes que o indice instalado ainda nao tem (docs_status.missing_sources).</summary>
+    public List<string> MissingSources { get; private set; } = [];
+
     /// <summary>Mensagem para a barra de estado / log da janela.</summary>
     public event Action<string>? Status;
     /// <summary>Pedido de instalacao (o MainForm roda 'asmdbg docs build').</summary>
@@ -789,7 +792,12 @@ public sealed class DocsPanel : Panel
         if (call == null) return false;
         var st = await call("docs_status", null) as JsonObject;
         _installed = st?["installed"]?.GetValue<bool>() == true;
-        _install.Visible = !_installed.Value;
+        var missing = (st?["missing_sources"] as JsonArray ?? []).Select(m => m?["title"]?.GetValue<string>() ?? "").Where(t => t.Length > 0).ToList();
+        MissingSources = missing;
+        _install.Visible = !_installed.Value || missing.Count > 0;   // indice antigo sem as fontes novas: oferece atualizar
+        _tip.SetToolTip(_install, missing.Count > 0 && _installed.Value
+            ? "A documentação instalada não tem: " + string.Join("; ", missing) + ". Clique para baixar e reconstruir o índice."
+            : "Baixa a documentação das fontes oficiais (versão e SHA256 fixos)");
         PerformLayout();
         if (!_installed.Value)
         {

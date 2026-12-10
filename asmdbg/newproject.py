@@ -18,6 +18,10 @@ Opcoes (decisao do usuario: caixas de selecao, a implementacao e do dev):
   se nao houver, o fonte oficial (FetchContent, tambem com SHA256). O sample abre uma janela em
   branco com o laco de eventos (SDL_Init, SDL_CreateWindowAndRenderer, SDL_PollEvent, desenho,
   SDL_Delay, destruir e SDL_Quit); sem sample so o CMake ja ligado ao SDL e os fontes vazios.
+- tipo DOS .COM (16 bits): sem CMake e sem C; o asmdbg so monta (``nasm -f bin``) src/main.asm em
+  build/<nome>.com. Nao executa nem depura (fica com o dev, num emulador de DOS), e a analise so
+  roda as regras que nao dependem de arquitetura. O asmdbg.toml (``target = "com"``) vem sempre:
+  e ele que marca o projeto. O sample imprime uma linha pelo INT 21h; sem sample, main.asm vazio.
 
 O CMakeLists usa ``file(GLOB_RECURSE ... CONFIGURE_DEPENDS)``: arquivo novo em src/ entra no
 build sem editar o CMake. No Linux: elf64, DWARF e ``-z noexecstack`` no link (pilha nao executavel
@@ -33,7 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 PLATFORMS = ("windows", "linux")
-KINDS = ("cli", "gui")
+KINDS = ("cli", "gui", "com")
 
 SDL_VERSION = "3.4.22"
 SDL_MINGW_URL = f"https://github.com/libsdl-org/SDL/releases/download/release-{SDL_VERSION}/SDL3-devel-{SDL_VERSION}-mingw.zip"
@@ -70,7 +74,7 @@ class NewProjectOptions:
     platform_inc: bool = False           # includes/platform.inc (o sample sempre traz)
     git: bool = False
     toml: bool = True
-    kind: str = "cli"                    # "cli" | "gui" (SDL3)
+    kind: str = "cli"                    # "cli" | "gui" (SDL3) | "com" (DOS .COM, 16 bits)
 
     @property
     def root(self) -> Path:
@@ -92,16 +96,21 @@ class NewProjectOptions:
     def use_wrapper(self) -> bool:
         return self.wrapper and self.windows
 
+    @property
+    def com(self) -> bool:
+        return self.kind == "com"
+
     def validate(self) -> list[str]:
         errs = []
         if not NAME_RE.match(self.name or ""):
             errs.append("nome invalido: use letras, numeros, _ ou - (comecando por letra ou _)")
-        if not self.platforms or any(p not in PLATFORMS for p in self.platforms):
+        # DOS .COM nao tem plataforma, main em C, wrapper nem CMake: essas opcoes sao ignoradas
+        if not self.com and (not self.platforms or any(p not in PLATFORMS for p in self.platforms)):
             errs.append("escolha Windows, Linux ou os dois")
         if self.main_lang not in ("asm", "c"):
             errs.append("main deve ser em asm ou em C")
         if self.kind not in KINDS:
-            errs.append("tipo deve ser cli ou gui")
+            errs.append("tipo deve ser cli, gui ou com")
         if not str(self.location):
             errs.append("escolha a pasta")
         elif self.root.exists() and any(self.root.iterdir()):
@@ -464,7 +473,48 @@ def _toml(o: NewProjectOptions) -> str:
     return "\n".join(lines) + "\n"
 
 
+# ------------------------------------------------------------------ DOS .COM (16 bits)
+
+COM_SAMPLE = """bits 16
+org 100h
+
+section .text
+
+start:
+    mov ah, 09h
+    mov dx, msg
+    int 21h
+
+    mov ax, 4C00h
+    int 21h
+
+section .data
+
+msg: db "Ola do DOS!", 13, 10, "$"
+"""
+
+
+def _com_toml(o: NewProjectOptions) -> str:
+    return "\n".join([
+        "# asmdbg.toml - gerado pelo asmdbg (novo projeto DOS .COM).",
+        "# target = \"com\": o asmdbg so monta (nasm -f bin) o primeiro fonte de 'sources' em 'output';",
+        "# nao executa nem depura, e a analise so roda as regras que nao dependem de arquitetura.",
+        'target = "com"',
+        'format = "bin"',
+        'sources = ["src/main.asm"]',
+        'include_dirs = ["src"]                # %include "x.inc" com o .inc ao lado do main.asm',
+        f'output = "build/{o.name}.com"',
+        'entry_points = ["start"]',
+    ]) + "\n"
+
+
+def _com_files(o: NewProjectOptions) -> dict[str, str]:
+    return {".gitignore": "build/\n", "src/main.asm": COM_SAMPLE if o.sample else "", "asmdbg.toml": _com_toml(o)}
+
+
 def files_for(o: NewProjectOptions) -> dict[str, str]:
+    if o.com:
+        return _com_files(o)
     asm = f"src/{o.name if o.main_lang == 'c' else 'main'}.asm"
     out = {"CMakeLists.txt": _cmake(o), ".gitignore": "cmake-build-*/\nbuild-*/\n"}
     if o.use_platform_inc:
@@ -509,5 +559,5 @@ def create(o: NewProjectOptions) -> dict:
         else:
             r = subprocess.run([git, "init", "-q", str(root)], capture_output=True, text=True)
             notes.append("repositorio git criado" if r.returncode == 0 else "git init falhou: " + (r.stderr or r.stdout).strip())
-    main = root / ("src/main.c" if o.main_lang == "c" else "src/main.asm")
+    main = root / ("src/main.c" if o.main_lang == "c" and not o.com else "src/main.asm")
     return {"root": str(root), "files": sorted(files), "main": str(main), "notes": notes}
