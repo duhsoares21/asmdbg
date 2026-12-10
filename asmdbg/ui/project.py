@@ -36,6 +36,23 @@ def cmake_nasm_flags(cmake: str, windows: bool) -> list[str]:
     return ["-g", f"-F{fmt}"]
 
 
+# bibliotecas ligadas pelo CMakeLists -> nomes que os externs do asm podem usar (fnmatch). Sem
+# asmdbg.toml e a unica fonte: as funcoes do SDL estao no .lib/.so, nao num .asm nem num .c do projeto.
+CMAKE_LIB_EXTERNS = [(re.compile(r"\bSDL3(?:::SDL3|-static)?\b"), "SDL3", ["SDL_*"])]
+
+
+def cmake_lib_externs(cmake: str) -> tuple[list[str], list[str]]:
+    """(padroes de known_externs, nomes das bibliotecas) das bibliotecas que o CMakeLists liga."""
+    pats: list[str] = []
+    libs: list[str] = []
+    linked = " ".join(re.findall(r"(?is)\b(?:target_link_libraries|find_package|link_libraries)\s*\(([^)]*)\)", cmake))
+    for rx, lib, names in CMAKE_LIB_EXTERNS:
+        if rx.search(linked):
+            libs.append(lib)
+            pats += [n for n in names if n not in pats]
+    return pats, libs
+
+
 def autodetect(folder: Path) -> dict:
     """Devolve {config, root, cfg, program, notes}. asmdbg.toml na pasta tem prioridade."""
     folder = folder.resolve()
@@ -105,6 +122,10 @@ def autodetect(folder: Path) -> dict:
         data["internal_abi"] = data["default_abi"]
     data["known_externs"] = ["printf", "puts", "putchar", "sprintf", "snprintf", "malloc", "calloc", "realloc", "free",
                              "memcpy", "memmove", "memset", "strlen", "strcmp", "exit", "abort"]
+    lib_pats, libs = cmake_lib_externs(cmake)
+    if lib_pats:
+        data["known_externs"] += lib_pats
+        notes.append(f"bibliotecas do CMakeLists ({', '.join(libs)}): externs {', '.join(lib_pats)} aceitos")
     ext = folder / "external"
     if ext.is_dir():
         data["c_include_dirs"] = [str(p.relative_to(folder)).replace("\\", "/") for p in sorted(ext.glob("*/include"))]

@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.48 (2026-12-09)
+Versão do documento: 1.49 (2026-12-09)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -413,7 +413,7 @@ ausência de falso positivo das famílias já implementadas.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.1.5.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.1.6.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -1565,3 +1565,13 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Verificado: harness C# (TestBuildDiagnosticsForgetSavedFile) ok; suíte 1136 ok + 1 pulado; test_console
   (depurando, teclado) falhou 1 vez na suíte com código 10 em vez de 9 (uma tecla a mais no console
   visível do teste) e passou 4 vezes seguidas sozinho: instável, não ligado a esta mudança.
+- Ajuste (0.1.6): projeto GUI com exemplo, sem wrapper e sem asmdbg.toml abria com 10 HYG001 no
+  sdl.inc (compilava e rodava). A autodetecção (`ui/project.py`) só aceitava uma lista fixa da libc;
+  as funções do SDL estão na biblioteca, não em .asm/.c do projeto (com toml, `known_externs` já as
+  listava; com wrapper, o .c as declara). Agora `cmake_lib_externs` lê as bibliotecas ligadas no
+  CMakeLists (target_link_libraries/find_package/link_libraries; hoje SDL3 -> `SDL_*`) e as soma ao
+  known_externs, com nota "bibliotecas do CMakeLists (SDL3)". Limite: com o curinga, nome errado com
+  prefixo SDL_ não é acusado pelo HYG001 (o link acusa).
+- Verificado: test_new_projects_open_without_findings (CLI e GUI x main x wrapper x exemplo, com e sem
+  toml: nenhum achado; sem a correção falha com os 10 HYG001) e test_autodetect_accepts_only_libraries
+  (extern inexistente continua HYG001); projeto HelloGui64 do usuário abre sem achados.

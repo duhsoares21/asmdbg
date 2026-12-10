@@ -23,16 +23,16 @@ Três peças:
 
 ### Instalador (Windows, sem pré-requisitos)
 
-`asmdbg-setup-0.1.5.exe` instala só para o usuário (sem administrador) em
+`asmdbg-setup-0.1.6.exe` instala só para o usuário (sem administrador) em
 `%LOCALAPPDATA%\Programs\asmdbg`, com atalho no Menu Iniciar e entrada em Aplicativos
 (desinstalar por lá ou `uninstall.exe /uninstall`). Leva junto a UI com o runtime do .NET e um Python
 3.14 embutido com o asmdbg; compilador, depurador, CMake, Ninja e NASM são baixados na primeira
-compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.1.5.exe /S
+compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.1.6.exe /S
 [/D=pasta] [/noshortcut]`; `uninstall.exe /uninstall /S [/purge]` (`/purge` apaga também
 `%LOCALAPPDATA%\asmdbg`, com as ferramentas e a documentação baixadas).
 
 Montar o instalador a partir do repositório (precisa só do SDK .NET 10): `python
-tools/build_dist.py` -> `dist/asmdbg-setup-0.1.5.exe`. O Python embutido é o pacote oficial da
+tools/build_dist.py` -> `dist/asmdbg-setup-0.1.6.exe`. O Python embutido é o pacote oficial da
 python.org com versão e SHA256 fixos em `tools/build_dist.py`.
 
 ### A partir do repositório
@@ -117,7 +117,7 @@ Variáveis opcionais: `ASMDBG_TOOLCHAIN_DIR` (pasta das ferramentas), `ASMDBG_CL
 
 Sem `asmdbg.toml` a UI detecta o projeto sozinha a partir da pasta (fontes `.asm`, `-DWIN32`
 do CMakeLists, wrappers `sysv_abi`, headers em `external/*/include`, executável mais novo em
-`cmake-build-*`). Para a linha de comando, ou para fixar a configuração:
+`cmake-build-*`; externs da libc comum e das bibliotecas que o CMakeLists liga, hoje SDL3 -> `SDL_*`). Para a linha de comando, ou para fixar a configuração:
 
 ```toml
 sources = ["src/*.asm"]          # ou build_dir = "cmake-build-debug" (compile_commands.json)

@@ -315,6 +315,46 @@ def test_every_generated_gui_asm_assembles(tmp_path):
     assert n == 32
 
 
+@pytest.mark.parametrize("toml", [True, False], ids=["toml", "autodetect"])
+def test_new_projects_open_without_findings(tmp_path, toml):
+    """Projeto recem-criado nao pode abrir com erro do analisador. Antes: GUI sem wrapper e sem
+    asmdbg.toml dava 10 HYG001 no sdl.inc (a autodeteccao nao sabia que o CMake liga o SDL3)."""
+    import io
+
+    from asmdbg.ui.server import Server
+
+    combos = [(k, m, w, s) for k in ("cli", "gui") for m in ("asm", "c") for w in (False, True) for s in (True, False)]
+    for kind, main, wrapper, sample in combos:
+        o = _opts(tmp_path / f"{kind}{main}{int(wrapper)}{int(sample)}", main_lang=main, wrapper=wrapper, sample=sample,
+                  kind=kind, toml=toml)
+        create(o)
+        srv = Server(out=io.StringIO())
+        srv.cmd_open(folder=str(o.root))
+        found = [(f["id"], f["message"]) for f in srv.cmd_check()["findings"]]
+        assert not found, (kind, main, wrapper, sample, found)
+
+
+def test_autodetect_accepts_only_libraries_the_cmake_links(tmp_path):
+    from asmdbg.ui.project import autodetect, cmake_lib_externs
+
+    assert cmake_lib_externs("find_package(SDL3 CONFIG)\ntarget_link_libraries(x PRIVATE SDL3::SDL3)")[0] == ["SDL_*"]
+    assert cmake_lib_externs("# usa SDL3 um dia\nadd_executable(x main.c)") == ([], [])
+    o = _opts(tmp_path, kind="gui", wrapper=False, toml=False)
+    create(o)
+    (o.root / "src" / "main.asm").write_text(
+        (o.root / "src" / "main.asm").read_text().replace("global main", "extern nao_existe\nglobal main"), newline="\n")
+    info = autodetect(o.root)
+    assert "SDL_*" in info["data"]["known_externs"] and any("SDL3" in n for n in info["notes"])
+    import io
+
+    from asmdbg.ui.server import Server
+
+    srv = Server(out=io.StringIO())
+    srv.cmd_open(folder=str(o.root))
+    ids = [(f["id"], f.get("subject")) for f in srv.cmd_check()["findings"]]
+    assert ("HYG001", "nao_existe") in ids and all(s != "SDL_Init" for _, s in ids), ids
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="so Windows")
 @pytest.mark.parametrize("main, wrapper, sample", [(m, w, s) for m in ("asm", "c") for w in (False, True) for s in (True, False)],
                          ids=lambda v: str(v))
