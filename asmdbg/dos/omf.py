@@ -136,13 +136,17 @@ def read_obj(data: bytes, path: str = "") -> ObjModule:
         elif t == 0x98:                                   # SEGDEF
             acbp = r.u8()
             a, c = acbp >> 5, (acbp >> 2) & 7
-            if a == 0:
-                r.u16(), r.u8()                            # quadro absoluto: nao suportado alem de ler
+            if a == 0:                                    # segment x absolute=NNNN: nao vai para a imagem
+                r.u16(), r.u8()
             length = r.off()
             if acbp & 2 and length == 0:
                 length = 0x10000 if not big else 1 << 32
             name, cls = mod.lnames[r.idx()], mod.lnames[r.idx()]
             r.idx()
+            if a == 0:
+                raise OmfError(f"{Path(path).name}: segmento absoluto {name} (absolute=) nao suportado pelo linker "
+                               "do asmdbg; para acessar um endereco fixo, carregue o segmento num registrador "
+                               "(mov ax, 0B800h / mov es, ax)")
             mod.segs.append(SegDef(name, cls, _ALIGN.get(a, 16), c, length, bool(acbp & 1)))
         elif t == 0x9A:                                   # GRPDEF
             gname = mod.lnames[r.idx()]
@@ -278,11 +282,16 @@ class LinkResult:
     relocs: list[tuple[int, int]]
     image_size: int
     warnings: list[str] = field(default_factory=list)
+    groups: dict[str, int] = field(default_factory=dict)   # grupo -> quadro relativo a imagem
 
     def map_text(self) -> str:
         lines = [" Start  Stop   Length Name               Class", ""]
         for s in self.segments:
             lines.append(f" {s.start:05X}H {max(s.start + s.size - 1, s.start):05X}H {s.size:05X}H {s.name:<18} {s.cls}")
+        if self.groups:
+            lines += ["", " Origin   Group"]
+            for g, fr in sorted(self.groups.items(), key=lambda kv: kv[1]):
+                lines.append(f" {fr:04X}:0  {g}")
         lines += ["", "  Address         Publics by Value", ""]
         for name, (fr, off) in sorted(self.publics.items(), key=lambda kv: (kv[1][0] * 16 + kv[1][1], kv[0])):
             lines.append(f"  {fr:04X}:{off:04X}       {name}")
@@ -308,6 +317,7 @@ def link(modules: list[ObjModule]) -> LinkResult:
                 out.append(seg)
                 if sd.combine != 0:
                     key_of[key] = seg
+            seg.align = max(seg.align, sd.align)     # o segmento comeca no maior alinhamento pedido
             parts.append((mi, si, seg))
         for name, size in mod.comdefs:          # variavel comum: segmento c_common da classe BSS
             key = ("C_COMMON", "BSS")
@@ -371,6 +381,9 @@ def link(modules: list[ObjModule]) -> LinkResult:
             ids = group_members.setdefault(gname.upper(), set())
             for si in members:
                 ids.add(id(seg_of[(mi, si)]))
+    # como no LINK da Microsoft: as variaveis comuns (COMDEF) entram no DGROUP quando ele existe
+    if "DGROUP" in group_members and ("C_COMMON", "BSS") in key_of:
+        group_members["DGROUP"].add(id(key_of[("C_COMMON", "BSS")]))
     for gname, ids in group_members.items():
         segs = [s for s in out if id(s) in ids]
         group_frame[gname] = min(s.start for s in segs) >> 4 if segs else 0
@@ -393,7 +406,7 @@ def link(modules: list[ObjModule]) -> LinkResult:
     for name, (seg, at) in comdef_at.items():
         if name not in pub_linear:
             pub_linear[name] = seg.start + at
-            pub_frame[name] = seg.frame
+            pub_frame[name] = group_frame.get("DGROUP", seg.frame) if "DGROUP" in group_members else seg.frame
     missing = sorted({e for mod in modules for e in mod.exts[1:] if e and e not in pub_linear})
     if missing:
         raise OmfError("simbolo externo sem definicao: " + ", ".join(missing))
@@ -502,7 +515,7 @@ def link(modules: list[ObjModule]) -> LinkResult:
     exe = _mz(bytes(image[:image_size]), relocs, total - image_size, entry, stack)
     contribs = {(mi, modules[mi].segs[si].name): part_linear(mi, si) for mi, si, _o in parts}
     publics = {n: (pub_frame[n], pub_linear[n] - (pub_frame[n] << 4)) for n in pub_linear}
-    return LinkResult(exe, order, contribs, publics, entry, stack, relocs, image_size, warnings)
+    return LinkResult(exe, order, contribs, publics, entry, stack, relocs, image_size, warnings, dict(group_frame))
 
 
 def _mz(image: bytes, relocs: list[tuple[int, int]], bss: int, entry: tuple[int, int], stack: tuple[int, int]) -> bytes:
@@ -524,6 +537,47 @@ def link_files(objs: list[Path], output: Path, map_file: Path | None = None) -> 
     if map_file is not None:
         Path(map_file).write_text(res.map_text(), encoding="utf-8")
     return res
+
+
+def describe_obj(mod: ObjModule) -> str:
+    """Resumo de um objeto OMF (asmdbg link --info)."""
+    out = [f"modulo: {mod.name or Path(mod.path).name}"]
+    comb = {0: "private", 2: "public", 4: "public", 7: "public", 5: "stack", 6: "common"}
+    out.append("segmentos:")
+    for k, sd in enumerate(mod.segs[1:], 1):
+        out.append(f"  {k}. {sd.name:<16} classe={sd.cls or '-':<10} {comb.get(sd.combine, sd.combine)!s:<8} "
+                   f"align={sd.align:<4} {sd.length} bytes{' use32' if sd.use32 else ''}")
+    for gname, members in mod.groups[1:]:
+        out.append(f"grupo {gname}: " + ", ".join(mod.segs[m].name for m in members))
+    if mod.pubs:
+        out.append("publicos:")
+        for name, (_grp, si, off) in sorted(mod.pubs.items()):
+            out.append(f"  {name:<24} {mod.segs[si].name if si else '(absoluto)'}:{off:04X}")
+    commons = {n for n, _sz in mod.comdefs}
+    ext = [e for e in mod.exts[1:] if e and e not in commons]
+    if ext:
+        out.append("externos: " + ", ".join(ext))
+    if mod.comdefs:
+        out.append("comuns: " + ", ".join(f"{n} ({sz} bytes)" for n, sz in mod.comdefs))
+    out.append(f"dados: {sum(len(c) for _s, _o, c in mod.data)} bytes em {len(mod.data)} registros; "
+               f"{len(mod.fixups)} correcoes")
+    out.append("ponto de entrada (..start): " + ("sim" if mod.start is not None else "nao"))
+    return "\n".join(out)
+
+
+def describe_mz(data: bytes) -> str:
+    """Resumo de um programa MZ (asmdbg link --info)."""
+    h = parse_mz(data)
+    hdr = h["cparhdr"] * 16
+    lines = [f"programa MZ: {len(data)} bytes; cabecalho {hdr} bytes; imagem {h['size'] - hdr} bytes",
+             f"entrada CS:IP = {h['cs']:04X}:{h['ip']:04X} (relativo ao segmento de carga)",
+             f"pilha SS:SP = {h['ss']:04X}:{h['sp']:04X}",
+             f"memoria extra: minima {h['minalloc'] * 16} bytes, maxima "
+             + ("toda a livre" if h["maxalloc"] == 0xFFFF else f"{h['maxalloc'] * 16} bytes"),
+             f"relocacoes: {h['crlc']}"]
+    for seg, off in h["relocs"]:
+        lines.append(f"  {seg:04X}:{off:04X}")
+    return "\n".join(lines)
 
 
 def parse_mz(data: bytes) -> dict:

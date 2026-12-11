@@ -1905,3 +1905,13 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   infinito (`loop .w` duas vezes no mesmo label); `MainForm.Dos.cs` chamava `SetFont` no form em vez do
   `View`; teste da fonte bitmap deixava a célula do cursor sem atributo.
 
+### Sessão 18 — 2026-12-11 — manual do linker
+- `docs/LINKER.md`: manual do linker OMF (uso no projeto, comando, diretivas do NASM, junção/ordem dos
+  segmentos, quadros, grupos, `common`, entrada/pilha, correções, formato MZ, mapa, mensagens, carga e
+  depuração, limites, receitas). Referência no GUIA.
+- Novo comando `asmdbg link OBJ... [-o] [--map|--no-map]` e `asmdbg link --info` (`describe_obj`/`describe_mz`).
+- Linker: `common` entra no DGROUP quando ele existe (como o LINK da Microsoft); segmento absoluto vira
+  erro claro (antes era posto na imagem como se fosse normal); o segmento de saída usa o maior
+  alinhamento entre as contribuições (antes só o da primeira); mapa com a seção de grupos.
+- Testes: grupos/`common`/`seg` entre objetos, segmento absoluto, CLI `link`/`--info`, receita do manual.
+

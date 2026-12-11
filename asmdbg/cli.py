@@ -150,6 +150,33 @@ def _new(args) -> int:
     return 0
 
 
+def _link(args) -> int:
+    """asmdbg link: o mesmo linker do build de projeto .EXE, direto na linha de comando."""
+    from asmdbg.dos.omf import OmfError, describe_mz, describe_obj, link_files, read_obj
+
+    try:
+        if args.info:
+            for k, f in enumerate(args.objs):
+                data = f.read_bytes()
+                if k:
+                    print()
+                print(f"== {f}")
+                print(describe_mz(data) if data[:2] in (b"MZ", b"ZM") else describe_obj(read_obj(data, str(f))))
+            return 0
+        out = args.output or args.objs[0].with_suffix(".exe")
+        map_file = None if args.no_map else (args.map or out.with_suffix(".map"))
+        res = link_files(args.objs, out, map_file)
+    except (OmfError, OSError) as e:
+        print(f"erro de link: {e}", file=sys.stderr)
+        return 1
+    for w in res.warnings:
+        print(f"aviso: {w}", file=sys.stderr)
+    print(f"{out} ({len(res.exe)} bytes; entrada {res.entry[0]:04X}:{res.entry[1]:04X}, "
+          f"pilha {res.stack[0]:04X}:{res.stack[1]:04X}, {len(res.relocs)} relocacoes)"
+          + (f"; mapa em {map_file}" if map_file else ""))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="asmdbg")
     parser.add_argument("--version", action="version", version=f"asmdbg {__version__}")
@@ -203,6 +230,13 @@ def main(argv: list[str] | None = None) -> int:
     for p_ in (p_tc, p_tb):
         p_.add_argument("--release", action="store_true", help="configuracao Release (padrao: Debug)")
 
+    p_link = sub.add_parser("link", help="linker OMF do asmdbg: objetos do nasm -f obj -> programa DOS .EXE (MZ)")
+    p_link.add_argument("objs", type=Path, nargs="+", help="objetos .obj, na ordem de ligacao (ou o arquivo do --info)")
+    p_link.add_argument("-o", "--output", type=Path, default=None, help="programa .exe (padrao: nome do 1o objeto)")
+    p_link.add_argument("--map", type=Path, default=None, help="grava o mapa (padrao: .map ao lado do .exe)")
+    p_link.add_argument("--no-map", action="store_true", help="nao grava o mapa")
+    p_link.add_argument("--info", action="store_true", help="so mostra o conteudo de .obj e/ou .exe, sem ligar")
+
     p_new = sub.add_parser("new", help="novo projeto NASM + C com CMake (Windows e/ou Linux)")
     p_new.add_argument("name")
     p_new.add_argument("--dir", type=Path, default=Path("."), help="pasta mae (o projeto fica em DIR/NOME)")
@@ -235,6 +269,8 @@ def main(argv: list[str] | None = None) -> int:
         return _tools(args)
     if args.command == "new":
         return _new(args)
+    if args.command == "link":
+        return _link(args)
     if args.command == "serve":
         from asmdbg.ui.server import serve_main
 

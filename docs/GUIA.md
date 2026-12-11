@@ -114,6 +114,10 @@ CMake: `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`) e, conforme as opções, `inc
   `segment NOME stack` (SS:SP no fim dele). O linker junta segmentos públicos de mesmo nome e classe,
   aceita grupos (`group`), `global`/`extern` entre os fontes, `call far`, `seg` e ponteiros far
   (viram relocações do MZ). O exemplo carrega DS com o segmento dos dados e imprime pelo INT 21h/09h.
+  O linker também roda sozinho: `asmdbg link a.obj b.obj -o prog.exe` (com `--map`/`--no-map`) e
+  `asmdbg link --info arquivo.obj|.exe` mostra segmentos, símbolos, cabeçalho MZ e relocações. Manual
+  completo (diretivas, ordem dos segmentos, grupos, `common`, correções, mapa, mensagens e limites):
+  [docs/LINKER.md](LINKER.md).
 
 O primeiro Executar da UI configura (`cmake -G Ninja`), compila e roda. No Linux: `cmake -S . -B
 build-linux -G Ninja && cmake --build build-linux`.
