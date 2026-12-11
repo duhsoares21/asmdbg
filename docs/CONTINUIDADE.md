@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.61 (2026-12-11)
+Versão do documento: 1.62 (2026-12-11)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -39,6 +39,7 @@ Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplata
 | Opções do novo projeto | Caixas de seleção (decisão de implementação é do dev): tipo CLI ou GUI (SDL3), arquivo de wrapper C SysV (asm em SysV, wrapper só no Windows), `platform.inc` opcional com ⓘ explicando (o sample traz junto), sample (GUI: janela em branco com as funções SDL básicas no wrapper; sem sample = projeto em branco: só configuração de build e fontes vazios ligados no CMake, nenhum código; decisão do usuário 2026-12-09), main em C ou asm, git init, `asmdbg.toml` |
 | Modelo do novo projeto (P2) | `src/` (GLOB_RECURSE CONFIGURE_DEPENDS), `includes/platform.inc` opcional (EXTCALL, ARG1-4/SHADOW sem wrapper, externs `_sysv` e ponte Win64->SysV com wrapper, `.note.GNU-stack`), `wrapper/wrapper_sysv.c` só no Windows, `LINKER_LANGUAGE C` (link pelo gcc mesmo só com .asm). Sem sample = fontes vazios (em branco). Windows sem `-Fcv8` (o gdb não lê CodeView e o NASM 3.02 já quebrou com ele, S1); Linux com `-g -Fdwarf` e `-z noexecstack` |
 | Depuração de DOS .COM (X1–X3) | Decisão do usuário (2026-12-10, opção B): emulador próprio em Python (CPU 8086/80186 em modo real + BIOS/DOS mínimos), não DOSBox (sem protocolo de depuração remota; o depurador do DOSBox-X é só interativo) nem QEMU+FreeDOS+gdb (gdb não entende modo real, três peças externas). Respeita a regra sem bibliotecas de terceiros e não baixa nada. Mapa linha↔endereço pela listagem do NASM (-f bin) + `[map all]`. Fora do conjunto (386+, x87, INT/função DOS não implementada) a execução para explicando, nunca segue com resultado errado |
+| Núcleo em C (C0–C8) | Decisão do usuário (2026-12-11): o núcleo Python (`asmdbg/`) será reescrito em **C puro (C23)**; a UI C# fica. Motivo: o usuário domina C e C#, não Python, e precisa entender o próprio sistema mesmo quando escrito por agentes. O C tem de ser legível e organizado como código escrito por uma pessoa para pessoas lerem (ver "Reescrita do núcleo em C"). **Código, nomes e comentários sempre em inglês.** Continua valendo a regra sem bibliotecas de terceiros (só biblioteca padrão do C e API do Windows). Início marcado para terça-feira, 2026-12-15 |
 | Visual da UI | Aprovado pelo usuário na sessão 7: direção "E · Outrun+Vetor" do mockup `docs/design/asmdbg Synthwave Layouts v2.html` (synthwave retro-futurista). Pele Outrun (sol listrado animado, logo cromado com reflexo, grade em perspectiva sob o código, linha do horizonte com pulso, linha atual em gradiente magenta→ciano com rastro a cada passo) + registradores em blocos de 2 colunas e coluna própria "Pilha · RSP" em torre por frame, ambos vindos da direção Vetor. Sol reage ao estado (parado / executando / crash / sem processo). Decoração e movimento desligáveis. Implementado no WinForms na U1 (sessão 8) |
 
 ## Ambiente verificado
@@ -403,6 +404,46 @@ tempo. Enquanto uma família não estiver implementada, as variantes bad que tam
 achados dela continuam RED (ex.: STK001-bad espera STK002; HYG002-bad espera HYG001/HYG003).
 As variantes good passam assim que `check()` deixar de lançar exceção, então só provam
 ausência de falso positivo das famílias já implementadas.
+
+## Reescrita do núcleo em C (planejada, início 2026-12-15)
+
+Referência da arquitetura atual: `docs/ARQUITETURA.md`. Estimativa dada ao usuário: 22–35 sessões, 6–10
+semanas de calendário; o ritmo é o da leitura do usuário, não o do agente.
+
+Princípios (viram o guia `docs/ESTILO_C.md` na C0, aprovado pelo usuário antes de qualquer código):
+
+- C23 compilado com o GCC do toolchain do asmdbg (MinGW-w64); código, nomes e comentários em inglês.
+- Pastas por conceito (`base/`, `nasm/`, `analysis/`, `dos/`, `gdb/`, `docs/`, `server/`, `toolchain/`);
+  cada módulo = `.h` curto com a API pública documentada + `.c`. Abrir o `.h` basta para entender o módulo.
+- Nomes claros com prefixo do módulo (`dos_cpu_step`, `nasm_parse_line`); abreviações só do domínio
+  (`rsp`, `modrm`, `psp`). Funções curtas, uma coisa cada; CPU como `switch` legível, sem tabela gerada por macro.
+- Comentários explicam o porquê: parágrafo no topo de cada arquivo (o que faz, como se encaixa), dentro das
+  funções só onde a razão não é óbvia. Nada de comentário linha a linha.
+- Um padrão só de memória (arenas; dono de cada ponteiro dito no `.h`) e de erro (`bool` + mensagem).
+- Sem cara de código gerado: sem validação redundante, sem funções quase iguais, sem `helper`/`util`/`manager`,
+  sem arquivos gigantes, sem generalidade especulativa, sem truques de macro.
+- Commits pequenos, um conceito por commit, mensagem em português explicando a decisão.
+- Mesmo protocolo JSON do `server.py`: a UI C# não percebe a troca. Os testes pytest continuam como cliente e
+  comparam as saídas da versão C com a Python (corpus, exemplos, programas DOS) até a Python ser retirada.
+- Busca da documentação: índice invertido próprio em vez de SQLite FTS5 (decidir na C7).
+
+Processo por fase: implementar → roteiro de leitura (por qual arquivo começar, que fluxo seguir) → o usuário
+lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
+
+| Fase | Conteúdo | Status |
+|---|---|---|
+| C0 | `docs/ESTILO_C.md` (guia de estilo) + estrutura de pastas e build (CMake + GCC do toolchain) | Planejada (2026-12-15) |
+| C1 | Base, módulo-amostra que define a "voz" do código: arena, string, vetor, tabela hash, arquivos, processos/pipes, JSON, TOML | Planejada |
+| C2 | Emulador DOS: CPU 8086/186/386, máquina (BIOS/DOS), disassembler, linker OMF, mapa de linhas, sessão; testes diferenciais + oráculo | Planejada |
+| C3 | Leitura do NASM: unidades, varredura de diretivas, `nasm -E` + `%line`, expressões, parser, tabela de símbolos | Planejada |
+| C4 | Análise estática: Program/CFG, pilha, valores/ABI, liveness, fluxo, memória, recursos, higiene, seções, DOS; catálogo e relatórios (texto/JSON/SARIF); corpus idêntico | Planejada |
+| C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Planejada |
+| C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Planejada |
+| C7 | Documentação offline: download (WinHTTP + BCrypt), zip (inflate próprio), importadores, índice de busca | Planejada |
+| C8 | Toolchain, novo projeto, `rcwrap` nativo nos CMakeLists gerados, instalador sem Python embutido; retirar o Python | Planejada |
+
+Decisões ainda abertas: ordem C2/C3 pode trocar se o usuário preferir começar pela análise; formato do
+índice da documentação (C7); manter ou não o pytest depois da C8 (testes em C ou harness Python só de dev).
 
 ## Riscos e limites conhecidos
 
@@ -1929,3 +1970,9 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   de build temporária. Testes: parse do rcwrap, detecção do vendored, projeto real com .rc em pasta com espaço.
 - Versão 0.4.1.
 
+### Sessão 19 — 2026-12-11 — documentação de arquitetura e plano da reescrita em C
+- `docs/ARQUITETURA.md`: arquitetura, mapa de arquivos (Python e C#), protocolo do servidor, fluxos e receitas
+  para implementar à mão.
+- Estimativa de migração do Python para C/C++ discutida com o usuário. Decisão: núcleo em C puro (C23),
+  legível como código humano, código e comentários em inglês; plano C0–C8 em "Reescrita do núcleo em C".
+- Início marcado para terça-feira, 2026-12-15, pela C0 (guia de estilo para aprovação).
