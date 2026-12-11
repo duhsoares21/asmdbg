@@ -10,6 +10,7 @@
   <a href="https://github.com/duhsoares21/asmdbg/releases/latest"><b>⬇ Baixar para Windows</b></a>
   &nbsp;·&nbsp; <a href="docs/GUIA.md">Guia completo</a>
   &nbsp;·&nbsp; <a href="docs/REGRAS.md">As 56 regras</a>
+  &nbsp;·&nbsp; <a href="docs/LINKER.md">Manual do linker</a>
 </p>
 
 ![Depuração de um crash: a linha que falhou, registradores, pilha de chamadas atravessando asm e a explicação](docs/screenshots/depuracao-crash.png)
@@ -56,6 +57,10 @@ segmentos de código, dados e pilha, ligado pelo linker do próprio asmdbg a par
 segmentos e FLAGS, pilha SS:SP, endereços `CS:offset`, e a janela **Tela DOS** com o modo texto
 80x25 em 16 cores ou o modo 13h (320x200, 256 cores). O que você digita nela vai direto para o
 teclado do programa.
+
+O linker de .EXE também roda sozinho (`asmdbg link a.obj b.obj -o prog.exe`, `asmdbg link --info`):
+diretivas aceitas, ordem dos segmentos, grupos, `common`, mapa, mensagens e limites estão no
+**[manual do linker](docs/LINKER.md)**.
 
 Como o emulador é do próprio asmdbg, dá para **voltar no tempo**: desfazer linha por linha ou voltar
 até a instrução que escreveu por último numa variável. Também há watchpoints de escrita e de leitura
