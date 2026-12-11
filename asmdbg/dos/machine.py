@@ -157,7 +157,7 @@ class Machine:
         self.is_exe = False
         self._in_stub = False
         self.load_segment = PSP_SEG
-        self.stack_top = (PSP_SEG, 0xFFFE)
+        self.stack_top = (PSP_SEG, 0x10000)
         self.output: list[str] = []          # texto que o programa escreveu pelo DOS/BIOS
         self.on_output = None                # fn(texto)
         self.on_wait_input = None            # fn(esperando: bool)
@@ -430,7 +430,7 @@ class Machine:
         cpu.r[:] = [0, 0x00FF, PSP_SEG, 0, 0xFFFE, 0x091C, 0x0100, 0xFFFE]   # AX CX DX BX SP BP SI DI (valores iniciais tipicos)
         cpu.ww(PSP_SEG, 0xFFFE, 0)
         cpu.flags = 0x0202
-        self.stack_top = (PSP_SEG, 0xFFFE)
+        self.stack_top = (PSP_SEG, 0x10000)     # a word 0000 em FFFEh (retorno ao PSP) faz parte da pilha
         self.exited = False
         self.exit_code = None
 

@@ -45,7 +45,7 @@ public sealed partial class MainForm
         try
         {
             if (await _backend.Call("dos_font", new { }) is JsonObject res && res["font"]?.GetValue<string>() is { } b64)
-                _dosScreen.SetFont(Convert.FromBase64String(b64));
+                _dosScreen.View.SetFont(Convert.FromBase64String(b64));
         }
         catch (BackendException) { /* sem a fonte: fica a de tela */ }
     }

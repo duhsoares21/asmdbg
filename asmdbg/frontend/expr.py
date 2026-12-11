@@ -130,6 +130,9 @@ def parse_number(tok: str) -> int:
     try:
         if t.startswith("$"):
             return int(t[1:], 16)
+        # sufixo h vence o prefixo: 0B800h e hexa (nao 0b + "800h"), como no NASM
+        if t[-1] == "h" and len(t) > 1 and all(c in "0123456789abcdef" for c in t[:-1]):
+            return int(t[:-1], 16)
         if len(t) > 2 and t[0] == "0" and t[1] in "xhobqytd":
             base = {"x": 16, "h": 16, "o": 8, "q": 8, "b": 2, "y": 2, "t": 10, "d": 10}[t[1]]
             return int(t[2:], base)

@@ -171,8 +171,8 @@ def test_irq0_waits_for_eoi(tmp_path):
     out 40h, al
     sti
     mov cx, 0
-.w: loop .w
-    loop .w
+.w1: loop .w1
+.w2: loop .w2
     mov al, [n]
     mov ah, 4Ch
     int 21h

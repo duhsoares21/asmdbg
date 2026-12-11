@@ -237,43 +237,43 @@ def test_32bit_registers_addressing_and_extensions(tmp_path):
     m, st = _run(tmp_path, """
     mov eax, 12345678h
     mov ax, 0BEEFh              ; escrita de 16 bits preserva a metade alta
-    mov [r1], eax
+    mov [v1], eax
     xor ebx, ebx
     mov bx, tab
     mov ecx, 2
     mov edx, [ebx+ecx*4]        ; enderecamento de 32 bits com SIB
-    mov [r2], edx
+    mov [v2], edx
     lea esi, [ecx*8+ebx+3]
-    mov [r3], esi
+    mov [v3], esi
     mov al, -5
     movsx edi, al
-    mov [r4], edi
+    mov [v4], edi
     movzx ebp, byte [tab+1]
-    mov [r5], ebp
+    mov [v5], ebp
     cmp eax, 0
-    setnz byte [r6]
+    setnz byte [v6]
     mov eax, 7
     cdq
     mov ecx, -2
     idiv ecx                    ; 7 / -2 = -3 resto 1
-    mov [r7], eax
-    mov [r7+4], edx
+    mov [v7], eax
+    mov [v7+4], edx
     pushad
     xor eax, eax
     popad
     bsr eax, dword [tab+8]
-    mov [r8], al
+    mov [v8], al
     mov eax, 4C00h
     int 21h
 tab: dd 11h, 22h, 0C0000000h
-r1: dd 0
-r2: dd 0
-r3: dd 0
-r4: dd 0
-r5: dd 0
-r6: db 0
-r7: dd 0, 0
-r8: db 0
+v1: dd 0
+v2: dd 0
+v3: dd 0
+v4: dd 0
+v5: dd 0
+v6: db 0
+v7: dd 0, 0
+v8: db 0
 """)
     assert st.reason == "exited", st
     base = m.linear(m.cpu.s[CS], 0)
@@ -282,14 +282,14 @@ r8: db 0
     def d(name: str, off: int = 0) -> int:
         return int.from_bytes(m.read(base + sym[name] + off, 4), "little")
 
-    assert d("r1") == 0x1234BEEF
-    assert d("r2") == 0xC0000000
-    assert d("r3") == sym["tab"] + 16 + 3
-    assert d("r4") == 0xFFFFFFFB
-    assert d("r5") == 0
-    assert m.read(base + sym["r6"], 1) == b"\x01"
-    assert d("r7") == 0xFFFFFFFD and d("r7", 4) == 1
-    assert m.read(base + sym["r8"], 1) == bytes((31,))
+    assert d("v1") == 0x1234BEEF
+    assert d("v2") == 0xC0000000
+    assert d("v3") == sym["tab"] + 16 + 3
+    assert d("v4") == 0xFFFFFFFB
+    assert d("v5") == 0
+    assert m.read(base + sym["v6"], 1) == b"\x01"
+    assert d("v7") == 0xFFFFFFFD and d("v7", 4) == 1
+    assert m.read(base + sym["v8"], 1) == bytes((31,))
     assert m.cpu.used32
 
 

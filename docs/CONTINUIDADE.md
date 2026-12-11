@@ -475,6 +475,18 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
+15. (X5–X8, sessão autônoma de 2026-12-11) Decisões tomadas sem perguntar, para confirmar:
+    a) X7 "obj + linker": o linker OMF foi escrito no projeto (`asmdbg/dos/omf.py`), sem baixar linker de
+       terceiros (nada a baixar, mapa exato dos segmentos para o depurador). Se preferir um linker externo
+       (ALINK/WLINK), dá para trocar só o passo de link do `build_exe`.
+    b) X6: a fonte 8x16 vem da 8x12 OEM do Windows (`vgaoem.fon`) centrada; Windows sem página 437 OEM
+       (ex.: instalação em outro idioma) mostra a fonte de tela. Conferir na sua máquina a Tela DOS.
+    c) X6: velocidade 100% = 400 mil instruções/s (8086 de 4,77 MHz). Hoje o emulador faz ~750 mil/s.
+    d) X8: o painel troca para EAX…ESP + FS/GS automaticamente na primeira instrução de 32 bits/FS/GS;
+       não há botão para forçar 16/32.
+    e) Conferir à mão (não testável daqui): som do alto-falante (`♪ Som`), teclas de hardware num jogo
+       real, Novo projeto → DOS .EXE → Executar e o painel 386.
+
 ## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1–X4 (depuração de DOS .COM no emulador próprio, com voltar no tempo), X5 (regras de DOS), X6 (DOS em tempo real), X7 (DOS .EXE), X8 (386 em modo real) concluídas
 
 Próximas fases planejadas: X4–X8 (DOS avançado; plano aprovado em 2026-12-10, ordem X4 → X5 → X6, depois X7 e X8).
@@ -1883,4 +1895,13 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   em 16 e 32 bits; linha de entrada aceita a contagem do shld/shrd.
 - Testes escritos (rodam no fim): `tests/test_dos_386.py`; `test_dos_cpu.py` atualizado (386 não para mais;
   486/sistema param; FLAGS 7FD7h; registradores de 32 bits no `registers()`).
+
+### Sessão 17 (cont.) — 2026-12-11 — conferência final das fases X5–X8
+- Suíte inteira rodada só agora (decisão do usuário): 1332 passaram, 40 pulados; harness C# 80 ok.
+- Corrigido o que a suíte achou: `parse_number` lia `0B800h` como binário (prefixo `0b`) e a instrução
+  virava "Unknown" (DOS005 perdia o caso com DS = B800h): o sufixo `h` agora vence, como no NASM;
+  `test_corpus_symbols_match_object` pula os casos DOS (16 bits/org não montam como win64/elf64); pilha do
+  .COM volta a mostrar a word 0000 de FFFEh (`stack_top` = 10000h); teste do IRQ0 sem EOI tinha um laço
+  infinito (`loop .w` duas vezes no mesmo label); `MainForm.Dos.cs` chamava `SetFont` no form em vez do
+  `View`; teste da fonte bitmap deixava a célula do cursor sem atributo.
 

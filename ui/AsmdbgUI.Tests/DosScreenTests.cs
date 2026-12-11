@@ -101,6 +101,7 @@ internal static partial class Program
         var cells = new byte[2 * 2 * 2];
         cells[0] = 0x41; cells[1] = 0x1E;                                     // amarelo sobre azul
         cells[2] = 0x20; cells[3] = 0x07;
+        cells[6] = 0x20; cells[7] = 0x07;                                     // celula do cursor: cinza sobre preto
         using var bmp = DosScreenView.RenderText(cells, 2, 2, font, 1, 1, cursor: true);
         if (bmp.Width != 16 || bmp.Height != 32) throw new Exception($"tamanho {bmp.Width}x{bmp.Height}");
         if (bmp.GetPixel(0, 3).ToArgb() != DosScreenView.Cga[14].ToArgb()) throw new Exception("primeiro plano");

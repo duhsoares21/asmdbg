@@ -8,7 +8,7 @@ os opcodes que mudam com o tamanho do operando sao trocados aqui.
 
 from __future__ import annotations
 
-from asmdbg.dos.cpu import (AX, BP, CF, CS, CX, DF, DI, DS, DX, ES, FLAGS_MASK, FS, GS, OF, PARITY, PF, SF, SI, SP,
+from asmdbg.dos.cpu import (AX, BP, BX, CF, CS, CX, DF, DI, DS, DX, ES, FLAGS_MASK, FS, GS, OF, PARITY, PF, SF, SI, SP,
                             SS, ZF, CpuFault, _s8, _s16, _s32)
 
 _M32 = 0xFFFFFFFF
