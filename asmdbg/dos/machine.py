@@ -481,6 +481,9 @@ class Machine:
 
     def _setup_psp(self, args: str, name: str) -> None:
         cpu = self.cpu
+        cpu.rh[:] = [0] * 8
+        cpu.s[4] = cpu.s[5] = 0
+        cpu.used32 = False
         psp = PSP_SEG << 4
         self.mem[psp:psp + 0x100] = bytes(0x100)
         m = self.mem
@@ -652,7 +655,7 @@ class Machine:
                 first = False
                 if hist is not None:
                     jw: list = []
-                    hist.append((jw, s[1], cpu.ip, cpu.flags, (*cpu.r, *s), cpu.count))
+                    hist.append((jw, s[1], cpu.ip, cpu.flags, (*cpu.r, *cpu.rh, *s), cpu.count))
                     self._je = jw
                 if STUB_LIN <= lin < STUB_LIN + 256:
                     self._stub_call(lin - STUB_LIN)
@@ -800,7 +803,7 @@ class Machine:
             self._in_stub = False
         ip, cs, fl = cpu.pop(), cpu.pop(), cpu.pop()
         cpu.ip, cpu.s[CS] = ip, cs
-        cpu.flags = (fl & ~_ARITH & 0x0FD5) | (cpu.flags & _ARITH) | 0x0002
+        cpu.flags = (fl & ~_ARITH & 0x7FD5) | (cpu.flags & _ARITH) | 0x0002
         cpu.count += 1
         self._after_native()
 
@@ -1650,7 +1653,8 @@ class Machine:
                 self.hw_keys.appendleft(old)
         cpu = self.cpu
         cpu.r[:] = regs[:8]
-        cpu.s[:] = regs[8:]
+        cpu.rh[:] = regs[8:16]
+        cpu.s[:] = regs[16:]
         cpu.ip = ip
         cpu.flags = flags
         cpu.count = count
@@ -1670,10 +1674,16 @@ class Machine:
         return [(a, v) for a, v in self.history[-index_from_end][0] if a >= 0]
 
     def registers(self) -> dict[str, int]:
+        """Registradores de 16 bits e (X8) os de 32 bits e FS/GS do 386."""
         c = self.cpu
-        r, s = c.r, c.s
-        return {"ax": r[AX], "bx": r[BX], "cx": r[CX], "dx": r[DX], "si": r[SI], "di": r[DI], "bp": r[BP],
-                "sp": r[SP], "cs": s[CS], "ds": s[DS], "es": s[ES], "ss": s[SS], "ip": c.ip, "flags": c.flags}
+        r, s, h = c.r, c.s, c.rh
+        out = {"ax": r[AX], "bx": r[BX], "cx": r[CX], "dx": r[DX], "si": r[SI], "di": r[DI], "bp": r[BP],
+               "sp": r[SP], "cs": s[CS], "ds": s[DS], "es": s[ES], "ss": s[SS], "ip": c.ip, "flags": c.flags,
+               "fs": s[4], "gs": s[5]}
+        for name, k in (("eax", AX), ("ebx", BX), ("ecx", CX), ("edx", DX), ("esi", SI), ("edi", DI), ("ebp", BP),
+                        ("esp", SP)):
+            out[name] = h[k] << 16 | r[k]
+        return out
 
     def linear(self, seg: int, off: int) -> int:
         return ((seg << 4) + (off & 0xFFFF)) & 0xFFFFF

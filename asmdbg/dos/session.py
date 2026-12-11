@@ -27,6 +27,8 @@ from asmdbg.dos.machine import PSP_SEG, Machine, RunStop
 from asmdbg.gdb.session import Frame, Stop
 
 REGISTERS = ("ax", "bx", "cx", "dx", "si", "di", "bp", "sp", "cs", "ds", "es", "ss", "ip", "flags")
+# X8: depois que o programa usa 32 bits (66h/67h) ou FS/GS, o painel mostra os registradores do 386
+REGISTERS32 = ("eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp", "cs", "ds", "es", "ss", "fs", "gs", "ip", "flags")
 _FPE = {"divide", "overflow"}
 
 
@@ -545,6 +547,10 @@ class DosSession:
 
     def registers(self) -> dict[str, int]:
         return self._machine().registers()
+
+    def register_names(self) -> tuple[str, ...]:
+        m = self.machine
+        return REGISTERS32 if m is not None and m.cpu.used32 else REGISTERS
 
     def xmm(self, n: int) -> None:
         return None

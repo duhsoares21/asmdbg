@@ -438,11 +438,19 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   de um 8086 de 4,77 MHz; o relógio do programa (timer, PIT, INT 15h/86h) acompanha, então 25% é uma
   câmera lenta do jogo inteiro. A tela de texto usa a fonte de mapa de bits 8x16 da página 437 (as fontes
   OEM que vêm com o Windows) e o modo 13h desenha o texto do INT 10h com a fonte 8x8 da ROM.
-- O emulador cobre o 8086/80186 em modo real, o PSP, as funções mais usadas do INT 21h (console,
+- **386 em modo real**: com `cpu 386` no fonte valem os registradores de 32 bits (EAX…ESP, pelo prefixo
+  66h), o endereçamento de 32 bits (`[ebx+ecx*4+8]`, prefixo 67h), FS e GS, `movzx`/`movsx`, `setcc`,
+  `jcc near`, `bt`/`bts`/`btr`/`btc`, `bsf`/`bsr`, `shld`/`shrd`, `imul` de 2 operandos, `lss`/`lfs`/`lgs`,
+  `pushad`/`popad`, `pushfd`/`popfd`, `cwde`/`cdq` e as strings de dword (`rep movsd`, `loop x, ecx`).
+  Quando o programa usa 32 bits ou FS/GS, o painel de registradores passa a mostrar EAX…ESP (8 dígitos) e
+  FS/GS. Offset acima de FFFFh num acesso à memória para com a explicação (#GP do modo real); `lea` de
+  32 bits pode passar disso. A detecção clássica de CPU pelo FLAGS vê um 386.
+- O emulador cobre o 8086/80186 e o 386 em modo real, o PSP, as funções mais usadas do INT 21h (console,
   arquivos na pasta do programa, memória, vetores, data/hora), o INT 10h (texto e modo 13h, ponteiro das
   fontes da ROM no AX=1130h), o INT 16h, o INT 1Ah, o INT 15h/86h (espera), o timer (INT 8/1Ch com o PIT
   programável), o teclado de hardware (INT 9, portas 60h/64h), o PIC, o alto-falante e as portas do DAC do VGA. Divisão por zero, opcode inválido,
-  instrução de 386+ ou de ponto flutuante e função do DOS não implementada param o programa na linha,
+  instrução de 486+ (bswap, cpuid…), de sistema/modo protegido ou de ponto flutuante e função do DOS não
+  implementada param o programa na linha,
   com a explicação na aba "Explicação do crash".
 
 ### Abrir de fora e anexar

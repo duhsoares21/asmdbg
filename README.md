@@ -51,7 +51,7 @@ o endereço está 8 mod 16), qual `call` desalinhou a pilha e se a análise est�
 
 ### 🕹️ Programas DOS .COM e .EXE no emulador 8086 nativo
 
-O emulador 8086/80186 nativo do asmdbg roda e depura programas `.COM` e `.EXE` de 16 bits (o .EXE com
+O emulador 8086/80186/386 (modo real) nativo do asmdbg roda e depura programas `.COM` e `.EXE` de 16 bits (o .EXE com
 segmentos de código, dados e pilha, ligado pelo linker do próprio asmdbg a partir do `nasm -f obj`): registradores AX…DI,
 segmentos e FLAGS, pilha SS:SP, endereços `CS:offset`, e a janela **Tela DOS** com o modo texto
 80x25 em 16 cores ou o modo 13h (320x200, 256 cores). O que você digita nela vai direto para o
@@ -87,7 +87,7 @@ baixados na primeira compilação, com versão e SHA256 fixos. Crie um projeto p
 - Depuração com gdb/MI: breakpoints em linhas `.asm`, passos por linha e por instrução, anexar a um processo já rodando
 - Explicação de crash com instrução, alinhamento, cadeia de chamadas, origem do ponteiro e DLLs carregadas
 - Verificação de alinhamento da pilha em tempo de execução
-- Emulador DOS (8086/80186, INT 21h, INT 10h, INT 16h, timer, DAC do VGA) com depuração completa,
+- Emulador DOS (8086/80186 e 386 em modo real, INT 21h, INT 10h, INT 16h, timer, DAC do VGA) com depuração completa,
   voltar no tempo, watchpoints e breakpoints de interrupção
 - Visual synthwave próprio, com animações que podem ser desligadas
 - Linha de comando: `asmdbg check`, `asmdbg run`, `asmdbg new`, `asmdbg tools`, `asmdbg docs`

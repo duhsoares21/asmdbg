@@ -135,7 +135,10 @@ public sealed partial class MainForm
         var vals = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         foreach (var r in st["registers"]?.AsArray() ?? []) vals[r!["name"]!.GetValue<string>()] = ToLong(r["value"]);
         long V(string n) => vals.GetValueOrDefault(n);
-        long cs = V("cs"), ss = V("ss"), sp = V("sp");
+        // registradores de 16 bits: dos de 32 quando o painel esta no modo 386
+        long V16(string n) => vals.TryGetValue(n, out var x) ? x : vals.GetValueOrDefault("e" + n) & 0xFFFF;
+        long cs = V("cs"), ss = V("ss"), sp = V16("sp");
+        long Wide(string n) => vals.TryGetValue("e" + n, out var x) ? x : V(n);
         string loc0 = st["location"] is JsonObject l0 && l0["file"] != null ? $"{Path.GetFileName(l0["file"]!.GetValue<string>())}:{l0["line"]}" : "";
         var regs = new List<RegisterView.Reg>();
         foreach (var r in st["registers"]?.AsArray() ?? [])
@@ -146,10 +149,12 @@ public sealed partial class MainForm
             {
                 "ip" => loc0,                                   // CS:IP fica na pilha de chamadas e no status
                 "flags" => Flags(v),
-                "cs" or "ds" or "es" or "ss" => $"{v * 16:X5}h",  // base linear do segmento
+                "cs" or "ds" or "es" or "ss" or "fs" or "gs" => $"{v * 16:X5}h",  // base linear do segmento
                 _ => v.ToString(CultureInfo.InvariantCulture),
             };
-            regs.Add(new RegisterView.Reg(name, v, extra, r["changed"]?.GetValue<bool>() == true, 4));
+            // X8: com o 386 em uso o servidor manda EAX..ESP (8 digitos) e FS/GS
+            int digits = name.Length == 3 && name[0] == 'e' ? 8 : 4;
+            regs.Add(new RegisterView.Reg(name, v, extra, r["changed"]?.GetValue<bool>() == true, digits));
         }
         long flags = V("flags");
         _registers.SetState(regs, [], flags, _prevEflags, null, false);
@@ -157,8 +162,8 @@ public sealed partial class MainForm
         // editor: o CodeView resolve ax/al/ah... pelas familias rax...; no 8086 sao os proprios 16 bits
         var gp = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase)
         {
-            ["rax"] = V("ax"), ["rbx"] = V("bx"), ["rcx"] = V("cx"), ["rdx"] = V("dx"),
-            ["rsi"] = V("si"), ["rdi"] = V("di"), ["rbp"] = V("bp"), ["rsp"] = sp, ["rip"] = V("ip"),
+            ["rax"] = Wide("ax"), ["rbx"] = Wide("bx"), ["rcx"] = Wide("cx"), ["rdx"] = Wide("dx"),
+            ["rsi"] = Wide("si"), ["rdi"] = Wide("di"), ["rbp"] = Wide("bp"), ["rsp"] = sp, ["rip"] = V("ip"),
         };
         _lastGp = gp;
         _lastXmm = null;

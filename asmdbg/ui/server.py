@@ -851,11 +851,9 @@ class Server:
 
     def _dos_state(self, s) -> dict:
         """Estado de um .COM parado: registradores de 16 bits, pilha SS:SP em words, CS:IP."""
-        from asmdbg.dos.session import REGISTERS
-
         regs = s.registers()
         reg_list = [{"name": n, "value": regs[n], "changed": n in self.prev_regs and self.prev_regs[n] != regs[n]}
-                    for n in REGISTERS]
+                    for n in s.register_names()]
         self.prev_regs = regs
         pc = s.pc()
         loc = None

@@ -45,8 +45,9 @@ public sealed class NewProjectDialog : Form
         "por isso o fonte começa com bits 16 e org 100h. Tudo fica num segmento de 64 KB e as chamadas ao sistema " +
         "são interrupções (INT 21h, com o número da função em AH).\n\n" +
         "nasm -f bin gera build/<nome>.com, sem CMake, C nem linker. Executar compila e depura o .COM no emulador 8086 " +
-        "nativo do asmdbg (8086/80186): breakpoints, passos, registradores de 16 bits, pilha SS:SP e a janela Tela DOS, " +
-        "que mostra a tela do programa e recebe o teclado dele. Instruções de 386+, ponto flutuante e funções do DOS que o " +
+        "nativo do asmdbg (8086/80186 e 386 em modo real, com cpu 386 no fonte): breakpoints, passos, registradores de 16 " +
+        "bits (e de 32 quando o programa usa o 386), pilha SS:SP e a janela Tela DOS, " +
+        "que mostra a tela do programa e recebe o teclado dele. Instruções de 486+, ponto flutuante e funções do DOS que o " +
         "emulador não tem param explicando o que faltou. " +
         "A análise roda as regras próprias de DOS (string sem $ no INT 21h/09h, AH não carregado, push/pop desequilibrado, " +
         "programa sem saída para o DOS, segmento errado, código caindo nos dados) e as que não dependem de arquitetura; " +

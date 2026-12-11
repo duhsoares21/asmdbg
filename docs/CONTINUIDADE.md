@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.60 (2026-12-11)
+Versão do documento: 1.61 (2026-12-11)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -391,7 +391,7 @@ Nada foi alterado no Brick Smash.
 | X5 | Análise estática para 16 bits (projeto .COM): regras próprias de DOS (string sem `$` no AH=09h, função do INT 21h sem AH carregado, push/pop desequilibrado antes do ret, .COM sem INT 20h/4Ch no fim, segmento errado, código caindo nos dados) | Casos bad/good no corpus, catálogo/REGRAS/GUIA sincronizados | Concluída (2026-12-11) |
 | X6 | DOS para jogos e tempo real: teclado por INT 9/porta 60h, timer programável (portas 40h–43h), PC speaker (API do Windows, opcional), fonte VGA 8x16 na Tela DOS, velocidade ajustável | Programa de teste com teclas seguradas e timer; captura | Concluída (2026-12-11) |
 | X7 | Programas DOS .EXE (MZ): relocações, vários segmentos, pilha separada; nasm -f obj + linker OMF próprio (`asmdbg/dos/omf.py`, decisão do usuário: obj + linker) | Testes de link, carga e depuração (`tests/test_dos_exe.py`) | Concluída |
-| X8 | 386 em modo real: registradores de 32 bits, FS/GS, movzx/movsx/setcc/bt*/shld/shrd, painel 16/32 bits | Oráculo diferencial contra a CPU real (como na X1) | Planejada |
+| X8 | 386 em modo real: registradores de 32 bits, FS/GS, movzx/movsx/setcc/bt*/shld/shrd, painel 16/32 bits | Oráculo diferencial contra a CPU real (como na X1): `tests/test_dos_386.py` | Concluída |
 | E6 | Recursos menores: lista de projetos recentes (menu e tela inicial), configuração Debug/Release (pasta de build por configuração, flags vindas do CMake), análise ao digitar (o analisador roda no texto do editor ainda não salvo, com atraso após parar de digitar, só na unidade alterada) e recolher blocos (função/label global, `%macro`/`%endmacro`, `struc`, `section`, chaves no C) | Testes de cada item no servidor/harness; análise ao digitar sem travar a digitação (medida no Brick Smash) | Concluída (2026-12-04) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
@@ -423,7 +423,8 @@ ausência de falso positivo das famílias já implementadas.
   eram ~1,1 GB.
 - (X7) Linker OMF próprio: cobre o que o NASM gera (LEDATA/LIDATA, FIXUPP com threads, grupos, COMDEF,
   públicos/externos); sem bibliotecas .LIB, overlays nem segmentos absolutos (`segment x absolute=`).
-- (X1) Emulador DOS: .COM e (X7) .EXE; 8086/80186 (sem 386+, sem x87, sem modos EGA/VGA planares); programas
+- (X1) Emulador DOS: .COM e (X7) .EXE; 8086/80186 e (X8) 386 em modo real (sem 486+, sem modo protegido, sem
+  x87, sem modos EGA/VGA planares); programas
   que dependem disso param com a explicação. Teclado de hardware (INT 9), PIT, PIC e alto-falante desde a X6. Velocidade
   medida ~750 mil instruções/s (Python 3.14): texto e laços curtos rodam na hora, jogos em modo 13h
   com muito trabalho por quadro ficam lentos.
@@ -474,7 +475,7 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1–X4 (depuração de DOS .COM no emulador próprio, com voltar no tempo), X5 (regras de DOS), X6 (DOS em tempo real), X7 (DOS .EXE) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1–X4 (depuração de DOS .COM no emulador próprio, com voltar no tempo), X5 (regras de DOS), X6 (DOS em tempo real), X7 (DOS .EXE), X8 (386 em modo real) concluídas
 
 Próximas fases planejadas: X4–X8 (DOS avançado; plano aprovado em 2026-12-10, ordem X4 → X5 → X6, depois X7 e X8).
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
@@ -1863,4 +1864,23 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   21h/09h com DS ainda no PSP; DOS004 para `ret` no principal e `int 20h`/`int 21h`-00h.
 - UI: tipo "DOS .EXE" no Novo projeto (ⓘ explica), `IsComProject` vale para com/exe, status do .EXE.
 - Testes escritos (rodam no fim): `tests/test_dos_exe.py`.
+
+### Sessão 17 (cont.) — 2026-12-11 — X8 (386 em modo real) — concluída
+- CPU: `r` continua com os 16 bits baixos e `rh` guarda a metade alta (escrita de 16 bits preserva a alta,
+  como no 386; o código da máquina que lê `cpu.r` não mudou). `s` com 6 segmentos (FS, GS). Prefixos num
+  só passo (`_PREFIXES`): 64h/65h, 66h (troca para a tabela `ops32`), 67h (`_modrm32` com SIB; offset acima
+  de FFFFh é #GP, menos no `lea`). Caminho sem prefixo igual ao de antes (sem custo para o 8086).
+- `asmdbg/dos/cpu386.py`: tabela com 66h (ALU, inc/dec/push/pop, pushad/popad, imul, grp1/2/3/5, mov,
+  lea, xchg, cwde/cdq, pushfd/popfd, ret/retf/iretd/call/jmp de 32, lxs 16:32, enter/leave, in/out de 32),
+  mapa 0Fh (jcc near, setcc, push/pop fs/gs, bt/bts/btr/btc com índice de registrador que anda na memória,
+  grp8 com imediato, shld/shrd, imul r, r/m, lss/lfs/lgs, movzx/movsx, bsf/bsr; 486+ e instruções de sistema
+  param explicando) e strings com dword/ESI/EDI/ECX. `loop`/`jcxz`/`xlat` com 67h usam ECX/EBX. FLAGS do 386
+  (IOPL/NT graváveis no modo real; a detecção clássica vê um 386).
+- Máquina: diário de desfazer guarda `rh` e FS/GS; `registers()` traz eax…esp, fs, gs. Sessão:
+  `register_names()` passa para EAX…ESP + FS/GS quando `cpu.used32`; servidor usa a lista; UI mostra 8 dígitos.
+- Disassembler: 66h/67h (SIB), FS/GS e o mapa 0Fh.
+- Oráculo (`tests/dos_oracle.c`): 32 bits (ALU, shifts, mul/div com EDX:EAX) e bt*/bsf/bsr/imul2/shld/shrd
+  em 16 e 32 bits; linha de entrada aceita a contagem do shld/shrd.
+- Testes escritos (rodam no fim): `tests/test_dos_386.py`; `test_dos_cpu.py` atualizado (386 não para mais;
+  486/sistema param; FLAGS 7FD7h; registradores de 32 bits no `registers()`).
 
