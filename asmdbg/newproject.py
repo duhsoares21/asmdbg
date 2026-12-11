@@ -19,8 +19,8 @@ Opcoes (decisao do usuario: caixas de selecao, a implementacao e do dev):
   branco com o laco de eventos (SDL_Init, SDL_CreateWindowAndRenderer, SDL_PollEvent, desenho,
   SDL_Delay, destruir e SDL_Quit); sem sample so o CMake ja ligado ao SDL e os fontes vazios.
 - tipo DOS .COM (16 bits): sem CMake e sem C; o asmdbg so monta (``nasm -f bin``) src/main.asm em
-  build/<nome>.com. Nao executa nem depura (fica com o dev, num emulador de DOS), e a analise so
-  roda as regras que nao dependem de arquitetura. O asmdbg.toml (``target = "com"``) vem sempre:
+  build/<nome>.com, que roda e depura no emulador 8086 do asmdbg; a analise roda as regras de DOS
+  (DOS001-DOS006) e as que nao dependem de arquitetura. O asmdbg.toml (``target = "com"``) vem sempre:
   e ele que marca o projeto. O sample imprime uma linha pelo INT 21h; sem sample, main.asm vazio.
 
 O CMakeLists usa ``file(GLOB_RECURSE ... CONFIGURE_DEPENDS)``: arquivo novo em src/ entra no
@@ -498,7 +498,8 @@ def _com_toml(o: NewProjectOptions) -> str:
     return "\n".join([
         "# asmdbg.toml - gerado pelo asmdbg (novo projeto DOS .COM).",
         "# target = \"com\": o asmdbg so monta (nasm -f bin) o primeiro fonte de 'sources' em 'output';",
-        "# nao executa nem depura, e a analise so roda as regras que nao dependem de arquitetura.",
+        "# Executar roda e depura o .COM no emulador 8086 do asmdbg; a analise roda as regras de DOS (DOS001-DOS006)",
+        "# e as que nao dependem de arquitetura.",
         'target = "com"',
         'format = "bin"',
         'sources = ["src/main.asm"]',

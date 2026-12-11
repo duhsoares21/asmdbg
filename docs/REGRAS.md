@@ -155,6 +155,18 @@ com linhas de arquivos diferentes, como a `.text` com dados vindos de um include
 ordem das seções e dos arquivos, por isso a mensagem do BLD001 só descreve as seções da unidade
 e as correções que a desfazem (SEC001 ou SEC002).
 
+### DOS .COM (DOS001-DOS006)
+
+Só em projeto `target = "com"` (16 bits, `nasm -f bin`), que não roda as regras de x86-64. Interpretação
+abstrata por caminho dentro de cada rotina: constantes de AX..BP (número ou endereço de label), o
+estado de AH (constante, definido com valor desconhecido, vindo do chamador ou destruído), a
+profundidade da pilha em bytes, DS/ES/SS (segmento do programa, constante ou desconhecido) e uma
+pilha simbólica para `push`/`pop` de segmentos. O programa principal começa na primeira instrução
+da imagem com DS = ES = SS = segmento do programa e AH sem função; as outras rotinas (alvos de `call`,
+globais e trechos órfãos que o caminho principal não alcança) começam com AH e segmentos
+desconhecidos, que nunca geram achado. `int 21h` com AH = 4Ch/00h/31h e `int 20h`/`int 27h` encerram o
+caminho; `call` deixa os registradores desconhecidos e mantém os segmentos.
+
 ## Regras
 
 | ID | Sev. | Título | Definição | Onde reporta | Não reporta / limites | Como corrigir |
@@ -209,6 +221,12 @@ e as correções que a desfazem (SEC001 ou SEC002).
 | SEC001 | aviso | seção desconhecida no win64 vira seção de código | formato COFF (win32/win64) e diretiva `section` escrita com nome fora de `.text/.data/.rdata/.bss/.pdata/.xdata`, sem atributo de tipo, numa seção que recebe dados e nenhuma instrução | a diretiva `section`; objeto = nome da seção; mensagem sugere `.rdata`/`.data` e a forma com `%ifdef WIN32` | elf64; seção com atributo (`section .rodata rdata`); seção com instruções (código intencional) | Use section .rdata para constantes ou section .data para dados alteráveis (os dois nomes montam também no elf64); no win64 um nome que o NASM não conhece, como .rodata, vira seção de código executável. |
 | SEC002 | aviso | dados caem na .text por falta de diretiva section | `d*`/`res*` na `.text` antes de qualquer diretiva `section` escrita na unidade, ou vindos de um include que não declara seção | o primeiro dado de cada trecho; objeto = arquivo do dado; o mesmo local em várias unidades vira um achado que lista as unidades | dado escrito no próprio .asm depois de `section .text` (tabela de saltos); `struc`/`absolute` | Escreva section .data (ou .rdata para constantes, .bss para res*) logo antes dos dados; se eles vêm de um .inc, coloque a diretiva dentro do próprio .inc, para não depender da seção ativa no ponto do %include. |
 | BLD001 | erro | o NASM não monta a unidade com as flags do build | o NASM, chamado com as flags do build (inclusive `-g`/`-F`), sai com erro ou cai | erro: a linha que o NASM indica; queda: linha 1 da unidade, `related` = diretivas das seções executáveis e o primeiro dado de include nelas; objeto = arquivo da unidade | `nasm -E` falhando (é erro de configuração, exit 2); só avisos do NASM | Corrija o erro apontado; se o NASM caiu sem mensagem só com -g/-F (debug), deixe a .text como única seção executável da unidade (SEC001) ou tire dela os dados que vêm de include (SEC002). |
+| DOS001 | erro | string do INT 21h/09h sem '$' | `int 21h` com AH = 09h conhecido e DX = endereço de um label de dados (`mov dx, s`, `lea dx, [s+k]`) cujos bytes (do label até o próximo label ou instrução, linhas `db` sem label incluídas) não têm `$` a partir do deslocamento | o `int 21h`; objeto = label; `related` = definição da string | DX ou AH desconhecidos; dados não calculáveis (`times`, expressão relocável) | Termine a string com "$" (ex.: db "Ola", 13, 10, "$"); para imprimir um '$' use a função 02h caractere a caractere ou a 40h com o tamanho. |
+| DOS002 | erro | INT 21h sem a função carregada em AH | `int 21h` alcançado por um caminho em que AH foi destruído e não recarregado: início do programa, interrupção que devolve em AX (INT 21h 30h/36h/39h–4Fh/56h–5Ch, INT 16h 00h/01h/10h/11h, INT 10h 08h/0Fh, INT 33h) ou instrução que grava AX (`mul`, `div`, `idiv`, `imul` de 1 operando, `cbw`, `aad`, `aam`, `lodsw`, `in ax`) | o `int 21h`; objeto = ah; `related` = quem destruiu AH | AH vindo do chamador (início de sub-rotina) ou de `call`; funções que só mudam AL (02h, 09h, 01h...) preservam AH | Carregue a função em AH (mov ah, NNh) logo antes de cada int 21h; o valor que estava em AH foi trocado pelo resultado da instrução ou interrupção anterior. |
+| DOS003 | erro | push/pop desequilibrado antes do ret | `ret`/`retf`/`iret` com profundidade de pilha ≠ 0 desde a entrada da rotina, ou junção com profundidades diferentes (push/pop de 16 e 32 bits, pushf/popf, pusha/popa, `sub`/`add sp, imm`, `enter`/`leave`, `mov bp, sp`/`mov sp, bp`) | o `ret` / a primeira instrução da junção; `related` = o salto que chega com a outra profundidade | SP alterado por valor desconhecido (`mov sp, reg`) | Faça cada push ter o pop correspondente em todos os caminhos antes do ret (ou da junção); com pilha a mais, o ret volta para o valor empilhado e não para quem chamou. |
+| DOS004 | erro | programa .COM termina sem INT 21h/4Ch ou INT 20h | caminho do programa principal (a partir da primeira instrução da imagem) que cai, sem INT 21h AH=4Ch/00h/31h, INT 20h/27h, `ret` ou `jmp`, nos dados, no fim do código ou numa sub-rotina chamada por `call` | a última instrução do caminho; objeto = a sub-rotina em que a execução cai | AH desconhecido no último `int 21h` (pode ser a saída) | Termine o programa principal com mov ax, 4C00h / int 21h (ou int 20h, ou ret com a pilha do início) antes dos dados e das sub-rotinas. |
+| DOS005 | erro | variável acessada com segmento que não é o do programa | acesso à memória de um label do programa com o segmento usado (prefixo explícito, SS para base BP, senão DS) carregado com uma constante (ex.: `mov ax, 0B800h` / `mov ds, ax`); `int 21h`/09h com DS constante | o acesso; objeto = label (ou ds) | segmento desconhecido (vindo do chamador, `lds`/`les`, memória); `push cs`/`pop ds` e `push ds`/`pop ds` restauram | Restaure o segmento antes de acessar as variáveis do programa (push ds / pop ds em volta do trecho, ou push cs / pop ds), ou use o prefixo cs: no acesso. |
+| DOS006 | erro | execução cai nos dados | `jmp`/`jcc`/`call` para um label de dados, ou sub-rotina (alvo de `call`, global ou trecho órfão) cujo caminho cai nos dados ou no fim do código sem `ret`/`jmp` | o salto / a última instrução; objeto = label de dados | o programa principal (é o DOS004) | Termine a rotina com ret ou jmp antes dos dados e corrija o salto que aponta para um label de dados. |
 
 ## Supressão (`[suppress]`)
 
@@ -281,3 +299,9 @@ recurso que o trecho copiado não usa) ficam em `[project.suppress]` do caso, pe
 | SEC001 | SEC001 (section .rodata com string no win64) | .rdata; %ifdef WIN32 .rdata / %else .rodata; section .rodata rdata |
 | SEC002 | SEC002 ×2 (dado no .asm antes de qualquer section; include sem section) | section .data antes dos dois; tabela de saltos depois de section .text no próprio .asm |
 | BLD001 | BLD001 (NASM 3.02 cai com -g -Fcv8), SEC001 (.rodata), SEC002 (dado do include na .text) | .rdata no .asm e section .data no include |
+| DOS001 | DOS001 (string sem `$`) | `$` na linha `db` seguinte sem label; `lea dx, [s+4]`; AH=09h reaproveitado |
+| DOS002 | DOS002 ×2 (depois do INT 16h; depois do INT 21h/3Dh) | `mov ah` antes de cada int; AH=02h reaproveitado |
+| DOS003 | DOS003 ×2 (push sem pop; caminho que pula o pop) | pops em todos os caminhos |
+| DOS004 | DOS004 (cai na sub-rotina; `bad_dados`: cai na string) | `int 20h`; `ret` com a pilha do início |
+| DOS005 | DOS005 ×2 (DS = B800h; `es:` com ES = A000h) | `push ds`/`pop ds`; `push cs`/`pop ds` |
+| DOS006 | DOS006 ×2 (`jmp` para tabela; sub-rotina sem ret) | `ret` e saída antes dos dados |

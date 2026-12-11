@@ -78,6 +78,9 @@ def check(config: ProjectConfig, keep_suppressed: bool = False) -> list[Finding]
         # as que nao dependem de arquitetura: higiene/includes e a montagem real (BLD001 com -f bin).
         # SEC001/SEC002 tambem ficam de fora: falam das secoes de um objeto win64/elf64 (dados na .text
         # viram codigo executavel); um .COM e uma imagem crua, onde dados junto do codigo sao o normal.
+        # X5: regras proprias de DOS (INT 21h, pilha de 16 bits, saida do programa, segmentos).
+        from asmdbg.analysis.dos_rules import check_dos
+        findings += check_dos(prog)
         findings += check_hygiene(prog, protos)
         findings += [f for f in check_sections(prog) if f.id in COM_SECTION_RULES]
         return _finish(config, findings, keep_suppressed)

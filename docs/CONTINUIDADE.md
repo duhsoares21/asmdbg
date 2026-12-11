@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.57 (2026-12-11)
+Versão do documento: 1.58 (2026-12-11)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -82,6 +82,7 @@ asmdbg/
       parser.py       # PPLine -> Statement (label + Instruction/Data/Reserve/Equ/Directive/Unknown)
       symbols.py      # SymbolTable: secoes, offsets, tamanhos, struc; load_unit(unit)
     analysis/     # F2–F4: CFG, pilha, ABI, protótipos, largura, higiene; flow_rules.py (FLAGS001-002, ABI003)
+                  # X5: dos_rules.py (DOS001-006, só em projeto .COM)
                   # R2: cfg_rules.py (CFG001-004), liveness.py (REG001), resources.py (RES001-002)
     abi/          # modelos SysV e Win64; regras por destino de chamada
     cprotos/      # F3: leitura de protótipos C via libclang
@@ -387,7 +388,7 @@ Nada foi alterado no Brick Smash.
 | X2 | Depuração DOS, sessão e servidor: `DosSession` com a interface que o `server.py` usa (start/cont/step_line/nexti/finish, breakpoints por linha, registradores, memória, pilha de 16 bits, disassembly 8086, explicação de falta); Executar/Depurar/Sem depurar em projeto .COM deixam de ser recusados; saída e teclado do programa pelo protocolo | Testes no servidor: parar em breakpoint de linha, passos, registradores mudando, entrada de teclado, falta explicada com a linha | Concluída (2026-12-10) |
 | X3 | Depuração DOS, UI: painel de registradores de 16 bits (AX..DI, segmentos, IP, FLAGS de 16 bits), pilha SS:SP em words, janela "Tela DOS" (texto 80x25 com cores e modo 13h) que recebe o teclado | Harness C# + conferência por captura com um programa de texto e um de modo 13h | Concluída (2026-12-10) |
 | X4 | Depuração DOS avançada (só possível com emulador próprio): watchpoints de memória (escrita/leitura, por símbolo, endereço ou faixa, ex.: B800), breakpoint em interrupção (`INT 21h` opcionalmente com `AH=09h`), histórico das últimas instruções executadas e passo para trás (voltar no tempo) | Testes da máquina/sessão/servidor (watch dispara na instrução certa, voltar reproduz registradores e memória exatos), harness C# da UI, conferência por captura | Concluída (2026-12-11) |
-| X5 | Análise estática para 16 bits (projeto .COM): regras próprias de DOS (string sem `$` no AH=09h, função do INT 21h sem AH carregado, push/pop desequilibrado antes do ret, .COM sem INT 20h/4Ch no fim, segmento errado, código caindo nos dados) | Casos bad/good no corpus, catálogo/REGRAS/GUIA sincronizados | Planejada |
+| X5 | Análise estática para 16 bits (projeto .COM): regras próprias de DOS (string sem `$` no AH=09h, função do INT 21h sem AH carregado, push/pop desequilibrado antes do ret, .COM sem INT 20h/4Ch no fim, segmento errado, código caindo nos dados) | Casos bad/good no corpus, catálogo/REGRAS/GUIA sincronizados | Concluída (2026-12-11) |
 | X6 | DOS para jogos e tempo real: teclado por INT 9/porta 60h, timer programável (portas 40h–43h), PC speaker (API do Windows, opcional), fonte VGA 8x16 na Tela DOS, velocidade ajustável | Programa de teste com teclas seguradas e timer; captura | Planejada |
 | X7 | Programas DOS .EXE (MZ): relocações, vários segmentos, pilha separada; decidir entre cabeçalho MZ por macros no -f bin ou nasm -f obj + linker baixado | Decisão do usuário antes; testes de carga e depuração | Planejada |
 | X8 | 386 em modo real: registradores de 32 bits, FS/GS, movzx/movsx/setcc/bt*/shld/shrd, painel 16/32 bits | Oráculo diferencial contra a CPU real (como na X1) | Planejada |
@@ -471,7 +472,7 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1–X4 (depuração de DOS .COM no emulador próprio, com voltar no tempo) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1–X4 (depuração de DOS .COM no emulador próprio, com voltar no tempo), X5 (regras de DOS) concluídas
 
 Próximas fases planejadas: X4–X8 (DOS avançado; plano aprovado em 2026-12-10, ordem X4 → X5 → X6, depois X7 e X8).
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
@@ -1793,3 +1794,20 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   `mov [total], ax` com o histórico na aba, `Voltar` levou à linha 9 com o IP destacado. Suíte 1232
   ok + 1 pulado.
 - Não feito: versão do app/instalador e repositório público não foram atualizados (aguardando revisão).
+
+### Sessão 17 — 2026-12-11 — X5 (análise estática para DOS .COM) — concluída
+- Sessão autônoma (usuário dormindo, pediu X5 → X8 em sequência, commit por fase e testes só no fim).
+- `asmdbg/analysis/dos_rules.py`: interpretação abstrata de 16 bits por caminho, dentro de cada rotina
+  (constantes de AX..BP, endereço de label, estado de AH, profundidade da pilha, DS/ES/SS e pilha simbólica).
+  O programa principal começa na primeira instrução da imagem (DS=ES=SS do programa, AH sem função); as
+  rotinas chamadas/órfãs começam com AH e segmentos desconhecidos (não acusam). Seis regras novas (erro):
+  DOS001 string do INT 21h/09h sem `$`; DOS002 INT 21h com AH destruído (início do programa, INT 16h/
+  INT 21h 3Dh..., mul/div/cbw/lodsw/in ax); DOS003 push/pop desequilibrado (ret com profundidade ≠ 0 ou
+  junção com profundidades diferentes); DOS004 programa principal que cai nos dados/fim/sub-rotina sem
+  INT 21h/4Ch ou INT 20h; DOS005 variável do programa acessada com DS/ES/SS constante (B800h, A000h...)
+  e INT 21h/09h com DS constante; DOS006 salto para dados ou sub-rotina que cai nos dados.
+- `api.check` roda `check_dos` em projeto .COM. Corpus `tests/corpus/DOS001..DOS006` (DOS004 com a
+  variante extra `bad_dados`); `test_assembles` monta caso .COM só com `-f bin`. Catálogo, REGRAS.md
+  (modelo + tabela + corpus), GUIA.md (tabela, contagem 56, Novo projeto), README (56 regras), ⓘ do
+  Novo projeto e o asmdbg.toml gerado atualizados.
+- Verificado: nada nesta fase (decisão do usuário: suíte só depois da X8). Fica para a conferência final.

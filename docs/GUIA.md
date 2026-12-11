@@ -9,7 +9,7 @@ tamanho que o NASM monta como byte.
 
 Três peças:
 
-- `asmdbg check` — análise estática (50 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções e montagem real).
+- `asmdbg check` — análise estática (56 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções, montagem real e DOS .COM).
 - `asmdbg run` — executa sob o gdb e explica o crash (instrução, alinhamento, cadeia de chamadas
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
 - `asmdbg ui` — interface desktop (Windows): abre a pasta do projeto (CMake) ou
@@ -101,8 +101,10 @@ CMake: `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`) e, conforme as opções, `inc
   sempre). Sem CMake, C, linker, plataforma, wrapper ou platform.inc. Compilar
   (ou `asmdbg tools build`) roda `nasm -f bin -o build/NOME.com src/main.asm`; Executar e Sem depurar
   compilam e rodam o .COM no emulador de DOS do próprio asmdbg (ver "Depurar programas DOS"). Erros do
-  NASM vão para a aba Erros. A análise só roda as regras que não dependem de arquitetura (montagem
-  real com `-f bin`, includes, símbolos); as de pilha, ABI e fluxo são de x86-64. Só o NASM é
+  NASM vão para a aba Erros. A análise roda as regras de DOS (DOS001–DOS006: string sem `$` no INT
+  21h/09h, AH não carregado, push/pop desequilibrado, programa sem saída para o DOS, segmento errado,
+  código caindo nos dados) e as que não dependem de arquitetura (montagem real com `-f bin`, includes,
+  símbolos); as de pilha, ABI e fluxo do x86-64 ficam de fora. Só o NASM é
   necessário (o asmdbg oferece baixar só ele). F1 num `.asm` procura no NASM e na documentação do DOS.
 
 O primeiro Executar da UI configura (`cmake -G Ninja`), compila e roda. No Linux: `cmake -S . -B
@@ -237,6 +239,12 @@ Especificação completa (definição, onde reporta, o que não reporta, supress
 | SEC001 | aviso | seção desconhecida no win64 vira seção de código | Use section .rdata para constantes ou section .data para dados alteráveis (os dois nomes montam também no elf64); no win64 um nome que o NASM não conhece, como .rodata, vira seção de código executável. |
 | SEC002 | aviso | dados caem na .text por falta de diretiva section | Escreva section .data (ou .rdata para constantes, .bss para res*) logo antes dos dados; se eles vêm de um .inc, coloque a diretiva dentro do próprio .inc, para não depender da seção ativa no ponto do %include. |
 | BLD001 | erro | o NASM não monta a unidade com as flags do build | Corrija o erro apontado; se o NASM caiu sem mensagem só com -g/-F (debug), deixe a .text como única seção executável da unidade (SEC001) ou tire dela os dados que vêm de include (SEC002). |
+| DOS001 | erro | string do INT 21h/09h sem '$' | Termine a string com "$" (ex.: db "Ola", 13, 10, "$"); para imprimir um '$' use a função 02h caractere a caractere ou a 40h com o tamanho. |
+| DOS002 | erro | INT 21h sem a função carregada em AH | Carregue a função em AH (mov ah, NNh) logo antes de cada int 21h; o valor que estava em AH foi trocado pelo resultado da instrução ou interrupção anterior. |
+| DOS003 | erro | push/pop desequilibrado antes do ret | Faça cada push ter o pop correspondente em todos os caminhos antes do ret (ou da junção); com pilha a mais, o ret volta para o valor empilhado e não para quem chamou. |
+| DOS004 | erro | programa .COM termina sem INT 21h/4Ch ou INT 20h | Termine o programa principal com mov ax, 4C00h / int 21h (ou int 20h, ou ret com a pilha do início) antes dos dados e das sub-rotinas. |
+| DOS005 | erro | variável acessada com segmento que não é o do programa | Restaure o segmento antes de acessar as variáveis do programa (push ds / pop ds em volta do trecho, ou push cs / pop ds), ou use o prefixo cs: no acesso. |
+| DOS006 | erro | execução cai nos dados | Termine a rotina com ret ou jmp antes dos dados e corrija o salto que aponta para um label de dados. |
 
 ## Interface desktop
 

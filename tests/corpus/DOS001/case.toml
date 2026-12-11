@@ -1,0 +1,15 @@
+id = "DOS001"
+title = "string do INT 21h/09h sem '$'"
+origin = """Sintetico (X5): erro classico de quem comeca no DOS, a string sem o terminador '$'."""
+notes = """A funcao 09h imprime ate o primeiro '$' na memoria; sem ele sai lixo (os dados seguintes)."""
+
+[project]
+target = "com"
+format = "bin"
+entry_points = ["start"]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

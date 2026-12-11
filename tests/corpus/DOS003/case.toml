@@ -1,0 +1,15 @@
+id = "DOS003"
+title = "push/pop desequilibrado antes do ret"
+origin = """Sintetico (X5): sub-rotina que salva dois registradores e restaura um; caminho que pula o pop."""
+notes = """Com uma word a mais na pilha o ret volta para o valor salvo (AX), nao para quem chamou."""
+
+[project]
+target = "com"
+format = "bin"
+entry_points = ["start"]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]
