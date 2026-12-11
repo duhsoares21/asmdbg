@@ -26,16 +26,16 @@ Três peças:
 
 ### Instalador (Windows, sem pré-requisitos)
 
-`asmdbg-setup-0.4.0.exe` instala só para o usuário (sem administrador) em
+`asmdbg-setup-0.4.1.exe` instala só para o usuário (sem administrador) em
 `%LOCALAPPDATA%\Programs\asmdbg`, com atalho no Menu Iniciar e entrada em Aplicativos
 (desinstalar por lá ou `uninstall.exe /uninstall`). Leva junto a UI com o runtime do .NET e um Python
 3.14 embutido com o asmdbg; compilador, depurador, CMake, Ninja e NASM são baixados na primeira
-compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.4.0.exe /S
+compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.4.1.exe /S
 [/D=pasta] [/noshortcut]`; `uninstall.exe /uninstall /S [/purge]` (`/purge` apaga também
 `%LOCALAPPDATA%\asmdbg`, com as ferramentas e a documentação baixadas).
 
 Montar o instalador a partir do repositório (precisa só do SDK .NET 10): `python
-tools/build_dist.py` -> `dist/asmdbg-setup-0.4.0.exe`. O Python embutido é o pacote oficial da
+tools/build_dist.py` -> `dist/asmdbg-setup-0.4.1.exe`. O Python embutido é o pacote oficial da
 python.org com versão e SHA256 fixos em `tools/build_dist.py`.
 
 ### A partir do repositório
@@ -124,6 +124,14 @@ build-linux -G Ninja && cmake --build build-linux`.
 
 A pasta de build é a `cmake-build-debug`. Se ela já foi configurada com outro compilador (por
 outra IDE, por exemplo), o asmdbg não mexe nela e usa `cmake-build-asmdbg`.
+
+O configure sempre usa as ferramentas do asmdbg, mesmo que o `CMakeLists.txt` fixe as de outra IDE:
+`gcc`, `g++` e `windres` do toolchain. Os recursos `.rc` são compilados por
+`asmdbg/toolchain/rcwrap.py`, porque o `windres` não aceita caminho de include com espaço
+(`C:/Meus Projetos/...`): o script pré-processa com o `gcc` e depois chama o `windres`. A regra fica
+no `asmdbg-rules.cmake` da pasta de build. Se o projeto traz o SDL_ttf com as fontes do FreeType em
+`external/` (submódulos baixados), o configure liga `SDLTTF_VENDORED`: o toolchain do asmdbg não tem
+FreeType instalado.
 
 ```
 git clone <repositorio> asmdbg

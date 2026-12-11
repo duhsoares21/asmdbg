@@ -1915,3 +1915,17 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   alinhamento entre as contribuições (antes só o da primeira); mapa com a seção de grupos.
 - Testes: grupos/`common`/`seg` entre objetos, segmento absoluto, CLI `link`/`--info`, receita do manual.
 
+### Sessão 18 (cont.) — 2026-12-11 — 0.4.1: build CMake com SDL_ttf e caminhos com espaço
+- Projeto de referência falhava no configure com as ferramentas do asmdbg: o SDL_ttf procurava um FreeType
+  instalado no sistema (o build da outra IDE usava o do vcpkg). Agora `SDLTTF_VENDORED=ON` quando as fontes
+  do FreeType estão em `external/` (`cmakebuild.vendored_sdl_ttf`).
+- Depois disso, os `.rc` (version.rc do SDL/FreeType) falhavam: o CMakeLists fixava o windres de outra IDE,
+  e qualquer windres quebra `-I` com espaço (chama o cpp por shell sem aspas). O configure passa
+  `CMAKE_CXX_COMPILER`/`CMAKE_RC_COMPILER` do toolchain e um `CMAKE_USER_MAKE_RULES_OVERRIDE`
+  (`asmdbg-rules.cmake`, na pasta de build) que troca a regra de .rc pelo `rcwrap.py` (pré-processa com
+  gcc sem shell; windres roda no arquivo pré-processado). Por `-D` não funciona: o módulo de plataforma
+  Windows-windres redefine `CMAKE_RC_COMPILE_OBJECT`. `matches()` exige o override quando o cache tem RC.
+- Conferido: o projeto de referência configura e compila inteiro (404 passos, exe + DLLs do SDL) numa pasta
+  de build temporária. Testes: parse do rcwrap, detecção do vendored, projeto real com .rc em pasta com espaço.
+- Versão 0.4.1.
+
