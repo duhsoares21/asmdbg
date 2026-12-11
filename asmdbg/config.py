@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ABIS = ("sysv", "win64")
-TARGETS = ("", "com")   # "" = x86-64 (padrao); "com" = DOS .COM de 16 bits
+TARGETS = ("", "com", "exe")   # "" = x86-64 (padrao); "com" = DOS .COM; "exe" = DOS .EXE (MZ), 16 bits
 
 # Supressoes feitas pela UI (Achados > clique direito), no mesmo formato do [suppress] do asmdbg.toml.
 SUPPRESS_FILE = ".asmdbg/suppress.toml"
@@ -119,6 +119,7 @@ class ProjectConfig:
     args: list[str] = field(default_factory=list)  # argumentos do programa (E3)
     workdir: Path | None = None  # pasta de trabalho do programa (padrao: a do executavel)
     build_type: str = "Debug"  # Debug | Release (E6): pasta de build e CMAKE_BUILD_TYPE
+    # "exe" = programa DOS .EXE (X7): cada fonte com -f obj e o linker OMF do asmdbg (asmdbg/dos/omf.py).
     # "com" = programa DOS .COM (16 bits): o build so monta sources[0] com -f bin em 'output'; nao
     # executa/depura e a analise so roda as regras independentes de arquitetura. "" = x86-64.
     target: str = ""
@@ -129,8 +130,24 @@ class ProjectConfig:
         return self.target == "com"
 
     @property
+    def is_exe(self) -> bool:
+        """DOS .EXE (X7): cada fonte vira um objeto OMF (nasm -f obj) e o linker do asmdbg gera o MZ."""
+        return self.target == "exe"
+
+    @property
+    def is_dos(self) -> bool:
+        """Programa DOS de 16 bits (.COM ou .EXE): emulador 8086 do asmdbg e regras de DOS."""
+        return self.target in ("com", "exe")
+
+    @property
     def nasm_format(self) -> str:
-        return self.format or ("win64" if self.default_abi == "win64" else "elf64")
+        if self.format:
+            return self.format
+        if self.is_com:
+            return "bin"
+        if self.is_exe:
+            return "obj"
+        return "win64" if self.default_abi == "win64" else "elf64"
 
     @classmethod
     def from_dict(cls, data: dict, root: Path) -> "ProjectConfig":

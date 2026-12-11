@@ -1,4 +1,4 @@
-"""Sessao de depuracao de um .COM no emulador, com a interface que o servidor usa da sessao do gdb.
+"""Sessao de depuracao de um .COM ou .EXE no emulador, com a interface que o servidor usa da sessao do gdb.
 
 Enderecos sao lineares (CS*16 + IP), os mesmos do mapa .asm e dos breakpoints. As paradas usam
 o ``Stop`` do gdb com os mesmos motivos (breakpoint-hit, end-stepping-range, exited*,
@@ -58,10 +58,9 @@ class DosSession:
         self.srcmap = None
         self.tables = None
         if config is not None:
-            from asmdbg.dos.srcmap import com_source_map
+            from asmdbg.dos.srcmap import dos_source_map
 
-            self.srcmap, table = com_source_map(config)
-            self.tables = [table]
+            self.srcmap, self.tables = dos_source_map(config)
         self._bps: dict[str, list[int]] = {}
         self._watches: dict[int, dict] = {}       # id -> {start, size, kind, expr}
         self._int_breaks: dict[int, tuple[int, int | None]] = {}
@@ -105,7 +104,7 @@ class DosSession:
     # ------------------------------------------------------------ execucao
     def start(self, timeout: float | None = None) -> Stop:
         m = Machine(self.cwd, timer=self.timer, blocking_input=True)
-        m.load_com_file(self.program, self.args)
+        m.load_program_file(self.program, self.args)
         m.on_output = self._on_output
         m.on_wait_input = self._on_wait_input
         m.on_speaker = lambda f: self._event({"event": "dos_speaker", "freq": f})
@@ -631,15 +630,20 @@ class DosSession:
         frames = [self._frame(0, pc, self.asm_line(pc))]
         ss, sp = cpu.s[SS], cpu.r[SP]
         cs_base = cpu.s[CS] << 4
+        top = m.stack_top[1] if ss == m.stack_top[0] and m.stack_top[1] else 0x10000
         off = sp
-        while off <= 0xFFFC and len(frames) < limit:
+        while off <= top - 2 and off <= 0xFFFC and len(frames) < limit:
             w = cpu.rw(ss, off)
             off += 2
-            ret = cs_base + w
-            cl = self.asm_line(ret - 1)
-            if cl is None or not cl.text.lower().startswith("call") or self.asm_line(ret - 1) == self.asm_line(ret):
-                continue
-            frames.append(self._frame(len(frames), ret, cl))
+            # call near: so o IP; call far (.EXE com varios segmentos de codigo): IP e CS
+            for ret in (cs_base + w, ((cpu.rw(ss, off) << 4) + w) & 0xFFFFF):
+                cl = self.asm_line(ret - 1)
+                if cl is None or not cl.text.lower().startswith("call") or cl == self.asm_line(ret):
+                    continue
+                frames.append(self._frame(len(frames), ret, cl))
+                if ret != cs_base + w:
+                    off += 2
+                break
         if off >= 0xFFFE and ss == PSP_SEG and len(frames) < limit and cpu.rw(ss, 0xFFFE) == 0:
             frames.append(Frame(len(frames), PSP_SEG << 4, "DOS (RET volta ao PSP:0000 = INT 20h)", None, None))
         return frames
@@ -658,9 +662,10 @@ class DosSession:
         ss, sp = cpu.s[SS], cpu.r[SP]
         cs_base = cpu.s[CS] << 4
         out = []
+        top = m.stack_top[1] if ss == m.stack_top[0] and m.stack_top[1] else 0x10000
         for k in range(count):
             off = sp + 2 * k
-            if off > 0xFFFE:
+            if off > 0xFFFE or off >= top:
                 break
             v = cpu.rw(ss, off)
             note = ""

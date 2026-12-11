@@ -20,7 +20,7 @@ public sealed class NewProjectDialog : Form
     private readonly NeonButton _browse = new("…", ""), _win = new("", "Windows"), _linux = new("", "Linux"),
         _mainAsm = new("", "main em asm"), _mainC = new("", "main em C"), _wrapper = new("", "Wrapper C SysV"),
         _wrapperInfo = new("ⓘ", ""), _platform = new("", "platform.inc"), _platformInfo = new("ⓘ", ""),
-        _cli = new("", "CLI (console)"), _gui = new("", "GUI (SDL3)"), _com = new("", "DOS .COM"), _comInfo = new("ⓘ", ""),
+        _cli = new("", "CLI (console)"), _gui = new("", "GUI (SDL3)"), _com = new("", "DOS .COM"), _exe = new("", "DOS .EXE"), _comInfo = new("ⓘ", ""),
         _sample = new("", "Exemplo"), _git = new("", "git init"), _toml = new("", "asmdbg.toml"),
         _create = new("✚", "Criar"), _cancel = new("", "Cancelar");
     private readonly Label _preview = new() { AutoSize = false }, _error = new() { AutoSize = false };
@@ -53,7 +53,11 @@ public sealed class NewProjectDialog : Form
         "as de pilha, ABI e fluxo do x86-64 ficam de fora.\n\n" +
         "Plataformas, main, wrapper e platform.inc não se aplicam; o asmdbg.toml vem sempre, porque é ele que marca o projeto " +
         "(target = \"com\"). Com Exemplo, main.asm imprime uma linha pelo INT 21h; sem, vem vazio. A documentação do MS-DOS e " +
-        "das interrupções fica na aba Docs.";
+        "das interrupções fica na aba Docs.\n\n" +
+        "DOS .EXE: o mesmo, com segmentos separados de código, dados e pilha (cada um com até 64 KB) e vários .asm. " +
+        "Cada fonte vira um objeto (nasm -f obj) e o linker do asmdbg gera build/<nome>.exe (MZ) com um .map ao lado. " +
+        "O programa começa no label ..start com DS apontando para o PSP: carregue o segmento dos dados (mov ax, data / " +
+        "mov ds, ax) antes de usar as variáveis. target = \"exe\" no asmdbg.toml.";
 
     /// <summary>Texto do botao de info ao lado do platform.inc.</summary>
     public const string PlatformInfo =
@@ -88,7 +92,7 @@ public sealed class NewProjectDialog : Form
         _browse.Width = Theme.S(34);
         Row("Nome", nameField);
         Row("Pasta", Flow(dirField, _browse));
-        Row("Tipo", Flow(_cli, _gui, _com, _comInfo));
+        Row("Tipo", Flow(_cli, _gui, _com, _exe, _comInfo));
         Row("Plataformas", Flow(_win, _linux));
         Row("main", Flow(_mainAsm, _mainC));
         _wrapperInfo.Width = _platformInfo.Width = _comInfo.Width = Theme.S(28);
@@ -101,8 +105,8 @@ public sealed class NewProjectDialog : Form
         Controls.AddRange([_preview, _error, _create, _cancel]);
         _win.Click += (_, _) => Toggle(_win);
         _linux.Click += (_, _) => Toggle(_linux);
-        foreach (var kind in new[] { _cli, _gui, _com })
-            kind.Click += (_, _) => { _cli.Active = kind == _cli; _gui.Active = kind == _gui; _com.Active = kind == _com; Changed(); };
+        foreach (var kind in new[] { _cli, _gui, _com, _exe })
+            kind.Click += (_, _) => { _cli.Active = kind == _cli; _gui.Active = kind == _gui; _com.Active = kind == _com; _exe.Active = kind == _exe; Changed(); };
         _mainAsm.Click += (_, _) => { _mainAsm.Active = true; _mainC.Active = false; Changed(); };
         _mainC.Click += (_, _) => { _mainC.Active = true; _mainAsm.Active = false; Changed(); };
         foreach (var b in new[] { _wrapper, _sample, _git, _toml }) b.Click += (_, _) => Toggle(b);
@@ -131,6 +135,7 @@ public sealed class NewProjectDialog : Form
         _wrapperInfo.Click += (_, _) => ToggleInfo(_wrapperInfo, WrapperInfo);
         _platformInfo.Click += (_, _) => ToggleInfo(_platformInfo, PlatformInfo);
         tip.SetToolTip(_com, ComInfo);
+        tip.SetToolTip(_exe, ComInfo);
         tip.SetToolTip(_comInfo, ComInfo);
         _comInfo.Click += (_, _) => ToggleInfo(_comInfo, ComInfo);
         Deactivate += (_, _) => HideInfo();
@@ -206,6 +211,7 @@ public sealed class NewProjectDialog : Form
     public NeonButton SampleButton => _sample;
     public NeonButton GuiButton => _gui;
     public NeonButton ComButton => _com;
+    public NeonButton ExeButton => _exe;
     public NeonButton ComInfoButton => _comInfo;
     public NeonButton TomlButton => _toml;
     public NeonButton MainAsmButton => _mainAsm;
@@ -239,8 +245,9 @@ public sealed class NewProjectDialog : Form
         var plats = new List<string>();
         if (_win.Active) plats.Add("windows");
         if (_linux.Active) plats.Add("linux");
-        if (_com.Active)   // DOS .COM: sem plataforma, main em C, wrapper nem platform.inc; asmdbg.toml sempre
-            return new NewProjectOptions(_name.Text.Trim(), _dir.Text.Trim(), [], "asm", false, _sample.Active, _git.Active, true, "com", false);
+        if (_com.Active || _exe.Active)   // DOS: sem plataforma, main em C, wrapper nem platform.inc; asmdbg.toml sempre
+            return new NewProjectOptions(_name.Text.Trim(), _dir.Text.Trim(), [], "asm", false, _sample.Active, _git.Active, true,
+                _exe.Active ? "exe" : "com", false);
         return new NewProjectOptions(_name.Text.Trim(), _dir.Text.Trim(), [.. plats], _mainC.Active ? "c" : "asm",
             _wrapper.Active && _win.Active, _sample.Active, _git.Active, _toml.Active, _gui.Active ? "gui" : "cli",
             _platformChosen || _sample.Active);
@@ -251,14 +258,14 @@ public sealed class NewProjectDialog : Form
     {
         if (!NameRe.IsMatch(o.Name)) return "Nome: letras, números, _ ou -, começando por letra ou _.";
         if (o.Location.Length == 0) return "Escolha a pasta.";
-        if (o.Platforms.Length == 0 && o.Kind != "com") return "Escolha Windows, Linux ou os dois.";
+        if (o.Platforms.Length == 0 && o.Kind is not ("com" or "exe")) return "Escolha Windows, Linux ou os dois.";
         if (Directory.Exists(o.Root) && Directory.EnumerateFileSystemEntries(o.Root).Any()) return $"A pasta {o.Root} já existe e não está vazia.";
         return null;
     }
 
     private void Changed()
     {
-        bool com = _com.Active;
+        bool com = _com.Active || _exe.Active;
         if (com && _tomlBeforeCom == null) { _tomlBeforeCom = _toml.Active; _toml.Active = true; }   // obrigatorio no .COM
         else if (!com && _tomlBeforeCom is bool was) { _toml.Active = was; _tomlBeforeCom = null; }
         foreach (var b in new[] { _win, _linux, _mainAsm, _mainC, _toml }) b.Enabled = !com;
@@ -268,7 +275,9 @@ public sealed class NewProjectDialog : Form
         var o = Current();
         if (com)
         {
-            _preview.Text = $"{o.Root}\nDOS .COM (16 bits) · só compila: nasm -f bin -> build/{o.Name}.com · " +
+            _preview.Text = (_exe.Active
+                                ? $"{o.Root}\nDOS .EXE (16 bits) · nasm -f obj + linker do asmdbg -> build/{o.Name}.exe · "
+                                : $"{o.Root}\nDOS .COM (16 bits) · nasm -f bin -> build/{o.Name}.com · ") +
                             (o.Sample ? "com exemplo (INT 21h)" : "em branco (sem código)");
             _error.Text = Validate(o) ?? "";
             _create.Enabled = _error.Text.Length == 0;

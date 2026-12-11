@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.59 (2026-12-11)
+Versão do documento: 1.60 (2026-12-11)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -390,7 +390,7 @@ Nada foi alterado no Brick Smash.
 | X4 | Depuração DOS avançada (só possível com emulador próprio): watchpoints de memória (escrita/leitura, por símbolo, endereço ou faixa, ex.: B800), breakpoint em interrupção (`INT 21h` opcionalmente com `AH=09h`), histórico das últimas instruções executadas e passo para trás (voltar no tempo) | Testes da máquina/sessão/servidor (watch dispara na instrução certa, voltar reproduz registradores e memória exatos), harness C# da UI, conferência por captura | Concluída (2026-12-11) |
 | X5 | Análise estática para 16 bits (projeto .COM): regras próprias de DOS (string sem `$` no AH=09h, função do INT 21h sem AH carregado, push/pop desequilibrado antes do ret, .COM sem INT 20h/4Ch no fim, segmento errado, código caindo nos dados) | Casos bad/good no corpus, catálogo/REGRAS/GUIA sincronizados | Concluída (2026-12-11) |
 | X6 | DOS para jogos e tempo real: teclado por INT 9/porta 60h, timer programável (portas 40h–43h), PC speaker (API do Windows, opcional), fonte VGA 8x16 na Tela DOS, velocidade ajustável | Programa de teste com teclas seguradas e timer; captura | Concluída (2026-12-11) |
-| X7 | Programas DOS .EXE (MZ): relocações, vários segmentos, pilha separada; decidir entre cabeçalho MZ por macros no -f bin ou nasm -f obj + linker baixado | Decisão do usuário antes; testes de carga e depuração | Planejada |
+| X7 | Programas DOS .EXE (MZ): relocações, vários segmentos, pilha separada; nasm -f obj + linker OMF próprio (`asmdbg/dos/omf.py`, decisão do usuário: obj + linker) | Testes de link, carga e depuração (`tests/test_dos_exe.py`) | Concluída |
 | X8 | 386 em modo real: registradores de 32 bits, FS/GS, movzx/movsx/setcc/bt*/shld/shrd, painel 16/32 bits | Oráculo diferencial contra a CPU real (como na X1) | Planejada |
 | E6 | Recursos menores: lista de projetos recentes (menu e tela inicial), configuração Debug/Release (pasta de build por configuração, flags vindas do CMake), análise ao digitar (o analisador roda no texto do editor ainda não salvo, com atraso após parar de digitar, só na unidade alterada) e recolher blocos (função/label global, `%macro`/`%endmacro`, `struc`, `section`, chaves no C) | Testes de cada item no servidor/harness; análise ao digitar sem travar a digitação (medida no Brick Smash) | Concluída (2026-12-04) |
 
@@ -421,7 +421,9 @@ ausência de falso positivo das famílias já implementadas.
 - (P1, medido) Toolchain próprio: ~320 MB baixados, ~830 MB instalados (WinLibs sem LLVM 263 MB ->
   773 MB sem cmake/ninja/nasm/doxygen/cppcheck/docs; CMake 54 MB; Ninja e NASM < 3 MB). No CLion
   eram ~1,1 GB.
-- (X1) Emulador DOS: só .COM; 8086/80186 (sem 386+, sem x87, sem modos EGA/VGA planares); programas
+- (X7) Linker OMF próprio: cobre o que o NASM gera (LEDATA/LIDATA, FIXUPP com threads, grupos, COMDEF,
+  públicos/externos); sem bibliotecas .LIB, overlays nem segmentos absolutos (`segment x absolute=`).
+- (X1) Emulador DOS: .COM e (X7) .EXE; 8086/80186 (sem 386+, sem x87, sem modos EGA/VGA planares); programas
   que dependem disso param com a explicação. Teclado de hardware (INT 9), PIT, PIC e alto-falante desde a X6. Velocidade
   medida ~750 mil instruções/s (Python 3.14): texto e laços curtos rodam na hora, jogos em modo 13h
   com muito trabalho por quadro ficam lentos.
@@ -472,7 +474,7 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1–X4 (depuração de DOS .COM no emulador próprio, com voltar no tempo), X5 (regras de DOS), X6 (DOS em tempo real) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1–X4 (depuração de DOS .COM no emulador próprio, com voltar no tempo), X5 (regras de DOS), X6 (DOS em tempo real), X7 (DOS .EXE) concluídas
 
 Próximas fases planejadas: X4–X8 (DOS avançado; plano aprovado em 2026-12-10, ordem X4 → X5 → X6, depois X7 e X8).
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
@@ -1841,3 +1843,24 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   não repete, alto-falante a 440 Hz, velocidade 10% e relógio virtual, voltar devolve a tecla de hardware,
   fontes e ponteiro do AX=1130h, texto no modo 13h, comandos do servidor) e harness C#
   (`TestDosBitmapFontRender`, `TestDosHardwareKeysAndSpeed`, `TestPcSpeakerWave`).
+
+### Sessão 17 (cont.) — 2026-12-11 — X7 (DOS .EXE com nasm -f obj + linker) — concluída
+- Decisão (usuário: "obj + linker"): linker OMF escrito no projeto (`asmdbg/dos/omf.py`), sem baixar
+  linker de terceiros. Lê THEADR/LNAMES/SEGDEF/GRPDEF/EXTDEF/COMDEF/PUBDEF/LEDATA/LIDATA/FIXUPP (com
+  THREAD)/MODEND, de 16 e 32 bits; junta segmentos públicos de mesmo nome+classe (alinhamento de cada
+  contribuição), comum sobrepõe, privado separado; ordem por classe, pilha e BSS por último; quadro = parágrafo
+  de início do segmento (grupo: do primeiro); correções offset/byte/base/ptr16:16/offset32, relativas ao
+  segmento ou ao próprio; base vira relocação MZ; entrada do MODEND (`..start`), pilha do segmento `stack`.
+  Gera o MZ (bytes BSS finais viram minalloc) e um .map.
+- Build: `target = "exe"` (`is_exe`, `is_dos`; `nasm_format` = obj), `build_dos` monta cada fonte em
+  `build/obj/` e liga em `build/NOME.exe`. CLI `asmdbg new --exe`, `asmdbg tools build` despacha.
+- Máquina: `load_exe` (imagem em PSP+10h, relocações, CS:IP/SS:SP, DS=ES=PSP), `load_program_file` decide
+  pelo cabeçalho MZ; `stack_top` limita a pilha mostrada; INT 20h/INT 21h-00h com CS ≠ PSP param explicando.
+- Mapa do fonte: `ExeSourceMap` remonta cada unidade (`-f obj -l`) e liga pelo mesmo linker: base de
+  cada (unidade, segmento) = contribuição + carga; símbolos de públicos e labels de cada unidade.
+  Sessão: backtrace reconhece retorno de `call far` (IP e CS na pilha).
+- Regras DOS no .EXE: caminho principal a partir de `..start` com DS=ES=PSP; DOS005 para variável/INT
+  21h/09h com DS ainda no PSP; DOS004 para `ret` no principal e `int 20h`/`int 21h`-00h.
+- UI: tipo "DOS .EXE" no Novo projeto (ⓘ explica), `IsComProject` vale para com/exe, status do .EXE.
+- Testes escritos (rodam no fim): `tests/test_dos_exe.py`.
+

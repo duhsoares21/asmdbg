@@ -96,17 +96,17 @@ def _tools(args) -> int:
         root = args.root.resolve()
         bt = "Release" if args.release else "Debug"
         com = _com_config(root)
-        if com is not None:                  # DOS .COM: so o NASM (sem CMake); configure nao tem o que fazer
+        if com is not None:                  # DOS .COM/.EXE: so o NASM (sem CMake); configure nao tem o que fazer
             if args.tools_cmd == "configure":
-                print("projeto DOS .COM: nao ha configure (o build so roda o nasm -f bin)")
+                print("projeto DOS: nao ha configure (o build so roda o nasm e, no .EXE, o linker do asmdbg)")
                 return 0
-            from asmdbg.toolchain.combuild import build_com
+            from asmdbg.toolchain.combuild import build_dos
 
             nasm = ts.get("nasm")
             if nasm is None:
                 print("asmdbg: falta o NASM: rode 'asmdbg tools install --only nasm'", file=sys.stderr)
                 return 2
-            code, _ = build_com(com, nasm, clean=args.clean, out=lambda line: print(line, flush=True))
+            code, _ = build_dos(com, nasm, clean=args.clean, out=lambda line: print(line, flush=True))
             return 0 if code == 0 else 1
         if args.tools_cmd == "configure":
             bd = cmakebuild.configure(root, ts, out=lambda line: print(line, flush=True), build_type=bt)
@@ -120,14 +120,14 @@ def _tools(args) -> int:
 
 
 def _com_config(root: Path):
-    """ProjectConfig do asmdbg.toml da pasta quando ele marca um projeto DOS .COM; senao None."""
+    """ProjectConfig do asmdbg.toml da pasta quando ele marca um projeto DOS (.COM ou .EXE); senao None."""
     from asmdbg.config import ProjectConfig
 
     toml = root / "asmdbg.toml"
     if not toml.is_file():
         return None
     cfg = ProjectConfig.load(toml)
-    return cfg if cfg.is_com else None
+    return cfg if cfg.is_dos else None
 
 
 def _new(args) -> int:
@@ -136,7 +136,7 @@ def _new(args) -> int:
     plats = ("windows", "linux") if args.platform == "both" else (args.platform,)
     o = NewProjectOptions(name=args.name, location=args.dir.resolve(), platforms=plats, main_lang=args.main,
                           wrapper=args.wrapper, sample=not args.no_sample, platform_inc=args.platform_inc, git=args.git, toml=not args.no_toml,
-                          kind="com" if args.com else "gui" if args.gui else "cli")
+                          kind="com" if args.com else "exe" if args.exe else "gui" if args.gui else "cli")
     try:
         info = create(o)
     except (OSError, ValueError) as exc:
@@ -211,6 +211,8 @@ def main(argv: list[str] | None = None) -> int:
     p_new.add_argument("--wrapper", action="store_true", help="asm em SysV com wrappers C no Windows")
     p_new.add_argument("--com", action="store_true",
                        help="programa DOS .COM de 16 bits: so compila (nasm -f bin); sem CMake, C, plataforma ou wrapper")
+    p_new.add_argument("--exe", action="store_true",
+                       help="programa DOS .EXE de 16 bits (nasm -f obj + linker do asmdbg); sem CMake, C, plataforma ou wrapper")
     p_new.add_argument("--gui", action="store_true", help="projeto GUI com SDL3 (janela em branco no sample)")
     p_new.add_argument("--no-sample", action="store_true",
                        help="projeto em branco: so a configuracao de build e fontes vazios, sem codigo")

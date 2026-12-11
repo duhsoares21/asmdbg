@@ -1,4 +1,4 @@
-"""Regras de DOS .COM (X5): DOS001-DOS006.
+"""Regras de DOS .COM e .EXE (X5/X7): DOS001-DOS006.
 
 Interpretacao abstrata de 16 bits por caminho, dentro de cada rotina:
 
@@ -11,6 +11,10 @@ O programa comeca na primeira instrucao da imagem (CS:0100h), com DS = ES = SS =
 e AH sem funcao definida. As outras rotinas (alvos de call, globais e trechos orfaos que o caminho
 principal nao alcanca) comecam com AH e os segmentos desconhecidos: nada e acusado so por eles.
 Erro so com prova: valor desconhecido nunca gera achado.
+
+No .EXE (X7) o programa comeca no label ``..start`` (de qualquer unidade) com DS = ES = PSP (``PSP``):
+acessar variavel ou imprimir com DS ainda no PSP e DOS005; ``ret`` no programa principal e ``int 20h`` /
+``int 21h``/00h (que so encerram com CS = PSP, caso do .COM) sao DOS004.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from asmdbg.frontend.expr import Bin, ExprError, Num, Sym as SymNode, Unresolved
 from asmdbg.frontend.parser import Data, Imm, Instruction, Mem, Reg, Reserve, register
 
 PROG = "PROG"  # segmento do programa (CS do .COM)
+PSP = "PSP"    # segmento do PSP (DS/ES na entrada de um .EXE)
 
 
 @dataclass(frozen=True)
@@ -130,8 +135,9 @@ def join(a: State, b: State) -> State:
 
 # ----------------------------------------------------------------- analise
 class _Dos:
-    def __init__(self, p: Program):
+    def __init__(self, p: Program, exe: bool = False):
         self.p = p
+        self.exe = exe
         self.out: dict = {}
 
     # achados -------------------------------------------------------------
@@ -187,7 +193,7 @@ class _Dos:
     def write_reg(self, st: State, r, v, site=None, why: str | None = None) -> State:
         """Escreve o valor v (int/SymV/PROG/None) no registrador r e atualiza AH."""
         if r.bank == "seg":
-            return st.with_seg(r.name, v if v == PROG or isinstance(v, int) else None)
+            return st.with_seg(r.name, v if v in (PROG, PSP) or isinstance(v, int) else None)
         if r.bank != "gpr":
             return st
         fam = r.family
@@ -373,6 +379,8 @@ class _Dos:
     def interrupt(self, unit: int, i: int, n, st: State, entry: bool):
         site = (unit, i)
         if n == 0x20 or n == 0x27:
+            if self.exe:
+                self.exe_exit(unit, i, f"int {n:02X}h")
             return st, True
         ah = st.ah
         if n == 0x21:
@@ -387,6 +395,8 @@ class _Dos:
                 ah = SET
             if isinstance(ah, int):
                 if ah in EXIT_21:
+                    if self.exe and ah == 0x00:
+                        self.exe_exit(unit, i, "int 21h/00h")
                     return st, True
                 if ah == 0x09:
                     self.check_dollar(unit, i, st)
@@ -416,9 +426,21 @@ class _Dos:
         st = replace(st, regs=(None,) * len(GPR16), ah=SET)
         return st, False
 
+    def exe_exit(self, unit: int, i: int, what: str) -> None:
+        self.add("DOS004", unit, i, f"{what} so encerra o programa com CS = PSP (caso do .COM): num .EXE o CS e o "
+                 "segmento de codigo e o DOS nao acha o PSP; termine com mov ax, 4C00h / int 21h")
+
+    @staticmethod
+    def psp_msg(seg: str, what: str) -> str:
+        return (f"{what} com {seg.upper()} ainda apontando para o PSP: o .EXE comeca com DS = ES = PSP, nao com o "
+                f"segmento dos dados; carregue-o antes (mov ax, seg_dos_dados / mov {seg}, ax)")
+
     # DOS001 ---------------------------------------------------------------------
     def check_dollar(self, unit: int, i: int, st: State) -> None:
         ds = st.seg("ds")
+        if ds == PSP:
+            self.add("DOS005", unit, i, self.psp_msg("ds", "int 21h/09h le a string em DS:DX"), subject="ds")
+            return
         if isinstance(ds, int):
             self.add("DOS005", unit, i, f"int 21h/09h le a string em DS:DX com DS = {_hex(ds, 4)} ({_seg_desc(ds)}), "
                      "nao o segmento do programa: restaure DS (push cs / pop ds) antes", subject="ds")
@@ -501,7 +523,9 @@ class _Dos:
             else:
                 seg = "ds"
             v = st.seg(seg)
-            if isinstance(v, int):
+            if v == PSP:
+                self.add("DOS005", unit, i, self.psp_msg(seg, f"[{names[0]}] e acessado"), subject=names[0])
+            elif isinstance(v, int):
                 self.add("DOS005", unit, i,
                          f"[{names[0]}] usa {seg.upper()} = {_hex(v, 4)} ({_seg_desc(v)}), nao o segmento do programa: "
                          f"o acesso vai para {_hex(v, 4)}:{names[0]} e nao para a variavel (restaure {seg.upper()} "
@@ -514,7 +538,7 @@ class _Dos:
         view = p.units[unit]
         if entry:
             init = State(0, Clob(None, "inicio do programa"), (None,) * len(GPR16),
-                         (PROG, PROG, PROG), ())
+                         (PSP, PSP, None) if self.exe else (PROG, PROG, PROG), ())
         else:
             init = State(0, PARAM, (None,) * len(GPR16), (None, None, None), ())
         states: dict[int, State] = {start: init}
@@ -532,6 +556,11 @@ class _Dos:
             after, terminates = self.step(unit, i, ins, st, entry)
             succ: list[int] = []
             if m in RETS:
+                if entry and self.exe and m == "ret" and after.depth == 0:
+                    self.add("DOS004", unit, i, "'ret' no programa principal do .EXE: o DOS nao deixa endereco de "
+                             "retorno na pilha (no .COM ha um 0000 que leva ao INT 20h); termine com "
+                             "mov ax, 4C00h / int 21h")
+                    continue
                 if after.depth not in (None, 0):
                     d = after.depth
                     what = f"{d} bytes a mais na pilha (push sem pop)" if d > 0 else \
@@ -630,7 +659,12 @@ class _Dos:
             called = {f.entry for f in p.functions_in(u.index) if f.entry is not None
                       and ("call" in f.reasons or "global" in f.reasons)}
             done: set[int] = set()
-            if u.index == 0:
+            if self.exe:
+                s = u.table.symbols.get("..start")
+                first = u.first_instr_from(s.index) if s is not None and s.kind == "label" else None
+                if first is not None:
+                    done |= self.walk(u.index, first, True, called, set())
+            elif u.index == 0:
                 first = self.first_instruction(u)
                 if first is not None:
                     done |= self.walk(u.index, first, True, called, set())
@@ -666,5 +700,5 @@ def _seg_desc(v: int) -> str:
 _AL = register("al")
 
 
-def check_dos(p: Program) -> list[Finding]:
-    return _Dos(p).run()
+def check_dos(p: Program, exe: bool = False) -> list[Finding]:
+    return _Dos(p, exe).run()

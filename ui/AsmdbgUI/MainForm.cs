@@ -855,7 +855,8 @@ public sealed partial class MainForm : Form
         _bpIds.Clear();
         _project.SetRoot(_root ?? (_program != null ? Path.GetDirectoryName(_program) : null));
         ApplyProjectInfo(res);
-        SetState(IsComProject ? "projeto DOS .COM: Executar compila (nasm -f bin) e roda no emulador de DOS" : _program != null ? "pronto" : "projeto aberto (escolha o executável)");
+        SetState(IsComProject ? (_target == "exe" ? "projeto DOS .EXE: Executar compila (nasm -f obj + linker) e roda no emulador de DOS"
+            : "projeto DOS .COM: Executar compila (nasm -f bin) e roda no emulador de DOS") : _program != null ? "pronto" : "projeto aberto (escolha o executável)");
         _stopped = false;
         SetRun(RunState.None);
         _statusView.Set(right: (IsComProject ? "emulador 8086 · " : "gdb/mi · ") + (_root != null ? Path.GetFileName(_root) : Path.GetFileName(_program ?? "")));
@@ -1166,8 +1167,9 @@ public sealed partial class MainForm : Form
     /// <summary>Projeto com CMakeLists.txt na raiz: o asmdbg configura e compila com o provedor de ferramentas.</summary>
     private bool IsCMakeProject => _root != null && !IsComProject && File.Exists(Path.Combine(_root, "CMakeLists.txt"));
 
-    /// <summary>Projeto DOS .COM (target = "com" no asmdbg.toml): nasm -f bin e o emulador de DOS do asmdbg.</summary>
-    private bool IsComProject => _target == "com";
+    /// <summary>Projeto DOS (target = "com" ou "exe" no asmdbg.toml): nasm (-f bin, ou -f obj + linker do asmdbg
+    /// no .EXE) e o emulador de DOS do asmdbg.</summary>
+    private bool IsComProject => _target is "com" or "exe";
     private string? _target, _comOutput;
 
     /// <summary>Executar/Sem depurar/Compilar num projeto DOS .COM: monta o .COM ('asmdbg tools build');

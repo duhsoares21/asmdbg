@@ -154,6 +154,10 @@ class Machine:
         self.exit_code: int | None = None
         self.exit_note = ""
         self.program_size = 0
+        self.is_exe = False
+        self._in_stub = False
+        self.load_segment = PSP_SEG
+        self.stack_top = (PSP_SEG, 0xFFFE)
         self.output: list[str] = []          # texto que o programa escreveu pelo DOS/BIOS
         self.on_output = None                # fn(texto)
         self.on_wait_input = None            # fn(esperando: bool)
@@ -416,9 +420,69 @@ class Machine:
             raise ValueError(f"programa .COM grande demais ({len(data)} bytes; o limite e 65278)")
         cpu = self.cpu
         psp = PSP_SEG << 4
-        self.mem[psp:psp + 0x100] = bytes(0x100)
+        self._setup_psp(args, name)
         self.mem[psp + 0x100:psp + 0x100 + len(data)] = data
         self.program_size = len(data)
+        self.is_exe = False
+        for k in range(4):
+            cpu.s[k] = PSP_SEG
+        cpu.ip = 0x100
+        cpu.r[:] = [0, 0x00FF, PSP_SEG, 0, 0xFFFE, 0x091C, 0x0100, 0xFFFE]   # AX CX DX BX SP BP SI DI (valores iniciais tipicos)
+        cpu.ww(PSP_SEG, 0xFFFE, 0)
+        cpu.flags = 0x0202
+        self.stack_top = (PSP_SEG, 0xFFFE)
+        self.exited = False
+        self.exit_code = None
+
+    def load_exe(self, data: bytes, args: str = "", name: str = "PROG.EXE") -> None:
+        """Programa MZ (X7): imagem em PSP+10h, relocacoes somadas ao segmento de carga, CS:IP e SS:SP do
+        cabecalho, DS = ES = PSP (o programa carrega o proprio segmento de dados)."""
+        from asmdbg.dos.omf import OmfError, parse_mz
+
+        try:
+            h = parse_mz(data)
+        except OmfError as e:
+            raise ValueError(str(e)) from None
+        image = data[h["cparhdr"] * 16:h["size"]]
+        load = PSP_SEG + 0x10
+        paras = (len(image) + 15) // 16 + h["minalloc"]
+        if load + paras > MEM_TOP:
+            raise ValueError(f"programa .EXE grande demais para a memoria convencional ({paras * 16} bytes)")
+        cpu = self.cpu
+        self._setup_psp(args, name)
+        base = load << 4
+        self.mem[base:base + len(image)] = image
+        self.mem[base + len(image):base + paras * 16] = bytes(paras * 16 - len(image))
+        for seg, off in h["relocs"]:
+            lin = ((load + seg) << 4) + off
+            w = (self.mem[lin] | self.mem[lin + 1] << 8) + load
+            self.mem[lin:lin + 2] = (w & 0xFFFF).to_bytes(2, "little")
+        self.program_size = len(image)
+        self.is_exe = True
+        self.load_segment = load
+        cpu.s[ES] = cpu.s[DS] = PSP_SEG
+        cpu.s[SS] = (load + h["ss"]) & 0xFFFF
+        cpu.s[CS] = (load + h["cs"]) & 0xFFFF
+        cpu.ip = h["ip"]
+        cpu.r[:] = [0, 0x00FF, PSP_SEG, 0, h["sp"], 0x091C, 0, 0]   # AX CX DX BX SP BP SI DI
+        cpu.flags = 0x0202
+        self.stack_top = (cpu.s[SS], h["sp"])
+        self.exited = False
+        self.exit_code = None
+
+    def load_program_file(self, path: Path, args: str = "") -> None:
+        """.COM ou .EXE: o cabecalho MZ decide (como o DOS), nao a extensao."""
+        p = Path(path)
+        data = p.read_bytes()
+        if data[:2] in (b"MZ", b"ZM"):
+            self.load_exe(data, args, p.name)
+        else:
+            self.load_com(data, args, p.name)
+
+    def _setup_psp(self, args: str, name: str) -> None:
+        cpu = self.cpu
+        psp = PSP_SEG << 4
+        self.mem[psp:psp + 0x100] = bytes(0x100)
         m = self.mem
         m[psp:psp + 2] = b"\xCD\x20"                            # INT 20h (RET para PSP:0000 termina)
         cpu.ww(PSP_SEG, 0x02, MEM_TOP)
@@ -433,14 +497,6 @@ class Machine:
         env = b"COMSPEC=C:\\COMMAND.COM\0PATH=C:\\\0\0\x01\0C:\\" + name.upper().encode("ascii", "replace") + b"\0"
         m[(ENV_SEG << 4):(ENV_SEG << 4) + len(env)] = env
         self.blocks = {PSP_SEG: MEM_TOP - PSP_SEG}
-        for k in range(4):
-            cpu.s[k] = PSP_SEG
-        cpu.ip = 0x100
-        cpu.r[:] = [0, 0x00FF, PSP_SEG, 0, 0xFFFE, 0x091C, 0x0100, 0xFFFE]   # AX CX DX BX SP BP SI DI (valores iniciais tipicos)
-        cpu.ww(PSP_SEG, 0xFFFE, 0)
-        cpu.flags = 0x0202
-        self.exited = False
-        self.exit_code = None
 
     def load_com_file(self, path: Path, args: str = "") -> None:
         p = Path(path)
@@ -737,7 +793,11 @@ class Machine:
         cpu = self.cpu
         cpu.start_cs, cpu.start_ip = cpu.s[CS], cpu.ip
         self._chain = None
-        self._native(n)
+        self._in_stub = True
+        try:
+            self._native(n)
+        finally:
+            self._in_stub = False
         ip, cs, fl = cpu.pop(), cpu.pop(), cpu.pop()
         cpu.ip, cpu.s[CS] = ip, cs
         cpu.flags = (fl & ~_ARITH & 0x0FD5) | (cpu.flags & _ARITH) | 0x0002
@@ -883,6 +943,7 @@ class Machine:
         elif n == 0x16:
             self._int16()
         elif n == 0x20:
+            self._check_cs_psp("INT 20h")
             raise _Exit(0)
         elif n == 0x1A:
             self._int1a()
@@ -929,6 +990,16 @@ class Machine:
         else:
             raise CpuFault("unsupported", f"INT {n:02X}h sem tratador: o emulador nao implementa esta interrupcao "
                                           "e o programa nao instalou um vetor para ela")
+
+    def _check_cs_psp(self, what: str) -> None:
+        """INT 20h e INT 21h/00h acham o PSP pelo CS de quem chamou: num .EXE (CS = segmento de codigo) o DOS
+        real trava ou volta para lixo. O emulador para explicando, em vez de seguir com resultado errado."""
+        cpu = self.cpu
+        # CS da instrucao INT; encadeado pelo stub, o CS de quem chamou esta no quadro da pilha
+        cs = cpu.rw(cpu.s[SS], cpu.r[SP] + 2) if self._in_stub else cpu.start_cs
+        if cs != PSP_SEG:
+            raise CpuFault("dos", f"{what} com CS = {cs:04X}h, diferente do PSP ({PSP_SEG:04X}h): essa saida so funciona "
+                                  "num .COM (ou com CS apontando para o PSP). Num .EXE termine com mov ax, 4C00h / int 21h")
 
     def _wait_us(self, us: int) -> None:
         """INT 15h/86h: espera de verdade (no relogio do programa), interrompivel pelo Pausar/Parar."""
@@ -1142,6 +1213,7 @@ class Machine:
         r = cpu.r
         ah, al = r[AX] >> 8, r[AX] & 0xFF
         if ah == 0x00:
+            self._check_cs_psp("INT 21h/00h")
             raise _Exit(0)
         if ah == 0x4C:
             raise _Exit(al)
@@ -1623,7 +1695,7 @@ class Machine:
 def run_com(path: Path, keys: str = "", args: str = "", limit: int = 10_000_000) -> tuple[Machine, RunStop]:
     """Executa um .COM ate o fim (uso em testes e na linha de comando)."""
     m = Machine(Path(path).parent, timer=False, blocking_input=False)
-    m.load_com_file(Path(path), args)
+    m.load_program_file(Path(path), args)
     if keys:
         m.feed_text(keys)
     st = m.run(limit)

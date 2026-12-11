@@ -103,9 +103,17 @@ CMake: `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`) e, conforme as opções, `inc
   compilam e rodam o .COM no emulador de DOS do próprio asmdbg (ver "Depurar programas DOS"). Erros do
   NASM vão para a aba Erros. A análise roda as regras de DOS (DOS001–DOS006: string sem `$` no INT
   21h/09h, AH não carregado, push/pop desequilibrado, programa sem saída para o DOS, segmento errado,
-  código caindo nos dados) e as que não dependem de arquitetura (montagem real com `-f bin`, includes,
+  código caindo nos dados; no .EXE também DS ainda no PSP e `ret`/`int 20h` no programa principal) e as que não dependem de arquitetura (montagem real com `-f bin`, includes,
   símbolos); as de pilha, ABI e fluxo do x86-64 ficam de fora. Só o NASM é
   necessário (o asmdbg oferece baixar só ele). F1 num `.asm` procura no NASM e na documentação do DOS.
+- `--exe` (botão Novo: Tipo "DOS .EXE"): programa MS-DOS de 16 bits no formato .EXE (MZ), com segmentos
+  separados de código, dados e pilha e vários `.asm`. O `asmdbg.toml` traz `target = "exe"`. Compilar
+  monta cada fonte de `sources` com `nasm -f obj` (em `build/obj/`) e o linker do próprio asmdbg liga os
+  objetos, na ordem de `sources`, em `build/NOME.exe`, com `build/NOME.map` ao lado (segmentos, públicos,
+  entrada e pilha). O programa começa no label `..start`; a pilha é o segmento declarado com
+  `segment NOME stack` (SS:SP no fim dele). O linker junta segmentos públicos de mesmo nome e classe,
+  aceita grupos (`group`), `global`/`extern` entre os fontes, `call far`, `seg` e ponteiros far
+  (viram relocações do MZ). O exemplo carrega DS com o segmento dos dados e imprime pelo INT 21h/09h.
 
 O primeiro Executar da UI configura (`cmake -G Ninja`), compila e roda. No Linux: `cmake -S . -B
 build-linux -G Ninja && cmake --build build-linux`.
@@ -387,10 +395,14 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   O asmdbg monta o mapa endereço ↔ linha sozinho, então breakpoints e passos por linha `.asm`
   funcionam.
 
-### Depurar programas DOS (.COM)
+### Depurar programas DOS (.COM e .EXE)
 
 - Projeto DOS .COM (`target = "com"`): Executar compila com `nasm -f bin` e roda o .COM no emulador
-  8086 nativo do asmdbg. Breakpoints na margem, passos por linha (`call` e `int` por cima com
+  8086 nativo do asmdbg. Projeto DOS .EXE (`target = "exe"`): compila com `nasm -f obj` + o linker do
+  asmdbg e carrega o MZ como o DOS (imagem logo depois do PSP, relocações somadas ao segmento de carga,
+  CS:IP e SS:SP do cabeçalho, DS = ES = PSP); breakpoints valem em todos os fontes e segmentos, e a pilha
+  de chamadas reconhece `call far`. `int 20h` ou `int 21h`/00h num .EXE (CS diferente do PSP) param com a
+  explicação, em vez de travar como no DOS real. Breakpoints na margem, passos por linha (`call` e `int` por cima com
   Passar), Sair da função, Pausar e Parar funcionam como no x86-64.
 - Registradores em 16 bits: AX…DI, SP (com SS:SP), CS/DS/ES/SS (com a base linear), IP (com CS:IP e a
   linha) e FLAGS. A coluna "Pilha · SP" mostra as words a partir de SS:SP, marcando endereços de

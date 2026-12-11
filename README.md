@@ -3,7 +3,7 @@
 <p align="center">
   <b>O depurador que entende assembly.</b><br>
   Análise estática, depuração por linha <code>.asm</code> e explicação de crashes para projetos
-  <b>NASM + C x86-64</b>, e agora também programas <b>DOS .COM</b> de 16 bits, tudo numa só janela.
+  <b>NASM + C x86-64</b>, e agora também programas <b>DOS .COM e .EXE</b> de 16 bits, tudo numa só janela.
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@ português, apontando a linha `.asm` de onde ele veio.
 
 56 regras de análise estática feitas para NASM + C: pilha e alinhamento, flags, fluxo de controle,
 convenção de chamada (Win64 e System V), protótipos C, recursos, memória, higiene, includes,
-seções e programas DOS .COM. Cada achado traz a cadeia de chamadas, a origem do problema e **como corrigir**.
+seções e programas DOS (.COM e .EXE). Cada achado traz a cadeia de chamadas, a origem do problema e **como corrigir**.
 
 ![Análise estática: STK001, call com RSP desalinhado, com a cadeia GameLoop → Step → Render](docs/screenshots/analise-estatica.png)
 
@@ -49,9 +49,10 @@ assembly sem frame pointer.
 Quando o programa cai, o asmdbg diz qual instrução falhou, por quê (ex.: `movaps` exige 16 bytes e
 o endereço está 8 mod 16), qual `call` desalinhou a pilha e se a análise estática já tinha avisado.
 
-### 🕹️ Programas DOS .COM no emulador 8086 nativo
+### 🕹️ Programas DOS .COM e .EXE no emulador 8086 nativo
 
-O emulador 8086/80186 nativo do asmdbg roda e depura programas `.COM` de 16 bits: registradores AX…DI,
+O emulador 8086/80186 nativo do asmdbg roda e depura programas `.COM` e `.EXE` de 16 bits (o .EXE com
+segmentos de código, dados e pilha, ligado pelo linker do próprio asmdbg a partir do `nasm -f obj`): registradores AX…DI,
 segmentos e FLAGS, pilha SS:SP, endereços `CS:offset`, e a janela **Tela DOS** com o modo texto
 80x25 em 16 cores ou o modo 13h (320x200, 256 cores). O que você digita nela vai direto para o
 teclado do programa.
@@ -77,7 +78,7 @@ abre a página certa, inclusive em `int 21h`.
 
 O instalador não pede nada: o compilador (MinGW-w64 GCC), o GDB, o CMake, o Ninja e o NASM são
 baixados na primeira compilação, com versão e SHA256 fixos. Crie um projeto pelo botão **Novo**
-(NASM + C com CMake para Windows e/ou Linux, ou DOS .COM) e aperte F5.
+(NASM + C com CMake para Windows e/ou Linux, ou DOS .COM/.EXE) e aperte F5.
 
 ## Recursos
 

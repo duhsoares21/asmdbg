@@ -1,4 +1,4 @@
-"""Mapa endereco <-> linha do .asm de um programa .COM (nasm -f bin).
+"""Mapa endereco <-> linha do .asm de um programa DOS: .COM (nasm -f bin) e .EXE (nasm -f obj + linker).
 
 O texto do ``nasm -E`` (cada linha ligada ao fonte original) e montado de novo com listagem
 (-l) e um ``[map all]`` no fim: a listagem da o offset de cada linha dentro da secao e o map da
@@ -80,6 +80,95 @@ class ComSourceMap(SourceMap):
             if best < a <= addr and not n.startswith(".."):
                 best, name = a, n
         return name
+
+
+_SEG_FIX = re.compile(r"\[ssss\]")
+
+
+class ExeSourceMap(SourceMap):
+    """SourceMap de um .EXE (X7): cada unidade e montada de novo (texto do nasm -E, -f obj, listagem) e os
+    objetos sao ligados pelo mesmo linker do build, na mesma ordem: a base de cada (unidade, segmento) e
+    a contribuicao dele na imagem, carregada em PSP+10h."""
+
+    def __init__(self, tables: list[SymbolTable], workdir: Path | None = None, load_segment: int = PSP_SEG + 0x10):
+        from asmdbg.dos.omf import link, read_obj
+
+        modules = []
+        self.units = []
+        listings = []
+        with tempfile.TemporaryDirectory(dir=workdir) as tmp:
+            t = Path(tmp)
+            for i, table in enumerate(tables):
+                pp = table.parsed.pp
+                unit = pp.unit
+                src, lst, obj = t / f"u{i}.asm", t / f"u{i}.lst", t / f"u{i}.obj"
+                src.write_text("\n".join(ln.text for ln in pp.lines) + "\n", encoding="utf-8")
+                r = subprocess.run([unit.nasm, "-f", "obj", "-l", str(lst), "-o", str(obj), str(src)],
+                                   cwd=unit.cwd, capture_output=True)
+                if r.returncode != 0:
+                    raise RuntimeError("nasm (listagem) falhou: " + r.stderr.decode("utf-8", "replace"))
+                text = _SEG_FIX.sub("[0000]", lst.read_text(encoding="utf-8", errors="replace"))
+                listing = parse_listing(text)
+                listings.append(listing)
+                modules.append(read_obj(obj.read_bytes(), str(unit.source)))
+                um = UnitMap(i)
+                um.lines = code_lines(i, table, listing)
+                self.units.append(um)
+        self.link = link(modules)
+        base = load_segment << 4
+        self.load_segment = load_segment
+        self.bases = {(i, sec): base + lin for (i, sec), lin in self.link.contribs.items()}
+        self.symbols = {n: base + (fr << 4) + off for n, (fr, off) in self.link.publics.items()}
+        for i, table in enumerate(tables):
+            self._labels(i, table, listings[i], base)
+        self._addrs = []
+        self._lines = []
+        self.reindex()
+
+    def _labels(self, i: int, table: SymbolTable, listing: dict[int, tuple[int, int]], base: int) -> None:
+        """Endereco de cada label: offset calculado (dados) ou o da primeira linha emitida depois dele."""
+        line_of: dict[int, int] = {}
+        k = 0
+        for n, ln in enumerate(table.parsed.pp.lines, 1):
+            if ln.text.strip():
+                line_of[k] = n
+                k += 1
+        for name, sym in table.symbols.items():
+            if sym.kind != "label" or sym.section is None:
+                continue
+            b = self.bases.get((i, sym.section))
+            if b is None:
+                continue
+            off = sym.value
+            if off is None:
+                for j in range(sym.index, len(table.statements)):
+                    if table.placement[j][0] != sym.section:
+                        continue
+                    n = line_of.get(j)
+                    if n is not None and n in listing:
+                        off = listing[n][0]
+                        break
+            if off is not None:
+                self.symbols.setdefault(name, b + off)
+
+    def symbol_address(self, name: str) -> int | None:
+        return self.symbols.get(name)
+
+    def symbol_at(self, addr: int) -> str | None:
+        best, name = -1, None
+        for n, a in self.symbols.items():
+            if best < a <= addr and not n.startswith(".."):
+                best, name = a, n
+        return name
+
+
+def dos_source_map(cfg: ProjectConfig, workdir: Path | None = None):
+    """(mapa, tabelas) do programa DOS do projeto: .COM (so sources[0]) ou .EXE (todas as unidades)."""
+    if cfg.is_exe:
+        tables = [load_unit(u) for u in load_units(cfg)]
+        return ExeSourceMap(tables, workdir), tables
+    smap, table = com_source_map(cfg, workdir)
+    return smap, [table]
 
 
 def com_source_map(cfg: ProjectConfig, workdir: Path | None = None) -> tuple[ComSourceMap, SymbolTable]:

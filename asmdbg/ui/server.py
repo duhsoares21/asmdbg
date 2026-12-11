@@ -181,10 +181,10 @@ class Server:
     def _project_info(self, info: dict) -> dict:
         files: list[str] = []
         functions = []
-        if self.config is not None and self.config.is_com:
+        if self.config is not None and self.config.is_dos:
             from asmdbg.toolchain.combuild import com_output
 
-            info["target"] = "com"
+            info["target"] = self.config.target
             info["output"] = str(com_output(self.config)) if self.config.sources else None
             # DOS .COM: roda no emulador do asmdbg (asmdbg/dos); o programa e a saida do build
             self.program = com_output(self.config) if self.config.sources else None
@@ -400,7 +400,7 @@ class Server:
 
     # ------------------------------------------------------------ sessao
     def _is_com(self) -> bool:
-        return self.config is not None and self.config.is_com
+        return self.config is not None and self.config.is_dos
 
     def _dos(self):
         """Sessao DOS ativa (None se a sessao for do gdb)."""
