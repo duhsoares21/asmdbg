@@ -130,5 +130,17 @@ RULES: dict[str, Rule] = {
              "Escreva section .data (ou .rdata para constantes, .bss para res*) logo antes dos dados; se eles vêm de um .inc, coloque a diretiva dentro do próprio .inc, para não depender da seção ativa no ponto do %include."),
         Rule("BLD001", "o NASM não monta a unidade com as flags do build", _E, "S1",
              "Corrija o erro apontado; se o NASM caiu sem mensagem só com -g/-F (debug), deixe a .text como única seção executável da unidade (SEC001) ou tire dela os dados que vêm de include (SEC002)."),
+        Rule("DOS001", "string do INT 21h/09h sem '$'", _E, "X5",
+             "Termine a string com \"$\" (ex.: db \"Ola\", 13, 10, \"$\"); para imprimir um '$' use a função 02h caractere a caractere ou a 40h com o tamanho."),
+        Rule("DOS002", "INT 21h sem a função carregada em AH", _E, "X5",
+             "Carregue a função em AH (mov ah, NNh) logo antes de cada int 21h; o valor que estava em AH foi trocado pelo resultado da instrução ou interrupção anterior."),
+        Rule("DOS003", "push/pop desequilibrado antes do ret", _E, "X5",
+             "Faça cada push ter o pop correspondente em todos os caminhos antes do ret (ou da junção); com pilha a mais, o ret volta para o valor empilhado e não para quem chamou."),
+        Rule("DOS004", "programa .COM termina sem INT 21h/4Ch ou INT 20h", _E, "X5",
+             "Termine o programa principal com mov ax, 4C00h / int 21h (ou int 20h, ou ret com a pilha do início) antes dos dados e das sub-rotinas."),
+        Rule("DOS005", "variável acessada com segmento que não é o do programa", _E, "X5",
+             "Restaure o segmento antes de acessar as variáveis do programa (push ds / pop ds em volta do trecho, ou push cs / pop ds), ou use o prefixo cs: no acesso."),
+        Rule("DOS006", "execução cai nos dados", _E, "X5",
+             "Termine a rotina com ret ou jmp antes dos dados e corrija o salto que aponta para um label de dados."),
     )
 }

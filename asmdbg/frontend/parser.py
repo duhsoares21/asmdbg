@@ -175,7 +175,7 @@ RES_SIZES = {"resb": 1, "resw": 2, "resd": 4, "resq": 8, "rest": 10, "reso": 16,
 SIZE_KEYWORDS = {"byte": 1, "word": 2, "dword": 4, "qword": 8, "tword": 10, "oword": 16, "yword": 32, "zword": 64}
 DIRECTIVES = {"section", "segment", "global", "extern", "common", "static", "required", "bits", "use16",
               "use32", "use64", "default", "absolute", "cpu", "float", "org", "warning", "sectalign",
-              "list", "map", "debug", "gprefix", "gpostfix", "lprefix", "lpostfix"}
+              "list", "map", "debug", "gprefix", "gpostfix", "lprefix", "lpostfix", "group", "uppercase"}
 
 
 # ------------------------------------------------------------------ statements

@@ -1,0 +1,16 @@
+id = "DOS005"
+title = "variável acessada com segmento que não é o do programa"
+origin = """Sintetico (X5): DS apontado para a memoria de video e variavel do programa acessada antes de restaurar."""
+notes = """Com DS = B800h, [contador] e o offset de contador dentro da tela; com ES = A000h, [es:cor] le a memoria
+do modo 13h."""
+
+[project]
+target = "com"
+format = "bin"
+entry_points = ["start"]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

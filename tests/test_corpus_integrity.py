@@ -55,6 +55,10 @@ NASM = shutil.which("nasm")
 @pytest.mark.parametrize("variant", VARIANTS, ids=str)
 def test_assembles(variant, fmt, tmp_path):
     cfg = variant.config()
+    if cfg.is_com:   # DOS .COM (X5): imagem crua de 16 bits, so monta com -f bin
+        if fmt != "win64":
+            pytest.skip("DOS .COM: montado uma vez, com -f bin")
+        fmt = "bin"
     for src in cfg.sources:
         cmd = [NASM, "-f", fmt, "-o", str(tmp_path / (src.stem + ".o"))]
         cmd += [f"-D{d}" for d in cfg.defines]

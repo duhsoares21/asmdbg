@@ -234,6 +234,8 @@ def _check_unit(unit: NasmUnit, out_dir: Path) -> list[str]:
 @pytest.mark.parametrize("fmt", ["win64", "elf64"])
 @pytest.mark.parametrize("variant", all_variants(), ids=str)
 def test_corpus_symbols_match_object(variant, fmt, tmp_path):
+    if variant.config().is_dos:
+        pytest.skip("programa DOS de 16 bits (org/-f bin): nao monta como objeto win64/elf64")
     for unit in load_units(variant.config()):
         u = copy.copy(unit)
         u.format = fmt

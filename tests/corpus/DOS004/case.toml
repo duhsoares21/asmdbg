@@ -1,0 +1,18 @@
+id = "DOS004"
+title = "programa .COM termina sem INT 21h/4Ch ou INT 20h"
+origin = """Sintetico (X5): o programa principal termina sem chamar a saida do DOS."""
+notes = """Na variante bad a execucao cai na sub-rotina seguinte; em bad_dados cai na string."""
+
+[project]
+target = "com"
+format = "bin"
+entry_points = ["start"]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.bad_dados]
+files = ["bad_dados.asm"]
+
+[variants.good]
+files = ["good.asm"]

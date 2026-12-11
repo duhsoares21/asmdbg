@@ -1,0 +1,16 @@
+id = "DOS002"
+title = "INT 21h sem a função carregada em AH"
+origin = """Sintetico (X5): AH reaproveitado depois de uma interrupcao que devolve o resultado em AX."""
+notes = """O int 16h devolve a tecla em AX (AH = scancode) e o int 21h/3Dh devolve o handle em AX: o int 21h
+seguinte roda a funcao errada."""
+
+[project]
+target = "com"
+format = "bin"
+entry_points = ["start"]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

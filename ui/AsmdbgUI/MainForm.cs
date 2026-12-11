@@ -80,7 +80,7 @@ public sealed partial class MainForm : Form
     private sealed record SearchHit(string Path, int Line, int Col, int Length, int VisualCol, int VisualLength);
     private readonly BarButton _btnBuildType;
     private string _buildType = "Debug";
-    private readonly BarButton _btnRun, _btnRestart, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish, _btnRebuild;
+    private readonly BarButton _btnRun, _btnRestart, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish, _btnRebuild, _btnBack, _btnBackCont;
 
     public MainForm(string[] args)
     {
@@ -120,6 +120,8 @@ public sealed partial class MainForm : Form
         _btnFinish = B("↑", "Sair", "Sair da função / step out (Shift+F11)", () => Exec("finish"), "⇧F11", 4);
         _btnStepI = B("⇣", "Instr", "Uma instrução, entrando em calls (F7)", () => Exec("stepi"), "F7", 3);
         _btnNextI = B("⇢", "Instr →", "Uma instrução, sem entrar em calls (F8)", () => Exec("nexti"), "F8", 0);
+        _btnBack = B("↶", "Voltar", "Voltar no tempo uma linha (programas DOS: o emulador guarda as últimas instruções) (Shift+F10); Shift+F7 volta uma instrução", () => Back("line"), "⇧F10", 2);
+        _btnBackCont = B("⏮", "Voltar até", "Voltar até o breakpoint anterior ou até a instrução que escreveu por último num watchpoint (programas DOS) (Ctrl+Shift+F5)", () => Back("cont"), "", 0);
         var alignBtn = B("⌖", "Alinhamento", "Verificar alinhamento: executa com breakpoints silenciosos conferindo RSP mod 16 em cada função e call externo", RunAlignCheck, "", 3);
         var attach = B("⎆", "Anexar", "Anexar a um processo em execução (PID)", AttachDialog, "", 1);
         var regMap = B("▦", "Registradores", "Mapa interativo dos registradores x86-64: aliases, larguras, bits, ABI e o valor atual de cada um", OpenRegisterMap, "", 2);
@@ -129,7 +131,7 @@ public sealed partial class MainForm : Form
         _top.SetGroups([
             [home, newProj, open, openExe, check, save, _btnRebuild],
             [_btnRun, runNoDbg, _btnRestart, _btnPause, _btnStop, runCfg, _btnBuildType],
-            [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI],
+            [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI, _btnBack, _btnBackCont],
             [alignBtn, attach, regMap, dosBtn, toolsBtn, docsBtn],
         ]);
         _top.ButtonClicked += async b => await Guard(b.Action);
@@ -216,6 +218,8 @@ public sealed partial class MainForm : Form
         _stack.AddColumn("Observação", 300, flex: true);
         _bottomTabs.Add("Pilha (memória)", _stack);
         _tabMemory = _bottomTabs.Add("Memória", BuildMemoryTab());
+        _tabDos = _bottomTabs.Add("DOS", BuildDosDebugTab());
+        _tabDos.Tip = "Programas DOS: histórico de instruções (voltar no tempo), watchpoints de escrita/leitura e breakpoints de interrupção";
         _bottomTabs.Add("Console gdb", BuildConsoleTab());
         _tabSearch = _bottomTabs.Add("Busca", BuildSearchTab());
         _tabSearch.Tip = "Buscar no projeto (Ctrl+Shift+F); Enter ou duplo clique no resultado abre o arquivo";
@@ -289,11 +293,13 @@ public sealed partial class MainForm : Form
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Panel, Padding = new Padding(Theme.S(8), Theme.S(6), Theme.S(8), Theme.S(2)), WrapContents = false };
         var memRead = new NeonButton("◎", "Ler");
         var memWatch = new NeonButton("⌖", "Watchpoint (escrita)");
+        var memWatchR = new NeonButton("◉", "Leitura");
         memRead.Click += async (_, _) => await Guard(ReadMemory);
-        memWatch.Click += async (_, _) => await Guard(WatchSymbol);
+        memWatch.Click += async (_, _) => await Guard(() => WatchSymbol("write"));
+        memWatchR.Click += async (_, _) => await Guard(() => WatchSymbol("read"));
         _memAddr.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await Guard(ReadMemory); } };
         bar.Controls.AddRange([new Label { Text = "Símbolo (ex.: orbs@OrbDefinition), endereço ou expressão:", AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall, Margin = new Padding(Theme.S(3), Theme.S(9), Theme.S(6), 0) },
-            new Field(_memAddr, Theme.S(320)), memRead, memWatch]);
+            new Field(_memAddr, Theme.S(320)), memRead, memWatch, memWatchR]);
         var body = Padded(_memory);
         body.Dock = DockStyle.Fill;
         host.Controls.Add(body);
@@ -559,6 +565,7 @@ public sealed partial class MainForm : Form
         _btnPause.Enabled = _busy;
         _btnStop.Enabled = _stopped || _busy;
         foreach (var b in new[] { _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish }) b.Enabled = has && (_stopped || _program != null);
+        _btnBack.Enabled = _btnBackCont.Enabled = has && _stopped && IsComProject;
         _top.Refresh(relayout: true);
     }
 
@@ -677,6 +684,9 @@ public sealed partial class MainForm : Form
                 break;
             case "log":
                 Log(ev["text"]?.GetValue<string>() ?? "");
+                break;
+            case "dos_speaker":
+                _dosScreen?.SetSpeaker(ev["freq"]?.GetValue<int>() ?? 0);
                 break;
             case "program_exited" when ev["dos"]?.GetValue<bool>() == true:
                 OnDosProgramExited(ev);
@@ -845,7 +855,8 @@ public sealed partial class MainForm : Form
         _bpIds.Clear();
         _project.SetRoot(_root ?? (_program != null ? Path.GetDirectoryName(_program) : null));
         ApplyProjectInfo(res);
-        SetState(IsComProject ? "projeto DOS .COM: Executar compila (nasm -f bin) e roda no emulador de DOS" : _program != null ? "pronto" : "projeto aberto (escolha o executável)");
+        SetState(IsComProject ? (_target == "exe" ? "projeto DOS .EXE: Executar compila (nasm -f obj + linker) e roda no emulador de DOS"
+            : "projeto DOS .COM: Executar compila (nasm -f bin) e roda no emulador de DOS") : _program != null ? "pronto" : "projeto aberto (escolha o executável)");
         _stopped = false;
         SetRun(RunState.None);
         _statusView.Set(right: (IsComProject ? "emulador 8086 · " : "gdb/mi · ") + (_root != null ? Path.GetFileName(_root) : Path.GetFileName(_program ?? "")));
@@ -1156,8 +1167,9 @@ public sealed partial class MainForm : Form
     /// <summary>Projeto com CMakeLists.txt na raiz: o asmdbg configura e compila com o provedor de ferramentas.</summary>
     private bool IsCMakeProject => _root != null && !IsComProject && File.Exists(Path.Combine(_root, "CMakeLists.txt"));
 
-    /// <summary>Projeto DOS .COM (target = "com" no asmdbg.toml): nasm -f bin e o emulador de DOS do asmdbg.</summary>
-    private bool IsComProject => _target == "com";
+    /// <summary>Projeto DOS (target = "com" ou "exe" no asmdbg.toml): nasm (-f bin, ou -f obj + linker do asmdbg
+    /// no .EXE) e o emulador de DOS do asmdbg.</summary>
+    private bool IsComProject => _target is "com" or "exe";
     private string? _target, _comOutput;
 
     /// <summary>Executar/Sem depurar/Compilar num projeto DOS .COM: monta o .COM ('asmdbg tools build');
@@ -1573,6 +1585,7 @@ public sealed partial class MainForm : Form
             await StopSessionForBuild();
             if (!await BuildComAsync(clean: false)) return;
             ShowDosScreen();
+            await ApplyDosSpeed();
             await _backend.Call("run_nodebug");
             Log($"[programa] {Path.GetFileName(_program)} no emulador de DOS (sem depurar)");
             SetState("executando sem depurador (Tela DOS)…");
@@ -1699,6 +1712,7 @@ public sealed partial class MainForm : Form
         if (IsComProject)
         {
             if (cmd == "run" || _dosScreen == null || _dosScreen.IsDisposed) ShowDosScreen();
+            if (cmd == "run") await ApplyDosSpeed();
             _dosScreen?.SetState("executando");
             StartDosPolling();
         }
@@ -1749,6 +1763,12 @@ public sealed partial class MainForm : Form
             "watchpoint-trigger" => "watchpoint disparou",
             _ => "parado: " + reason,
         };
+        // X4 (DOS): voltar no tempo, breakpoint de INT e watchpoint dizem o que aconteceu
+        if (res["reverse"] != null)
+            what = reason switch { "watchpoint-trigger" => "voltou até a última escrita", "breakpoint-hit" => "voltou até o breakpoint", _ => "voltou no tempo" };
+        else if (res["intbreak"] is JsonObject ib) what = "parado antes do " + ib["text"]?.GetValue<string>();
+        if ((res["watch"] != null || res["intbreak"] != null || res["reverse"] != null) && res["meaning"] is JsonNode mn)
+            Log("[asmdbg] " + mn.GetValue<string>());
         SetState(what);
         if (IsComProject) _dosScreen?.SetState(what);
         // SIGINT/SIGTRAP do Pausar nao sao crash: vale o "crashed" do backend
@@ -1767,6 +1787,8 @@ public sealed partial class MainForm : Form
             _shell.Glitch();
             _toast.Show("CRASH DETECTADO · VER EXPLICAÇÃO", 2200);
         }
+        else if (res["reverse"] != null) _toast.Show($"VOLTOU · {LocationText()}");
+        else if (res["intbreak"] is JsonObject ib2) _toast.Show($"{ib2["text"]?.GetValue<string>()?.ToUpperInvariant()} · {LocationText()}");
         else if (reason == "breakpoint-hit") _toast.Show($"BREAKPOINT · {LocationText()}");
         else if (reason == "watchpoint-trigger") _toast.Show($"WATCHPOINT · {LocationText()}");
         else if (reason == "function-finished") _toast.Show($"SAIU DA FUNÇÃO · {LocationText()}");
@@ -2059,15 +2081,16 @@ public sealed partial class MainForm : Form
         }
     }
 
-    private async Task WatchSymbol()
+    private async Task WatchSymbol(string kind)
     {
         if (_backend == null || string.IsNullOrWhiteSpace(_memAddr.Text)) return;
         string q = _memAddr.Text.Trim();
         string? field = null;
         int dot = q.IndexOf(':');
         if (dot > 0) { field = q[(dot + 1)..]; q = q[..dot]; }
-        var res = await _backend.Call("watch", new { symbol = q, field }) as JsonObject;
+        var res = await _backend.Call("watch", new { symbol = q, field, kind }) as JsonObject;
         Log($"watchpoint {res?["number"]}: {res?["expr"]}");
+        if (IsComProject) await RefreshDosDebug();
     }
 
     private async Task ConsoleCommand()
@@ -2188,6 +2211,9 @@ public sealed partial class MainForm : Form
         Func<Task>? act = e.KeyCode switch
         {
             Keys.S when e.Control => SaveCurrentFile,
+            Keys.F5 when e.Control && e.Shift => () => Back("cont"),
+            Keys.F10 when e.Shift => () => Back("line"),
+            Keys.F7 when e.Shift => () => Back("stepi"),
             Keys.F5 when e.Control => RunNoDebug,
             Keys.F5 when e.Shift => () => Exec("kill"),
             Keys.F5 => () => _stopped ? Exec("cont") : RunWithBuild(),

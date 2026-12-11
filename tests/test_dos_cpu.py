@@ -373,10 +373,11 @@ handler:
 
 @needs_nasm
 def test_unsupported_instructions_explain(tmp_path):
-    m, st = _run(tmp_path, "cpu 386\nmovzx ax, bl\nret\n")
-    assert st.reason == "fault" and st.kind == "unsupported" and "386" in st.message and m.cpu.ip == 0x100
-    m, st = _run(tmp_path, "mov eax, 1\nret\n")
-    assert st.reason == "fault" and "32 bits" in st.message
+    # X8: 386 em modo real roda; o que fica de fora e 486+ e instrucao de sistema
+    m, st = _run(tmp_path, "cpu 486\nbswap eax\nret\n")
+    assert st.reason == "fault" and st.kind == "unsupported" and "486" in st.message and m.cpu.ip == 0x100
+    m, st = _run(tmp_path, "cpu 386\nlgdt [0]\nret\n")
+    assert st.reason == "fault" and st.kind == "unsupported" and "modo real" in st.message
     m, st = _run(tmp_path, "fld1\nret\n")
     assert st.reason == "fault" and "x87" in st.message
     m, st = _run(tmp_path, "mov ah, 4Bh\nint 21h\nret\n")
@@ -686,8 +687,9 @@ def test_registers_view_and_flags_after_popf():
     m.load_com(bytes((0x68, 0xFF, 0xFF, 0x9D, 0xC3)))   # push 0FFFFh / popf / ret
     m.run(limit=2)
     regs = m.registers()
-    assert regs["flags"] == 0x0FD7 and regs["ip"] == 0x104
-    assert set(regs) == {"ax", "bx", "cx", "dx", "si", "di", "bp", "sp", "cs", "ds", "es", "ss", "ip", "flags"}
+    assert regs["flags"] == 0x7FD7 and regs["ip"] == 0x104      # 386: IOPL/NT gravaveis no modo real
+    assert set(regs) == {"ax", "bx", "cx", "dx", "si", "di", "bp", "sp", "cs", "ds", "es", "ss", "ip", "flags",
+                         "fs", "gs", "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp"}
     assert regs["sp"] == 0xFFFE and m.cpu.s[DS] == m.cpu.s[ES] == PSP_SEG
     assert m.cpu.r[SI] == 0x100 and m.cpu.r[DI] == 0xFFFE and m.cpu.r[CX] == 0xFF and m.cpu.r[DX] == PSP_SEG
     assert m.cpu.s[SS] == PSP_SEG

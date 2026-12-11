@@ -10,7 +10,7 @@ namespace AsmdbgSetup;
 public static class Installer
 {
     public const string AppName = "asmdbg";
-    public const string Version = "0.3.0";
+    public const string Version = "0.4.0";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\asmdbg";
 
     public static string DefaultDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "asmdbg");

@@ -3,13 +3,14 @@
 <p align="center">
   <b>O depurador que entende assembly.</b><br>
   Análise estática, depuração por linha <code>.asm</code> e explicação de crashes para projetos
-  <b>NASM + C x86-64</b>, e agora também programas <b>DOS .COM</b> de 16 bits, tudo numa só janela.
+  <b>NASM + C x86-64</b>, e agora também programas <b>DOS .COM e .EXE</b> de 16 bits, tudo numa só janela.
 </p>
 
 <p align="center">
   <a href="https://github.com/duhsoares21/asmdbg/releases/latest"><b>⬇ Baixar para Windows</b></a>
   &nbsp;·&nbsp; <a href="docs/GUIA.md">Guia completo</a>
-  &nbsp;·&nbsp; <a href="docs/REGRAS.md">As 50 regras</a>
+  &nbsp;·&nbsp; <a href="docs/REGRAS.md">As 56 regras</a>
+  &nbsp;·&nbsp; <a href="docs/LINKER.md">Manual do linker</a>
 </p>
 
 ![Depuração de um crash: a linha que falhou, registradores, pilha de chamadas atravessando asm e a explicação](docs/screenshots/depuracao-crash.png)
@@ -31,9 +32,9 @@ português, apontando a linha `.asm` de onde ele veio.
 
 ### 🔍 Acha o bug antes de você executar
 
-50 regras de análise estática feitas para NASM + C: pilha e alinhamento, flags, fluxo de controle,
-convenção de chamada (Win64 e System V), protótipos C, recursos, memória, higiene, includes e
-seções. Cada achado traz a cadeia de chamadas, a origem do problema e **como corrigir**.
+56 regras de análise estática feitas para NASM + C: pilha e alinhamento, flags, fluxo de controle,
+convenção de chamada (Win64 e System V), protótipos C, recursos, memória, higiene, includes,
+seções e programas DOS (.COM e .EXE). Cada achado traz a cadeia de chamadas, a origem do problema e **como corrigir**.
 
 ![Análise estática: STK001, call com RSP desalinhado, com a cadeia GameLoop → Step → Render](docs/screenshots/analise-estatica.png)
 
@@ -49,12 +50,22 @@ assembly sem frame pointer.
 Quando o programa cai, o asmdbg diz qual instrução falhou, por quê (ex.: `movaps` exige 16 bytes e
 o endereço está 8 mod 16), qual `call` desalinhou a pilha e se a análise estática já tinha avisado.
 
-### 🕹️ Programas DOS .COM no emulador 8086 nativo
+### 🕹️ Programas DOS .COM e .EXE no emulador 8086 nativo
 
-O emulador 8086/80186 nativo do asmdbg roda e depura programas `.COM` de 16 bits: registradores AX…DI,
+O emulador 8086/80186/386 (modo real) nativo do asmdbg roda e depura programas `.COM` e `.EXE` de 16 bits (o .EXE com
+segmentos de código, dados e pilha, ligado pelo linker do próprio asmdbg a partir do `nasm -f obj`): registradores AX…DI,
 segmentos e FLAGS, pilha SS:SP, endereços `CS:offset`, e a janela **Tela DOS** com o modo texto
 80x25 em 16 cores ou o modo 13h (320x200, 256 cores). O que você digita nela vai direto para o
 teclado do programa.
+
+O linker de .EXE também roda sozinho (`asmdbg link a.obj b.obj -o prog.exe`, `asmdbg link --info`):
+diretivas aceitas, ordem dos segmentos, grupos, `common`, mapa, mensagens e limites estão no
+**[manual do linker](docs/LINKER.md)**.
+
+Como o emulador é do próprio asmdbg, dá para **voltar no tempo**: desfazer linha por linha ou voltar
+até a instrução que escreveu por último numa variável. Também há watchpoints de escrita e de leitura
+(que pegam até o que o BIOS e o DOS escrevem), breakpoint numa interrupção (`INT 21h` com AH=09h, por
+exemplo) e o histórico das últimas instruções executadas.
 
 | Registradores de 16 bits e pilha SS:SP | Modo texto | Modo 13h |
 |---|---|---|
@@ -72,16 +83,17 @@ abre a página certa, inclusive em `int 21h`.
 
 O instalador não pede nada: o compilador (MinGW-w64 GCC), o GDB, o CMake, o Ninja e o NASM são
 baixados na primeira compilação, com versão e SHA256 fixos. Crie um projeto pelo botão **Novo**
-(NASM + C com CMake para Windows e/ou Linux, ou DOS .COM) e aperte F5.
+(NASM + C com CMake para Windows e/ou Linux, ou DOS .COM/.EXE) e aperte F5.
 
 ## Recursos
 
 - Editor com realce de NASM e C, ir para a definição (F12), usos (Shift+F12) e navegação entre `.asm` e `.c`
-- Análise estática com 50 regras, supressões por projeto e relatórios em texto, JSON e SARIF (CI, VS Code, CLion)
+- Análise estática com 56 regras, supressões por projeto e relatórios em texto, JSON e SARIF (CI, VS Code, CLion)
 - Depuração com gdb/MI: breakpoints em linhas `.asm`, passos por linha e por instrução, anexar a um processo já rodando
 - Explicação de crash com instrução, alinhamento, cadeia de chamadas, origem do ponteiro e DLLs carregadas
 - Verificação de alinhamento da pilha em tempo de execução
-- Emulador DOS (8086/80186, INT 21h, INT 10h, INT 16h, timer, DAC do VGA) com depuração completa
+- Emulador DOS (8086/80186 e 386 em modo real, INT 21h, INT 10h, INT 16h, timer, DAC do VGA) com depuração completa,
+  voltar no tempo, watchpoints e breakpoints de interrupção
 - Visual synthwave próprio, com animações que podem ser desligadas
 - Linha de comando: `asmdbg check`, `asmdbg run`, `asmdbg new`, `asmdbg tools`, `asmdbg docs`
 

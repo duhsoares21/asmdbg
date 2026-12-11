@@ -92,4 +92,65 @@ internal static partial class Program
         tower.SetCells([new StackTower.Cell(0, 0x0108, "retorno para main.asm:8 (call x)", "", false)]);
         if (tower.SpName != "sp") throw new Exception("SpName");
     }
+
+    /// <summary>X6: fonte 8x16 desenhada em bitmap (celula 8x16, cores do CGA, cursor nas linhas 14-15).</summary>
+    private static void TestDosBitmapFontRender()
+    {
+        var font = new byte[4096];
+        for (int y = 0; y < 16; y++) font[0x41 * 16 + y] = 0x81;           // 'A' de teste: colunas 0 e 7
+        var cells = new byte[2 * 2 * 2];
+        cells[0] = 0x41; cells[1] = 0x1E;                                     // amarelo sobre azul
+        cells[2] = 0x20; cells[3] = 0x07;
+        cells[6] = 0x20; cells[7] = 0x07;                                     // celula do cursor: cinza sobre preto
+        using var bmp = DosScreenView.RenderText(cells, 2, 2, font, 1, 1, cursor: true);
+        if (bmp.Width != 16 || bmp.Height != 32) throw new Exception($"tamanho {bmp.Width}x{bmp.Height}");
+        if (bmp.GetPixel(0, 3).ToArgb() != DosScreenView.Cga[14].ToArgb()) throw new Exception("primeiro plano");
+        if (bmp.GetPixel(3, 3).ToArgb() != DosScreenView.Cga[1].ToArgb()) throw new Exception("fundo");
+        if (bmp.GetPixel(10, 16 + 15).ToArgb() != DosScreenView.Cga[7].ToArgb()) throw new Exception("cursor");
+        if (bmp.GetPixel(10, 16 + 5).ToArgb() != DosScreenView.Cga[0].ToArgb()) throw new Exception("celula vazia");
+        using var form = new DosScreenForm((_, _) => Task.CompletedTask);
+        form.View.SetFont(font);
+        if (!form.View.BitmapFont) throw new Exception("SetFont");
+        form.View.SetFont(new byte[10]);
+        if (form.View.BitmapFont) throw new Exception("fonte invalida aceita");
+    }
+
+    /// <summary>X6: teclas de hardware pelo WM_KEYDOWN/WM_KEYUP (scancode e E0h), soltas ao perder o foco;
+    /// velocidade escolhida vai para o servidor e fica salva.</summary>
+    private static void TestDosHardwareKeysAndSpeed()
+    {
+        var hw = new List<(int, bool, bool)>();
+        var speeds = new List<int>();
+        using var form = new DosScreenForm((_, _) => Task.CompletedTask,
+            (scan, down, ext) => { hw.Add((scan, down, ext)); return Task.CompletedTask; },
+            pct => { speeds.Add(pct); return Task.CompletedTask; });
+        Message Key(int msg, int scan, bool ext) => Message.Create(IntPtr.Zero, msg, IntPtr.Zero, new IntPtr((scan << 16) | (ext ? 1 << 24 : 0) | 1));
+        var a = Key(0x100, 0x1E, false);
+        form.View.PreProcessMessage(ref a);
+        var up = Key(0x100, 0x48, true);
+        form.View.PreProcessMessage(ref up);
+        var a2 = Key(0x101, 0x1E, false);
+        form.View.PreProcessMessage(ref a2);
+        string got = string.Join(",", hw.Select(h => $"{h.Item1:X2}{(h.Item2 ? "+" : "-")}{(h.Item3 ? "e" : "")}"));
+        if (got != "1E+,48+e,1E-") throw new Exception("hardware: " + got);
+        typeof(DosScreenForm).GetMethod("ReleaseHeld", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(form, null);
+        if (hw.Last() != (0x48, false, true)) throw new Exception("seta nao foi solta: " + hw.Last());
+        form.SetSpeed(25).Wait();
+        if (speeds.Last() != 25 || Theme.DosSpeed != 25 || !form.StatusText.Contains("velocidade 25%")) throw new Exception("velocidade: " + form.StatusText);
+        form.SetSpeed(0).Wait();
+        if (Theme.DosSpeed != 0 || !form.StatusText.Contains("máxima")) throw new Exception("maxima: " + form.StatusText);
+    }
+
+    /// <summary>X6: onda quadrada do alto-falante com fase continua; 0 Hz = silencio.</summary>
+    private static void TestPcSpeakerWave()
+    {
+        var buf = new byte[PcSpeaker.Rate / 100];          // 10 ms
+        double ph = PcSpeaker.Fill(buf, 0, 1000);
+        int edges = 0;
+        for (int i = 1; i < buf.Length; i++) if (buf[i] != buf[i - 1]) edges++;
+        if (edges is < 18 or > 21) throw new Exception($"1000 Hz em 10 ms: {edges} bordas");
+        if (ph is < 0 or >= 1) throw new Exception("fase");
+        PcSpeaker.Fill(buf, 0, 0);
+        if (buf.Any(b => b != 128)) throw new Exception("silencio");
+    }
 }

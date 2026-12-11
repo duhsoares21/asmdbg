@@ -19,9 +19,11 @@ Opcoes (decisao do usuario: caixas de selecao, a implementacao e do dev):
   branco com o laco de eventos (SDL_Init, SDL_CreateWindowAndRenderer, SDL_PollEvent, desenho,
   SDL_Delay, destruir e SDL_Quit); sem sample so o CMake ja ligado ao SDL e os fontes vazios.
 - tipo DOS .COM (16 bits): sem CMake e sem C; o asmdbg so monta (``nasm -f bin``) src/main.asm em
-  build/<nome>.com. Nao executa nem depura (fica com o dev, num emulador de DOS), e a analise so
-  roda as regras que nao dependem de arquitetura. O asmdbg.toml (``target = "com"``) vem sempre:
+  build/<nome>.com, que roda e depura no emulador 8086 do asmdbg; a analise roda as regras de DOS
+  (DOS001-DOS006) e as que nao dependem de arquitetura. O asmdbg.toml (``target = "com"``) vem sempre:
   e ele que marca o projeto. O sample imprime uma linha pelo INT 21h; sem sample, main.asm vazio.
+- tipo DOS .EXE (X7, 16 bits): como o .COM, mas com segmentos (codigo, dados e pilha): cada fonte vira
+  um objeto OMF (``nasm -f obj``) e o linker do asmdbg gera build/<nome>.exe (MZ). ``target = "exe"``.
 
 O CMakeLists usa ``file(GLOB_RECURSE ... CONFIGURE_DEPENDS)``: arquivo novo em src/ entra no
 build sem editar o CMake. No Linux: elf64, DWARF e ``-z noexecstack`` no link (pilha nao executavel
@@ -37,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 PLATFORMS = ("windows", "linux")
-KINDS = ("cli", "gui", "com")
+KINDS = ("cli", "gui", "com", "exe")
 
 SDL_VERSION = "3.4.22"
 SDL_MINGW_URL = f"https://github.com/libsdl-org/SDL/releases/download/release-{SDL_VERSION}/SDL3-devel-{SDL_VERSION}-mingw.zip"
@@ -74,7 +76,7 @@ class NewProjectOptions:
     platform_inc: bool = False           # includes/platform.inc (o sample sempre traz)
     git: bool = False
     toml: bool = True
-    kind: str = "cli"                    # "cli" | "gui" (SDL3) | "com" (DOS .COM, 16 bits)
+    kind: str = "cli"                    # "cli" | "gui" (SDL3) | "com" (DOS .COM) | "exe" (DOS .EXE), 16 bits
 
     @property
     def root(self) -> Path:
@@ -98,7 +100,8 @@ class NewProjectOptions:
 
     @property
     def com(self) -> bool:
-        return self.kind == "com"
+        """Projeto DOS de 16 bits (.COM ou .EXE): sem CMake, sem C, sem plataforma."""
+        return self.kind in ("com", "exe")
 
     def validate(self) -> list[str]:
         errs = []
@@ -110,7 +113,7 @@ class NewProjectOptions:
         if self.main_lang not in ("asm", "c"):
             errs.append("main deve ser em asm ou em C")
         if self.kind not in KINDS:
-            errs.append("tipo deve ser cli, gui ou com")
+            errs.append("tipo deve ser cli, gui, com ou exe")
         if not str(self.location):
             errs.append("escolha a pasta")
         elif self.root.exists() and any(self.root.iterdir()):
@@ -498,7 +501,8 @@ def _com_toml(o: NewProjectOptions) -> str:
     return "\n".join([
         "# asmdbg.toml - gerado pelo asmdbg (novo projeto DOS .COM).",
         "# target = \"com\": o asmdbg so monta (nasm -f bin) o primeiro fonte de 'sources' em 'output';",
-        "# nao executa nem depura, e a analise so roda as regras que nao dependem de arquitetura.",
+        "# Executar roda e depura o .COM no emulador 8086 do asmdbg; a analise roda as regras de DOS (DOS001-DOS006)",
+        "# e as que nao dependem de arquitetura.",
         'target = "com"',
         'format = "bin"',
         'sources = ["src/main.asm"]',
@@ -508,7 +512,48 @@ def _com_toml(o: NewProjectOptions) -> str:
     ]) + "\n"
 
 
+EXE_SAMPLE = """bits 16
+
+segment code
+
+..start:                            ; ponto de entrada do .EXE (o DOS entra com DS = ES = PSP)
+    mov ax, data
+    mov ds, ax                      ; DS = segmento dos dados
+
+    mov ah, 09h
+    mov dx, msg
+    int 21h
+
+    mov ax, 4C00h
+    int 21h
+
+segment data
+
+msg: db "Ola do DOS (.EXE)!", 13, 10, "$"
+
+segment stack stack                 ; pilha: o linker poe SS:SP no fim deste segmento
+    resb 256
+"""
+
+
+def _exe_toml(o: NewProjectOptions) -> str:
+    return "\n".join([
+        "# asmdbg.toml - gerado pelo asmdbg (novo projeto DOS .EXE).",
+        "# target = \"exe\": cada fonte de 'sources' e montado com nasm -f obj e o linker do asmdbg gera o .EXE",
+        "# (MZ) em 'output', com um .map ao lado. O programa comeca no label ..start. Executar roda e depura o",
+        "# .EXE no emulador 8086 do asmdbg; a analise roda as regras de DOS (DOS001-DOS006) e as que nao",
+        "# dependem de arquitetura.",
+        'target = "exe"',
+        'sources = ["src/main.asm"]            # outros .asm entram aqui (global/extern entre eles)',
+        'include_dirs = ["src"]',
+        f'output = "build/{o.name}.exe"',
+        'entry_points = ["..start"]',
+    ]) + "\n"
+
+
 def _com_files(o: NewProjectOptions) -> dict[str, str]:
+    if o.kind == "exe":
+        return {".gitignore": "build/\n", "src/main.asm": EXE_SAMPLE if o.sample else "", "asmdbg.toml": _exe_toml(o)}
     return {".gitignore": "build/\n", "src/main.asm": COM_SAMPLE if o.sample else "", "asmdbg.toml": _com_toml(o)}
 
 

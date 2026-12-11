@@ -1,16 +1,19 @@
-"""Processador 8086/80186 em modo real.
+"""Processador 8086/80186 e (X8) 386 em modo real.
 
-Conjunto: todo o 8086 mais as instrucoes do 80186 que o NASM gera em ``bits 16`` sem ``cpu``
+Conjunto: todo o 8086, as instrucoes do 80186 que o NASM gera em ``bits 16`` sem ``cpu``
 (push imediato, imul de 3 operandos, shifts com imediato, pusha/popa, enter/leave, bound,
-ins/outs). Comportamento nos detalhes como o de um 286+ em modo real:
-contagem de shift mascarada em 5 bits, ``push sp`` empilha o valor antigo, divisao por zero
-para com CS:IP na propria instrucao de divisao.
+ins/outs) e o 386 em modo real (X8): registradores de 32 bits pelo prefixo 66h, enderecamento de
+32 bits (67h, com SIB), FS/GS, jcc near, setcc, movzx/movsx, bt/bts/btr/btc, bsf/bsr, shld/shrd,
+imul de 2 operandos, lss/lfs/lgs, pushad/popad, pushfd/popfd, cwde/cdq. Comportamento nos detalhes
+como o de um 386 em modo real: contagem de shift mascarada em 5 bits, ``push sp`` empilha o valor
+antigo, divisao por zero para com CS:IP na propria instrucao, offset acima de FFFFh e #GP.
 
-Fora do conjunto (instrucoes de 386+ com o prefixo 0Fh, 66h/67h, FS/GS, FPU) a execucao para
+Fora do conjunto (instrucoes de sistema/modo protegido, 486+ como bswap/cpuid, FPU) a execucao para
 com ``CpuFault``, explicando o que faltou, em vez de seguir com resultado errado.
 
-Registradores gerais em ``r`` na ordem de codificacao do x86 (AX CX DX BX SP BP SI DI) e de
-segmento em ``s`` (ES CS SS DS).
+Registradores gerais em ``r`` (16 bits baixos) e ``rh`` (16 bits altos do registrador de 32 bits),
+na ordem de codificacao do x86 (AX CX DX BX SP BP SI DI); de segmento em ``s`` (ES CS SS DS FS GS).
+Escrever em ``r`` preserva a metade alta, como no 386.
 """
 
 from __future__ import annotations
@@ -19,14 +22,19 @@ PARITY = bytes(1 if bin(i).count("1") % 2 == 0 else 0 for i in range(256))
 
 CF, PF, AF, ZF, SF, TF, IF, DF, OF = 0x1, 0x4, 0x10, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800
 _ARITH = CF | PF | AF | ZF | SF | OF
-FLAGS_MASK = 0x0FD5        # bits que existem no FLAGS de 16 bits; o bit 1 e sempre 1
+FLAGS_MASK = 0x7FD5        # bits que existem no FLAGS de 16 bits do 386 (IOPL/NT incluidos); o bit 1 e sempre 1
 
 AX, CX, DX, BX, SP, BP, SI, DI = range(8)
-ES, CS, SS, DS = range(4)
+ES, CS, SS, DS, FS, GS = range(6)
 
 REG16 = ("ax", "cx", "dx", "bx", "sp", "bp", "si", "di")
+REG32 = ("eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi")
 REG8 = ("al", "cl", "dl", "bl", "ah", "ch", "dh", "bh")
-SREG = ("es", "cs", "ss", "ds")
+SREG = ("es", "cs", "ss", "ds", "fs", "gs")
+_PREFIXES = frozenset((0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF2, 0xF3))
+_SEG_PREFIX = {0x26: ES, 0x2E: CS, 0x36: SS, 0x3E: DS, 0x64: FS, 0x65: GS}
+_SIGN = (0x80, 0x8000, 0x80000000)
+_MASK = (0xFF, 0xFFFF, 0xFFFFFFFF)
 
 
 class CpuFault(Exception):
@@ -47,11 +55,16 @@ def _s16(v: int) -> int:
     return v - 0x10000 if v & 0x8000 else v
 
 
+def _s32(v: int) -> int:
+    return v - 0x100000000 if v & 0x80000000 else v
+
+
 class Cpu:
     def __init__(self, mem: bytearray):
         self.mem = mem
         self.r = [0] * 8
-        self.s = [0] * 4
+        self.rh = [0] * 8             # 386: metade alta de EAX..EDI
+        self.s = [0] * 6
         self.ip = 0
         self.flags = 0x0202
         self.count = 0                # instrucoes executadas
@@ -59,6 +72,9 @@ class Cpu:
         self.start_ip = 0
         self.seg_ovr: int | None = None
         self.rep = 0                  # 0, 0xF2 (repne) ou 0xF3 (rep/repe)
+        self.osz = False              # prefixo 66h: operando de 32 bits
+        self.asz = False              # prefixo 67h: enderecamento de 32 bits
+        self.used32 = False           # o programa ja usou 32 bits/FS/GS (o painel mostra EAX...)
         self.last_op = 0              # opcode da ultima instrucao (sem prefixos)
         self.ea_reg: int | None = None
         self.ea_seg = 0
@@ -69,6 +85,8 @@ class Cpu:
         self.port_out = lambda port, value, w: None
         self.ops = [self._op_invalid] * 256
         self._build_table()
+        self.ops32 = list(self.ops)
+        self._build_table32()
 
     # ------------------------------------------------------------ memoria
     def rb(self, seg: int, off: int) -> int:
@@ -88,6 +106,13 @@ class Cpu:
         m[(base + (off & 0xFFFF)) & 0xFFFFF] = v & 0xFF
         m[(base + ((off + 1) & 0xFFFF)) & 0xFFFFF] = (v >> 8) & 0xFF
 
+    def rd(self, seg: int, off: int) -> int:
+        return self.rw(seg, off) | self.rw(seg, off + 2) << 16
+
+    def wd(self, seg: int, off: int, v: int) -> None:
+        self.ww(seg, off, v & 0xFFFF)
+        self.ww(seg, off + 2, (v >> 16) & 0xFFFF)
+
     def fb(self) -> int:
         v = self.mem[((self.s[CS] << 4) + self.ip) & 0xFFFFF]
         self.ip = (self.ip + 1) & 0xFFFF
@@ -99,6 +124,28 @@ class Cpu:
 
     def fsb(self) -> int:
         return _s8(self.fb())
+
+    def fd(self) -> int:
+        lo = self.fw()
+        return lo | self.fw() << 16
+
+    def push32(self, v: int) -> None:
+        sp = (self.r[SP] - 4) & 0xFFFF
+        self.r[SP] = sp
+        self.wd(self.s[SS], sp, v)
+
+    def pop32(self) -> int:
+        sp = self.r[SP]
+        v = self.rd(self.s[SS], sp)
+        self.r[SP] = (sp + 4) & 0xFFFF
+        return v
+
+    def g32(self, i: int) -> int:
+        return self.rh[i] << 16 | self.r[i]
+
+    def s32(self, i: int, v: int) -> None:
+        self.r[i] = v & 0xFFFF
+        self.rh[i] = (v >> 16) & 0xFFFF
 
     def push(self, v: int) -> None:
         sp = (self.r[SP] - 2) & 0xFFFF
@@ -133,6 +180,8 @@ class Cpu:
             self.ea_reg = rm
             return (b >> 3) & 7
         self.ea_reg = None
+        if self.asz:
+            return self._modrm32(b)
         r = self.r
         if mod == 0 and rm == 6:
             off = self.fw()
@@ -162,6 +211,72 @@ class Cpu:
         self.ea_off = off & 0xFFFF
         self.ea_seg = self.s[self.seg_ovr if self.seg_ovr is not None else seg]
         return (b >> 3) & 7
+
+    def _modrm32(self, b: int) -> int:
+        """Enderecamento de 32 bits (67h): base + indice*escala + deslocamento, com SIB."""
+        mod, rm = b >> 6, b & 7
+        seg = DS
+        if rm == 4:
+            sib = self.fb()
+            scale, idx, base = sib >> 6, (sib >> 3) & 7, sib & 7
+            if base == 5 and mod == 0:
+                off = self.fd()
+            else:
+                off = self.g32(base)
+                if base == SP or base == BP:
+                    seg = SS
+            if idx != 4:
+                off += self.g32(idx) << scale
+        elif rm == 5 and mod == 0:
+            off = self.fd()
+        else:
+            off = self.g32(rm)
+            if rm == BP:
+                seg = SS
+        if mod == 1:
+            off += self.fsb()
+        elif mod == 2:
+            off += self.fd()
+        off &= 0xFFFFFFFF
+        if off > 0xFFFF and self.last_op != 0x8D:
+            raise CpuFault("gp", f"endereco {off:08X}h passa do limite de 64 KiB do segmento no modo real "
+                                 "(excecao 13, #GP): no modo real o offset de 32 bits tem de ficar abaixo de 10000h")
+        self.ea_off = off
+        self.ea_seg = self.s[self.seg_ovr if self.seg_ovr is not None else seg]
+        return (b >> 3) & 7
+
+    def get_rm32(self) -> int:
+        if self.ea_reg is not None:
+            return self.rh[self.ea_reg] << 16 | self.r[self.ea_reg]
+        return self.rd(self.ea_seg, self.ea_off)
+
+    def set_rm32(self, v: int) -> None:
+        if self.ea_reg is not None:
+            self.s32(self.ea_reg, v)
+        else:
+            self.wd(self.ea_seg, self.ea_off, v)
+
+    def get_rm(self, w: int) -> int:
+        return self.get_rm32() if w == 2 else self.get_rm16() if w else self.get_rm8()
+
+    def set_rm(self, v: int, w: int) -> None:
+        if w == 2:
+            self.set_rm32(v)
+        elif w:
+            self.set_rm16(v)
+        else:
+            self.set_rm8(v)
+
+    def get_reg(self, i: int, w: int) -> int:
+        return self.rh[i] << 16 | self.r[i] if w == 2 else self.r[i] if w else self.get8(i)
+
+    def set_reg(self, i: int, v: int, w: int) -> None:
+        if w == 2:
+            self.s32(i, v)
+        elif w:
+            self.r[i] = v & 0xFFFF
+        else:
+            self.set8(i, v)
 
     def get_rm8(self) -> int:
         if self.ea_reg is not None:
@@ -195,8 +310,10 @@ class Cpu:
     # ------------------------------------------------------------ ULA
     def alu(self, op: int, a: int, b: int, w: int) -> int:
         """op: 0 add, 1 or, 2 adc, 3 sbb, 4 and, 5 sub, 6 xor, 7 cmp. Atualiza os flags."""
-        if w:
+        if w == 1:
             m, sb = 0xFFFF, 0x8000
+        elif w:
+            m, sb = 0xFFFFFFFF, 0x80000000
         else:
             m, sb = 0xFF, 0x80
         f = self.flags & ~_ARITH
@@ -234,7 +351,7 @@ class Cpu:
 
     def _szp(self, r: int, w: int) -> None:
         f = self.flags & ~(SF | ZF | PF)
-        if r & (0x8000 if w else 0x80):
+        if r & _SIGN[w]:
             f |= SF
         if r == 0:
             f |= ZF
@@ -253,7 +370,7 @@ class Cpu:
         cnt &= 0x1F
         if cnt == 0:
             return v
-        bits = 16 if w else 8
+        bits = (8, 16, 32)[w]
         m = (1 << bits) - 1
         top = bits - 1
         f = self.flags
@@ -357,24 +474,40 @@ class Cpu:
         self.start_ip = self.ip
         self.seg_ovr = None
         self.rep = 0
+        self.asz = False
         op = self.fb()
-        while True:
-            if op == 0x26:
-                self.seg_ovr = ES
-            elif op == 0x2E:
-                self.seg_ovr = CS
-            elif op == 0x36:
-                self.seg_ovr = SS
-            elif op == 0x3E:
-                self.seg_ovr = DS
-            elif op == 0xF2 or op == 0xF3:
-                self.rep = op
-            elif op != 0xF0:          # lock: sem efeito aqui
-                break
-            op = self.fb()
+        if op in _PREFIXES:
+            op, osz = self._prefixes(op)
+            self.last_op = op
+            if osz:
+                self.osz = True
+                try:
+                    self.ops32[op](op)
+                finally:
+                    self.osz = False
+                self.count += 1
+                return
         self.last_op = op
         self.ops[op](op)
         self.count += 1
+
+    def _prefixes(self, op: int) -> tuple[int, bool]:
+        osz = False
+        while op in _PREFIXES:
+            if op in _SEG_PREFIX:
+                self.seg_ovr = _SEG_PREFIX[op]
+                if op >= 0x64:
+                    self.used32 = True
+            elif op == 0x66:
+                osz = True
+                self.used32 = True
+            elif op == 0x67:
+                self.asz = True
+                self.used32 = True
+            elif op != 0xF0:          # lock: sem efeito aqui
+                self.rep = op
+            op = self.fb()
+        return op, osz
 
     def _build_table(self) -> None:
         t = self.ops
@@ -401,9 +534,6 @@ class Cpu:
         t[0x60] = self._op_pusha
         t[0x61] = self._op_popa
         t[0x62] = self._op_bound
-        t[0x64] = t[0x65] = self._op_fsgs
-        t[0x66] = self._op_opsize
-        t[0x67] = self._op_addrsize
         t[0x68] = self._op_push_imm16
         t[0x69] = self._op_imul_imm
         t[0x6A] = self._op_push_imm8
@@ -468,19 +598,7 @@ class Cpu:
                                   "(salto para dados ou para memoria nao inicializada?)")
 
     def _op_0f(self, op: int) -> None:
-        nxt = self.fb()
-        raise CpuFault("unsupported", f"instrucao de 286/386+ (0Fh {nxt:02X}h, ex.: movzx, jcc near, setcc) "
-                                      "nao suportada pelo emulador (8086/186)")
-
-    def _op_fsgs(self, op: int) -> None:
-        raise CpuFault("unsupported", "prefixo de segmento FS/GS (386+) nao suportado pelo emulador (8086/186)")
-
-    def _op_opsize(self, op: int) -> None:
-        raise CpuFault("unsupported", "registradores/operandos de 32 bits (prefixo 66h, 386+) nao suportados "
-                                      "pelo emulador (8086/186)")
-
-    def _op_addrsize(self, op: int) -> None:
-        raise CpuFault("unsupported", "enderecamento de 32 bits (prefixo 67h, 386+) nao suportado pelo emulador (8086/186)")
+        self._0f(self, self.fb())
 
     def _op_fpu(self, op: int) -> None:
         raise CpuFault("unsupported", "instrucao de ponto flutuante (x87) nao suportada pelo emulador")
@@ -687,19 +805,26 @@ class Cpu:
 
     def _op_mov_rm_sreg(self, op: int) -> None:
         reg = self.modrm()
+        if reg > 5:
+            raise CpuFault("invalid", f"registrador de segmento {reg} nao existe (8Ch /{reg})")
         if reg > 3:
-            raise CpuFault("unsupported", "registrador de segmento FS/GS (386+) nao suportado pelo emulador")
-        self.set_rm16(self.s[reg])
+            self.used32 = True
+        if self.osz and self.ea_reg is not None:
+            self.s32(self.ea_reg, self.s[reg])     # mov r32, sreg: zera a metade alta
+        else:
+            self.set_rm16(self.s[reg])
 
     def _op_lea(self, op: int) -> None:
         reg = self.modrm()
         self._need_mem("lea")
-        self.r[reg] = self.ea_off
+        self.r[reg] = self.ea_off & 0xFFFF
 
     def _op_mov_sreg_rm(self, op: int) -> None:
         reg = self.modrm()
+        if reg > 5:
+            raise CpuFault("invalid", f"registrador de segmento {reg} nao existe (8Eh /{reg})")
         if reg > 3:
-            raise CpuFault("unsupported", "registrador de segmento FS/GS (386+) nao suportado pelo emulador")
+            self.used32 = True
         if reg == CS:
             raise CpuFault("invalid", "mov cs, ... e invalido (use jmp far para trocar o CS)")
         self.s[reg] = self.get_rm16()
@@ -732,6 +857,13 @@ class Cpu:
     def _op_popf(self, op: int) -> None:
         self.flags = (self.pop() & FLAGS_MASK) | 0x0002
 
+    def _build_table32(self) -> None:
+        from asmdbg.dos.cpu386 import build_table32, op_0f, string_op
+
+        self._0f = op_0f
+        self._str = string_op
+        build_table32(self)
+
     def _op_sahf(self, op: int) -> None:
         self.flags = (self.flags & 0xFF00) | ((self.r[AX] >> 8) & 0xD5) | 0x02
 
@@ -739,7 +871,16 @@ class Cpu:
         self.set8(4, self.flags & 0xFF)
 
     def _op_mov_moffs(self, op: int) -> None:
-        off = self.fw()
+        off = self.fd() if self.asz else self.fw()
+        if off > 0xFFFF:
+            raise CpuFault("gp", f"endereco {off:08X}h passa do limite de 64 KiB do segmento no modo real (#GP)")
+        if self.osz and op & 1:
+            seg = self._data_seg()
+            if op == 0xA1:
+                self.s32(AX, self.rd(seg, off))
+            else:
+                self.wd(seg, off, self.g32(AX))
+            return
         seg = self._data_seg()
         if op == 0xA0:
             self.set8(0, self.rb(seg, off))
@@ -757,6 +898,9 @@ class Cpu:
             self.alu(4, self.r[AX] & 0xFF, self.fb(), 0)
 
     def _op_string(self, op: int) -> None:
+        if self.asz or self.osz:
+            self._str(self, op)
+            return
         w = op & 1
         size = 2 if w else 1
         delta = -size if self.flags & DF else size
@@ -917,10 +1061,22 @@ class Cpu:
         self.set8(0, 0xFF if self.flags & CF else 0)
 
     def _op_xlat(self, op: int) -> None:
-        self.set8(0, self.rb(self._data_seg(), self.r[BX] + (self.r[AX] & 0xFF)))
+        base = self.g32(BX) if self.asz else self.r[BX]
+        self.set8(0, self.rb(self._data_seg(), base + (self.r[AX] & 0xFF)))
 
     def _op_loop(self, op: int) -> None:
         d = self.fsb()
+        if self.asz:                  # 67h: o contador e ECX
+            ecx = self.g32(CX)
+            if op == 0xE3:
+                take = ecx == 0
+            else:
+                ecx = (ecx - 1) & 0xFFFFFFFF
+                self.s32(CX, ecx)
+                take = ecx != 0 and (op == 0xE2 or (op == 0xE1) == bool(self.flags & ZF))
+            if take:
+                self.ip = (self.ip + d) & 0xFFFF
+            return
         if op == 0xE3:
             take = self.r[CX] == 0
         else:

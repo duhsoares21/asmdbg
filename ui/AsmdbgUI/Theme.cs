@@ -150,6 +150,22 @@ internal static class Theme
         public string DocsExampleLang { get; set; } = "c";
         public string NewProjectDir { get; set; } = "";
         public List<string> RecentProjects { get; set; } = [];
+        public int DosSpeed { get; set; }            // X6: % da velocidade de um 8086 de 4,77 MHz; 0 = maxima
+        public bool DosSound { get; set; } = true;   // X6: alto-falante do PC na Tela DOS
+    }
+
+    /// <summary>Velocidade do emulador DOS em % (0 = maxima); salva entre sessoes.</summary>
+    public static int DosSpeed
+    {
+        get => _settings.DosSpeed is >= 1 and <= 1000 ? _settings.DosSpeed : 0;
+        set { _settings.DosSpeed = value; SaveSettings(); }
+    }
+
+    /// <summary>Som do alto-falante do PC (canal 2 do PIT) na Tela DOS.</summary>
+    public static bool DosSound
+    {
+        get => _settings.DosSound;
+        set { _settings.DosSound = value; SaveSettings(); }
     }
 
     private static Settings _settings = new();

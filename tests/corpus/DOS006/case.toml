@@ -1,0 +1,15 @@
+id = "DOS006"
+title = "execução cai nos dados"
+origin = """Sintetico (X5): sub-rotina sem ret antes da string e salto para uma tabela de dados."""
+notes = """O processador executa os bytes da string/tabela como instrucoes."""
+
+[project]
+target = "com"
+format = "bin"
+entry_points = ["start"]
+
+[variants.bad]
+files = ["bad.asm"]
+
+[variants.good]
+files = ["good.asm"]

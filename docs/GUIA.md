@@ -9,7 +9,7 @@ tamanho que o NASM monta como byte.
 
 Três peças:
 
-- `asmdbg check` — análise estática (50 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções e montagem real).
+- `asmdbg check` — análise estática (56 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções, montagem real e DOS .COM).
 - `asmdbg run` — executa sob o gdb e explica o crash (instrução, alinhamento, cadeia de chamadas
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
 - `asmdbg ui` — interface desktop (Windows): abre a pasta do projeto (CMake) ou
@@ -26,16 +26,16 @@ Três peças:
 
 ### Instalador (Windows, sem pré-requisitos)
 
-`asmdbg-setup-0.3.0.exe` instala só para o usuário (sem administrador) em
+`asmdbg-setup-0.4.0.exe` instala só para o usuário (sem administrador) em
 `%LOCALAPPDATA%\Programs\asmdbg`, com atalho no Menu Iniciar e entrada em Aplicativos
 (desinstalar por lá ou `uninstall.exe /uninstall`). Leva junto a UI com o runtime do .NET e um Python
 3.14 embutido com o asmdbg; compilador, depurador, CMake, Ninja e NASM são baixados na primeira
-compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.3.0.exe /S
+compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.4.0.exe /S
 [/D=pasta] [/noshortcut]`; `uninstall.exe /uninstall /S [/purge]` (`/purge` apaga também
 `%LOCALAPPDATA%\asmdbg`, com as ferramentas e a documentação baixadas).
 
 Montar o instalador a partir do repositório (precisa só do SDK .NET 10): `python
-tools/build_dist.py` -> `dist/asmdbg-setup-0.3.0.exe`. O Python embutido é o pacote oficial da
+tools/build_dist.py` -> `dist/asmdbg-setup-0.4.0.exe`. O Python embutido é o pacote oficial da
 python.org com versão e SHA256 fixos em `tools/build_dist.py`.
 
 ### A partir do repositório
@@ -101,9 +101,23 @@ CMake: `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`) e, conforme as opções, `inc
   sempre). Sem CMake, C, linker, plataforma, wrapper ou platform.inc. Compilar
   (ou `asmdbg tools build`) roda `nasm -f bin -o build/NOME.com src/main.asm`; Executar e Sem depurar
   compilam e rodam o .COM no emulador de DOS do próprio asmdbg (ver "Depurar programas DOS"). Erros do
-  NASM vão para a aba Erros. A análise só roda as regras que não dependem de arquitetura (montagem
-  real com `-f bin`, includes, símbolos); as de pilha, ABI e fluxo são de x86-64. Só o NASM é
+  NASM vão para a aba Erros. A análise roda as regras de DOS (DOS001–DOS006: string sem `$` no INT
+  21h/09h, AH não carregado, push/pop desequilibrado, programa sem saída para o DOS, segmento errado,
+  código caindo nos dados; no .EXE também DS ainda no PSP e `ret`/`int 20h` no programa principal) e as que não dependem de arquitetura (montagem real com `-f bin`, includes,
+  símbolos); as de pilha, ABI e fluxo do x86-64 ficam de fora. Só o NASM é
   necessário (o asmdbg oferece baixar só ele). F1 num `.asm` procura no NASM e na documentação do DOS.
+- `--exe` (botão Novo: Tipo "DOS .EXE"): programa MS-DOS de 16 bits no formato .EXE (MZ), com segmentos
+  separados de código, dados e pilha e vários `.asm`. O `asmdbg.toml` traz `target = "exe"`. Compilar
+  monta cada fonte de `sources` com `nasm -f obj` (em `build/obj/`) e o linker do próprio asmdbg liga os
+  objetos, na ordem de `sources`, em `build/NOME.exe`, com `build/NOME.map` ao lado (segmentos, públicos,
+  entrada e pilha). O programa começa no label `..start`; a pilha é o segmento declarado com
+  `segment NOME stack` (SS:SP no fim dele). O linker junta segmentos públicos de mesmo nome e classe,
+  aceita grupos (`group`), `global`/`extern` entre os fontes, `call far`, `seg` e ponteiros far
+  (viram relocações do MZ). O exemplo carrega DS com o segmento dos dados e imprime pelo INT 21h/09h.
+  O linker também roda sozinho: `asmdbg link a.obj b.obj -o prog.exe` (com `--map`/`--no-map`) e
+  `asmdbg link --info arquivo.obj|.exe` mostra segmentos, símbolos, cabeçalho MZ e relocações. Manual
+  completo (diretivas, ordem dos segmentos, grupos, `common`, correções, mapa, mensagens e limites):
+  [docs/LINKER.md](LINKER.md).
 
 O primeiro Executar da UI configura (`cmake -G Ninja`), compila e roda. No Linux: `cmake -S . -B
 build-linux -G Ninja && cmake --build build-linux`.
@@ -237,6 +251,12 @@ Especificação completa (definição, onde reporta, o que não reporta, supress
 | SEC001 | aviso | seção desconhecida no win64 vira seção de código | Use section .rdata para constantes ou section .data para dados alteráveis (os dois nomes montam também no elf64); no win64 um nome que o NASM não conhece, como .rodata, vira seção de código executável. |
 | SEC002 | aviso | dados caem na .text por falta de diretiva section | Escreva section .data (ou .rdata para constantes, .bss para res*) logo antes dos dados; se eles vêm de um .inc, coloque a diretiva dentro do próprio .inc, para não depender da seção ativa no ponto do %include. |
 | BLD001 | erro | o NASM não monta a unidade com as flags do build | Corrija o erro apontado; se o NASM caiu sem mensagem só com -g/-F (debug), deixe a .text como única seção executável da unidade (SEC001) ou tire dela os dados que vêm de include (SEC002). |
+| DOS001 | erro | string do INT 21h/09h sem '$' | Termine a string com "$" (ex.: db "Ola", 13, 10, "$"); para imprimir um '$' use a função 02h caractere a caractere ou a 40h com o tamanho. |
+| DOS002 | erro | INT 21h sem a função carregada em AH | Carregue a função em AH (mov ah, NNh) logo antes de cada int 21h; o valor que estava em AH foi trocado pelo resultado da instrução ou interrupção anterior. |
+| DOS003 | erro | push/pop desequilibrado antes do ret | Faça cada push ter o pop correspondente em todos os caminhos antes do ret (ou da junção); com pilha a mais, o ret volta para o valor empilhado e não para quem chamou. |
+| DOS004 | erro | programa .COM termina sem INT 21h/4Ch ou INT 20h | Termine o programa principal com mov ax, 4C00h / int 21h (ou int 20h, ou ret com a pilha do início) antes dos dados e das sub-rotinas. |
+| DOS005 | erro | variável acessada com segmento que não é o do programa | Restaure o segmento antes de acessar as variáveis do programa (push ds / pop ds em volta do trecho, ou push cs / pop ds), ou use o prefixo cs: no acesso. |
+| DOS006 | erro | execução cai nos dados | Termine a rotina com ret ou jmp antes dos dados e corrija o salto que aponta para um label de dados. |
 
 ## Interface desktop
 
@@ -379,10 +399,14 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   O asmdbg monta o mapa endereço ↔ linha sozinho, então breakpoints e passos por linha `.asm`
   funcionam.
 
-### Depurar programas DOS (.COM)
+### Depurar programas DOS (.COM e .EXE)
 
 - Projeto DOS .COM (`target = "com"`): Executar compila com `nasm -f bin` e roda o .COM no emulador
-  8086 nativo do asmdbg. Breakpoints na margem, passos por linha (`call` e `int` por cima com
+  8086 nativo do asmdbg. Projeto DOS .EXE (`target = "exe"`): compila com `nasm -f obj` + o linker do
+  asmdbg e carrega o MZ como o DOS (imagem logo depois do PSP, relocações somadas ao segmento de carga,
+  CS:IP e SS:SP do cabeçalho, DS = ES = PSP); breakpoints valem em todos os fontes e segmentos, e a pilha
+  de chamadas reconhece `call far`. `int 20h` ou `int 21h`/00h num .EXE (CS diferente do PSP) param com a
+  explicação, em vez de travar como no DOS real. Breakpoints na margem, passos por linha (`call` e `int` por cima com
   Passar), Sair da função, Pausar e Parar funcionam como no x86-64.
 - Registradores em 16 bits: AX…DI, SP (com SS:SP), CS/DS/ES/SS (com a base linear), IP (com CS:IP e a
   linha) e FLAGS. A coluna "Pilha · SP" mostra as words a partir de SS:SP, marcando endereços de
@@ -393,10 +417,44 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   Enter e Backspace. A saída de texto também aparece na aba Saída.
 - Sem depurar (Ctrl+F5) roda o .COM no emulador com a Tela DOS; o código de saída (ou a falha
   explicada) aparece no log.
-- O emulador cobre o 8086/80186 em modo real, o PSP, as funções mais usadas do INT 21h (console,
-  arquivos na pasta do programa, memória, vetores, data/hora), o INT 10h (texto e modo 13h), o INT 16h,
-  o INT 1Ah, o timer (INT 8/1Ch) e as portas do DAC do VGA. Divisão por zero, opcode inválido,
-  instrução de 386+ ou de ponto flutuante e função do DOS não implementada param o programa na linha,
+- **Voltar no tempo**: com o programa parado, `Voltar` (Shift+F10) desfaz até o começo da linha
+  executada antes, Shift+F7 desfaz uma instrução e `Voltar até` (Ctrl+Shift+F5) volta até o
+  breakpoint anterior ou até a instrução que escreveu por último num watchpoint de escrita.
+  Registradores, memória, tela, paleta, teclas já lidas e o estado do BIOS/DOS voltam juntos. O
+  emulador guarda as últimas 50.000 instruções (só na depuração; Sem depurar roda sem esse custo).
+  Não volta para antes de uma operação de disco (criar, abrir, fechar, gravar, apagar ou renomear
+  arquivo): o aviso diz qual foi.
+- **Aba DOS**: o histórico das últimas instruções executadas (duplo clique abre a linha), os
+  breakpoints de interrupção (digite `21h` para parar em todo `INT 21h` ou `21h 09h` para só quando
+  AH=09h; o programa para antes do `INT`) e os watchpoints. Um watchpoint vigia um símbolo (com o
+  tamanho dele, ou `buf,12` para 12 bytes), um endereço linear (`0xB8000`) ou `SSSS:OOOO`, por escrita
+  ou por leitura; o programa para logo depois da instrução que mexeu, com valor antigo, valor novo
+  e a linha no log. Escritas do BIOS e do DOS (INT 10h na tela, INT 21h/0Ah num buffer) também
+  disparam. O botão "Watchpoint" da aba Memória cria o mesmo watchpoint. Watchpoints e
+  breakpoints de interrupção valem nas próximas execuções e podem ser criados antes de compilar.
+- **Jogos e tempo real**: a Tela DOS manda cada tecla apertada e solta como no teclado do PC (código
+  make/break na porta 60h, IRQ1/INT 9, prefixo E0h nas setas): um tratador de INT 9 do programa vê
+  as teclas seguradas. O texto digitado continua indo para o buffer do BIOS (INT 16h/INT 21h). O timer
+  segue o canal 0 do PIT (portas 40h–43h; ex.: 1000 Hz com divisor 1193), o PIC exige o EOI
+  (`out 20h, 20h`) e respeita a máscara da porta 21h; com o IRQ1 mascarado o programa pode consultar as
+  portas 64h/60h. O alto-falante do PC (canal 2 do PIT + bits 0–1 da porta 61h) toca no Windows (botão
+  `♪ Som` da Tela DOS). Velocidade: `Máx` (o mais rápido que o emulador consegue) ou 200%/100%/50%/25%/10%
+  de um 8086 de 4,77 MHz; o relógio do programa (timer, PIT, INT 15h/86h) acompanha, então 25% é uma
+  câmera lenta do jogo inteiro. A tela de texto usa a fonte de mapa de bits 8x16 da página 437 (as fontes
+  OEM que vêm com o Windows) e o modo 13h desenha o texto do INT 10h com a fonte 8x8 da ROM.
+- **386 em modo real**: com `cpu 386` no fonte valem os registradores de 32 bits (EAX…ESP, pelo prefixo
+  66h), o endereçamento de 32 bits (`[ebx+ecx*4+8]`, prefixo 67h), FS e GS, `movzx`/`movsx`, `setcc`,
+  `jcc near`, `bt`/`bts`/`btr`/`btc`, `bsf`/`bsr`, `shld`/`shrd`, `imul` de 2 operandos, `lss`/`lfs`/`lgs`,
+  `pushad`/`popad`, `pushfd`/`popfd`, `cwde`/`cdq` e as strings de dword (`rep movsd`, `loop x, ecx`).
+  Quando o programa usa 32 bits ou FS/GS, o painel de registradores passa a mostrar EAX…ESP (8 dígitos) e
+  FS/GS. Offset acima de FFFFh num acesso à memória para com a explicação (#GP do modo real); `lea` de
+  32 bits pode passar disso. A detecção clássica de CPU pelo FLAGS vê um 386.
+- O emulador cobre o 8086/80186 e o 386 em modo real, o PSP, as funções mais usadas do INT 21h (console,
+  arquivos na pasta do programa, memória, vetores, data/hora), o INT 10h (texto e modo 13h, ponteiro das
+  fontes da ROM no AX=1130h), o INT 16h, o INT 1Ah, o INT 15h/86h (espera), o timer (INT 8/1Ch com o PIT
+  programável), o teclado de hardware (INT 9, portas 60h/64h), o PIC, o alto-falante e as portas do DAC do VGA. Divisão por zero, opcode inválido,
+  instrução de 486+ (bswap, cpuid…), de sistema/modo protegido ou de ponto flutuante e função do DOS não
+  implementada param o programa na linha,
   com a explicação na aba "Explicação do crash".
 
 ### Abrir de fora e anexar

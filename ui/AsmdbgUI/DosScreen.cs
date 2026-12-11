@@ -25,6 +25,7 @@ public sealed class DosScreenView : Control
     ];
 
     private int _mode = 3, _cols = 80, _rows = 25, _curRow, _curCol;
+    private byte[]? _font16;          // X6: fonte 8x16 da pagina 437 (vinda do servidor); null = fonte de tela
     private byte[] _cells = new byte[80 * 25 * 2];
     private Bitmap? _gfx;
     private Font? _font;
@@ -40,6 +41,62 @@ public sealed class DosScreenView : Control
         _blinkTimer.Tick += (_, _) => { _blink = !_blink; if (_mode != 0x13) Invalidate(CursorRect()); };
         _blinkTimer.Start();
         Disposed += (_, _) => { _blinkTimer.Dispose(); _gfx?.Dispose(); _font?.Dispose(); };
+    }
+
+    /// <summary>Fonte de mapa de bits 8x16 (256 glifos, 4096 bytes); null volta para a fonte de tela.</summary>
+    public void SetFont(byte[]? font)
+    {
+        _font16 = font is { Length: 4096 } ? font : null;
+        Invalidate();
+    }
+
+    public bool BitmapFont => _font16 != null;
+
+    /// <summary>X6: tecla de hardware (scancode do conjunto 1, apertada/solta, estendida com E0h).</summary>
+    public event Action<int, bool, bool>? HardwareKey;
+
+    /// <summary>Scancode e estado de WM_KEYDOWN/WM_KEYUP (e as SYS): chegam antes do ProcessCmdKey.</summary>
+    public override bool PreProcessMessage(ref Message msg)
+    {
+        if (msg.Msg is 0x100 or 0x101 or 0x104 or 0x105)
+        {
+            long lp = msg.LParam.ToInt64();
+            int scan = (int)((lp >> 16) & 0xFF);
+            bool ext = ((lp >> 24) & 1) != 0, down = msg.Msg is 0x100 or 0x104;
+            if (scan is > 0 and < 0x80) HardwareKey?.Invoke(scan, down, ext);
+        }
+        return base.PreProcessMessage(ref msg);
+    }
+
+    /// <summary>Tela de texto desenhada com a fonte 8x16 (8 pixels por coluna, 16 por linha), como o VGA.</summary>
+    public static Bitmap RenderText(byte[] cells, int cols, int rows, byte[] font, int curRow, int curCol, bool cursor)
+    {
+        int w = cols * 8, h = rows * 16;
+        var bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb);
+        var argb = Cga.Select(c => c.ToArgb()).ToArray();
+        var px = new int[w * h];
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+            {
+                int k = (r * cols + c) * 2;
+                if (k + 1 >= cells.Length) break;
+                int ch = cells[k], attr = cells[k + 1];
+                int fg = argb[attr & 0x0F], bg = argb[(attr >> 4) & 0x0F];
+                for (int y = 0; y < 16; y++)
+                {
+                    int bits = font[ch * 16 + y];
+                    if (cursor && r == curRow && c == curCol && y >= 14) bits = 0xFF;
+                    int o = (r * 16 + y) * w + c * 8;
+                    for (int x = 0; x < 8; x++) px[o + x] = (bits & (0x80 >> x)) != 0 ? fg : bg;
+                }
+            }
+        var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+        try
+        {
+            for (int y = 0; y < h; y++) Marshal.Copy(px, y * w, data.Scan0 + y * data.Stride, w);
+        }
+        finally { bmp.UnlockBits(data); }
+        return bmp;
     }
 
     public int Mode => _mode;
@@ -138,6 +195,15 @@ public sealed class DosScreenView : Control
             g.DrawImage(_gfx, s);
             return;
         }
+        if (_font16 != null)
+        {
+            bool cur = _blink && Focused && _curRow < _rows && _curCol < _cols;
+            using var text = RenderText(_cells, _cols, _rows, _font16, _curRow, _curCol, cur);
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.DrawImage(text, s);
+            return;
+        }
         float cw = s.Width / (float)_cols, ch = s.Height / (float)_rows;
         if (_font == null || Math.Abs(_fontFor - ch) > 0.5f)
         {
@@ -205,26 +271,63 @@ public sealed class DosScreenForm : Form
     private readonly DosScreenView _view = new() { Dock = DockStyle.Fill };
     private readonly Label _status = new() { Dock = DockStyle.Bottom, Height = Theme.S(24), ForeColor = Theme.Mut, Font = Theme.UiSmall, BackColor = Theme.Panel, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Theme.S(8), 0, 0, 0) };
     private readonly Func<string?, string?, Task> _send;
+    private readonly Func<int, bool, bool, Task>? _sendHw;
+    private readonly Func<int, Task>? _setSpeed;
+    private readonly FlowLayoutPanel _bar = new() { Dock = DockStyle.Top, Height = Theme.S(34), BackColor = Theme.Panel, WrapContents = false, Padding = new Padding(Theme.S(4), Theme.S(2), 0, 0) };
+    private readonly Dictionary<int, NeonButton> _speedButtons = [];
+    private readonly NeonButton _sound = new("♪", "Som");
+    private readonly HashSet<(int, bool)> _held = [];
+    private PcSpeaker? _speaker;
+    private int _speakerFreq;
     private string _program = "", _state = "";
     private bool _waiting;
 
+    /// <summary>Velocidades oferecidas (% de um 8086 de 4,77 MHz; 0 = a maxima do emulador).</summary>
+    public static readonly int[] Speeds = [0, 200, 100, 50, 25, 10];
+
     /// <param name="send">(texto, tecla especial) -> dos_key no servidor</param>
-    public DosScreenForm(Func<string?, string?, Task> send)
+    /// <param name="sendHw">(scancode, apertada, estendida) -> dos_keyevent (porta 60h/INT 9)</param>
+    /// <param name="setSpeed">velocidade em % (0 = maxima) -> dos_speed</param>
+    public DosScreenForm(Func<string?, string?, Task> send, Func<int, bool, bool, Task>? sendHw = null, Func<int, Task>? setSpeed = null)
     {
         _send = send;
+        _sendHw = sendHw;
+        _setSpeed = setSpeed;
         Text = "asmdbg — Tela DOS";
         BackColor = Color.Black;
         ForeColor = Theme.Ink;
         Font = Theme.Ui;
         StartPosition = FormStartPosition.Manual;
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1600, 1000);
-        ClientSize = new Size(Theme.S(720), Theme.S(540) + Theme.S(24));
+        ClientSize = new Size(Theme.S(720), Theme.S(540) + Theme.S(24) + Theme.S(34));
         Location = new Point(area.Right - Width - Theme.S(24), area.Top + Theme.S(80));
         using (var ico = typeof(MainForm).Assembly.GetManifestResourceStream("asmdbg.ico"))
             if (ico != null) Icon = new Icon(ico);
         HandleCreated += (_, _) => Theme.DarkTitleBar(this);
         Controls.Add(_view);
+        Controls.Add(_bar);
         Controls.Add(_status);
+        _bar.Controls.Add(new Label { Text = "Velocidade", AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall, Margin = new Padding(Theme.S(4), Theme.S(8), Theme.S(2), 0) });
+        foreach (int pct in Speeds)
+        {
+            var b = new NeonButton("", pct == 0 ? "Máx" : $"{pct}%");
+            int v = pct;
+            b.Click += async (_, _) => await SetSpeed(v);
+            _speedButtons[pct] = b;
+            _bar.Controls.Add(b);
+        }
+        _sound.Margin = new Padding(Theme.S(14), Theme.S(3), Theme.S(3), Theme.S(3));
+        _sound.Click += (_, _) => { Theme.DosSound = !Theme.DosSound; UpdateSound(); };
+        _bar.Controls.Add(_sound);
+        MarkSpeed(Theme.DosSpeed);
+        UpdateSound();
+        _view.HardwareKey += (scan, down, ext) =>
+        {
+            if (down) _held.Add((scan, ext)); else _held.Remove((scan, ext));
+            if (_sendHw != null) _ = SendHw(scan, down, ext);
+        };
+        Deactivate += (_, _) => ReleaseHeld();
+        FormClosed += (_, _) => { ReleaseHeld(); _speaker?.Dispose(); _speaker = null; };
         _view.KeyPress += (_, e) =>
         {
             e.Handled = true;
@@ -248,6 +351,58 @@ public sealed class DosScreenForm : Form
         }
         return base.ProcessCmdKey(ref msg, keyData);
     }
+
+    private async Task SendHw(int scan, bool down, bool ext)
+    {
+        try { await _sendHw!(scan, down, ext); }
+        catch (Exception) { /* sem programa rodando: a tecla de hardware nao tem destino */ }
+    }
+
+    /// <summary>Janela perdeu o foco com teclas apertadas: solta todas (o jogo nao fica com tecla presa).</summary>
+    private void ReleaseHeld()
+    {
+        foreach (var (scan, ext) in _held.ToList())
+            if (_sendHw != null) _ = SendHw(scan, false, ext);
+        _held.Clear();
+    }
+
+    public async Task SetSpeed(int pct)
+    {
+        Theme.DosSpeed = pct;
+        MarkSpeed(pct);
+        if (_setSpeed != null)
+        {
+            try { await _setSpeed(pct); }
+            catch (Exception ex) { _state = ex.Message; UpdateStatus(); }
+        }
+    }
+
+    private void MarkSpeed(int pct)
+    {
+        foreach (var (v, b) in _speedButtons) b.Active = v == pct;
+        UpdateStatus();
+    }
+
+    public int Speed => Theme.DosSpeed;
+
+    private void UpdateSound()
+    {
+        _sound.Active = Theme.DosSound;
+        if (_speaker != null) _speaker.Frequency = Theme.DosSound ? _speakerFreq : 0;
+        else if (Theme.DosSound && _speakerFreq != 0) SetSpeaker(_speakerFreq);
+    }
+
+    /// <summary>Frequencia do alto-falante do PC (evento dos_speaker); 0 = mudo.</summary>
+    public void SetSpeaker(int freq)
+    {
+        _speakerFreq = freq;
+        if (!Theme.DosSound) return;
+        if (_speaker == null && freq == 0) return;
+        _speaker ??= new PcSpeaker();
+        _speaker.Frequency = freq;
+    }
+
+    public int SpeakerFrequency => _speakerFreq;
 
     private async Task Send(string? text, string? key)
     {
@@ -295,7 +450,8 @@ public sealed class DosScreenForm : Form
     {
         string mode = _view.Mode == 0x13 ? "modo 13h · 320×200 · 256 cores" : $"modo {_view.Mode:X2}h · texto {_view.Columns}×{_view.Rows}";
         string wait = _waiting ? " · esperando tecla (digite aqui)" : "";
-        _status.Text = $"  {_state}{wait}   ·   {mode}";
+        string speed = Theme.DosSpeed == 0 ? "velocidade máxima" : $"velocidade {Theme.DosSpeed}%";
+        _status.Text = $"  {_state}{wait}   ·   {mode}   ·   {speed}";
         _status.ForeColor = _waiting ? Theme.Acc2 : Theme.Mut;
     }
 }

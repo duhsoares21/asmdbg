@@ -19,8 +19,15 @@ public sealed partial class MainForm
             _dosScreen = new DosScreenForm(async (text, key) =>
             {
                 if (_backend != null) await _backend.Call("dos_key", new { text = text ?? "", key });
+            }, async (scan, down, ext) =>
+            {
+                if (_backend != null) await _backend.Call("dos_keyevent", new { scan, down, extended = ext });
+            }, async pct =>
+            {
+                if (_backend != null) await _backend.Call("dos_speed", new { speed = pct == 0 ? (int?)null : pct });
             });
             _dosScreen.Show(this);
+            _ = LoadDosFont();
         }
         else
         {
@@ -31,12 +38,33 @@ public sealed partial class MainForm
         _dosScreen.SetProgram(_program != null ? Path.GetFileName(_program) : "", "");
     }
 
+    /// <summary>X6: fonte 8x16 da pagina 437 lida pelo servidor (fontes OEM do Windows) para a Tela DOS.</summary>
+    private async Task LoadDosFont()
+    {
+        if (_backend == null || _dosScreen == null) return;
+        try
+        {
+            if (await _backend.Call("dos_font", new { }) is JsonObject res && res["font"]?.GetValue<string>() is { } b64)
+                _dosScreen.View.SetFont(Convert.FromBase64String(b64));
+        }
+        catch (BackendException) { /* sem a fonte: fica a de tela */ }
+    }
+
+    /// <summary>Velocidade salva vai para o servidor antes de cada execucao de .COM.</summary>
+    private async Task ApplyDosSpeed()
+    {
+        if (_backend == null) return;
+        int pct = Theme.DosSpeed;
+        try { await _backend.Call("dos_speed", new { speed = pct == 0 ? (int?)null : pct }); }
+        catch (BackendException) { }
+    }
+
     private void StartDosPolling()
     {
         _dosPolling = true;
         if (_dosTimer == null)
         {
-            _dosTimer = new System.Windows.Forms.Timer { Interval = 100 };
+            _dosTimer = new System.Windows.Forms.Timer { Interval = 50 };
             _dosTimer.Tick += async (_, _) => { if (_dosPolling) await RefreshDosScreen(); };
         }
         _dosTimer.Start();
@@ -90,6 +118,7 @@ public sealed partial class MainForm
         Log("[programa] " + msg);
         SetState(msg);
         _dosScreen?.SetState(msg);
+        _dosScreen?.SetSpeaker(0);
         _ = RefreshDosScreen(final: true);
     }
 
@@ -106,7 +135,10 @@ public sealed partial class MainForm
         var vals = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         foreach (var r in st["registers"]?.AsArray() ?? []) vals[r!["name"]!.GetValue<string>()] = ToLong(r["value"]);
         long V(string n) => vals.GetValueOrDefault(n);
-        long cs = V("cs"), ss = V("ss"), sp = V("sp");
+        // registradores de 16 bits: dos de 32 quando o painel esta no modo 386
+        long V16(string n) => vals.TryGetValue(n, out var x) ? x : vals.GetValueOrDefault("e" + n) & 0xFFFF;
+        long cs = V("cs"), ss = V("ss"), sp = V16("sp");
+        long Wide(string n) => vals.TryGetValue("e" + n, out var x) ? x : V(n);
         string loc0 = st["location"] is JsonObject l0 && l0["file"] != null ? $"{Path.GetFileName(l0["file"]!.GetValue<string>())}:{l0["line"]}" : "";
         var regs = new List<RegisterView.Reg>();
         foreach (var r in st["registers"]?.AsArray() ?? [])
@@ -117,10 +149,12 @@ public sealed partial class MainForm
             {
                 "ip" => loc0,                                   // CS:IP fica na pilha de chamadas e no status
                 "flags" => Flags(v),
-                "cs" or "ds" or "es" or "ss" => $"{v * 16:X5}h",  // base linear do segmento
+                "cs" or "ds" or "es" or "ss" or "fs" or "gs" => $"{v * 16:X5}h",  // base linear do segmento
                 _ => v.ToString(CultureInfo.InvariantCulture),
             };
-            regs.Add(new RegisterView.Reg(name, v, extra, r["changed"]?.GetValue<bool>() == true, 4));
+            // X8: com o 386 em uso o servidor manda EAX..ESP (8 digitos) e FS/GS
+            int digits = name.Length == 3 && name[0] == 'e' ? 8 : 4;
+            regs.Add(new RegisterView.Reg(name, v, extra, r["changed"]?.GetValue<bool>() == true, digits));
         }
         long flags = V("flags");
         _registers.SetState(regs, [], flags, _prevEflags, null, false);
@@ -128,8 +162,8 @@ public sealed partial class MainForm
         // editor: o CodeView resolve ax/al/ah... pelas familias rax...; no 8086 sao os proprios 16 bits
         var gp = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase)
         {
-            ["rax"] = V("ax"), ["rbx"] = V("bx"), ["rcx"] = V("cx"), ["rdx"] = V("dx"),
-            ["rsi"] = V("si"), ["rdi"] = V("di"), ["rbp"] = V("bp"), ["rsp"] = sp, ["rip"] = V("ip"),
+            ["rax"] = Wide("ax"), ["rbx"] = Wide("bx"), ["rcx"] = Wide("cx"), ["rdx"] = Wide("dx"),
+            ["rsi"] = Wide("si"), ["rdi"] = Wide("di"), ["rbp"] = Wide("bp"), ["rsp"] = sp, ["rip"] = V("ip"),
         };
         _lastGp = gp;
         _lastXmm = null;
@@ -178,5 +212,6 @@ public sealed partial class MainForm
         _stack.SetRows(stack);
         _tower.SetCells(cells);
         await ShowLocation(st, hit);
+        await RefreshDosDebug();
     }
 }
