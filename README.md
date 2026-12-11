@@ -56,6 +56,11 @@ segmentos e FLAGS, pilha SS:SP, endereços `CS:offset`, e a janela **Tela DOS** 
 80x25 em 16 cores ou o modo 13h (320x200, 256 cores). O que você digita nela vai direto para o
 teclado do programa.
 
+Como o emulador é do próprio asmdbg, dá para **voltar no tempo**: desfazer linha por linha ou voltar
+até a instrução que escreveu por último numa variável. Também há watchpoints de escrita e de leitura
+(que pegam até o que o BIOS e o DOS escrevem), breakpoint numa interrupção (`INT 21h` com AH=09h, por
+exemplo) e o histórico das últimas instruções executadas.
+
 | Registradores de 16 bits e pilha SS:SP | Modo texto | Modo 13h |
 |---|---|---|
 | ![Registradores de 16 bits](docs/screenshots/dos-registradores.png) | ![Tela DOS em modo texto](docs/screenshots/dos-tela-texto.png) | ![Tela DOS em modo 13h](docs/screenshots/dos-modo13h.png) |
@@ -81,7 +86,8 @@ baixados na primeira compilação, com versão e SHA256 fixos. Crie um projeto p
 - Depuração com gdb/MI: breakpoints em linhas `.asm`, passos por linha e por instrução, anexar a um processo já rodando
 - Explicação de crash com instrução, alinhamento, cadeia de chamadas, origem do ponteiro e DLLs carregadas
 - Verificação de alinhamento da pilha em tempo de execução
-- Emulador DOS (8086/80186, INT 21h, INT 10h, INT 16h, timer, DAC do VGA) com depuração completa
+- Emulador DOS (8086/80186, INT 21h, INT 10h, INT 16h, timer, DAC do VGA) com depuração completa,
+  voltar no tempo, watchpoints e breakpoints de interrupção
 - Visual synthwave próprio, com animações que podem ser desligadas
 - Linha de comando: `asmdbg check`, `asmdbg run`, `asmdbg new`, `asmdbg tools`, `asmdbg docs`
 

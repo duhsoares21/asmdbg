@@ -22,6 +22,7 @@ falta de tecla (com ``blocking_input`` falso) ou ``limit`` instrucoes. Pode roda
 from __future__ import annotations
 
 import collections
+import itertools
 import datetime
 import threading
 import time
@@ -40,6 +41,11 @@ TEXT_SEG = 0xB800
 VGA_SEG = 0xA000
 BDA = 0x400
 TICKS_PER_SEC = 1193182 / 65536  # ~18,2 Hz
+HISTORY_DEFAULT = 50_000         # instrucoes que o passo para tras alcanca
+# funcoes do INT 21h cujo efeito fora da memoria nao tem volta (disco): o historico para nelas
+_IRREVERSIBLE_21 = {0x39: "criar pasta", 0x3A: "remover pasta", 0x3B: "mudar de pasta", 0x3C: "criar arquivo",
+                    0x3D: "abrir arquivo", 0x3E: "fechar arquivo", 0x41: "apagar arquivo", 0x56: "renomear arquivo",
+                    0x5A: "criar arquivo temporario", 0x5B: "criar arquivo novo"}
 _ARITH = 0x08D5                  # CF PF AF ZF SF OF
 
 # scancode das teclas comuns (ascii -> scan) para INT 16h
@@ -69,7 +75,7 @@ DOS_ERRORS = {1: "funcao invalida", 2: "arquivo nao encontrado", 3: "caminho nao
 class RunStop:
     """Por que ``run`` voltou.
 
-    reason: breakpoint | step | exited | fault | int3 | interrupted | input
+    reason: breakpoint | step | exited | fault | int3 | interrupted | input | watch | intbreak
     """
     reason: str
     code: int | None = None          # exited: codigo de saida
@@ -123,6 +129,8 @@ def default_palette() -> list[tuple[int, int, int]]:
     pal += [(0, 0, 0)] * (256 - len(pal))
     return pal[:256]
 
+_STATEFUL_PORTS = frozenset((0x3C7, 0x3C8, 0x3C9, 0x3DA, 0x40, 0x41, 0x42, 0x43, 0x61))
+
 
 class Machine:
     def __init__(self, cwd: Path | None = None, timer: bool = True, blocking_input: bool = True):
@@ -164,6 +172,17 @@ class Machine:
         self.port61 = 0
         self._ticks = 0
         self._t0 = time.perf_counter()
+        # depuracao (X4): historico para voltar no tempo, watchpoints e breakpoints de interrupcao
+        self.history: collections.deque | None = None
+        # historico: entradas (escritas, CS, IP, FLAGS, registradores+segmentos, contador); a lista de
+        # escritas tem (linear, antigo), (-1, tecla consumida), (-2, estado do BIOS/DOS), (-3, barreira)
+        self._je: list | None = None        # lista de escritas da instrucao em execucao
+        self._soft_for: list | None = None
+        self.watches: dict[int, tuple[int, str]] = {}          # linear -> (id, "w" | "r" | "rw")
+        self.watch_ranges: dict[int, tuple[int, int]] = {}     # id -> (inicio linear, tamanho)
+        self.watch_hit: dict | None = None
+        self.int_breaks: list[tuple[int, int | None]] = []     # (INT n, AH ou None)
+        self.int_hit: tuple[int, int | None] | None = None
         self._init_bios()
 
     # ------------------------------------------------------------ BIOS
@@ -178,11 +197,11 @@ class Machine:
         self._set_text_mode(3)
 
     def _wbda(self, off: int, v: int) -> None:
-        self.mem[BDA + off] = v & 0xFF
+        self._poke(BDA + off, v & 0xFF)
 
     def _wbda16(self, off: int, v: int) -> None:
-        self.mem[BDA + off] = v & 0xFF
-        self.mem[BDA + off + 1] = (v >> 8) & 0xFF
+        self._poke(BDA + off, v & 0xFF)
+        self._poke(BDA + off + 1, (v >> 8) & 0xFF)
 
     def _rbda(self, off: int) -> int:
         return self.mem[BDA + off]
@@ -218,7 +237,7 @@ class Machine:
         self._wbda16(0x60, 0x0607)
         if clear:
             base = TEXT_SEG << 4
-            self.mem[base:base + 0x8000] = b"\x20\x07" * 0x4000
+            self._poke_block(base, b"\x20\x07" * 0x4000)
         self._set_cursor(0, 0)
 
     def _set_mode13(self, clear: bool = True) -> None:
@@ -227,7 +246,8 @@ class Machine:
         self._wbda(0x84, 24)
         if clear:
             base = VGA_SEG << 4
-            self.mem[base:base + 0x10000] = bytes(0x10000)
+            self._poke_block(base, bytes(0x10000))
+        self._note_soft()
         self.dac = default_palette()
         self._set_cursor(0, 0)
 
@@ -252,9 +272,9 @@ class Machine:
             dst = self._cell(row, left)
             if top <= src <= bottom:
                 s = self._cell(src, left)
-                m[dst:dst + width] = m[s:s + width]
+                self._poke_block(dst, bytes(m[s:s + width]))
             else:
-                m[dst:dst + width] = bytes((0x20, attr)) * (right - left + 1)
+                self._poke_block(dst, bytes((0x20, attr)) * (right - left + 1))
 
     def _emit(self, c: int) -> None:
         ch = bytes((c,)).decode("cp437")
@@ -280,9 +300,9 @@ class Machine:
         else:
             if text:
                 a = self._cell(row, col)
-                self.mem[a] = c
+                self._poke(a, c)
                 if attr is not None:
-                    self.mem[a + 1] = attr
+                    self._poke(a + 1, attr)
             col += 1
             if col >= cols:
                 col = 0
@@ -380,7 +400,12 @@ class Machine:
                 self.waiting_input = False
                 if self.on_wait_input is not None:
                     self.on_wait_input(False)
-            return self.keys.popleft() if remove else self.keys[0]
+            if not remove:
+                return self.keys[0]
+            key = self.keys.popleft()
+            if self._je is not None:
+                self._je.append((-1, key))       # o passo para tras devolve a tecla para a fila
+            return key
 
     def _read_char(self) -> int:
         """Leitura de caractere do DOS: tecla estendida vem como 0 e o scancode na leitura seguinte."""
@@ -432,6 +457,10 @@ class Machine:
         cpu = self.cpu
         s = cpu.s
         bps = self.breakpoints
+        ibs = self.int_breaks
+        hist = self.history
+        self.watch_hit = None
+        self.int_hit = None
         self._stop.clear()
         self._t0 = time.perf_counter() - self._ticks / TICKS_PER_SEC
         n = 0
@@ -439,14 +468,23 @@ class Machine:
         try:
             while True:
                 lin = ((s[1] << 4) + cpu.ip) & 0xFFFFF
-                if bps and not first and lin in bps:
-                    return RunStop("breakpoint")
+                if not first:
+                    if bps and lin in bps:
+                        return RunStop("breakpoint")
+                    if ibs and self._int_break_at(lin):
+                        return RunStop("intbreak")
                 first = False
+                if hist is not None:
+                    jw: list = []
+                    hist.append((jw, s[1], cpu.ip, cpu.flags, (*cpu.r, *s), cpu.count))
+                    self._je = jw
                 if STUB_LIN <= lin < STUB_LIN + 256:
                     self._stub_call(lin - STUB_LIN)
                 else:
                     cpu.step()
                 n += 1
+                if self.watch_hit is not None:
+                    return RunStop("watch")
                 if limit is not None and n >= limit:
                     return RunStop("step")
                 if until is not None and until():
@@ -463,14 +501,18 @@ class Machine:
             self._close_files()
             return RunStop("exited", code=e.code, message=e.note or None)
         except _NeedInput as e:
+            self._drop_partial()
             s[CS], cpu.ip = cpu.start_cs, cpu.start_ip
             return RunStop("interrupted" if e.interrupted else "input")
         except _Trap:
             return RunStop("int3")
         except CpuFault as f:
             if f.rewind:
+                self._drop_partial()
                 s[CS], cpu.ip = cpu.start_cs, cpu.start_ip
             return RunStop("fault", kind=f.kind, message=f.message)
+        finally:
+            self._je = None
 
     def _timer_poll(self) -> None:
         due = int((time.perf_counter() - self._t0) * TICKS_PER_SEC)
@@ -508,6 +550,8 @@ class Machine:
 
     # ------------------------------------------------------------ portas
     def _port_in(self, port: int, w: int) -> int:
+        if self._je is not None and port in _STATEFUL_PORTS:
+            self._note_soft()
         if port == 0x3DA:
             self._retrace ^= 1
             return 0x09 if self._retrace else 0x00
@@ -533,6 +577,8 @@ class Machine:
         return 0xFFFF if w else 0xFF
 
     def _port_out(self, port: int, value: int, w: int) -> None:
+        if self._je is not None and port in _STATEFUL_PORTS:
+            self._note_soft()
         if w and port in (0x3C8, 0x3C7):
             value &= 0xFF
         if port == 0x3C8:
@@ -555,6 +601,15 @@ class Machine:
     # ------------------------------------------------------------ interrupcoes nativas
     def _native(self, n: int) -> None:
         cpu = self.cpu
+        if self._je is not None:
+            self._note_soft()
+            if n == 0x21:
+                ah = cpu.r[AX] >> 8
+                what = _IRREVERSIBLE_21.get(ah)
+                if what is None and ah == 0x40 and cpu.r[BX] in self.files:
+                    what = "escrever em arquivo"
+                if what is not None:
+                    self._je.append((-3, f"INT 21h/{ah:02X}h ({what})"))
         if n == 0x21:
             self._int21()
         elif n == 0x10:
@@ -694,13 +749,13 @@ class Machine:
                 for _ in range(r[CX]):
                     if a >= end:
                         break
-                    self.mem[a] = al
+                    self._poke(a, al)
                     if ah == 0x09:
-                        self.mem[a + 1] = bl
+                        self._poke(a + 1, bl)
                     a += 2
         elif ah == 0x0C:
             if self.video_mode == 0x13 and r[CX] < 320 and r[DX] < 200:
-                self.mem[(VGA_SEG << 4) + r[DX] * 320 + r[CX]] = al
+                self._poke((VGA_SEG << 4) + r[DX] * 320 + r[CX], al)
         elif ah == 0x0D:
             if self.video_mode == 0x13 and r[CX] < 320 and r[DX] < 200:
                 cpu.set8(0, self.mem[(VGA_SEG << 4) + r[DX] * 320 + r[CX]])
@@ -1061,6 +1116,184 @@ class Machine:
         self._ok()
 
     # ------------------------------------------------------------ estado para o depurador
+    # ------------------------------------------------------------ depuracao: historico e watchpoints
+    def enable_history(self, capacity: int = HISTORY_DEFAULT) -> None:
+        """Liga o historico (diario de desfazer) das ultimas ``capacity`` instrucoes; 0 desliga."""
+        self.history = collections.deque(maxlen=capacity) if capacity else None
+        self._je = None
+        self._update_hooks()
+
+    def set_watches(self, ranges: dict[int, tuple[int, int, str]]) -> None:
+        """Watchpoints: id -> (inicio linear, tamanho, "w" | "r" | "rw")."""
+        self.watches = {}
+        self.watch_ranges = {}
+        for wid, (start, size, kind) in ranges.items():
+            self.watch_ranges[wid] = (start, size)
+            for a in range(start, start + size):
+                self.watches[a & 0xFFFFF] = (wid, kind)
+        self._update_hooks()
+
+    def _update_hooks(self) -> None:
+        """Troca o acesso a memoria da CPU so quando preciso: sem historico nem watch, custo zero."""
+        cpu = self.cpu
+        for name in ("wb", "ww", "rb", "rw"):
+            cpu.__dict__.pop(name, None)
+        kinds = {k for _wid, k in self.watches.values()}
+        if self.history is not None or any("w" in k for k in kinds):
+            cpu.wb = self._t_wb
+            cpu.ww = self._t_ww
+        if any("r" in k for k in kinds):
+            cpu.rb = self._t_rb
+            cpu.rw = self._t_rw
+
+    def _t_wb(self, seg: int, off: int, v: int) -> None:
+        self._poke(((seg << 4) + (off & 0xFFFF)) & 0xFFFFF, v & 0xFF)
+
+    def _t_ww(self, seg: int, off: int, v: int) -> None:
+        base = seg << 4
+        self._poke((base + (off & 0xFFFF)) & 0xFFFFF, v & 0xFF)
+        self._poke((base + ((off + 1) & 0xFFFF)) & 0xFFFFF, (v >> 8) & 0xFF)
+
+    def _t_rb(self, seg: int, off: int) -> int:
+        lin = ((seg << 4) + (off & 0xFFFF)) & 0xFFFFF
+        if lin in self.watches:
+            self._watch_access(lin, "r")
+        return self.mem[lin]
+
+    def _t_rw(self, seg: int, off: int) -> int:
+        base = seg << 4
+        a = (base + (off & 0xFFFF)) & 0xFFFFF
+        b = (base + ((off + 1) & 0xFFFF)) & 0xFFFFF
+        w = self.watches
+        if a in w or b in w:
+            self._watch_access(a if a in w else b, "r")
+        return self.mem[a] | self.mem[b] << 8
+
+    def _watch_access(self, lin: int, access: str) -> None:
+        wid, kind = self.watches[lin]
+        if access not in kind or self.watch_hit is not None:
+            return
+        start, size = self.watch_ranges[wid]
+        self.watch_hit = {"id": wid, "addr": lin, "access": access, "old": bytes(self.mem[start:start + size])}
+
+    def _poke(self, lin: int, v: int) -> None:
+        """Escrita de um byte que o historico desfaz e os watchpoints veem (CPU e BIOS/DOS)."""
+        m = self.mem
+        je = self._je
+        if je is not None:
+            je.append((lin, m[lin]))
+        if self.watches and lin in self.watches:
+            self._watch_access(lin, "w")
+        m[lin] = v
+
+    def _poke_block(self, lin: int, data: bytes) -> None:
+        m = self.mem
+        end = lin + len(data)
+        je = self._je
+        if je is not None:
+            je.append((lin, bytes(m[lin:end])))
+        if self.watches:
+            for wid, (start, size) in self.watch_ranges.items():
+                if start < end and lin < start + size:
+                    self._watch_access(max(start, lin), "w")
+                    break
+        m[lin:end] = data
+
+    def _note_soft(self) -> None:
+        """Guarda (uma vez por instrucao) o estado do BIOS/DOS que nao mora na memoria."""
+        je = self._je
+        if je is not None and self._soft_for is not je:
+            self._soft_for = je
+            je.append((-2, (self._pending_scan, None if self._line is None else list(self._line), bytes(self._stdin_buf),
+                     self.dta, dict(self.blocks), list(self.dac), self._dac_w, self._dac_r, list(self._dac_comp),
+                     self._dac_rcomp, self._retrace, self._pit_flip, self._pit_latch, self.last_scan, self.port61,
+                     self._ticks, len(self.output), self._chain,
+                     {h: f.tell() for h, f in self.files.items() if hasattr(f, "tell")})))
+
+    def _restore_soft(self, st: tuple) -> None:
+        (self._pending_scan, line, stdin, self.dta, blocks, dac, self._dac_w, self._dac_r, comp, self._dac_rcomp,
+         self._retrace, self._pit_flip, self._pit_latch, self.last_scan, self.port61, self._ticks, nout, self._chain,
+         pos) = st
+        self._line = None if line is None else list(line)
+        self._stdin_buf = bytearray(stdin)
+        self.blocks = dict(blocks)
+        self.dac = list(dac)
+        self._dac_comp = list(comp)
+        del self.output[nout:]
+        for h, at in pos.items():
+            f = self.files.get(h)
+            if f is not None:
+                f.seek(at)
+
+    def _int_break_at(self, lin: int) -> bool:
+        """Breakpoint de interrupcao: para antes de um INT n (opcionalmente so com aquele AH)."""
+        m = self.mem
+        if m[lin] != 0xCD:
+            return False
+        n = m[(lin + 1) & 0xFFFFF]
+        ah = self.cpu.r[AX] >> 8
+        for bn, bah in self.int_breaks:
+            if bn == n and (bah is None or bah == ah):
+                self.int_hit = (bn, bah)
+                return True
+        return False
+
+    def _drop_partial(self) -> None:
+        """A instrucao nao terminou (espera de tecla, falta que volta o IP): sai do historico."""
+        h = self.history
+        je = self._je
+        if h and je is not None and h[-1][0] is je:
+            self._restore_entry(h.pop())
+        self._je = None
+
+    def undo(self) -> str | None:
+        """Desfaz a ultima instrucao do historico. None se voltou; senao, por que nao da para voltar."""
+        h = self.history
+        if h is None:
+            return "o historico esta desligado"
+        if not h:
+            return "o historico acabou: nao ha instrucao anterior guardada"
+        barrier = next((v for k, v in h[-1][0] if k == -3), None)
+        if barrier:
+            return f"a instrucao anterior teve efeito no disco que nao volta: {barrier}"
+        self._restore_entry(h.pop())
+        return None
+
+    def _restore_entry(self, entry: tuple) -> None:
+        writes, _cs, ip, flags, regs, count = entry
+        m = self.mem
+        for lin, old in reversed(writes):
+            if lin >= 0:
+                if isinstance(old, int):
+                    m[lin] = old
+                else:
+                    m[lin:lin + len(old)] = old
+            elif lin == -1:
+                with self._cond:
+                    self.keys.appendleft(old)
+            elif lin == -2:
+                self._restore_soft(old)
+        cpu = self.cpu
+        cpu.r[:] = regs[:8]
+        cpu.s[:] = regs[8:]
+        cpu.ip = ip
+        cpu.flags = flags
+        cpu.count = count
+        self.exited = False
+        self.watch_hit = None
+
+    def recent(self, limit: int) -> list[tuple[int, int]]:
+        """(CS, IP) das ultimas instrucoes executadas, da mais antiga para a mais recente."""
+        h = self.history
+        if not h:
+            return []
+        k = min(limit, len(h))
+        return [(e[1], e[2]) for e in list(itertools.islice(reversed(h), k))[::-1]]
+
+    def history_writes(self, index_from_end: int) -> list[tuple[int, object]]:
+        """Escritas na memoria da entrada ``index_from_end`` (1 = ultima instrucao)."""
+        return [(a, v) for a, v in self.history[-index_from_end][0] if a >= 0]
+
     def registers(self) -> dict[str, int]:
         c = self.cpu
         r, s = c.r, c.s
@@ -1079,6 +1312,8 @@ class Machine:
         return bytes(self.mem[lin:end])
 
     def write(self, lin: int, data: bytes) -> None:
+        if self.history:
+            self.history.clear()        # memoria mudada por fora: o historico deixa de valer
         self.mem[lin:lin + len(data)] = data
 
 

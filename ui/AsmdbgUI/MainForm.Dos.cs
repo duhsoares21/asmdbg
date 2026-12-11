@@ -178,5 +178,6 @@ public sealed partial class MainForm
         _stack.SetRows(stack);
         _tower.SetCells(cells);
         await ShowLocation(st, hit);
+        await RefreshDosDebug();
     }
 }

@@ -21,7 +21,7 @@ from pathlib import Path
 from asmdbg.config import (SUPPRESS_FILE, ProjectConfig, merge_suppress, read_local_suppress,
                            write_local_suppress)
 
-EXEC_CMDS = {"run", "start", "cont", "step", "next", "stepi", "nexti", "finish", "align_check"}
+EXEC_CMDS = {"run", "start", "cont", "step", "next", "stepi", "nexti", "finish", "align_check", "back"}
 # so leitura e independentes do gdb: atendidos na hora, mesmo com o programa rodando
 INLINE_CMDS = {"interrupt", "docs_status", "docs_search", "docs_page", "docs_lookup", "tools_status",
                "run_nodebug", "run_settings", "completions", "signature", "dos_key", "dos_screen"}
@@ -47,6 +47,9 @@ class Server:
         self.program: Path | None = None
         self.args: list[str] = []
         self.breakpoints: dict[str, dict] = {}  # id -> {file, line, gdb}
+        # DOS (X4): watchpoints e breakpoints de INT valem para as proximas execucoes, como os de linha
+        self.dos_watches: dict[str, dict] = {}   # id -> {expr, kind, session}
+        self.dos_int_breaks: dict[str, dict] = {}  # id -> {int, ah, session}
         self.next_bp = 1
         self.prev_regs: dict[str, int] = {}
         self.findings = []
@@ -130,6 +133,8 @@ class Server:
         self.program = Path(program).resolve() if program else None
         self.args = list(args or [])
         self.breakpoints.clear()
+        self.dos_watches.clear()
+        self.dos_int_breaks.clear()
         self.findings = []
         return self._project_info(info)
 
@@ -410,6 +415,10 @@ class Server:
                 raise ValueError("projeto .COM sem 'sources' no asmdbg.toml")
             self.session = DosSession(self.program, self._run_args(), cwd=self._run_cwd(), config=self.config)
             self.session.on_event = self._send
+            for w in self.dos_watches.values():
+                w["session"] = self._dos_add(lambda w=w: self.session.watch(w["expr"], w["kind"]), w["expr"])
+            for b in self.dos_int_breaks.values():
+                b["session"] = self._dos_add(lambda b=b: self.session.int_break(b["int"], b["ah"]), f"INT {b['int']:02X}h")
         if self.session is None:
             if self.program is None:
                 raise ValueError("escolha o executavel (Abrir executavel)")
@@ -639,6 +648,9 @@ class Server:
     def _after_stop(self, st) -> dict:
         res = {"reason": st.reason, "signal": st.signal, "meaning": st.meaning, "exited": st.exited,
                "crashed": st.crashed, "exit_code": st.exit_code}
+        for k in ("watch", "intbreak", "reverse"):
+            if st.raw.get(k):
+                res[k] = st.raw[k]
         if not st.exited and st.reason not in ("timeout", "gdb-exited"):
             res["state"] = self.cmd_state()
             if st.crashed:
@@ -937,12 +949,96 @@ class Server:
         libs = s.libraries if s else []
         return {"libraries": [{"path": lib.path, "ranges": lib.ranges} for lib in libs]}
 
+    def _dos_session_or_none(self):
+        """A sessao DOS, ou None quando o .COM ainda nao foi compilado (o pedido fica guardado)."""
+        from asmdbg.dos.session import DosError
+
+        try:
+            return self._ensure_session()
+        except DosError:
+            if self.program is not None and not self.program.exists():
+                return None
+            raise
+
+    def _dos_add(self, fn, what: str) -> str | None:
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            self._send({"event": "log", "text": f"{what}: {e}"})
+            return None
+
     def cmd_watch(self, symbol: str, field: str | None = None, kind: str = "write") -> dict:
         from asmdbg.gdb.aligncheck import watch_symbol
 
+        if self._is_com():
+            # DOS: symbol = local[,tamanho] (simbolo, 0xB8000 ou SSSS:OOOO); field = tamanho
+            expr = symbol if not field else f"{symbol}:{field}"
+            if field and field.strip().isdigit() and ":" not in symbol:
+                expr = f"{symbol},{field.strip()}"
+            s = self._dos_session_or_none()
+            wid = str(self.next_bp)
+            if s is None:                            # ainda nao compilado: vale a partir do Executar
+                self.next_bp += 1
+                self.dos_watches[wid] = {"id": wid, "expr": expr, "kind": kind, "session": None}
+                return {"number": wid, "expr": f"{expr} ({kind}; confere ao executar)"}
+            sid = s.watch(expr, kind)               # valida antes de guardar
+            self.next_bp += 1
+            w = next(x for x in s.watch_list() if str(x["id"]) == sid)
+            self.dos_watches[wid] = {"id": wid, "expr": expr, "kind": kind, "session": sid}
+            return {"number": wid, "expr": f"{w['expr']} ({w['seg_off']}, {w['size']} bytes, {kind})"}
         s = self._ensure_session()
         num, expr = watch_symbol(s, symbol, field, kind)
         return {"number": num, "expr": expr}
+
+    def cmd_watch_del(self, id: str) -> dict:  # noqa: A002
+        w = self.dos_watches.pop(id, None)
+        if w and w.get("session") and self.session is not None and getattr(self.session, "kind", "") == "dos":
+            self.session.watch_delete(w["session"])
+        return {"deleted": id}
+
+    def cmd_int_break(self, int: int, ah: int | None = None) -> dict:  # noqa: A002
+        if not self._is_com():
+            raise ValueError("breakpoint de interrupcao so existe na depuracao de DOS (.COM)")
+        s = self._dos_session_or_none()
+        sid = s.int_break(int, ah) if s is not None else None
+        bid = str(self.next_bp)
+        self.next_bp += 1
+        self.dos_int_breaks[bid] = {"id": bid, "int": int, "ah": ah, "session": sid}
+        return self.dos_int_breaks[bid]
+
+    def cmd_int_break_del(self, id: str) -> dict:  # noqa: A002
+        b = self.dos_int_breaks.pop(id, None)
+        if b and b.get("session") and self.session is not None and getattr(self.session, "kind", "") == "dos":
+            self.session.int_break_delete(b["session"])
+        return {"deleted": id}
+
+    def cmd_dos_debug_list(self) -> dict:
+        """Watchpoints e breakpoints de INT do projeto DOS (para a aba da UI)."""
+        sess = self.session if self.session is not None and getattr(self.session, "kind", "") == "dos" else None
+        info = {str(w["id"]): w for w in sess.watch_list()} if sess else {}
+        watches = []
+        for w in self.dos_watches.values():
+            x = info.get(str(w.get("session")))
+            watches.append({"id": w["id"], "expr": w["expr"], "kind": w["kind"],
+                            "where": f"{x['seg_off']}, {x['size']} bytes" if x else ""})
+        return {"watches": watches, "int_breaks": [{"id": b["id"], "int": b["int"], "ah": b["ah"]}
+                                                    for b in self.dos_int_breaks.values()]}
+
+    def cmd_back(self, what: str = "line") -> dict:
+        """Voltar no tempo (DOS): stepi | line | cont."""
+        s = self.session
+        if s is None or getattr(s, "kind", "") != "dos" or s.state in ("idle", "exited"):
+            raise ValueError("voltar no tempo so existe com um programa DOS parado na depuracao")
+        fn = {"stepi": s.reverse_stepi, "line": s.reverse_step_line, "cont": s.reverse_continue}.get(what)
+        if fn is None:
+            raise ValueError(f"voltar: use stepi, line ou cont (veio {what})")
+        return self._after_stop(fn())
+
+    def cmd_history(self, limit: int = 200) -> dict:
+        s = self.session
+        if s is None or getattr(s, "kind", "") != "dos" or s.state in ("idle", "exited"):
+            return {"items": [], "size": 0, "capacity": 0}
+        return s.history_list(limit)
 
     # ------------------------------------------------------------ documentacao offline
     def _docs_index(self):

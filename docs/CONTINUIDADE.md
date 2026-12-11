@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.55 (2026-12-10)
+Versão do documento: 1.57 (2026-12-11)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -386,6 +386,11 @@ Nada foi alterado no Brick Smash.
 | X1 | Depuração DOS, núcleo: CPU 8086/186 em Python, máquina DOS (PSP, IVT com stubs, INT 21h de console/arquivos/memória, INT 10h texto e 13h, INT 16h, INT 1Ah, timer com INT 8/1Ch, portas VGA/PIT), tela de texto em B800, teclado com espera bloqueante interrompível, laço com breakpoints/passo; mapa .asm↔endereço do .COM | ULA, shifts, mul/div conferidos contra a CPU real do host (oráculo em C); programas de teste cobrindo DOS/BIOS, ganchos de interrupção, faltas e breakpoint por linha | Concluída (2026-12-10) |
 | X2 | Depuração DOS, sessão e servidor: `DosSession` com a interface que o `server.py` usa (start/cont/step_line/nexti/finish, breakpoints por linha, registradores, memória, pilha de 16 bits, disassembly 8086, explicação de falta); Executar/Depurar/Sem depurar em projeto .COM deixam de ser recusados; saída e teclado do programa pelo protocolo | Testes no servidor: parar em breakpoint de linha, passos, registradores mudando, entrada de teclado, falta explicada com a linha | Concluída (2026-12-10) |
 | X3 | Depuração DOS, UI: painel de registradores de 16 bits (AX..DI, segmentos, IP, FLAGS de 16 bits), pilha SS:SP em words, janela "Tela DOS" (texto 80x25 com cores e modo 13h) que recebe o teclado | Harness C# + conferência por captura com um programa de texto e um de modo 13h | Concluída (2026-12-10) |
+| X4 | Depuração DOS avançada (só possível com emulador próprio): watchpoints de memória (escrita/leitura, por símbolo, endereço ou faixa, ex.: B800), breakpoint em interrupção (`INT 21h` opcionalmente com `AH=09h`), histórico das últimas instruções executadas e passo para trás (voltar no tempo) | Testes da máquina/sessão/servidor (watch dispara na instrução certa, voltar reproduz registradores e memória exatos), harness C# da UI, conferência por captura | Concluída (2026-12-11) |
+| X5 | Análise estática para 16 bits (projeto .COM): regras próprias de DOS (string sem `$` no AH=09h, função do INT 21h sem AH carregado, push/pop desequilibrado antes do ret, .COM sem INT 20h/4Ch no fim, segmento errado, código caindo nos dados) | Casos bad/good no corpus, catálogo/REGRAS/GUIA sincronizados | Planejada |
+| X6 | DOS para jogos e tempo real: teclado por INT 9/porta 60h, timer programável (portas 40h–43h), PC speaker (API do Windows, opcional), fonte VGA 8x16 na Tela DOS, velocidade ajustável | Programa de teste com teclas seguradas e timer; captura | Planejada |
+| X7 | Programas DOS .EXE (MZ): relocações, vários segmentos, pilha separada; decidir entre cabeçalho MZ por macros no -f bin ou nasm -f obj + linker baixado | Decisão do usuário antes; testes de carga e depuração | Planejada |
+| X8 | 386 em modo real: registradores de 32 bits, FS/GS, movzx/movsx/setcc/bt*/shld/shrd, painel 16/32 bits | Oráculo diferencial contra a CPU real (como na X1) | Planejada |
 | E6 | Recursos menores: lista de projetos recentes (menu e tela inicial), configuração Debug/Release (pasta de build por configuração, flags vindas do CMake), análise ao digitar (o analisador roda no texto do editor ainda não salvo, com atraso após parar de digitar, só na unidade alterada) e recolher blocos (função/label global, `%macro`/`%endmacro`, `struc`, `section`, chaves no C) | Testes de cada item no servidor/harness; análise ao digitar sem travar a digitação (medida no Brick Smash) | Concluída (2026-12-04) |
 
 Ponto de corte possível: depois da F6 a ferramenta já é completa como CLI + backend;
@@ -466,10 +471,9 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1–X3 (depuração de DOS .COM no emulador próprio) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1–X4 (depuração de DOS .COM no emulador próprio, com voltar no tempo) concluídas
 
-Próximas fases planejadas: nenhuma. Sugestões para o DOS: .EXE MZ, instruções de 386 em modo real,
-INT 9/porta 60h para jogos, fonte de 8x16 na Tela DOS, regerar o instalador com a depuração DOS.
+Próximas fases planejadas: X4–X8 (DOS avançado; plano aprovado em 2026-12-10, ordem X4 → X5 → X6, depois X7 e X8).
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
 no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem definição).
 
@@ -1751,3 +1755,41 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   só `08000h`, IP só arquivo:linha) e o rodapé da Tela DOS acompanhando as paradas. Suíte 1221 ok + 1
   pulado.
 - Não feito: versão do app e instalador não foram regerados (continua 0.2.1).
+
+### Sessão 16 — 2026-12-11 — X4 (depuração DOS avançada) — concluída
+- Máquina (`asmdbg/dos/machine.py`): diário de desfazer (deque de 50.000 entradas; cada uma guarda
+  CS:IP, FLAGS, registradores, contador e as escritas da instrução: bytes antigos da memória, tecla
+  consumida, estado do BIOS/DOS fora da memória e barreira de disco). Toda escrita direta do BIOS/DOS
+  (BDA, limpar tela, rolagem, teletipo, INT 10h 09h/0Ah/0Ch, DAC) passa por `_poke`/`_poke_block`
+  para entrar no diário e nos watchpoints. Portas com estado (DAC, PIT, 61h, 3DAh) e funções do INT
+  21h guardam o estado anterior. O timer é por relógio, por isso voltar é desfazer e não reexecutar.
+  Barreira: INT 21h 39h/3Ah/3Bh/3Ch/3Dh/3Eh/41h/56h/5Ah/5Bh e 40h num arquivo de verdade; `undo()`
+  recusa com o nome da operação. Watchpoints por byte (escrita/leitura/acesso) com ganchos de
+  instância nos acessos da CPU (custo zero sem watch); parada `RunStop("watch")` depois da instrução.
+  Breakpoint de INT (`CD n`, opcional AH) conferido antes do passo. Histórico ligado só na depuração:
+  ~440 mil instruções/s contra ~730 mil sem (Sem depurar segue sem custo).
+- Sessão (`asmdbg/dos/session.py`): `watch("loc[,tamanho]", kind)` (símbolo com o tamanho dele,
+  número linear ou `SSSS:OOOO`), `int_break(n, ah)`, `reverse_stepi`, `reverse_step_line` (começo da
+  linha anterior executada), `reverse_continue` (até o breakpoint ou até desfazer a escrita num watch
+  de escrita), `history_list`. A mensagem do watch traz expr, endereço, valor antigo -> novo e a linha
+  do fonte que escreveu (ou "int 21h" quando foi o DOS).
+- Servidor: `watch` de projeto .COM vai para a sessão DOS; `watch_del`, `int_break`, `int_break_del`,
+  `dos_debug_list`, `back` (stepi/line/cont) e `history`. Watchpoints e breakpoints de INT ficam no
+  servidor e são reaplicados a cada Executar; feitos antes do primeiro build ficam guardados e são
+  conferidos ao executar (achado na conferência pela UI: antes dava "compile o projeto primeiro").
+  O resultado da parada leva `watch`/`intbreak`/`reverse`.
+- UI: botões `Voltar` (Shift+F10; Shift+F7 uma instrução) e `Voltar até` (Ctrl+Shift+F5), só com
+  programa DOS parado; aba "DOS" com o histórico (duplo clique abre a linha), campo de interrupção
+  (`21h`, `21h 09h`, `INT 10h`, `21/9`), campo de watch com Escrita/Leitura/Remover e a lista; aba
+  Memória ganhou "Leitura". Paradas dizem "parado antes do INT 21h com AH=09h", "voltou no tempo",
+  "voltou até a última escrita", e a mensagem do watch vai para o log.
+- Verificado: `tests/test_dos_debug.py` (11: desfazer exato de cada passo comparando registradores,
+  memória, teclas, DAC, saída e cursor; limite do histórico; barreira de disco; watch de escrita,
+  de leitura e escrita do BIOS em B800; breakpoint de INT com e sem AH; pelo servidor: watch + voltar
+  linha + histórico + voltar até o início e reexecutar com as teclas de volta na fila; voltar até a
+  última escrita; persistência e remoção; erros; pedidos antes do build). Harness C# 77 ok (+2:
+  leitura de `21h 09h` e afins, aba DOS com lista/histórico/título e botões desabilitados fora de
+  DOS). UI real: watch em `total` e INT 21h/09h criados antes de compilar, F5 parou depois de
+  `mov [total], ax` com o histórico na aba, `Voltar` levou à linha 9 com o IP destacado. Suíte 1232
+  ok + 1 pulado.
+- Não feito: versão do app/instalador e repositório público não foram atualizados (aguardando revisão).

@@ -393,6 +393,21 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   Enter e Backspace. A saída de texto também aparece na aba Saída.
 - Sem depurar (Ctrl+F5) roda o .COM no emulador com a Tela DOS; o código de saída (ou a falha
   explicada) aparece no log.
+- **Voltar no tempo**: com o programa parado, `Voltar` (Shift+F10) desfaz até o começo da linha
+  executada antes, Shift+F7 desfaz uma instrução e `Voltar até` (Ctrl+Shift+F5) volta até o
+  breakpoint anterior ou até a instrução que escreveu por último num watchpoint de escrita.
+  Registradores, memória, tela, paleta, teclas já lidas e o estado do BIOS/DOS voltam juntos. O
+  emulador guarda as últimas 50.000 instruções (só na depuração; Sem depurar roda sem esse custo).
+  Não volta para antes de uma operação de disco (criar, abrir, fechar, gravar, apagar ou renomear
+  arquivo): o aviso diz qual foi.
+- **Aba DOS**: o histórico das últimas instruções executadas (duplo clique abre a linha), os
+  breakpoints de interrupção (digite `21h` para parar em todo `INT 21h` ou `21h 09h` para só quando
+  AH=09h; o programa para antes do `INT`) e os watchpoints. Um watchpoint vigia um símbolo (com o
+  tamanho dele, ou `buf,12` para 12 bytes), um endereço linear (`0xB8000`) ou `SSSS:OOOO`, por escrita
+  ou por leitura; o programa para logo depois da instrução que mexeu, com valor antigo, valor novo
+  e a linha no log. Escritas do BIOS e do DOS (INT 10h na tela, INT 21h/0Ah num buffer) também
+  disparam. O botão "Watchpoint" da aba Memória cria o mesmo watchpoint. Watchpoints e
+  breakpoints de interrupção valem nas próximas execuções e podem ser criados antes de compilar.
 - O emulador cobre o 8086/80186 em modo real, o PSP, as funções mais usadas do INT 21h (console,
   arquivos na pasta do programa, memória, vetores, data/hora), o INT 10h (texto e modo 13h), o INT 16h,
   o INT 1Ah, o timer (INT 8/1Ch) e as portas do DAC do VGA. Divisão por zero, opcode inválido,
