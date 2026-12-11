@@ -416,9 +416,20 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   e a linha no log. Escritas do BIOS e do DOS (INT 10h na tela, INT 21h/0Ah num buffer) também
   disparam. O botão "Watchpoint" da aba Memória cria o mesmo watchpoint. Watchpoints e
   breakpoints de interrupção valem nas próximas execuções e podem ser criados antes de compilar.
+- **Jogos e tempo real**: a Tela DOS manda cada tecla apertada e solta como no teclado do PC (código
+  make/break na porta 60h, IRQ1/INT 9, prefixo E0h nas setas): um tratador de INT 9 do programa vê
+  as teclas seguradas. O texto digitado continua indo para o buffer do BIOS (INT 16h/INT 21h). O timer
+  segue o canal 0 do PIT (portas 40h–43h; ex.: 1000 Hz com divisor 1193), o PIC exige o EOI
+  (`out 20h, 20h`) e respeita a máscara da porta 21h; com o IRQ1 mascarado o programa pode consultar as
+  portas 64h/60h. O alto-falante do PC (canal 2 do PIT + bits 0–1 da porta 61h) toca no Windows (botão
+  `♪ Som` da Tela DOS). Velocidade: `Máx` (o mais rápido que o emulador consegue) ou 200%/100%/50%/25%/10%
+  de um 8086 de 4,77 MHz; o relógio do programa (timer, PIT, INT 15h/86h) acompanha, então 25% é uma
+  câmera lenta do jogo inteiro. A tela de texto usa a fonte de mapa de bits 8x16 da página 437 (as fontes
+  OEM que vêm com o Windows) e o modo 13h desenha o texto do INT 10h com a fonte 8x8 da ROM.
 - O emulador cobre o 8086/80186 em modo real, o PSP, as funções mais usadas do INT 21h (console,
-  arquivos na pasta do programa, memória, vetores, data/hora), o INT 10h (texto e modo 13h), o INT 16h,
-  o INT 1Ah, o timer (INT 8/1Ch) e as portas do DAC do VGA. Divisão por zero, opcode inválido,
+  arquivos na pasta do programa, memória, vetores, data/hora), o INT 10h (texto e modo 13h, ponteiro das
+  fontes da ROM no AX=1130h), o INT 16h, o INT 1Ah, o INT 15h/86h (espera), o timer (INT 8/1Ch com o PIT
+  programável), o teclado de hardware (INT 9, portas 60h/64h), o PIC, o alto-falante e as portas do DAC do VGA. Divisão por zero, opcode inválido,
   instrução de 386+ ou de ponto flutuante e função do DOS não implementada param o programa na linha,
   com a explicação na aba "Explicação do crash".
 

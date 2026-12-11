@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.58 (2026-12-11)
+Versão do documento: 1.59 (2026-12-11)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -389,7 +389,7 @@ Nada foi alterado no Brick Smash.
 | X3 | Depuração DOS, UI: painel de registradores de 16 bits (AX..DI, segmentos, IP, FLAGS de 16 bits), pilha SS:SP em words, janela "Tela DOS" (texto 80x25 com cores e modo 13h) que recebe o teclado | Harness C# + conferência por captura com um programa de texto e um de modo 13h | Concluída (2026-12-10) |
 | X4 | Depuração DOS avançada (só possível com emulador próprio): watchpoints de memória (escrita/leitura, por símbolo, endereço ou faixa, ex.: B800), breakpoint em interrupção (`INT 21h` opcionalmente com `AH=09h`), histórico das últimas instruções executadas e passo para trás (voltar no tempo) | Testes da máquina/sessão/servidor (watch dispara na instrução certa, voltar reproduz registradores e memória exatos), harness C# da UI, conferência por captura | Concluída (2026-12-11) |
 | X5 | Análise estática para 16 bits (projeto .COM): regras próprias de DOS (string sem `$` no AH=09h, função do INT 21h sem AH carregado, push/pop desequilibrado antes do ret, .COM sem INT 20h/4Ch no fim, segmento errado, código caindo nos dados) | Casos bad/good no corpus, catálogo/REGRAS/GUIA sincronizados | Concluída (2026-12-11) |
-| X6 | DOS para jogos e tempo real: teclado por INT 9/porta 60h, timer programável (portas 40h–43h), PC speaker (API do Windows, opcional), fonte VGA 8x16 na Tela DOS, velocidade ajustável | Programa de teste com teclas seguradas e timer; captura | Planejada |
+| X6 | DOS para jogos e tempo real: teclado por INT 9/porta 60h, timer programável (portas 40h–43h), PC speaker (API do Windows, opcional), fonte VGA 8x16 na Tela DOS, velocidade ajustável | Programa de teste com teclas seguradas e timer; captura | Concluída (2026-12-11) |
 | X7 | Programas DOS .EXE (MZ): relocações, vários segmentos, pilha separada; decidir entre cabeçalho MZ por macros no -f bin ou nasm -f obj + linker baixado | Decisão do usuário antes; testes de carga e depuração | Planejada |
 | X8 | 386 em modo real: registradores de 32 bits, FS/GS, movzx/movsx/setcc/bt*/shld/shrd, painel 16/32 bits | Oráculo diferencial contra a CPU real (como na X1) | Planejada |
 | E6 | Recursos menores: lista de projetos recentes (menu e tela inicial), configuração Debug/Release (pasta de build por configuração, flags vindas do CMake), análise ao digitar (o analisador roda no texto do editor ainda não salvo, com atraso após parar de digitar, só na unidade alterada) e recolher blocos (função/label global, `%macro`/`%endmacro`, `struc`, `section`, chaves no C) | Testes de cada item no servidor/harness; análise ao digitar sem travar a digitação (medida no Brick Smash) | Concluída (2026-12-04) |
@@ -421,8 +421,8 @@ ausência de falso positivo das famílias já implementadas.
 - (P1, medido) Toolchain próprio: ~320 MB baixados, ~830 MB instalados (WinLibs sem LLVM 263 MB ->
   773 MB sem cmake/ninja/nasm/doxygen/cppcheck/docs; CMake 54 MB; Ninja e NASM < 3 MB). No CLion
   eram ~1,1 GB.
-- (X1) Emulador DOS: só .COM; 8086/80186 (sem 386+, sem x87, sem modos EGA/VGA planares, sem
-  IRQ de teclado/INT 9, sem som); programas que dependem disso param com a explicação. Velocidade
+- (X1) Emulador DOS: só .COM; 8086/80186 (sem 386+, sem x87, sem modos EGA/VGA planares); programas
+  que dependem disso param com a explicação. Teclado de hardware (INT 9), PIT, PIC e alto-falante desde a X6. Velocidade
   medida ~750 mil instruções/s (Python 3.14): texto e laços curtos rodam na hora, jogos em modo 13h
   com muito trabalho por quadro ficam lentos.
 - Os casos do corpus marcados "antigo" foram reconstruídos a partir do `git diff` atual do
@@ -472,7 +472,7 @@ ausência de falso positivo das famílias já implementadas.
     html-book oficial), sdlwiki (CC-BY 4.0), MicrosoftDocs/sdk-api (texto CC-BY 4.0, código MIT);
     todas exigem atribuição (página de licenças da D1). SQLite do venv tem FTS5 (3.50.4).
 
-## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1–X4 (depuração de DOS .COM no emulador próprio, com voltar no tempo), X5 (regras de DOS) concluídas
+## Estado: fases F0–F9, revisões R1–R2, U1 (visual synthwave), E1 (editor básico), D1–D4 (docs offline: NASM, C, SDL3 e Win32), P1 (ferramentas próprias), P2 (novo projeto CLI), E3 (console do programa), E2 (erros clicáveis), E4 (navegação), P3 (projeto GUI SDL3), E5 (autocompletar), E6 (recursos menores), P5 (instalador), X1–X4 (depuração de DOS .COM no emulador próprio, com voltar no tempo), X5 (regras de DOS), X6 (DOS em tempo real) concluídas
 
 Próximas fases planejadas: X4–X8 (DOS avançado; plano aprovado em 2026-12-10, ordem X4 → X5 → X6, depois X7 e X8).
 Outras sugestões de continuação: build do Brick Smash fora da árvore para validar o `asmdbg run`
@@ -1811,3 +1811,33 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   (modelo + tabela + corpus), GUIA.md (tabela, contagem 56, Novo projeto), README (56 regras), ⓘ do
   Novo projeto e o asmdbg.toml gerado atualizados.
 - Verificado: nada nesta fase (decisão do usuário: suíte só depois da X8). Fica para a conferência final.
+
+### Sessão 17 (cont.) — 2026-12-11 — X6 (DOS para jogos e tempo real) — concluída
+- Máquina: relógio virtual (`vtime`: parado fora do `run`, escalado pela velocidade); PIT 8253 com recarga,
+  modo e acesso lo/hi por canal, trava de contador (`out 43h` com acesso 0) e leitura em dois bytes; IRQ0 na
+  taxa do canal 0 (`_irq_poll` a cada 256 instruções, sem rajada quando atrasa); PIC com máscara (21h) e
+  IRQ em atendimento até o EOI (20h; não específico e específico); tratador nativo (stub) faz o EOI.
+  Teclado de hardware: `key_event(scan, down, extended)` enfileira make/break (E0h antes das estendidas),
+  entregues pelo IRQ1 com o byte na porta 60h; INT 9 nativo atualiza as teclas de estado (0040:0017, lidas
+  pelo INT 16h/02h e 12h); IRQ1 mascarado = consulta pela porta 64h (bit 0) e 60h. O buffer do BIOS continua
+  vindo do texto (`dos_key`), para não duplicar teclas. Alto-falante: frequência do canal 2 com os bits 0–1
+  da 61h (`on_speaker`); porta 61h lida com o bit 4 do refresh alternando e o bit 5 da saída do canal 2.
+  INT 15h/86h espera de verdade (interrompível). Velocidade `set_speed(%)` sobre REF_IPS = 400 mil
+  instruções/s (8086 de 4,77 MHz), com o relógio junto. Voltar no tempo guarda o estado novo (PIT/PIC/
+  teclado) e devolve os bytes de teclado consumidos (entrada -4 do diário).
+- Fontes: `asmdbg/dos/romfont.py` lê as fontes OEM de mapa de bits do Windows (.FON NE/FNT): 8x8 de
+  `cga80woa.fon` e 8x16 a partir da 8x12 de `vgaoem.fon` (centrada; moldura/blocos B0h–DFh esticados para
+  ligar). Ficam na ROM do VGA emulado (C000:0000 8x16, C000:1000 8x8; INT 43h/1Fh; INT 10h AX=1130h) e o
+  modo 13h desenha o texto do INT 10h/0Eh, 09h e 0Ah com a 8x8 (cor em BL), com rolagem em pixels.
+  Nenhum glifo é distribuído com o asmdbg; sem as fontes, a Tela DOS usa a fonte de tela como antes.
+- Servidor: `dos_keyevent`, `dos_speed` (vale na hora e nas próximas execuções), `dos_font`; evento
+  `dos_speaker`; `dos_screen` traz `speaker` e `speed`.
+- UI: Tela DOS com barra de velocidade (Máx/200/100/50/25/10%, salva em ui-settings) e `♪ Som`; teclas de
+  hardware pelo `PreProcessMessage` (scancode e bit de estendida do lParam), soltas ao perder o foco;
+  texto em bitmap 8x16 ampliado sem suavizar (`RenderText`); `PcSpeaker` com waveOut (winmm, onda
+  quadrada de 22 kHz em blocos de 20 ms). Tela lida a cada 50 ms.
+- Testes escritos (rodam no fim): `tests/test_dos_realtime.py` (INT 9 de jogo com make/break/E0h e EOI,
+  INT 9 do BIOS e teclas de estado, porta 60h por consulta com IRQ1 mascarado, PIT a 1000 Hz, IRQ0 sem EOI
+  não repete, alto-falante a 440 Hz, velocidade 10% e relógio virtual, voltar devolve a tecla de hardware,
+  fontes e ponteiro do AX=1130h, texto no modo 13h, comandos do servidor) e harness C#
+  (`TestDosBitmapFontRender`, `TestDosHardwareKeysAndSpeed`, `TestPcSpeakerWave`).

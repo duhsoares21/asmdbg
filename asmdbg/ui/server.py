@@ -24,7 +24,8 @@ from asmdbg.config import (SUPPRESS_FILE, ProjectConfig, merge_suppress, read_lo
 EXEC_CMDS = {"run", "start", "cont", "step", "next", "stepi", "nexti", "finish", "align_check", "back"}
 # so leitura e independentes do gdb: atendidos na hora, mesmo com o programa rodando
 INLINE_CMDS = {"interrupt", "docs_status", "docs_search", "docs_page", "docs_lookup", "tools_status",
-               "run_nodebug", "run_settings", "completions", "signature", "dos_key", "dos_screen"}
+               "run_nodebug", "run_settings", "completions", "signature", "dos_key", "dos_screen",
+               "dos_keyevent", "dos_speed", "dos_font"}
 
 
 def _new_console() -> bool:
@@ -50,6 +51,7 @@ class Server:
         # DOS (X4): watchpoints e breakpoints de INT valem para as proximas execucoes, como os de linha
         self.dos_watches: dict[str, dict] = {}   # id -> {expr, kind, session}
         self.dos_int_breaks: dict[str, dict] = {}  # id -> {int, ah, session}
+        self.dos_speed: int | None = None          # X6: velocidade do emulador (% da referencia; None = maxima)
         self.next_bp = 1
         self.prev_regs: dict[str, int] = {}
         self.findings = []
@@ -415,6 +417,7 @@ class Server:
                 raise ValueError("projeto .COM sem 'sources' no asmdbg.toml")
             self.session = DosSession(self.program, self._run_args(), cwd=self._run_cwd(), config=self.config)
             self.session.on_event = self._send
+            self.session.speed = self.dos_speed
             for w in self.dos_watches.values():
                 w["session"] = self._dos_add(lambda w=w: self.session.watch(w["expr"], w["kind"]), w["expr"])
             for b in self.dos_int_breaks.values():
@@ -443,6 +446,7 @@ class Server:
             old.close()
         s = DosSession(self.program, self._run_args(), cwd=self._run_cwd())
         s.on_event = self._send
+        s.speed = self.dos_speed
         s.start()
         self.nodebug_dos = s
         self._send({"event": "program_started", "pid": 0, "program": str(self.program), "dos": True})
@@ -482,13 +486,40 @@ class Server:
         self._dos_target().feed_keys(text, key)
         return {}
 
+    def cmd_dos_keyevent(self, scan: int, down: bool = True, extended: bool = False) -> dict:
+        """Tecla de hardware (X6): scancode do conjunto 1 apertado (down) ou solto; vai pela porta 60h/INT 9."""
+        if not 0 < int(scan) < 0x80:
+            raise ValueError(f"scancode invalido: {scan}")
+        self._dos_target().key_event(int(scan), bool(down), bool(extended))
+        return {}
+
+    def cmd_dos_speed(self, speed: int | None = None) -> dict:
+        """Velocidade do emulador em % de um 8086 de 4,77 MHz (None = maxima); vale na hora e nas proximas."""
+        if speed is not None and not 1 <= int(speed) <= 1000:
+            raise ValueError("velocidade entre 1% e 1000% (ou maxima)")
+        self.dos_speed = None if speed is None else int(speed)
+        for s in (self._dos(), self.nodebug_dos):
+            if s is not None:
+                s.set_speed(self.dos_speed)
+        return {"speed": self.dos_speed}
+
+    def cmd_dos_font(self) -> dict:
+        """Fonte 8x16 da pagina 437 para a Tela DOS (None se o sistema nao tem as fontes OEM)."""
+        import base64
+
+        from asmdbg.dos.romfont import font8x16
+
+        f = font8x16()
+        return {"width": 8, "height": 16, "font": base64.b64encode(f).decode("ascii") if f else None}
+
     def cmd_dos_screen(self, pixels: bool = False) -> dict:
         """Tela do programa DOS: texto (caracteres e atributos) ou, no modo 13h, os pixels e a paleta."""
         import base64
 
         m = self._dos_target().machine
         row, col = m.cursor()
-        res = {"mode": m.video_mode, "cursor": [row, col], "waiting_input": m.waiting_input}
+        res = {"mode": m.video_mode, "cursor": [row, col], "waiting_input": m.waiting_input,
+               "speaker": m.speaker_freq(), "speed": m.speed}
         if m.video_mode == 0x13:
             res.update({"width": 320, "height": 200})
             if pixels:

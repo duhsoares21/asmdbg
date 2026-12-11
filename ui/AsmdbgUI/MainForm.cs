@@ -685,6 +685,9 @@ public sealed partial class MainForm : Form
             case "log":
                 Log(ev["text"]?.GetValue<string>() ?? "");
                 break;
+            case "dos_speaker":
+                _dosScreen?.SetSpeaker(ev["freq"]?.GetValue<int>() ?? 0);
+                break;
             case "program_exited" when ev["dos"]?.GetValue<bool>() == true:
                 OnDosProgramExited(ev);
                 break;
@@ -1580,6 +1583,7 @@ public sealed partial class MainForm : Form
             await StopSessionForBuild();
             if (!await BuildComAsync(clean: false)) return;
             ShowDosScreen();
+            await ApplyDosSpeed();
             await _backend.Call("run_nodebug");
             Log($"[programa] {Path.GetFileName(_program)} no emulador de DOS (sem depurar)");
             SetState("executando sem depurador (Tela DOS)…");
@@ -1706,6 +1710,7 @@ public sealed partial class MainForm : Form
         if (IsComProject)
         {
             if (cmd == "run" || _dosScreen == null || _dosScreen.IsDisposed) ShowDosScreen();
+            if (cmd == "run") await ApplyDosSpeed();
             _dosScreen?.SetState("executando");
             StartDosPolling();
         }

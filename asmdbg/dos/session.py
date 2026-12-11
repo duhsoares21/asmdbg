@@ -46,6 +46,7 @@ class DosSession:
         self.args = " ".join(args or [])
         self.config = config
         self.timer = timer
+        self.speed: int | None = None     # X6: % da velocidade de referencia (None = maxima)
         self.machine: Machine | None = None
         self.state = "idle"
         self.last_stop: Stop | None = None
@@ -107,6 +108,8 @@ class DosSession:
         m.load_com_file(self.program, self.args)
         m.on_output = self._on_output
         m.on_wait_input = self._on_wait_input
+        m.on_speaker = lambda f: self._event({"event": "dos_speaker", "freq": f})
+        m.set_speed(self.speed)
         self.machine = m
         m.enable_history()
         self._sync_watches()
@@ -127,11 +130,15 @@ class DosSession:
         self._event({"event": "running"})
         self._flusher = threading.Thread(target=self._flush_loop, daemon=True)
         self._flusher.start()
+        if m.speaker_freq():
+            self._event({"event": "dos_speaker", "freq": m.speaker_freq()})
         try:
             rs = m.run(**kw)
         finally:
             self.state = "stopped"
             self.flush_output()
+            if m.speaker_freq():
+                self._event({"event": "dos_speaker", "freq": 0})    # parado: o alto-falante fica mudo
         return self._stop_from(rs)
 
     def _stop_from(self, rs: RunStop) -> Stop:
@@ -254,6 +261,15 @@ class DosSession:
             m.feed_key(*k)
         if text:
             m.feed_text(text)
+
+    def key_event(self, scan: int, down: bool, extended: bool = False) -> None:
+        """Tecla de hardware (X6): porta 60h + INT 9 (make ao apertar, break ao soltar)."""
+        self._machine().key_event(scan, down, extended)
+
+    def set_speed(self, pct: int | None) -> None:
+        self.speed = None if pct is None else int(pct)
+        if self.machine is not None:
+            self.machine.set_speed(self.speed)
 
     # ------------------------------------------------------------ breakpoints
     def _addresses(self, f: Path, n: int) -> list[int]:

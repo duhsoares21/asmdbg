@@ -19,8 +19,15 @@ public sealed partial class MainForm
             _dosScreen = new DosScreenForm(async (text, key) =>
             {
                 if (_backend != null) await _backend.Call("dos_key", new { text = text ?? "", key });
+            }, async (scan, down, ext) =>
+            {
+                if (_backend != null) await _backend.Call("dos_keyevent", new { scan, down, extended = ext });
+            }, async pct =>
+            {
+                if (_backend != null) await _backend.Call("dos_speed", new { speed = pct == 0 ? (int?)null : pct });
             });
             _dosScreen.Show(this);
+            _ = LoadDosFont();
         }
         else
         {
@@ -31,12 +38,33 @@ public sealed partial class MainForm
         _dosScreen.SetProgram(_program != null ? Path.GetFileName(_program) : "", "");
     }
 
+    /// <summary>X6: fonte 8x16 da pagina 437 lida pelo servidor (fontes OEM do Windows) para a Tela DOS.</summary>
+    private async Task LoadDosFont()
+    {
+        if (_backend == null || _dosScreen == null) return;
+        try
+        {
+            if (await _backend.Call("dos_font", new { }) is JsonObject res && res["font"]?.GetValue<string>() is { } b64)
+                _dosScreen.SetFont(Convert.FromBase64String(b64));
+        }
+        catch (BackendException) { /* sem a fonte: fica a de tela */ }
+    }
+
+    /// <summary>Velocidade salva vai para o servidor antes de cada execucao de .COM.</summary>
+    private async Task ApplyDosSpeed()
+    {
+        if (_backend == null) return;
+        int pct = Theme.DosSpeed;
+        try { await _backend.Call("dos_speed", new { speed = pct == 0 ? (int?)null : pct }); }
+        catch (BackendException) { }
+    }
+
     private void StartDosPolling()
     {
         _dosPolling = true;
         if (_dosTimer == null)
         {
-            _dosTimer = new System.Windows.Forms.Timer { Interval = 100 };
+            _dosTimer = new System.Windows.Forms.Timer { Interval = 50 };
             _dosTimer.Tick += async (_, _) => { if (_dosPolling) await RefreshDosScreen(); };
         }
         _dosTimer.Start();
@@ -90,6 +118,7 @@ public sealed partial class MainForm
         Log("[programa] " + msg);
         SetState(msg);
         _dosScreen?.SetState(msg);
+        _dosScreen?.SetSpeaker(0);
         _ = RefreshDosScreen(final: true);
     }
 
