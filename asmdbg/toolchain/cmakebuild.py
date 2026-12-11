@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from asmdbg.toolchain.toolset import Toolset
@@ -61,7 +62,65 @@ def matches(build_dir: Path, ts: Toolset, build_type: str | None = None) -> bool
     if not _same(c.get("CMAKE_C_COMPILER"), ts.get("gcc")) or not _same(c.get("CMAKE_MAKE_PROGRAM"), ts.get("ninja")):
         return False
     nasm = c.get("CMAKE_ASM_NASM_COMPILER")
-    return nasm is None or _same(nasm, ts.get("nasm"))
+    if nasm is not None and not _same(nasm, ts.get("nasm")):
+        return False
+    rc, windres = c.get("CMAKE_RC_COMPILER"), _sibling(ts.get("gcc"), "windres")
+    if rc is None or windres is None:
+        return True
+    return _same(rc, windres) and c.get("CMAKE_USER_MAKE_RULES_OVERRIDE", "").endswith(RULES_FILE)
+
+
+def _sibling(tool: str | None, name: str) -> str | None:
+    """Outra ferramenta na mesma pasta (windres e g++ ao lado do gcc do toolchain)."""
+    if not tool:
+        return None
+    p = Path(tool).with_name(name + Path(tool).suffix)
+    return str(p) if p.is_file() else None
+
+
+RCWRAP = Path(__file__).with_name("rcwrap.py")
+RULES_FILE = "asmdbg-rules.cmake"
+
+
+def _cm(path: str | Path) -> str:
+    return str(path).replace("\\", "/")
+
+
+def extra_defines(root: Path, ts: Toolset, build_dir: Path) -> list[str]:
+    """-D a mais para o configure com as ferramentas do asmdbg.
+
+    - g++ e windres do proprio toolchain (o CMakeLists pode fixar os de outra IDE), e os recursos .rc
+      compilados pelo rcwrap.py: o windres quebra caminhos de include com espaco.
+    - SDL_ttf com as fontes do FreeType em external/ (vendored): o toolchain do asmdbg nao tem FreeType
+      instalado, entao o configure usa as que vieram com o projeto.
+    """
+    out = []
+    gxx = _sibling(ts.get("gcc"), "g++")
+    if gxx:
+        out.append(f"-DCMAKE_CXX_COMPILER={gxx}")
+    windres = _sibling(ts.get("gcc"), "windres")
+    if windres:
+        out.append(f"-DCMAKE_RC_COMPILER={windres}")
+        # a regra de .rc so pode ser trocada num arquivo de override (o modulo de plataforma a redefine)
+        rules = build_dir / RULES_FILE
+        rules.parent.mkdir(parents=True, exist_ok=True)
+        rules.write_text("# gerado pelo asmdbg: recursos .rc compilados pelo rcwrap.py (caminhos com espaco)\n"
+                         f'set(CMAKE_RC_COMPILE_OBJECT "\\"{_cm(sys.executable)}\\" \\"{_cm(RCWRAP)}\\" '
+                         '<CMAKE_RC_COMPILER> -O coff <DEFINES> <INCLUDES> <FLAGS> <SOURCE> <OBJECT>")\n',
+                         encoding="utf-8")
+        out.append(f"-DCMAKE_USER_MAKE_RULES_OVERRIDE={rules}")
+    if vendored_sdl_ttf(root):
+        out.append("-DSDLTTF_VENDORED=ON")
+    return out
+
+
+def vendored_sdl_ttf(root: Path) -> bool:
+    """O projeto traz o SDL_ttf com o FreeType em external/ (ate 3 niveis abaixo da raiz)?"""
+    pats = ("SDL_ttf/external/freetype/CMakeLists.txt", "*/SDL_ttf/external/freetype/CMakeLists.txt",
+            "*/*/SDL_ttf/external/freetype/CMakeLists.txt",
+            "SDL3_ttf/external/freetype/CMakeLists.txt", "*/SDL3_ttf/external/freetype/CMakeLists.txt",
+            "*/*/SDL3_ttf/external/freetype/CMakeLists.txt")
+    return any(next(root.glob(p), None) for p in pats)
 
 
 def build_dir_for(root: Path, ts: Toolset, build_type: str = "Debug") -> tuple[Path, bool]:
@@ -105,6 +164,7 @@ def configure(root: Path, ts: Toolset, out=print, build_type: str = "Debug") -> 
     cmd = [ts.get("cmake"), "-S", str(root), "-B", str(bd), "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={build_type}",
            f"-DCMAKE_MAKE_PROGRAM={ts.get('ninja')}", f"-DCMAKE_C_COMPILER={ts.get('gcc')}",
            f"-DCMAKE_ASM_NASM_COMPILER={ts.get('nasm')}", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]
+    cmd += extra_defines(root, ts, bd)
     cmd = [c.replace("\\", "/") if c.startswith("-D") else c for c in cmd]
     if _run(cmd, ts, root, out) != 0:
         raise RuntimeError("o configure do CMake falhou (veja a saida acima)")

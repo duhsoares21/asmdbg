@@ -9,7 +9,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyTitle>asmdbg - depurador NASM + C</AssemblyTitle>
     <RootNamespace>AsmdbgUI</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <ApplicationIcon>asmdbg.ico</ApplicationIcon>
   </PropertyGroup>
 

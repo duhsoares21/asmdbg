@@ -269,3 +269,43 @@ def test_real_own_tools_build_and_debug_crashdemo(tmp_path, clean_env):
     assert hit["reason"] == "breakpoint-hit" and hit["state"]["location"]["line"] == 22
     crash = _resp(msgs, 6) if _resp(msgs, 5)["reason"] == "breakpoint-hit" else _resp(msgs, 5)
     assert crash["crashed"] and "STK001" in crash["explanation"]["text"]
+
+
+def test_rcwrap_parse():
+    from asmdbg.toolchain.rcwrap import parse
+    cpp, other, pos = parse(["-O", "coff", "-DA=1", "-D", "B", "-I", "C:/a b/inc", "-IC:/c", "--include-dir=C:/d e",
+                             "--use-temp-file", "x.rc", "x.obj"])
+    assert cpp == [("def", "A=1"), ("def", "B"), ("inc", "C:/a b/inc"), ("inc", "C:/c"), ("inc", "C:/d e")]
+    assert other == ["-O", "coff", "--use-temp-file"] and pos == ["x.rc", "x.obj"]
+
+
+def test_vendored_sdl_ttf_detection(tmp_path):
+    assert not cmakebuild.vendored_sdl_ttf(tmp_path)
+    (tmp_path / "external/SDL_ttf/external").mkdir(parents=True)
+    assert not cmakebuild.vendored_sdl_ttf(tmp_path)          # submodulos do FreeType nao baixados
+    ft = tmp_path / "external/SDL_ttf/external/freetype"
+    ft.mkdir()
+    (ft / "CMakeLists.txt").write_text("")
+    assert cmakebuild.vendored_sdl_ttf(tmp_path)
+
+
+def test_real_rc_with_spaces_in_paths(tmp_path):
+    """O windres quebra -I com espaco; a regra do asmdbg (rcwrap.py) compila mesmo assim."""
+    ts = _real_toolset()
+    proj = tmp_path / "pasta com espaco"
+    (proj / "inc dir").mkdir(parents=True)
+    (proj / "inc dir" / "versao.h").write_text("#define VERSAO 7\n")
+    (proj / "app.rc").write_text('#include "versao.h"\n1 VERSIONINFO\nFILEVERSION VERSAO,0,0,0\nBEGIN\nEND\n')
+    (proj / "main.c").write_text("int main(void) { return 0; }\n")
+    (proj / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.20)\nproject(rcteste LANGUAGES C RC)\n"
+        "add_executable(rcteste main.c app.rc)\n"
+        'target_include_directories(rcteste PRIVATE "${CMAKE_SOURCE_DIR}/inc dir")\n')
+    windres = cmakebuild._sibling(ts.get("gcc"), "windres")
+    plain = subprocess.run([windres, "-O", "coff", "-I", str(proj / "inc dir"), str(proj / "app.rc"),
+                            str(tmp_path / "a.o")], env=ts.env(), capture_output=True, text=True)
+    assert plain.returncode != 0                              # o defeito que o rcwrap contorna
+    lines: list[str] = []
+    bd = cmakebuild.build(proj, ts, out=lines.append)
+    assert (bd / "rcteste.exe").is_file(), "\n".join(lines[-20:])
+    assert cmakebuild.matches(bd, ts, "Debug")
