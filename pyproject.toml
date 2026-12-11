@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "asmdbg"
-version = "0.3.0"
+version = "0.4.0"
 description = "Analisador estatico e depurador para projetos NASM + C (x86-64)"
 readme = "README.md"
 license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
