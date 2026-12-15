@@ -40,6 +40,7 @@ add_library(asmdbg_dos STATIC
     dos/devices.c
     dos/disasm.c
     dos/font.c
+    dos/history.c
     dos/mz.c
 )
 target_link_libraries(asmdbg_dos PUBLIC asmdbg_base)
