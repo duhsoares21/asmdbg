@@ -15,3 +15,6 @@ target_link_libraries(process_child PRIVATE shell32)
 add_dependencies(test_process process_child)
 target_compile_definitions(test_process PRIVATE PROCESS_CHILD="$<TARGET_FILE:process_child>")
 
+# Used by tests/test_core_base.py to compare JSON and TOML handling with Python's.
+add_executable(value_tool value_tool.c)
+target_link_libraries(value_tool PRIVATE asmdbg_base)
