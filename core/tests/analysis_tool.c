@@ -11,7 +11,7 @@
  *                                        rules (stack, flags, decided_branches,
  *                                        direction_flag, cfg, values,
  *                                        liveness, memory,
- *                                        resources), in the order they were found
+ *                                        resources, hygiene), in the order they were found
  *     analysis_tool prototypes FILE      FILE is JSON {sources, include_dirs, wanted, llp64}:
  *                                        the prototypes read, as JSON
  *     analysis_tool program FILE         FILE is JSON {settings, root, nasm}: the program's
@@ -31,6 +31,7 @@
 #include "analysis/cfg.h"
 #include "analysis/effects.h"
 #include "analysis/flow.h"
+#include "analysis/hygiene.h"
 #include "analysis/liveness.h"
 #include "analysis/memory.h"
 #include "analysis/resources.h"
@@ -468,6 +469,10 @@ static int dump_rules(Arena *arena, const char *family, const Value *input) {
         Prototypes prototypes;
         values_load_prototypes(&program, &prototypes);
         findings = resources_check(&program, &prototypes);
+    } else if (strcmp(family, "hygiene") == 0) {
+        Prototypes prototypes;
+        values_load_prototypes(&program, &prototypes);
+        findings = hygiene_check(&program, &prototypes);
     } else if (strcmp(family, "memory") == 0) {
         findings = memory_check(&program);
     } else if (strcmp(family, "liveness") == 0) {

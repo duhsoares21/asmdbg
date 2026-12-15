@@ -78,6 +78,7 @@ add_library(asmdbg_analysis STATIC
     analysis/effects.c
     analysis/finding.c
     analysis/flow.c
+    analysis/hygiene.c
     analysis/liveness.c
     analysis/memory.c
     analysis/mnemonics.c
