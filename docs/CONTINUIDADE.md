@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.64 (2026-12-15)
+Versão do documento: 1.65 (2026-12-15)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -432,8 +432,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 
 | Fase | Conteúdo | Status |
 |---|---|---|
-| C0 | `docs/ESTILO_C.md` (guia de estilo) + estrutura de pastas e build (CMake + GCC do toolchain) | Feita, aguardando aprovação do guia (2026-12-15) |
-| C1 | Base, módulo-amostra que define a "voz" do código: arena, string, vetor, tabela hash, arquivos, processos/pipes, JSON, TOML | Planejada |
+| C0 | `docs/ESTILO_C.md` (guia de estilo) + estrutura de pastas e build (CMake + GCC do toolchain) | Concluída e aprovada (2026-12-15) |
+| C1 | Base, módulo-amostra que define a "voz" do código: arena, string, vetor, tabela hash, arquivos, processos/pipes, JSON, TOML | Feita, aguardando leitura e aprovação (2026-12-15) |
 | C2 | Emulador DOS: CPU 8086/186/386, máquina (BIOS/DOS), disassembler, linker OMF, mapa de linhas, sessão; testes diferenciais + oráculo | Planejada |
 | C3 | Leitura do NASM: unidades, varredura de diretivas, `nasm -E` + `%line`, expressões, parser, tabela de símbolos | Planejada |
 | C4 | Análise estática: Program/CFG, pilha, valores/ABI, liveness, fluxo, memória, recursos, higiene, seções, DOS; catálogo e relatórios (texto/JSON/SARIF); corpus idêntico | Planejada |
@@ -2065,3 +2065,35 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   explícitos por regra); caminho do toolchain com a versão fixa no preset (muda junto quando o
   toolchain for atualizado).
 - Próximo passo: o usuário lê e aprova (ou ajusta) o `docs/ESTILO_C.md`; depois C1 (base).
+
+### Sessão 21 (cont.) — 2026-12-15 — C1 (base do núcleo em C)
+- Guia aprovado pelo usuário ("estilo perfeito e aprovado").
+- `core/base/`: `error` (mensagem em buffer fixo, `error_set`/`error_prefix`), `arena` (blocos, `arena_grow`
+  cresce no lugar quando é a última alocação), `str` (`Str` ponteiro+tamanho, `StrBuilder`, UTF-8),
+  `vec` (vetor genérico por tamanho de item, dentro da arena), `map` (Str -> ponteiro, endereçamento aberto,
+  mantém a ordem de inserção como os dicts do Python), `value` (árvore comum a JSON e TOML; inteiro com
+  `is_unsigned` para valores de registrador acima de INT64_MAX), `json` (parser estrito RFC 8259 com
+  linha/coluna nos erros; escrita idêntica a `json.dumps(ensure_ascii=False)`, com e sem indent, floats no
+  formato do `repr`), `toml` (TOML 1.0 sem datas; CRLF normalizado como o tomllib; recusa chave repetida,
+  tabela definida duas vezes, valor reaberto como tabela), `win32` (UTF-8<->UTF-16, mensagem do
+  GetLastError), `file` (ler/escrever arquivo inteiro, existe), `process` (`process_run` com stdout/stderr
+  separados, timeout e stdin NUL; `process_start/write/read/wait/kill/close` para o gdb; aspas da linha de
+  comando pelas regras do CRT da Microsoft; sem janela de console).
+- Testes: `core/tests/` com `check.h` (CHECK, CHECK_STR) e um executável por módulo no CTest (9);
+  `process_child` confere argumentos (espaço, aspas, barras finais, vazio, acentos), pasta, ambiente, código
+  de saída, os dois fluxos com 1 MB cada (sem travar), timeout e conversa por pipe; `value_tool` +
+  `tests/test_core_base.py`: compila o núcleo, roda o CTest e compara byte a byte com o Python os 60 `.toml`
+  do repositório (tomllib) e documentos JSON (protocolo, aninhados, 3000 floats aleatórios incluindo
+  subnormais, inteiros nos limites de 64 bits) com indent nenhum/1/2.
+- Conferido: Debug (`-Werror`) e Release compilam sem aviso; CTest 9/9 nas duas; `test_core_base.py` 72/72.
+- Emendas ao guia (para aprovação junto com a C1): (a) `[[gnu::format(gnu_printf, ...)]]` permitido nas
+  funções no estilo printf (o compilador confere o formato; `gnu_printf` porque no MinGW `printf` é o
+  formato antigo da Microsoft, sem `%zu`); (b) `malloc` só em `arena.c`: vetor, StrBuilder e mapa crescem
+  dentro da arena (`arena_grow`), em vez de o vetor usar `realloc` próprio — um padrão de memória só;
+  (c) `CHECK_STR` junto do `CHECK` nos testes.
+- Roteiro de leitura da C1: `error.h` → `arena.h`/`arena.c` → `str.h` → `vec.h` → `map.h`/`map.c` →
+  `value.h` → `json.h`/`json.c` (parser de cima para baixo, depois a escrita e `write_float`) → `toml.c`
+  (topo explica o modelo; ler `toml_parse` no fim e descer) → `win32.h` → `file.c` → `process.h`/`process.c`
+  (comentário do topo, `append_quoted_argument`, `collect_until_exit`) → `tests/check.h` e um teste qualquer.
+- Próximo passo: o usuário lê e aprova a C1 (e as emendas); depois C2 (emulador DOS) ou C3, conforme a ordem
+  que o usuário preferir (dúvida já registrada em "Decisões ainda abertas").
