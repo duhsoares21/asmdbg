@@ -21,6 +21,7 @@ add_library(asmdbg_base STATIC
     base/json.c
     base/map.c
     base/str.c
+    base/toml.c
     base/value.c
     base/vec.c
 )
