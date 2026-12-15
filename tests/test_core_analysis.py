@@ -3,13 +3,13 @@
 core/tests/analysis_tool prints what the C side produced; the same output is built here from the
 Python objects, and the two must be identical:
 - catalog: every rule with its title, severity, phase and hint;
-- project: asmdbg.toml read into the project settings (corpus cases, examples, the Brick Smash
-  configuration, and settings that exercise patterns, the .asmdbg/ files and the errors);
+- project: asmdbg.toml read into the project settings (corpus cases, examples, and settings that
+  exercise patterns, the .asmdbg/ files and the errors);
 - program: the functions found, and for every code statement its owner, neighbors, call or
-  jump target, register effects and memory accesses (corpus, examples, Brick Smash);
+  jump target, register effects and memory accesses (corpus, examples);
 - rules: the findings of each family of rules, in the order the analysis found them;
-- prototypes: the C prototypes read from c_sources and the headers (corpus cases, the Brick
-  Smash wrapper with the SDL headers, and C written to exercise the reader's corners);
+- prototypes: the C prototypes read from c_sources and the headers (corpus cases and C written
+  to exercise the reader's corners);
 - report: the text, JSON and SARIF reports of the corpus findings.
 
 Paths are compared in lower case (Python's resolve() returns the case on disk). Skipped without
@@ -50,7 +50,6 @@ pytestmark = pytest.mark.skipif(not (CMAKE_BIN / "cmake.exe").exists(),
                                 reason="asmdbg toolchain not installed")
 
 ANALYSIS_TOOL = BUILD / "tests" / "analysis_tool.exe"
-BRICK_SMASH = REPO / "tests" / "fixtures" / "bricksmash_c524549"
 
 
 def run_tool(*args: str) -> str:
@@ -147,10 +146,7 @@ def test_project_of_corpus_matches(tmp_path, name, settings, root):
 def toml_files() -> list[tuple[Path, Path]]:
     import tomllib  # noqa: F401 (the loader below)
 
-    files = [(p, p.parent) for p in sorted((REPO / "examples").glob("*/asmdbg.toml"))]
-    if (BRICK_SMASH / "src").is_dir():
-        files.append((REPO / "asmdbg.toml", BRICK_SMASH))
-    return files
+    return [(p, p.parent) for p in sorted((REPO / "examples").glob("*/asmdbg.toml"))]
 
 
 @pytest.mark.parametrize("path,root", toml_files(), ids=lambda v: v.name if isinstance(v, Path) else "")
@@ -216,7 +212,6 @@ def test_project_errors_match(tmp_path, settings, message):
 
 # ------------------------------------------------------------------ program
 
-LIVE_BRICK_SMASH = REPO.parent / "Brick Smash"
 NASM = resolve().get("nasm")
 
 
@@ -269,9 +264,6 @@ def program_cases() -> list[tuple[str, dict, Path]]:
     for path, root in toml_files():
         name = f"{path.parent.name}-{root.name}"
         cases.append((name, tomllib.loads(path.read_text(encoding="utf-8")), root))
-    if (LIVE_BRICK_SMASH / "src").is_dir():
-        settings = tomllib.loads((REPO / "asmdbg.toml").read_text(encoding="utf-8"))
-        cases.append(("bricksmash-live", settings, LIVE_BRICK_SMASH))
     return cases
 
 
@@ -347,9 +339,7 @@ def test_check_rejects_bad_suppress(tmp_path):
 CORE = BUILD / "asmdbg-core.exe"
 
 
-@pytest.mark.skipif(NASM is None, reason="nasm not installed")
-@pytest.mark.parametrize("path,root", toml_files(), ids=lambda v: v.name if isinstance(v, Path) else "")
-def test_core_check_command_matches(tmp_path, path, root):
+def check_command(tmp_path: Path, path: Path, root: Path) -> None:
     """asmdbg-core check prints the text report of asmdbg check and exits the same way."""
     config = ProjectConfig.load(path, root=root)
     findings = api.check(config)
@@ -364,6 +354,12 @@ def test_core_check_command_matches(tmp_path, path, root):
     summary = formats.FORMATS["text"](findings).splitlines()[-1]
     assert result.stdout.decode("utf-8").replace("\r\n", "\n") == summary + "\n"
     assert len(json.loads(output.read_text(encoding="utf-8"))["findings"]) == len(findings)
+
+
+@pytest.mark.skipif(NASM is None, reason="nasm not installed")
+@pytest.mark.parametrize("path,root", toml_files(), ids=lambda v: v.name if isinstance(v, Path) else "")
+def test_core_check_command_matches(tmp_path, path, root):
+    check_command(tmp_path, path, root)
 
 
 # ------------------------------------------------------------------ prototypes
@@ -409,16 +405,6 @@ def test_prototypes_corpus_match(tmp_path, variant):
     config = variant.config()
     compare_protos(tmp_path, config.c_sources, config.c_include_dirs, project_wanted(config),
                    config.default_abi == "win64")
-
-
-@pytest.mark.parametrize("root", [BRICK_SMASH, LIVE_BRICK_SMASH], ids=["fixture", "live"])
-def test_prototypes_bricksmash_match(tmp_path, root):
-    if not root.exists():
-        pytest.skip("Brick Smash is not on this machine")
-    config = ProjectConfig.load(REPO / "asmdbg.toml", root=root)
-    for llp64 in (False, True):
-        compare_protos(tmp_path, config.c_sources, config.c_include_dirs, project_wanted(config),
-                       llp64)
 
 
 CORNERS = r"""

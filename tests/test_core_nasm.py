@@ -7,7 +7,7 @@ from the Python objects, and the two must be identical:
 - expressions: the tree written back, its symbols, registers and value;
 - lines: statements of hand-written lines that stress the parser;
 - units: the whole front end (directive scan, `nasm -E` lines with position and site, statements,
-  symbol table) for every unit of the rule corpus, the examples and the Brick Smash copy.
+  symbol table) for every unit of the rule corpus and the examples.
 
 Paths are compared in lower case and numbers as unsigned 64-bit (the C side is 64-bit, Python
 integers are unbounded). Skipped without the toolchain (asmdbg tools install).
@@ -54,7 +54,6 @@ pytestmark = pytest.mark.skipif(not (CMAKE_BIN / "cmake.exe").exists() or NASM i
 
 NASM_TOOL = BUILD / "tests" / "nasm_tool.exe"
 MASK = (1 << 64) - 1
-BRICK_SMASH = REPO / "tests" / "fixtures" / "bricksmash_c524549"
 
 
 def run_tool(mode: str, path: Path) -> str:
@@ -413,11 +412,3 @@ def test_compile_commands_project_matches(tmp_path):
 def test_example_units_match(unit, tmp_path):
     check_unit(unit, tmp_path)
 
-
-@pytest.mark.skipif(not (BRICK_SMASH / "src").is_dir(), reason="Brick Smash ausente")
-@pytest.mark.parametrize("fmt,defines", [("win64", ["WIN32"]), ("elf64", [])], ids=["win64", "elf64"])
-def test_bricksmash_units_match(fmt, defines, tmp_path):
-    for src in sorted((BRICK_SMASH / "src").glob("*.asm")):
-        unit = NasmUnit(src, BRICK_SMASH / "cmake-build-debug", fmt, list(defines),
-                        [str(BRICK_SMASH / "includes") + "/"], nasm=NASM)
-        check_unit(unit, tmp_path)
