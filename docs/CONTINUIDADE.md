@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.63 (2026-12-15)
+Versão do documento: 1.64 (2026-12-15)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -432,7 +432,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 
 | Fase | Conteúdo | Status |
 |---|---|---|
-| C0 | `docs/ESTILO_C.md` (guia de estilo) + estrutura de pastas e build (CMake + GCC do toolchain) | Planejada (2026-12-15) |
+| C0 | `docs/ESTILO_C.md` (guia de estilo) + estrutura de pastas e build (CMake + GCC do toolchain) | Feita, aguardando aprovação do guia (2026-12-15) |
 | C1 | Base, módulo-amostra que define a "voz" do código: arena, string, vetor, tabela hash, arquivos, processos/pipes, JSON, TOML | Planejada |
 | C2 | Emulador DOS: CPU 8086/186/386, máquina (BIOS/DOS), disassembler, linker OMF, mapa de linhas, sessão; testes diferenciais + oráculo | Planejada |
 | C3 | Leitura do NASM: unidades, varredura de diretivas, `nasm -E` + `%line`, expressões, parser, tabela de símbolos | Planejada |
@@ -2045,3 +2045,23 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   como teste (bola sem velocidade após reiniciar; erro aleatório); o bug "estado de erro preso até reabrir o
   asmdbg" entra no início da C5, diagnosticado na versão Python antes da reescrita.
 - Nenhum código alterado. Próximo passo: C0 (guia de estilo `docs/ESTILO_C.md` para aprovação).
+
+### Sessão 21 — 2026-12-15 — C0 (guia de estilo do C e build do núcleo)
+- `docs/ESTILO_C.md`: guia para aprovação. C23 com o GCC 16.2 do toolchain; recursos do C23 usados e
+  evitados; pastas por conceito em `core/` (cada uma nasce na sua fase) e dependência só "para baixo";
+  nomes (`modulo_verbo` para funções, `PascalCase` com prefixo para tipos); formatação K&R, 4 espaços,
+  100 colunas; comentários de topo, de `.h` e de porquê; memória só por arenas com quatro tempos de vida
+  (programa, sessão, análise, pedido) e `Str` (ponteiro + tamanho, UTF-8, UTF-16 só na fronteira com o
+  Windows); erros por `bool` + `Error *` no último parâmetro, `assert` para erro de programação, aborto
+  só na falta de memória; lista do que não fazer; testes (pytest diferencial + um executável C por
+  módulo no CTest, sem framework); exemplo de `.h` (arena).
+- Build: `core/CMakeLists.txt` (C23, avisos, `-Werror` no Debug), `core/CMakePresets.json` (debug/release
+  com gcc e ninja do toolchain via `$env{LOCALAPPDATA}`, saída em `build/core-<preset>`), `core/main.c`
+  (só `--version`), `.editorconfig`. Executável `asmdbg-core` até a C8.
+- Conferido: `cmake --preset debug|release` + build compilam sem aviso; `asmdbg-core --version` imprime
+  `asmdbg-core 0.0.0` (saída 0) e sem argumento mostra o uso (saída 2). `test_docs_sync` verde.
+- Decisões tomadas para confirmar na revisão: nome `asmdbg-core`; `#pragma once` em vez de include
+  guard; `-Wconversion` fora (forçaria casts demais e pioraria a leitura; casts que perdem dados ficam
+  explícitos por regra); caminho do toolchain com a versão fixa no preset (muda junto quando o
+  toolchain for atualizado).
+- Próximo passo: o usuário lê e aprova (ou ajusta) o `docs/ESTILO_C.md`; depois C1 (base).
