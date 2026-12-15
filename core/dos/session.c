@@ -12,21 +12,6 @@
 
 /* ------------------------------------------------------------------ small helpers */
 
-static Str path_file_name(Str path) {
-    size_t start = path.length;
-    while (start > 0 && path.data[start - 1] != '\\' && path.data[start - 1] != '/') {
-        start -= 1;
-    }
-    return str_slice(path, start, path.length);
-}
-
-static bool is_absolute_path(Str path) {
-    return (path.length >= 3 && path.data[1] == ':'
-            && (path.data[2] == '\\' || path.data[2] == '/'))
-           || (path.length >= 2 && (path.data[0] == '\\' || path.data[0] == '/')
-               && (path.data[1] == '\\' || path.data[1] == '/'));
-}
-
 static char lower_ascii(char c) {
     return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
 }
@@ -206,12 +191,12 @@ bool dos_session_init(DosSession *session, Str program, Str args, Str cwd,
     session->program = file_full_path(arena, program);
     if (!file_exists(session->program)) {
         error_set(error, "%.*s nao existe: compile o projeto primeiro",
-                  STR_PRINT(path_file_name(session->program)));
+                  STR_PRINT(file_name_of(session->program)));
         arena_free(arena);
         return false;
     }
     /* The program's folder, without the separator unless it is a drive's root ("C:\"). */
-    size_t folder_length = session->program.length - path_file_name(session->program).length;
+    size_t folder_length = session->program.length - file_name_of(session->program).length;
     if (folder_length > 3) {
         folder_length -= 1;
     }
@@ -353,7 +338,7 @@ Str dos_session_seg_off(DosSession *session, uint32_t linear) {
 static Str where(DosSession *session, uint16_t cs, uint16_t ip) {
     const DosSourceLine *line = dos_session_asm_line(session, ((uint32_t)(cs << 4) + ip) & 0xFFFFF);
     if (line != nullptr) {
-        return format(&session->arena, "%.*s:%d", STR_PRINT(path_file_name(line->file)),
+        return format(&session->arena, "%.*s:%d", STR_PRINT(file_name_of(line->file)),
                       line->line);
     }
     return format(&session->arena, "%04X:%04X", cs, ip);
@@ -734,7 +719,7 @@ static bool line_addresses(DosSession *session, Str file, int line, Vec *address
     }
     Vec found = dos_srcmap_addresses_for(&session->arena, session->source_map, file, line);
     if (found.count == 0) {
-        error_set(error, "nenhuma instrucao em %.*s:%d", STR_PRINT(path_file_name(file)), line);
+        error_set(error, "nenhuma instrucao em %.*s:%d", STR_PRINT(file_name_of(file)), line);
         return false;
     }
     vec_init(addresses, &session->arena, sizeof(uint32_t));
@@ -769,7 +754,7 @@ bool dos_session_break_insert(DosSession *session, Str location, int *id, Error 
     Str file;
     int line;
     if (split_file_line(location, &file, &line)) {
-        if (!is_absolute_path(file) && session->project_root.length > 0) {
+        if (!file_is_absolute(file) && session->project_root.length > 0) {
             file = format(arena, "%.*s\\%.*s", STR_PRINT(session->project_root),
                           STR_PRINT(file));
         }
@@ -1153,7 +1138,7 @@ bool dos_session_history(DosSession *session, Arena *arena, size_t limit, Vec *i
             .text = text,
             .line = line,
             .source = line != nullptr ? format(arena, "%.*s:%d",
-                                               STR_PRINT(path_file_name(line->file)), line->line)
+                                               STR_PRINT(file_name_of(line->file)), line->line)
                                       : STR_LIT(""),
         };
     }
@@ -1448,7 +1433,7 @@ bool dos_session_stack_words(const DosSession *session, Arena *arena, int count,
         const DosSourceLine *call = call_before(session, code_base + value);
         if (call != nullptr) {
             note = format(arena, "retorno para %.*s:%d (%.*s)",
-                          STR_PRINT(path_file_name(call->file)), call->line,
+                          STR_PRINT(file_name_of(call->file)), call->line,
                           STR_PRINT(call->text));
         } else if (ss == DOS_PSP_SEGMENT && offset == 0xFFFE && value == 0) {
             note = STR_LIT("retorno ao DOS (PSP:0000, INT 20h)");
@@ -1503,7 +1488,7 @@ bool dos_session_explain(const DosSession *session, Arena *arena, DosExplanation
     uint16_t cs = machine->cpu.segments[DOS_CS];
     uint16_t ip = machine->cpu.ip;
     const DosSourceLine *line = dos_session_asm_line(session, pc);
-    Str place = line != nullptr ? format(arena, "%.*s:%d", STR_PRINT(path_file_name(line->file)),
+    Str place = line != nullptr ? format(arena, "%.*s:%d", STR_PRINT(file_name_of(line->file)),
                                          line->line)
                                 : format(arena, "%04X:%04X", cs, ip);
     DosInstruction instruction;

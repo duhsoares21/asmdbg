@@ -27,6 +27,16 @@ bool file_exists(Str path);
    process's current folder. The file need not exist. */
 Str file_full_path(Arena *arena, Str path);
 
+/* Whether `path` is absolute: "C:\..." or "\\server\..." (either slash). */
+bool file_is_absolute(Str path);
+
+/* The last part of `path`, after its last slash: "main.asm" of "C:\src\main.asm". */
+Str file_name_of(Str path);
+
+/* `name` inside `folder`: `name` itself when it is absolute, otherwise the two joined with
+   a backslash. Nothing is resolved; file_full_path does that. */
+Str file_join(Arena *arena, Str folder, Str name);
+
 /*
  * Open files, for programs that read and write as they go (the DOS file functions of the
  * emulator). These report only whether a call worked, and for opening and deleting, which

@@ -83,6 +83,30 @@ Str file_full_path(Arena *arena, Str path) {
     return win32_str_from_wide(arena, full);
 }
 
+bool file_is_absolute(Str path) {
+    return (path.length >= 3 && path.data[1] == ':'
+            && (path.data[2] == '\\' || path.data[2] == '/'))
+           || (path.length >= 2 && (path.data[0] == '\\' || path.data[0] == '/')
+               && (path.data[1] == '\\' || path.data[1] == '/'));
+}
+
+Str file_name_of(Str path) {
+    size_t start = path.length;
+    while (start > 0 && path.data[start - 1] != '\\' && path.data[start - 1] != '/') {
+        start -= 1;
+    }
+    return str_slice(path, start, path.length);
+}
+
+Str file_join(Arena *arena, Str folder, Str name) {
+    if (file_is_absolute(name) || folder.length == 0) {
+        return name;
+    }
+    char last = folder.data[folder.length - 1];
+    const char *separator = last == '\\' || last == '/' ? "" : "\\";
+    return str_format(arena, "%.*s%s%.*s", STR_PRINT(folder), separator, STR_PRINT(name));
+}
+
 static FileProblem problem_from_last_error(void) {
     switch (GetLastError()) {
     case ERROR_FILE_NOT_FOUND:
