@@ -61,3 +61,6 @@ target_link_libraries(dos_srcmap_tool PRIVATE asmdbg_dos)
 add_executable(dos_session_tool dos_session_tool.c)
 target_link_libraries(dos_session_tool PRIVATE asmdbg_dos)
 
+# Used by tests/test_core_nasm.py to compare the C front end with the Python one.
+add_executable(nasm_tool nasm_tool.c)
+target_link_libraries(nasm_tool PRIVATE asmdbg_nasm)
