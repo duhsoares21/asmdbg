@@ -410,6 +410,10 @@ class Server:
     def _ensure_session(self):
         from asmdbg.gdb.session import Session
 
+        if self.session is not None and getattr(self.session, "kind", "") != "dos" and self.session.program_changed():
+            # executavel regravado pelo build: gdb, mapa .asm e enderecos da sessao sao do build antigo
+            # (uma sessao ociosa criada por memoria/console/watch era reaproveitada no Executar)
+            self._close_session()
         if self.session is None and self._is_com():
             from asmdbg.dos.session import DosSession
 

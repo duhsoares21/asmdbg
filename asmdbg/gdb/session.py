@@ -79,10 +79,20 @@ def _int(v) -> int | None:
         return int(m.group(1), 16) if m else None
 
 
+def _stamp(path: Path) -> tuple[int, int] | None:
+    """Identidade do executavel no disco (mtime, tamanho): muda a cada build que o regrava."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
 class Session:
     def __init__(self, program: Path, args: list[str] | None = None, cwd: Path | None = None,
                  gdb: str | None = None, config: ProjectConfig | None = None, new_console: bool = False):
         self.program = Path(program).resolve()
+        self.program_stamp = _stamp(self.program)
         self.cwd = Path(cwd).resolve() if cwd else self.program.parent
         self.mi = GdbMI(gdb, str(self.cwd))
         self.libraries: list[Library] = []
@@ -123,6 +133,11 @@ class Session:
         self.pending_asm_breaks: list[tuple[Path, int]] = []
         self.reg_names: list[str] | None = None
         self._analysis = None
+
+    def program_changed(self) -> bool:
+        """O executavel foi regravado (ou apagado) depois que a sessao abriu: o gdb, o mapa .asm e os
+        enderecos resolvidos sao do build antigo e a sessao tem de ser trocada."""
+        return _stamp(self.program) != self.program_stamp
 
     # ------------------------------------------------------------ eventos
     def _listen(self, rec: Record) -> None:
@@ -294,6 +309,7 @@ class Session:
     def _resolve_map(self) -> None:
         if self.srcmap is not None:
             self.srcmap.resolve(self.symbol_address)
+            self.srcmap.verify(self.read_memory)
 
     def asm_line(self, addr: int) -> CodeLine | None:
         return self.srcmap.lookup(addr) if self.srcmap is not None else None
@@ -318,6 +334,9 @@ class Session:
         assert self.srcmap is not None
         addrs = self.srcmap.addresses_for(f, n)
         if not addrs:
+            if self.srcmap.mismatched_line(f, n):
+                raise MIError(f"{f.name}:{n}: o executavel nao corresponde ao fonte (alterado depois do build?); "
+                              "recompile para usar breakpoints neste trecho")
             raise MIError(f"nenhuma instrucao em {f.name}:{n}")
         nums = []
         for a in addrs:

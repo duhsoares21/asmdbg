@@ -33,6 +33,7 @@ class CodeLine:
     size: int
     site: SrcPos
     text: str
+    code: tuple[int | None, ...] = ()  # bytes da listagem; None = campo relocado (o linker preenche)
 
 
 @dataclass
@@ -61,7 +62,35 @@ def parse_listing(text: str) -> dict[int, tuple[int, int]]:
     return out
 
 
-def code_lines(index: int, table: SymbolTable, listing: dict[int, tuple[int, int]]) -> list[CodeLine]:
+def listing_bytes(text: str) -> dict[int, list[int | None]]:
+    """linha da listagem -> bytes que ela emite; os de campos relocados ([..], (..)) ficam None.
+
+    Serve para conferir o mapa contra o executavel: so os bytes fora de relocacao sao fixos."""
+    out: dict[int, list[int | None]] = {}
+    for raw in text.splitlines():
+        m = _LST.match(raw)
+        if not m or "?" in m.group(3):
+            continue
+        n, data = int(m.group(1)), m.group(3)
+        found: list[int | None] = []
+        depth = 0
+        digits = ""
+        for ch in data:
+            if ch in "[(<":
+                depth += 1
+            elif ch in "])>":
+                depth -= 1
+            else:
+                digits += ch
+                if len(digits) == 2:
+                    found.append(None if depth else int(digits, 16))
+                    digits = ""
+        out.setdefault(n, []).extend(found)
+    return out
+
+
+def code_lines(index: int, table: SymbolTable, listing: dict[int, tuple[int, int]],
+               code: dict[int, list[int | None]] | None = None) -> list[CodeLine]:
     """Linhas de instrucao da unidade: linha k da listagem = linha k do texto pre-processado."""
     pp = table.parsed.pp
     # linha do texto pre-processado -> statement (parse_lines pula linhas vazias)
@@ -80,7 +109,9 @@ def code_lines(index: int, table: SymbolTable, listing: dict[int, tuple[int, int
         sec = table.placement[si][0]
         if not isinstance(st.op, Instruction) or size == 0:
             continue
-        out.append(CodeLine(index, si, sec, off, size, st.site, st.line.text.strip()))
+        found = (code or {}).get(n, [])
+        out.append(CodeLine(index, si, sec, off, size, st.site, st.line.text.strip(),
+                            tuple(found) if len(found) == size else ()))
     return out
 
 
@@ -97,10 +128,12 @@ def build_unit_map(index: int, table: SymbolTable, workdir: Path | None = None) 
                            cwd=unit.cwd, capture_output=True)
         if r.returncode != 0:
             raise RuntimeError("nasm (listagem) falhou: " + r.stderr.decode("utf-8", "replace"))
-        listing = parse_listing(lst.read_text(encoding="utf-8", errors="replace"))
+        lst_text = lst.read_text(encoding="utf-8", errors="replace")
+        listing = parse_listing(lst_text)
+        code = listing_bytes(lst_text)
         data = obj.read_bytes()
         syms = read_elf64(data) if data[:4] == b"\x7fELF" else read_coff(data)
-    um.lines = code_lines(index, table, listing)
+    um.lines = code_lines(index, table, listing, code)
     for name, (sec, val) in syms.symbols.items():
         if sec not in (ABS, UND):
             um.labels[name] = (sec, val)
@@ -116,6 +149,10 @@ class SourceMap:
         self.bases: dict[tuple[int, str], int] = {}
         self._addrs: list[int] = []
         self._lines: list[CodeLine] = []
+        # (unidade, secao) cujos bytes no executavel nao conferem com a listagem: fonte alterado
+        # depois do build (ou outras flags). Ficam sem endereco: um breakpoint ali cairia no meio
+        # de uma instrucao (int3 que corrompe o codigo e derruba o programa).
+        self.mismatched: list[tuple[int, str]] = []
 
     def candidate_labels(self) -> list[tuple[int, str, str, int]]:
         """(unidade, label, secao, offset) preferindo globais, para resolver as bases."""
@@ -145,6 +182,36 @@ class SourceMap:
                         self.bases[(um.unit, sec)] = a - um.labels[name][1]
                         break
         self.reindex()
+
+    def verify(self, read_memory) -> None:
+        """Confere os bytes fixos de cada linha com a memoria do programa (read_memory(addr, n) ->
+        bytes | None) e tira a base das secoes que nao conferem. Chamar depois de resolve()."""
+        for um in self.units:
+            by_sec: dict[str, list[CodeLine]] = {}
+            for cl in um.lines:
+                if cl.code and (um.unit, cl.section) in self.bases:
+                    by_sec.setdefault(cl.section, []).append(cl)
+            for sec, lines in by_sec.items():
+                base = self.bases[(um.unit, sec)]
+                start = min(cl.offset for cl in lines)
+                end = max(cl.offset + cl.size for cl in lines)
+                mem = read_memory(base + start, end - start)
+                if not mem or len(mem) < end - start:
+                    continue
+                for cl in lines:
+                    at = cl.offset - start
+                    if any(b is not None and b != mem[at + k] for k, b in enumerate(cl.code)):
+                        del self.bases[(um.unit, sec)]
+                        self.mismatched.append((um.unit, sec))
+                        break
+        self.reindex()
+
+    def mismatched_line(self, file: Path, line: int) -> bool:
+        """A linha tem codigo numa secao que o verify() tirou do mapa."""
+        f = Path(file).resolve()
+        bad = set(self.mismatched)
+        return any((um.unit, cl.section) in bad and cl.site.line == line and cl.site.file == f
+                   for um in self.units for cl in um.lines)
 
     def reindex(self) -> None:
         """Refaz a busca por endereco a partir de ``bases``."""

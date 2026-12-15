@@ -84,9 +84,14 @@ def test_session_explains_misaligned_call(demo_exe):
 def test_session_asm_breakpoint_and_state(demo_exe):
     from asmdbg.gdb.session import Session
 
-    s = Session(demo_exe[1], config=ProjectConfig.load(DEMO / "asmdbg.toml"))
+    # o mapa .asm sai do fonte do build (o --fixed muda bytes: com o fonte do exemplo os breakpoints
+    # seriam recusados por nao conferirem com o executavel)
+    ok = demo_exe[1].parent
+    config = ProjectConfig.from_dict({"sources": ["game.asm"], "entry_points": ["main"], "default_abi": "win64",
+                                      "internal_abi": "win64", "c_sources": [str(DEMO / "main.c")]}, ok)
+    s = Session(demo_exe[1], config=config)
     try:
-        s.break_insert("game.asm:22")
+        s.break_insert(str(ok / "game.asm") + ":22")
         s.start()
         stop = s.cont()
         assert stop.reason == "breakpoint-hit"
