@@ -5,6 +5,8 @@ Python objects, and the two must be identical:
 - catalog: every rule with its title, severity, phase and hint;
 - project: asmdbg.toml read into the project settings (corpus cases, examples, the Brick Smash
   configuration, and settings that exercise patterns, the .asmdbg/ files and the errors);
+- prototypes: the C prototypes read from c_sources and the headers (corpus cases, the Brick
+  Smash wrapper with the SDL headers, and C written to exercise the reader's corners);
 - report: the text, JSON and SARIF reports of the corpus findings.
 
 Paths are compared in lower case (Python's resolve() returns the case on disk). Skipped without
@@ -20,7 +22,9 @@ import pytest
 
 from asmdbg import api
 from asmdbg.catalog import RULES
+from asmdbg.analysis.program import Program
 from asmdbg.config import ProjectConfig
+from asmdbg.cprotos.cparse import load_protos
 from asmdbg.report import formats
 from corpus_lib import all_variants
 from tests.test_core_base import BUILD, CMAKE_BIN, REPO, built_core  # noqa: F401 (fixture)
@@ -191,6 +195,135 @@ def test_project_errors_match(tmp_path, settings, message):
     result = subprocess.run([str(ANALYSIS_TOOL), "project", str(input_file)], capture_output=True)
     assert result.returncode == 1
     assert result.stdout.decode("utf-8").strip() == f"error: {message}"
+
+
+# ------------------------------------------------------------------ prototypes
+
+LIVE_BRICK_SMASH = REPO.parent / "Brick Smash"
+
+
+def protos_json(protos) -> str:
+    def type_(t):
+        return [str(t), t.kind, t.bits]
+    functions = {
+        name: {"result": type_(f.ret), "parameters": [[p.name, type_(p.type)] for p in f.params],
+               "variadic": f.variadic, "defined": f.defined, "file": str(f.file), "line": f.line,
+               "sysv": f.sysv_attr}
+        for name, f in protos.funcs.items()
+    }
+    value = {"functions": functions, "typedefs": protos.typedefs, "defines": protos.defines,
+             "variables": {n: str(v) for n, v in protos.variables.items()}}
+    return json.dumps(value, indent=1, ensure_ascii=False) + "\n"
+
+
+def compare_protos(tmp_path, sources, include_dirs, wanted, llp64):
+    expected = protos_json(load_protos([Path(s) for s in sources], [Path(d) for d in include_dirs],
+                                       set(wanted), llp64))
+    input_file = tmp_path / "protos.json"
+    input_file.write_text(json.dumps({"sources": [str(s) for s in sources],
+                                      "include_dirs": [str(d) for d in include_dirs],
+                                      "wanted": sorted(wanted), "llp64": llp64}),
+                          encoding="utf-8")
+    actual = json.dumps(json.loads(run_tool("prototypes", str(input_file))), indent=1,
+                        ensure_ascii=False) + "\n"
+    compare(expected, actual)
+
+
+def project_wanted(config):
+    return {name for unit in Program(config).units for name in unit.table.externs}
+
+
+def c_variants():
+    return [v for v in all_variants() if v.config().c_sources or v.config().c_include_dirs]
+
+
+@pytest.mark.parametrize("variant", c_variants(), ids=lambda v: f"{v.case.dir.name}-{v.name}")
+def test_prototypes_corpus_match(tmp_path, variant):
+    config = variant.config()
+    compare_protos(tmp_path, config.c_sources, config.c_include_dirs, project_wanted(config),
+                   config.default_abi == "win64")
+
+
+@pytest.mark.parametrize("root", [BRICK_SMASH, LIVE_BRICK_SMASH], ids=["fixture", "live"])
+def test_prototypes_bricksmash_match(tmp_path, root):
+    if not root.exists():
+        pytest.skip("Brick Smash is not on this machine")
+    config = ProjectConfig.load(REPO / "asmdbg.toml", root=root)
+    for llp64 in (False, True):
+        compare_protos(tmp_path, config.c_sources, config.c_include_dirs, project_wanted(config),
+                       llp64)
+
+
+CORNERS = r"""
+#include <stdint.h>
+#define API_CALL
+#define WIDTH 640
+#define COUNT WIDTH
+#define SELF SELF
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define LONG_MACRO 1 + \
+    2
+/* a comment spanning
+   two lines: int ignored(void); */
+typedef struct Point Point;
+typedef struct { int x; } Anonymous;
+typedef enum Color Color;
+typedef unsigned long ulong_t;
+typedef ulong_t size_alias;
+typedef const char *text_t;
+typedef text_t *text_list;
+typedef void (*callback_t)(int, void *);
+typedef int vector_t[4];
+extern int counter;
+static const char *names[3] = { "a", "b", "c" };
+int matrix[WIDTH][2];
+unsigned u;
+API_CALL int add(int a, int b);
+static inline long long twice(long long v) { return v * 2; }
+double scale(float factor, double, unsigned long int n, long double precise);
+void with_callback(void (*fn)(int), int (*)(void), callback_t again);
+int printf_like(const char *format, ...);
+Point *make_point(int x, int y) { Point *p = 0; { int nested = 1; } return p; }
+text_list split(text_t text, size_alias *count);
+_Bool is_ok(bool a, signed char c, unsigned short s, short int t, long int l);
+void array_param(int values[], char name[COUNT], Color c);
+int add(int a, int b) { return a + b; }
+int add(int x, int y);
+__attribute__((sysv_abi)) void sysv_call(void);
+__declspec(dllexport) void exported(uint32_t flags, Uint8 small, SDL_WindowFlags w);
+struct Node { int v; struct Node *next; };
+struct Node *first(struct Node **list);
+enum { A, B };
+void after_enum(int signed, int unsigned);
+int SELF(int restrict);
+const volatile int *const qualifiers(register int r, int *restrict p);
+int  spaced   (  int   a ,  int * * b  )  ;
+void k_and_r(a) int a; { }
+unknown_t mystery(other_t thing);
+"""
+
+
+@pytest.mark.parametrize("llp64", [False, True])
+def test_prototypes_corners_match(tmp_path, llp64):
+    source = tmp_path / "corners.c"
+    source.write_text(CORNERS, encoding="utf-8")
+    compare_protos(tmp_path, [source], [], [], llp64)
+
+
+def test_prototypes_headers_match(tmp_path):
+    include = tmp_path / "include"
+    (include / "sub").mkdir(parents=True)
+    (include / "a.h").write_text("#define DECL extern\ntypedef int handle_t;\n"
+                                 "DECL handle_t open_it(const char *path);\nint unrelated(void);\n",
+                                 encoding="utf-8")
+    (include / "sub" / "b.h").write_text("void close_it(handle_t h);\nint other(void);\n"
+                                         "int shared_var;\n", encoding="utf-8")
+    (include / "sub" / "c.h").write_text("void close_it(int ignored);\n", encoding="utf-8")
+    (include / "z.h").write_text("void never(void);\n", encoding="utf-8")
+    source = tmp_path / "main.c"
+    source.write_text("int local(void) { return 0; }\n", encoding="utf-8")
+    for wanted in (["open_it", "close_it"], ["close_it"], ["local"], ["open_it", "missing"]):
+        compare_protos(tmp_path, [source], [include, tmp_path / "absent"], wanted, False)
 
 
 # ------------------------------------------------------------------ reports

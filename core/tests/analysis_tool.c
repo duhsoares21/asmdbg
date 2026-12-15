@@ -7,6 +7,8 @@
  *                                        from it, as JSON
  *     analysis_tool report FORMAT FILE   FILE is a JSON list of findings (the protocol's
  *                                        form): the report in FORMAT (text, json, sarif)
+ *     analysis_tool prototypes FILE      FILE is JSON {sources, include_dirs, wanted, llp64}:
+ *                                        the prototypes read, as JSON
  *
  * Output is UTF-8 with '\n' line ends. On failure the message goes to stdout and the exit
  * code is 1, so the test can show it.
@@ -18,6 +20,7 @@
 
 #include "analysis/catalog.h"
 #include "analysis/project.h"
+#include "analysis/prototypes.h"
 #include "analysis/report.h"
 #include "base/file.h"
 #include "base/json.h"
@@ -195,6 +198,78 @@ static int print_report(Arena *arena, const char *format, const Value *input) {
     return 0;
 }
 
+/* ------------------------------------------------------------------ prototypes */
+
+static Value *type_value(Arena *arena, CType type) {
+    Value *list = value_new_array(arena);
+    value_array_push(list, value_new_string(arena, ctype_text(arena, type)));
+    value_array_push(list, value_new_string(arena, ctype_kind_name(type.kind)));
+    value_array_push(list, type.bits > 0 ? value_new_integer(arena, type.bits)
+                                         : value_new_null(arena));
+    return list;
+}
+
+static Value *texts_value(Arena *arena, const Map *map) {
+    Value *object = value_new_object(arena);
+    for (size_t i = 0; i < map->entries.count; i++) {
+        const MapEntry *entry = vec_at(&map->entries, i);
+        value_object_set(object, entry->key, value_new_string(arena, *(Str *)entry->value));
+    }
+    return object;
+}
+
+static Value *function_value(Arena *arena, const CFunction *function) {
+    Value *object = value_new_object(arena);
+    value_object_set(object, STR_LIT("result"), type_value(arena, function->result));
+    Value *parameters = value_new_array(arena);
+    for (size_t i = 0; i < function->parameters.count; i++) {
+        const CParameter *parameter = vec_at(&function->parameters, i);
+        Value *pair = value_new_array(arena);
+        value_array_push(pair, value_new_string(arena, parameter->name));
+        value_array_push(pair, type_value(arena, parameter->type));
+        value_array_push(parameters, pair);
+    }
+    value_object_set(object, STR_LIT("parameters"), parameters);
+    value_object_set(object, STR_LIT("variadic"), value_new_bool(arena, function->is_variadic));
+    value_object_set(object, STR_LIT("defined"), value_new_bool(arena, function->is_defined));
+    value_object_set(object, STR_LIT("file"), value_new_string(arena, function->file));
+    value_object_set(object, STR_LIT("line"), value_new_integer(arena, function->line));
+    value_object_set(object, STR_LIT("sysv"),
+                     value_new_bool(arena, function->has_sysv_attribute));
+    return object;
+}
+
+static Vec strings_of(Arena *arena, const Value *list) {
+    Vec strings;
+    vec_init(&strings, arena, sizeof(Str));
+    for (size_t i = 0; i < list->items.count; i++) {
+        *(Str *)vec_push(&strings) = value_array_at(list, i)->string;
+    }
+    return strings;
+}
+
+static int dump_prototypes(Arena *arena, const Value *input) {
+    Prototypes prototypes;
+    prototypes_init(&prototypes, arena, value_object_get(input, STR_LIT("llp64"))->boolean);
+    Vec sources = strings_of(arena, value_object_get(input, STR_LIT("sources")));
+    Vec include_dirs = strings_of(arena, value_object_get(input, STR_LIT("include_dirs")));
+    Vec wanted = strings_of(arena, value_object_get(input, STR_LIT("wanted")));
+    prototypes_load(&prototypes, &sources, &include_dirs, &wanted);
+
+    Value *functions = value_new_object(arena);
+    for (size_t i = 0; i < prototypes.functions.entries.count; i++) {
+        const MapEntry *entry = vec_at(&prototypes.functions.entries, i);
+        value_object_set(functions, entry->key, function_value(arena, entry->value));
+    }
+    Value *object = value_new_object(arena);
+    value_object_set(object, STR_LIT("functions"), functions);
+    value_object_set(object, STR_LIT("typedefs"), texts_value(arena, &prototypes.typedefs));
+    value_object_set(object, STR_LIT("defines"), texts_value(arena, &prototypes.defines));
+    value_object_set(object, STR_LIT("variables"), texts_value(arena, &prototypes.variables));
+    print_value(arena, object);
+    return 0;
+}
+
 /* ------------------------------------------------------------------ main */
 
 static bool read_json(Arena *arena, const char *path, Value **value) {
@@ -218,10 +293,13 @@ int main(int argc, char **argv) {
         status = dump_catalog(&arena);
     } else if (argc == 3 && strcmp(argv[1], "project") == 0) {
         status = read_json(&arena, argv[2], &input) ? dump_project(&arena, input) : 1;
+    } else if (argc == 3 && strcmp(argv[1], "prototypes") == 0) {
+        status = read_json(&arena, argv[2], &input) ? dump_prototypes(&arena, input) : 1;
     } else if (argc == 4 && strcmp(argv[1], "report") == 0) {
         status = read_json(&arena, argv[3], &input) ? print_report(&arena, argv[2], input) : 1;
     } else {
-        fprintf(stderr, "usage: analysis_tool catalog | project FILE | report FORMAT FILE\n");
+        fprintf(stderr, "usage: analysis_tool catalog | project FILE | prototypes FILE"
+                        " | report FORMAT FILE\n");
     }
     fflush(stdout);
     arena_free(&arena);

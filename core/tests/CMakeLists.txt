@@ -67,7 +67,7 @@ target_link_libraries(dos_session_tool PRIVATE asmdbg_dos)
 add_executable(nasm_tool nasm_tool.c)
 target_link_libraries(nasm_tool PRIVATE asmdbg_nasm)
 
-set(ANALYSIS_MODULE_TESTS analysis_project)
+set(ANALYSIS_MODULE_TESTS analysis_project analysis_prototypes)
 foreach(module IN LISTS ANALYSIS_MODULE_TESTS)
     add_executable(test_${module} test_${module}.c)
     target_link_libraries(test_${module} PRIVATE asmdbg_analysis)
