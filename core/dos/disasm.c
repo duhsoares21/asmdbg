@@ -800,8 +800,9 @@ void dos_disasm_decode(const uint8_t *memory, uint16_t segment, uint16_t offset,
     /* A REP in front of something that is not a string instruction does nothing, but the
        line shows the bytes as they are. */
     const char *shown_repeat = string_name(opcode) != nullptr ? "" : repeat;
-    snprintf(instruction->text, sizeof instruction->text, "%s%s%s", has_lock ? "lock " : "",
-             shown_repeat, body);
+    Text line = { instruction->text, sizeof instruction->text, 0 };
+    append(&line, "%s%s", has_lock ? "lock " : "", shown_repeat);
+    append(&line, "%s", body);
 }
 
 const char *dos_disasm_kind_name(DosInstructionKind kind) {
