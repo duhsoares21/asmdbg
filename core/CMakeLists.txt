@@ -72,8 +72,12 @@ target_link_libraries(asmdbg_dos PUBLIC asmdbg_nasm asmdbg_base)
 # analysis: the static analysis of a project and its reports (phase C4).
 add_library(asmdbg_analysis STATIC
     analysis/abi.c
+    analysis/access.c
     analysis/catalog.c
+    analysis/effects.c
     analysis/finding.c
+    analysis/mnemonics.c
+    analysis/program.c
     analysis/project.c
     analysis/prototypes.c
     analysis/regset.c

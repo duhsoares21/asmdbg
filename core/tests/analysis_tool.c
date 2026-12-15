@@ -9,6 +9,9 @@
  *                                        form): the report in FORMAT (text, json, sarif)
  *     analysis_tool prototypes FILE      FILE is JSON {sources, include_dirs, wanted, llp64}:
  *                                        the prototypes read, as JSON
+ *     analysis_tool program FILE         FILE is JSON {settings, root, nasm}: the program's
+ *                                        functions and, for each code statement, its owner,
+ *                                        neighbors, target, register effects and accesses
  *
  * Output is UTF-8 with '\n' line ends. On failure the message goes to stdout and the exit
  * code is 1, so the test can show it.
@@ -19,6 +22,9 @@
 #include <string.h>
 
 #include "analysis/catalog.h"
+#include "analysis/access.h"
+#include "analysis/effects.h"
+#include "analysis/program.h"
 #include "analysis/project.h"
 #include "analysis/prototypes.h"
 #include "analysis/report.h"
@@ -270,6 +276,153 @@ static int dump_prototypes(Arena *arena, const Value *input) {
     return 0;
 }
 
+/* ------------------------------------------------------------------ program */
+
+static Value *index_value(Arena *arena, size_t index) {
+    return index == PROGRAM_NONE ? value_new_null(arena) : value_new_integer(arena, (int64_t)index);
+}
+
+static Value *registers_value(Arena *arena, RegSet set) {
+    Value *list = value_new_array(arena);
+    for (int position = 0; position < REG_FAMILY_COUNT; position++) {
+        int family = regset_by_name(position);
+        if (regset_has(set, family)) {
+            value_array_push(list, value_new_string(arena, regset_name(family)));
+        }
+    }
+    return list;
+}
+
+static Value *function_summary(Arena *arena, const Program *program, const Function *function) {
+    static const char *const reasons[] = { "call", "global", "entry", "orphan" };
+    Value *object = value_new_object(arena);
+    value_object_set(object, STR_LIT("unit"), value_new_integer(arena, (int64_t)function->unit));
+    value_object_set(object, STR_LIT("name"), value_new_string(arena, function->name));
+    value_object_set(object, STR_LIT("label"), index_value(arena, function->label));
+    value_object_set(object, STR_LIT("entry"), index_value(arena, function->entry));
+    FindingLocation place = program_location(program, function->site);
+    value_object_set(object, STR_LIT("file"), value_new_string(arena, place.file));
+    value_object_set(object, STR_LIT("line"), value_new_integer(arena, place.line));
+    Value *list = value_new_array(arena);
+    for (int bit = 0; bit < 4; bit++) {
+        if (function->reasons & (1 << bit)) {
+            value_array_push(list, value_new_string(arena, str_from_cstr(reasons[bit])));
+        }
+    }
+    value_object_set(object, STR_LIT("reasons"), list);
+    return object;
+}
+
+static Value *instruction_details(Arena *arena, const Program *program, size_t unit, size_t i,
+                                  const NasmOperation *op) {
+    static const char *const kinds[] = { "function", "label", "external", "indirect" };
+    Value *object = value_new_object(arena);
+    value_object_set(object, STR_LIT("next"),
+                     index_value(arena, program_next_instruction(program, unit, i)));
+    value_object_set(object, STR_LIT("previous"),
+                     index_value(arena, program_previous_instruction(program, unit, i)));
+    Target target = program_target(program, unit, op);
+    Value *target_value = value_new_array(arena);
+    value_array_push(target_value, value_new_string(arena, str_from_cstr(kinds[target.kind])));
+    value_array_push(target_value, target.name.length > 0 ? value_new_string(arena, target.name)
+                                                          : value_new_null(arena));
+    value_array_push(target_value, index_value(arena, target.unit));
+    value_array_push(target_value, index_value(arena, target.statement));
+    value_object_set(object, STR_LIT("target"), target_value);
+
+    Effects effects = effects_of(op);
+    Value *writes = value_new_array(arena);
+    for (int w = 0; w < effects.write_count; w++) {
+        value_array_push(writes, value_new_string(arena, regset_name(effects.writes[w])));
+    }
+    value_object_set(object, STR_LIT("reads"), registers_value(arena, effects.reads));
+    value_object_set(object, STR_LIT("writes"), writes);
+    value_object_set(object, STR_LIT("partial"), registers_value(arena, effects.partial));
+
+    Value *accesses = value_new_array(arena);
+    for (size_t k = 0; k < op->operand_count; k++) {
+        if (op->operands[k].kind != NASM_OPERAND_MEMORY) {
+            continue;
+        }
+        Value *access = value_new_array(arena);
+        int width = access_width(op, &op->operands[k]);
+        value_array_push(access, value_new_integer(arena, (int64_t)k));
+        value_array_push(access, width > 0 ? value_new_integer(arena, width)
+                                           : value_new_null(arena));
+        value_array_push(access, value_new_bool(arena, access_writes_memory(op, k)));
+        value_array_push(accesses, access);
+    }
+    value_object_set(object, STR_LIT("accesses"), accesses);
+    int alignment = access_simd_alignment(op);
+    value_object_set(object, STR_LIT("simd"), alignment > 0 ? value_new_integer(arena, alignment)
+                                                             : value_new_null(arena));
+    return object;
+}
+
+static Value *unit_details(Arena *arena, const Program *program, size_t unit) {
+    const ProgramUnit *view = program_unit(program, unit);
+    Value *sections = value_new_array(arena);
+    Value *statements = value_new_object(arena);
+    for (size_t s = 0; s < view->sections.count; s++) {
+        const ProgramSection *section = vec_at(&view->sections, s);
+        Value *order = value_new_array(arena);
+        for (size_t k = 0; k < section->statements.count; k++) {
+            size_t i = *(size_t *)vec_at(&section->statements, k);
+            value_array_push(order, value_new_integer(arena, (int64_t)i));
+            Value *object = value_new_object(arena);
+            const Function *owner = program_owner(program, unit, i);
+            value_object_set(object, STR_LIT("owner"), owner != nullptr
+                             ? value_new_string(arena, owner->name) : value_new_null(arena));
+            value_object_set(object, STR_LIT("first"),
+                             index_value(arena, program_first_instruction_from(program, unit, i)));
+            value_object_set(object, STR_LIT("jump_target"),
+                             value_new_bool(arena, view->is_jump_target[i]));
+            const NasmOperation *op = program_instruction(program, unit, i);
+            if (op != nullptr) {
+                value_object_set(object, STR_LIT("instruction"),
+                                 instruction_details(arena, program, unit, i, op));
+            }
+            value_object_set(statements, str_format(arena, "%zu", i), object);
+        }
+        Value *pair = value_new_array(arena);
+        value_array_push(pair, value_new_string(arena, section->name));
+        value_array_push(pair, order);
+        value_array_push(sections, pair);
+    }
+    Value *object = value_new_object(arena);
+    value_object_set(object, STR_LIT("sections"), sections);
+    value_object_set(object, STR_LIT("statements"), statements);
+    return object;
+}
+
+static int dump_program(Arena *arena, const Value *input) {
+    Project project;
+    Program program;
+    Error error;
+    Str root = value_object_get(input, STR_LIT("root"))->string;
+    Str nasm = value_object_get(input, STR_LIT("nasm"))->string;
+    if (!project_from_value(arena, value_object_get(input, STR_LIT("settings")), root, &project,
+                            &error)
+        || !program_load(&program, arena, &project, nasm, &error)) {
+        printf("error: %s\n", error.message);
+        return 1;
+    }
+    Value *functions = value_new_array(arena);
+    for (size_t f = 0; f < program.functions.count; f++) {
+        value_array_push(functions, function_summary(arena, &program,
+                                                     *(Function **)vec_at(&program.functions, f)));
+    }
+    Value *units = value_new_array(arena);
+    for (size_t u = 0; u < program.units.count; u++) {
+        value_array_push(units, unit_details(arena, &program, u));
+    }
+    Value *object = value_new_object(arena);
+    value_object_set(object, STR_LIT("functions"), functions);
+    value_object_set(object, STR_LIT("units"), units);
+    print_value(arena, object);
+    return 0;
+}
+
 /* ------------------------------------------------------------------ main */
 
 static bool read_json(Arena *arena, const char *path, Value **value) {
@@ -293,13 +446,15 @@ int main(int argc, char **argv) {
         status = dump_catalog(&arena);
     } else if (argc == 3 && strcmp(argv[1], "project") == 0) {
         status = read_json(&arena, argv[2], &input) ? dump_project(&arena, input) : 1;
+    } else if (argc == 3 && strcmp(argv[1], "program") == 0) {
+        status = read_json(&arena, argv[2], &input) ? dump_program(&arena, input) : 1;
     } else if (argc == 3 && strcmp(argv[1], "prototypes") == 0) {
         status = read_json(&arena, argv[2], &input) ? dump_prototypes(&arena, input) : 1;
     } else if (argc == 4 && strcmp(argv[1], "report") == 0) {
         status = read_json(&arena, argv[3], &input) ? print_report(&arena, argv[2], input) : 1;
     } else {
-        fprintf(stderr, "usage: analysis_tool catalog | project FILE | prototypes FILE"
-                        " | report FORMAT FILE\n");
+        fprintf(stderr, "usage: analysis_tool catalog | project FILE | program FILE"
+                        " | prototypes FILE | report FORMAT FILE\n");
     }
     fflush(stdout);
     arena_free(&arena);

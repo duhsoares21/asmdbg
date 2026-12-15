@@ -5,6 +5,8 @@ Python objects, and the two must be identical:
 - catalog: every rule with its title, severity, phase and hint;
 - project: asmdbg.toml read into the project settings (corpus cases, examples, the Brick Smash
   configuration, and settings that exercise patterns, the .asmdbg/ files and the errors);
+- program: the functions found, and for every code statement its owner, neighbors, call or
+  jump target, register effects and memory accesses (corpus, examples, Brick Smash);
 - prototypes: the C prototypes read from c_sources and the headers (corpus cases, the Brick
   Smash wrapper with the SDL headers, and C written to exercise the reader's corners);
 - report: the text, JSON and SARIF reports of the corpus findings.
@@ -22,7 +24,11 @@ import pytest
 
 from asmdbg import api
 from asmdbg.catalog import RULES
+from asmdbg.analysis.memory import access_width, simd_alignment, writes_memory
 from asmdbg.analysis.program import Program
+from asmdbg.analysis.regs import effects
+from asmdbg.frontend.parser import Instruction, Mem
+from asmdbg.toolchain import resolve
 from asmdbg.config import ProjectConfig
 from asmdbg.cprotos.cparse import load_protos
 from asmdbg.report import formats
@@ -197,9 +203,75 @@ def test_project_errors_match(tmp_path, settings, message):
     assert result.stdout.decode("utf-8").strip() == f"error: {message}"
 
 
-# ------------------------------------------------------------------ prototypes
+# ------------------------------------------------------------------ program
 
 LIVE_BRICK_SMASH = REPO.parent / "Brick Smash"
+NASM = resolve().get("nasm")
+
+
+def program_dump(prog: Program) -> dict:
+    functions = [
+        {"unit": f.key.unit, "name": f.name, "label": f.label_index, "entry": f.entry,
+         "file": prog.location(f.site).file, "line": f.site.line,
+         "reasons": [r for r in ("call", "global", "entry", "orphan") if r in f.reasons]}
+        for f in prog.functions.values()
+    ]
+    units = []
+    for u in prog.units:
+        statements = {}
+        for sec, order in u.order.items():
+            for i in order:
+                owner = prog.owner(u.index, i)
+                item = {"owner": owner.name if owner else None, "first": u.first_instr_from(i),
+                        "jump_target": i in prog.jump_targets(u.index)}
+                op = u.st(i).op
+                if isinstance(op, Instruction):
+                    t = prog.target(u.index, op)
+                    e = effects(op)
+                    item["instruction"] = {
+                        "next": u.next_instr(i), "previous": u.prev_instr(i),
+                        "target": [t.kind, t.name, t.unit, t.index],
+                        "reads": sorted(e.reads), "writes": list(e.writes),
+                        "partial": sorted(e.partial),
+                        "accesses": [[k, access_width(op, o), writes_memory(op, k)]
+                                     for k, o in enumerate(op.operands) if isinstance(o, Mem)],
+                        "simd": simd_alignment(op),
+                    }
+                statements[str(i)] = item
+        units.append({"sections": [[sec, order] for sec, order in u.order.items()],
+                      "statements": statements})
+    return {"functions": functions, "units": units}
+
+
+def check_program(tmp_path: Path, settings: dict, root: Path) -> None:
+    input_file = tmp_path / "program.json"
+    input_file.write_text(json.dumps({"settings": settings, "root": str(root), "nasm": NASM}),
+                          encoding="utf-8")
+    expected = dumps(program_dump(Program(ProjectConfig.from_dict(settings, root))))
+    compare(expected.lower(), run_tool("program", str(input_file)).lower())
+
+
+def program_cases() -> list[tuple[str, dict, Path]]:
+    import tomllib
+
+    cases = corpus_settings()
+    for path, root in toml_files():
+        name = f"{path.parent.name}-{root.name}"
+        cases.append((name, tomllib.loads(path.read_text(encoding="utf-8")), root))
+    if (LIVE_BRICK_SMASH / "src").is_dir():
+        settings = tomllib.loads((REPO / "asmdbg.toml").read_text(encoding="utf-8"))
+        cases.append(("bricksmash-live", settings, LIVE_BRICK_SMASH))
+    return cases
+
+
+@pytest.mark.skipif(NASM is None, reason="nasm not installed")
+@pytest.mark.parametrize("name,settings,root", program_cases(),
+                         ids=lambda v: v if isinstance(v, str) else "")
+def test_program_matches(tmp_path, name, settings, root):
+    check_program(tmp_path, settings, root)
+
+
+# ------------------------------------------------------------------ prototypes
 
 
 def protos_json(protos) -> str:
