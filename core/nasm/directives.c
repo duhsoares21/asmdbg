@@ -27,18 +27,6 @@ static char fold_path_char(char c) {
     return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
 }
 
-bool nasm_same_file(Str a, Str b) {
-    if (a.length != b.length) {
-        return false;
-    }
-    for (size_t i = 0; i < a.length; i++) {
-        if (fold_path_char(a.data[i]) != fold_path_char(b.data[i])) {
-            return false;
-        }
-    }
-    return true;
-}
-
 static Str macro_line_key(Arena *arena, Str file, int line) {
     Str key = str_format(arena, "%d:%.*s", line, STR_PRINT(file));
     char *folded = (char *)key.data;
@@ -612,7 +600,7 @@ static bool scan_other_directive(FileScan *file, Str name, Str args, int line) {
 
 static void remember_file(Scanner *scanner, Str path) {
     for (size_t i = 0; i < scanner->out->files.count; i++) {
-        if (nasm_same_file(*(Str *)vec_at(&scanner->out->files, i), path)) {
+        if (file_same_path(*(Str *)vec_at(&scanner->out->files, i), path)) {
             return;
         }
     }

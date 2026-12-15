@@ -107,6 +107,25 @@ Str file_join(Arena *arena, Str folder, Str name) {
     return str_format(arena, "%.*s%s%.*s", STR_PRINT(folder), separator, STR_PRINT(name));
 }
 
+static char fold_path_char(char c) {
+    if (c == '/') {
+        return '\\';
+    }
+    return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
+}
+
+bool file_same_path(Str a, Str b) {
+    if (a.length != b.length) {
+        return false;
+    }
+    for (size_t i = 0; i < a.length; i++) {
+        if (fold_path_char(a.data[i]) != fold_path_char(b.data[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static FileProblem problem_from_last_error(void) {
     switch (GetLastError()) {
     case ERROR_FILE_NOT_FOUND:

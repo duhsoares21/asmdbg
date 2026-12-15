@@ -109,7 +109,7 @@ static bool find_call(const Tracer *tracer, const NasmPosition *resume, int *lin
     const Vec *calls = &tracer->scan->invocations;
     for (size_t i = 0; i < calls->count; i++) {
         const NasmPosition *call = vec_at(calls, i);
-        if (nasm_same_file(call->file, tracer->anchor.file) && call->line >= tracer->anchor.line
+        if (file_same_path(call->file, tracer->anchor.file) && call->line >= tracer->anchor.line
             && (!found || call->line < best)) {
             best = call->line;
             found = true;
@@ -118,7 +118,7 @@ static bool find_call(const Tracer *tracer, const NasmPosition *resume, int *lin
     if (!found) {
         return false;
     }
-    if (resume != nullptr && nasm_same_file(resume->file, tracer->anchor.file)
+    if (resume != nullptr && file_same_path(resume->file, tracer->anchor.file)
         && best >= resume->line) {
         return false;
     }
@@ -190,7 +190,7 @@ Vec nasm_trace_lines(Arena *arena, Str text, Str source, Str cwd,
                 flush(&tracer, &current, nullptr);
                 tracer.anchor = current;
                 tracer.has_anchor = true;
-            } else if (tracer.last_macro == macro && nasm_same_file(tracer.last_body.file, current.file)
+            } else if (tracer.last_macro == macro && file_same_path(tracer.last_body.file, current.file)
                        && current.line <= tracer.last_body.line) {
                 NasmPosition site;
                 if (flush(&tracer, nullptr, &site)) {

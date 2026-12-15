@@ -108,8 +108,8 @@ static void test_macros_and_includes(void) {
     CHECK(lines.count == 5);
     const NasmLine *first = vec_at(&lines, 1);
     const NasmLine *second = vec_at(&lines, 3);
-    CHECK(first->position.line == 2 && nasm_same_file(first->position.file, library));
-    CHECK(first->site.line == 3 && nasm_same_file(first->site.file, source));
+    CHECK(first->position.line == 2 && file_same_path(first->position.file, library));
+    CHECK(first->site.line == 3 && file_same_path(first->site.file, source));
     CHECK(first->is_expansion);
     CHECK(second->site.line == 4);
     arena_free(&arena);

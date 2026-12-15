@@ -90,6 +90,3 @@ typedef struct {
 
 /* The macro whose body contains `position`, or nullptr. */
 const NasmMacro *nasm_macro_at(const NasmDirectiveScan *scan, NasmPosition position);
-
-/* Whether two paths name the same file as Windows sees it: case and slash do not matter. */
-bool nasm_same_file(Str a, Str b);

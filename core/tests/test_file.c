@@ -105,6 +105,9 @@ static void test_path_parts(void) {
               STR_LIT("C:\\prog\\a.inc"));
     CHECK_STR(file_join(&arena, STR_LIT("C:\\prog"), STR_LIT("D:\\a.inc")),
               STR_LIT("D:\\a.inc"));
+    CHECK(file_same_path(STR_LIT("C:/Prog/A.inc"), STR_LIT("c:\\prog\\a.INC")));
+    CHECK(!file_same_path(STR_LIT("C:\\prog\\a.inc"), STR_LIT("C:\\prog\\b.inc")));
+    CHECK(!file_same_path(STR_LIT("C:\\prog\\a.inc"), STR_LIT("C:\\prog\\a.inc2")));
     arena_free(&arena);
 }
 

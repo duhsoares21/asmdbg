@@ -37,6 +37,10 @@ Str file_name_of(Str path);
    a backslash. Nothing is resolved; file_full_path does that. */
 Str file_join(Arena *arena, Str folder, Str name);
 
+/* Whether two paths name the same file as Windows sees it: case and slash do not matter.
+   Nothing is resolved: "a\\..\\b" and "b" differ. */
+bool file_same_path(Str a, Str b);
+
 /*
  * Open files, for programs that read and write as they go (the DOS file functions of the
  * emulator). These report only whether a call worked, and for opening and deleting, which
