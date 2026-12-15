@@ -5,8 +5,10 @@
  *     dos_session_tool SCRIPT
  *
  * The script has one command a line; text fields are in hex ("-" = empty), numbers decimal.
- * First the source map, as in dos_srcmap_tool (line, base, symbol, reindex) and the sizes of
- * data symbols (size NAME BYTES); then:
+ * First the source map, built from the project's NASM units by dos/program:
+ *     program com|exe UNITS        UNITS is a JSON file [{source, cwd, format, defines,
+ *                                  include_dirs, nasm}, ...]
+ * then:
  *     session PROGRAM ROOT        start the session; prints the stop
  *     cont | stepi | nexti | finish | step | next | rstepi | rstep | rcont     print the stop
  *     break LOCATION | delete NUMBERS | watch EXPRESSION KIND | unwatch ID
@@ -20,13 +22,15 @@
 
 #include "base/arena.h"
 #include "base/file.h"
+#include "base/json.h"
+#include "dos/program.h"
 #include "dos/session.h"
 
 static DosSession session;
 static bool session_started;
 static Arena arena;
-static DosSourceMap source_map;
-static Map sizes;                           /* symbol -> bytes, as a pointer-sized number */
+static DosProgram program;
+static bool has_program;
 static StrBuilder output;
 
 static Str from_hex(Str hex) {
@@ -100,19 +104,55 @@ static void on_output([[maybe_unused]] void *context, Str text) {
     str_builder_append(&output, text);
 }
 
-static uint64_t symbol_size([[maybe_unused]] void *context, Str name) {
-    return (uint64_t)(uintptr_t)map_get(&sizes, name);
+static Str json_string(const Value *object, const char *key) {
+    const Value *value = value_object_get(object, str_from_cstr(key));
+    return value != nullptr && value->kind == VALUE_STRING ? value->string : (Str){ 0 };
 }
 
-static void start_session(Str program, Str root) {
+static void json_strings(const Value *object, const char *key, Vec *out) {
+    const Value *array = value_object_get(object, str_from_cstr(key));
+    for (size_t i = 0; array != nullptr && i < array->items.count; i++) {
+        *(Str *)vec_push(out) = value_array_at(array, i)->string;
+    }
+}
+
+static void load_program(bool is_exe, Str path) {
+    Str text;
+    Value *list;
     Error error;
-    if (!dos_session_init(&session, program, STR_LIT(""), STR_LIT(""), &source_map, root, false,
-                          &error)) {
+    if (!file_read_all(&arena, path, &text, &error) || !json_parse(&arena, text, &list, &error)) {
+        print_error(&error);
+        return;
+    }
+    NasmUnit *units = arena_alloc(&arena, (list->items.count + 1) * sizeof *units);
+    for (size_t i = 0; i < list->items.count; i++) {
+        const Value *item = value_array_at(list, i);
+        nasm_unit_init(&units[i], &arena);
+        units[i].source = json_string(item, "source");
+        units[i].cwd = json_string(item, "cwd");
+        units[i].format = json_string(item, "format");
+        units[i].nasm = json_string(item, "nasm");
+        json_strings(item, "defines", &units[i].defines);
+        json_strings(item, "include_dirs", &units[i].include_dirs);
+    }
+    has_program = dos_program_load(&arena, units, list->items.count, is_exe, &program, &error);
+    if (!has_program) {
+        print_error(&error);
+    }
+}
+
+static void start_session(Str program_path, Str root) {
+    Error error;
+    if (!dos_session_init(&session, program_path, STR_LIT(""), STR_LIT(""),
+                          has_program ? &program.map : nullptr, root, false, &error)) {
         print_error(&error);
         return;
     }
     session.events = (DosSessionEvents){ .output = on_output };
-    session.symbol_size = symbol_size;
+    if (has_program) {
+        session.symbol_context = &program;
+        session.symbol_size = dos_program_symbol_size;
+    }
     session_started = true;
     DosStop stop;
     if (dos_session_start(&session, &stop, &error)) {
@@ -252,23 +292,8 @@ static void run_command(const Str *fields, int count) {
             return;
         }
     }
-    if (str_equal(word, STR_LIT("line")) && count >= 9) {
-        DosSourceLine line = {
-            (int)number(fields[1]), (int)number(fields[2]), from_hex(fields[3]),
-            (uint64_t)number(fields[4]), (uint64_t)number(fields[5]), from_hex(fields[6]),
-            (int)number(fields[7]), from_hex(fields[8]),
-        };
-        dos_srcmap_add_line(&source_map, &line);
-    } else if (str_equal(word, STR_LIT("base")) && count >= 4) {
-        dos_srcmap_set_base(&source_map, (int)number(fields[1]), from_hex(fields[2]),
-                            (uint64_t)number(fields[3]));
-    } else if (str_equal(word, STR_LIT("symbol")) && count >= 3) {
-        dos_srcmap_set_symbol(&source_map, from_hex(fields[1]), (uint64_t)number(fields[2]));
-    } else if (str_equal(word, STR_LIT("size")) && count >= 3) {
-        map_put(&sizes, str_copy(&arena, from_hex(fields[1])),
-                (void *)(uintptr_t)number(fields[2]));
-    } else if (str_equal(word, STR_LIT("reindex"))) {
-        dos_srcmap_reindex(&source_map);
+    if (str_equal(word, STR_LIT("program")) && count >= 3) {
+        load_program(str_equal(fields[1], STR_LIT("exe")), from_hex(fields[2]));
     } else if (str_equal(word, STR_LIT("session")) && count >= 3) {
         start_session(from_hex(fields[1]), from_hex(fields[2]));
     } else if (str_equal(word, STR_LIT("break")) && count >= 2) {
@@ -316,8 +341,6 @@ int main(int argc, char **argv) {
         return 2;
     }
     arena_init(&arena, 1 << 20);
-    dos_srcmap_init(&source_map, &arena);
-    map_init(&sizes, &arena);
     str_builder_init(&output, &arena);
     Str script;
     Error error;

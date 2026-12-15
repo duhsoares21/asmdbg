@@ -1,16 +1,17 @@
 """C core, phase C2 (core/dos/srcmap): the C address <-> line map against the Python one.
 
 The listing and the [map all] file that NASM writes are read on both sides. Then a real map is
-built on the Python side (asmdbg/dos/srcmap.py, for a .COM and for a two-object .EXE), its lines
-are handed to core/tests/dos_srcmap_tool (the C side cannot pick them yet: that needs the parser
-of phase C3), the C side lays the sections out by itself (from the NASM map, or by linking the
-build's objects), and both answer the same questions: the line at each address, the addresses of
-each source line, the nearest symbol, the symbol addresses.
+built on both sides from the same NASM units (asmdbg/dos/srcmap.py and core/dos/program: the
+front end picks the instruction lines, the sections are laid out from the NASM map or by linking
+the objects), and both answer the same questions: the line at each address, the addresses of
+each source line, the nearest symbol, the symbol addresses, the size of each symbol. The DOS
+programs of the rule corpus and of the examples are compared the same way.
 
 Skipped without the toolchain (asmdbg tools install).
 """
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -18,10 +19,12 @@ import pytest
 
 from asmdbg.config import ProjectConfig
 from asmdbg.dos.machine import PSP_SEG
-from asmdbg.dos.srcmap import com_source_map, dos_source_map, parse_map
+from asmdbg.dos.srcmap import dos_source_map, parse_map
+from asmdbg.frontend.units import load_units
 from asmdbg.gdb.srcmap import parse_listing
 from asmdbg.toolchain import resolve
-from tests.test_core_base import BUILD, CMAKE_BIN, built_core  # noqa: F401 (fixture)
+from corpus_lib import all_variants
+from tests.test_core_base import BUILD, CMAKE_BIN, REPO, built_core  # noqa: F401 (fixture)
 
 NASM = resolve().get("nasm")
 pytestmark = pytest.mark.skipif(not (CMAKE_BIN / "cmake.exe").exists() or NASM is None,
@@ -118,9 +121,32 @@ def test_listing_and_nasm_map(tmp_path):
     assert run_tool("script", str(script)) == "\n".join(expected) + "\n"
 
 
-def line_commands(smap) -> list[str]:
-    return [f"line {cl.unit} {cl.stmt} {h(cl.section)} {cl.offset} {cl.size} {h(str(cl.site.file))} "
-            f"{cl.site.line} {h(cl.text)}" for um in smap.units for cl in um.lines]
+def program_commands(cfg: ProjectConfig, tmp_path: Path) -> list[str]:
+    """Build the map on the C side from the project's units."""
+    units = [{"source": str(u.source), "cwd": str(u.cwd), "format": u.format, "defines": u.defines,
+              "include_dirs": u.include_dirs, "nasm": u.nasm} for u in load_units(cfg)]
+    path = tmp_path / "units.json"
+    path.write_text(json.dumps(units), encoding="utf-8")
+    return [f"program {'exe' if cfg.is_exe else 'com'} {h(str(path))}", "maplines", "dump"]
+
+
+def map_dump(smap, tables) -> list[str]:
+    """What maplines, dump and size print for the Python map."""
+    out = [f"line {cl.unit} {cl.stmt} {cl.section} {cl.offset} {cl.size} {str(cl.site.file).lower()} "
+           f"{cl.site.line} {cl.text}" for um in smap.units for cl in um.lines]
+    out += [f"base {unit} {sec} {a}" for (unit, sec), a in smap.bases.items()]
+    out += [f"symbol {n} {a}" for n, a in smap.symbols.items()]
+    return out
+
+
+def size_queries(tables) -> tuple[list[str], list[str]]:
+    names = sorted({n for t in tables for n in t.symbols} | {" msg ", "nao_existe"})
+    answers = []
+    for n in names:
+        size = next((int(t.symbols[n.strip()].size) for t in tables
+                     if n.strip() in t.symbols and t.symbols[n.strip()].size), 0)
+        answers.append(f"size {size & ((1 << 64) - 1)}")
+    return [f"size {h(n)}" for n in names], answers
 
 
 def queries(smap, files: list[Path]) -> tuple[list[str], list[str]]:
@@ -147,11 +173,24 @@ def queries(smap, files: list[Path]) -> tuple[list[str], list[str]]:
         commands.append(f"address {h(name)}")
         a = smap.symbol_address(name)
         answers.append(f"address {a if a is not None else '-'}")
-    for start, end in ((0, 0xFFFFF), (addrs[3], addrs[3]), (addrs[-1] + 1, 0xFFFFF)):
+    for start, end in ((0, 0xFFFFF), (addrs[len(addrs) // 2],) * 2, (addrs[-1] + 1, 0xFFFFF)):
         commands.append(f"first {start} {end}")
         found = [x for x in addrs if start <= x <= end]
         answers.append(f"first {found[0] if found else '-'}")
     return commands, answers
+
+
+def compare_program(cfg: ProjectConfig, tmp_path: Path, files: list[Path]) -> None:
+    smap, tables = dos_source_map(cfg)
+    asked, answers = queries(smap, files) if smap._addrs else ([], [])
+    sizes, size_answers = size_queries(tables)
+    script = tmp_path / "script.txt"
+    script.write_text("\n".join(program_commands(cfg, tmp_path) + asked + sizes) + "\n", encoding="utf-8")
+    expected = map_dump(smap, tables) + answers + size_answers
+    actual = run_tool("script", str(script)).split("\n")[:-1]
+    for n, (a, b) in enumerate(zip(expected, actual)):
+        assert b == a, f"line {n}:\n  python: {a}\n  c:      {b}"
+    assert len(actual) == len(expected)
 
 
 def test_com_map_answers_like_python(tmp_path):
@@ -161,20 +200,10 @@ def test_com_map_answers_like_python(tmp_path):
     source.write_text(COM, encoding="utf-8", newline="\n")
     (root / "asmdbg.toml").write_text('target = "com"\nformat = "bin"\nsources = ["src/main.asm"]\n'
                                       'output = "build/prog.com"\n', encoding="utf-8")
-    smap, _table = com_source_map(ProjectConfig.load(root / "asmdbg.toml"))
-    commands = line_commands(smap)
-    commands += [f"base {unit} {h(sec)} {a}" for (unit, sec), a in smap.bases.items()]
-    commands += [f"symbol {h(n)} {a}" for n, a in smap.symbols.items()]
-    commands.append("reindex")
-    asked, answers = queries(smap, [source.resolve()])
-    script = tmp_path / "script.txt"
-    script.write_text("\n".join(commands + asked) + "\n", encoding="utf-8")
-    assert run_tool("script", str(script)) == "\n".join(answers) + "\n"
+    compare_program(ProjectConfig.load(root / "asmdbg.toml"), tmp_path, [source.resolve()])
 
 
 def test_exe_map_lays_out_like_python(tmp_path):
-    from asmdbg.toolchain.combuild import build_dos, obj_path
-
     root = tmp_path / "prog"
     (root / "src").mkdir(parents=True)
     for name, text in (("main", MAIN), ("lib", LIB)):
@@ -183,19 +212,25 @@ def test_exe_map_lays_out_like_python(tmp_path):
                                       'output = "build/prog.exe"\nentry_points = ["..start"]\n',
                                       encoding="utf-8")
     cfg = ProjectConfig.load(root / "asmdbg.toml")
-    code, _exe = build_dos(cfg, NASM, out=lambda _line: None)
-    assert code == 0
     smap, _tables = dos_source_map(cfg)
-    objects = [obj_path(cfg, src) for src in cfg.sources]
-    commands = line_commands(smap)
-    commands.append(f"exe {smap.load_segment} " + " ".join(h(str(o)) for o in objects))
-    publics = smap.link.publics
-    commands += [f"default {h(n)} {a}" for n, a in smap.symbols.items() if n not in publics]
-    commands += ["reindex", "dump"]
-    dump = [f"base {unit} {sec} {a}" for (unit, sec), a in smap.bases.items()]
-    dump += [f"symbol {n} {a}" for n, a in smap.symbols.items()]
-    asked, answers = queries(smap, [Path(s).resolve() for s in cfg.sources])
-    script = tmp_path / "script.txt"
-    script.write_text("\n".join(commands + asked) + "\n", encoding="utf-8")
-    assert run_tool("script", str(script)) == "\n".join(dump + answers) + "\n"
     assert any(n == "interno" for n in smap.symbols)        # a label that only the listing places
+    compare_program(cfg, tmp_path, [Path(s).resolve() for s in cfg.sources])
+
+
+def dos_configs() -> list[tuple[str, ProjectConfig]]:
+    out = [(str(v), v.config()) for v in all_variants() if v.config().is_dos]
+    out += [(t.parent.name, ProjectConfig.load(t)) for t in sorted((REPO / "examples").glob("*/asmdbg.toml"))
+            if ProjectConfig.load(t).is_dos]
+    return out
+
+
+@pytest.mark.parametrize("name,cfg", dos_configs(), ids=[n for n, _ in dos_configs()])
+def test_dos_programs_map_like_python(name, cfg, tmp_path):
+    try:
+        dos_source_map(cfg)
+    except RuntimeError as e:          # nasm refuses the program (a corpus case about it)
+        script = tmp_path / "script.txt"
+        script.write_text("\n".join(program_commands(cfg, tmp_path)[:1]) + "\n", encoding="utf-8")
+        assert run_tool("script", str(script)).startswith("erro: nasm (listagem) falhou"), e
+        return
+    compare_program(cfg, tmp_path, [Path(s).resolve() for s in cfg.sources])

@@ -32,25 +32,6 @@ add_library(asmdbg_base STATIC
 )
 target_include_directories(asmdbg_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
-# dos: the emulated PC that runs DOS programs (phase C2).
-add_library(asmdbg_dos STATIC
-    dos/alu.c
-    dos/bios.c
-    dos/cp437.c
-    dos/cpu.c
-    dos/devices.c
-    dos/disasm.c
-    dos/font.c
-    dos/history.c
-    dos/kernel.c
-    dos/machine.c
-    dos/mz.c
-    dos/omf.c
-    dos/session.c
-    dos/srcmap.c
-)
-target_link_libraries(asmdbg_dos PUBLIC asmdbg_base)
-
 # nasm: reading NASM sources as the assembler sees them (phase C3).
 add_library(asmdbg_nasm STATIC
     nasm/directives.c
@@ -65,6 +46,27 @@ add_library(asmdbg_nasm STATIC
     nasm/unit.c
 )
 target_link_libraries(asmdbg_nasm PUBLIC asmdbg_base)
+
+# dos: the emulated PC that runs DOS programs (phase C2).
+add_library(asmdbg_dos STATIC
+    dos/alu.c
+    dos/bios.c
+    dos/cp437.c
+    dos/cpu.c
+    dos/devices.c
+    dos/disasm.c
+    dos/font.c
+    dos/history.c
+    dos/kernel.c
+    dos/machine.c
+    dos/mz.c
+    dos/omf.c
+    dos/program.c
+    dos/session.c
+    dos/srcmap.c
+)
+# dos/program builds the source map from NASM units: dos sits above nasm.
+target_link_libraries(asmdbg_dos PUBLIC asmdbg_nasm asmdbg_base)
 
 add_executable(asmdbg-core main.c)
 target_link_libraries(asmdbg-core PRIVATE asmdbg_base)

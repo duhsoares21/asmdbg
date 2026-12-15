@@ -7,12 +7,14 @@ registers, expressions, the history, the disassembly, the explanation of a fault
 messages of bad requests. core/tests/dos_session_tool runs them on the C session and
 asmdbg/dos/session.py on the Python one; every printed line must match.
 
-The Python session builds the address <-> line map from the project; its lines, bases, symbols
-and symbol sizes are handed to the C side (which cannot build them before phase C3). The timer
-is off on both sides, so the runs are repeatable. Skipped without the toolchain.
+Each side builds the address <-> line map from the project's NASM units by itself (the C side
+with core/dos/program, phase C3), and the symbol sizes of watchpoints come from each side's own
+symbol tables. The timer is off on both sides, so the runs are repeatable. Skipped without the
+toolchain.
 """
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -20,6 +22,7 @@ import pytest
 
 from asmdbg.config import ProjectConfig
 from asmdbg.dos.session import DosSession
+from asmdbg.frontend.units import load_units
 from asmdbg.toolchain import resolve
 from tests.test_core_base import BUILD, CMAKE_BIN, built_core  # noqa: F401 (fixture)
 
@@ -212,22 +215,18 @@ def c_command(command: str) -> str:
     return command
 
 
-def map_commands(session: DosSession) -> list[str]:
-    smap = session.srcmap
-    commands = [f"line {cl.unit} {cl.stmt} {h(cl.section)} {cl.offset} {cl.size} {h(str(cl.site.file))} "
-                f"{cl.site.line} {h(cl.text)}" for um in smap.units for cl in um.lines]
-    commands += [f"base {unit} {h(sec)} {a}" for (unit, sec), a in smap.bases.items()]
-    commands += [f"symbol {h(n)} {a}" for n, a in smap.symbols.items()]
-    for name in smap.symbols:
-        size = session._symbol_size(name)
-        if size:
-            commands.append(f"size {h(name)} {size}")
-    return [*commands, "reindex"]
+def map_commands(cfg: ProjectConfig, tmp_path: Path) -> list[str]:
+    """The C side builds its own map from the project's units."""
+    units = [{"source": str(u.source), "cwd": str(u.cwd), "format": u.format, "defines": u.defines,
+              "include_dirs": u.include_dirs, "nasm": u.nasm} for u in load_units(cfg)]
+    path = tmp_path / "units.json"
+    path.write_text(json.dumps(units), encoding="utf-8")
+    return [f"program {'exe' if cfg.is_exe else 'com'} {h(str(path))}"]
 
 
 def compare(tmp_path: Path, cfg: ProjectConfig, program: Path, commands: list[str]) -> list[str]:
     python = PythonSide(DosSession(program, config=cfg, timer=False))
-    script = [*map_commands(python.s), f"session {h(str(program))} {h(str(cfg.root))}"]
+    script = [*map_commands(cfg, tmp_path), f"session {h(str(program))} {h(str(cfg.root))}"]
     script += [c_command(c) for c in commands]
     for command in ["start", *commands]:
         python.run(command)

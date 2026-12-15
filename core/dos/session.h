@@ -122,7 +122,7 @@ typedef struct {
     int speed;                  /* % of the reference 8086; 0 = as fast as possible */
     const DosSourceMap *source_map;     /* may be nullptr */
     /* The byte size of a data symbol, for a watchpoint without a size; 0 if unknown. Set by
-       whoever has the symbol tables; may be nullptr. */
+       whoever has the symbol tables (dos_program_symbol_size); may be nullptr. */
     void *symbol_context;
     uint64_t (*symbol_size)(void *context, Str name);
     DosSessionEvents events;

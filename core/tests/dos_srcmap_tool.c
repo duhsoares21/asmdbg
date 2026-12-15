@@ -12,6 +12,11 @@
  *         lookup ADDRESS                addresses FILE LINE     lines FILE
  *         symbol_at ADDRESS             address NAME            first START END
  *         dump                          (bases and symbols)
+ *         program com|exe UNITS         builds the whole map from NASM units (dos/program);
+ *                                       UNITS is a JSON file: [{source, cwd, format, defines,
+ *                                       include_dirs, nasm}, ...]
+ *         maplines                      the map's lines, in the order added
+ *         size NAME                     dos_program_symbol_size
  * Numbers are decimal. Answers are one line each (`lines` and `dump`: several).
  */
 #include <stdio.h>
@@ -20,7 +25,9 @@
 
 #include "base/arena.h"
 #include "base/file.h"
+#include "base/json.h"
 #include "dos/omf.h"
+#include "dos/program.h"
 #include "dos/srcmap.h"
 
 static Str from_hex(Arena *arena, Str hex) {
@@ -120,6 +127,62 @@ static void dump(const DosSourceMap *map) {
     }
 }
 
+static DosProgram program;
+
+static Str json_string(const Value *object, const char *key) {
+    const Value *value = value_object_get(object, str_from_cstr(key));
+    return value != nullptr && value->kind == VALUE_STRING ? value->string : (Str){ 0 };
+}
+
+static void json_strings(const Value *object, const char *key, Vec *out) {
+    const Value *array = value_object_get(object, str_from_cstr(key));
+    for (size_t i = 0; array != nullptr && i < array->items.count; i++) {
+        *(Str *)vec_push(out) = value_array_at(array, i)->string;
+    }
+}
+
+static bool load_program(Arena *arena, DosSourceMap *map, const Fields *f) {
+    Str text;
+    Value *list;
+    Error error;
+    if (!read_text(arena, from_hex(arena, f->items[2]), &text)
+        || !json_parse(arena, text, &list, &error)) {
+        return false;
+    }
+    NasmUnit *units = arena_alloc(arena, (list->items.count + 1) * sizeof *units);
+    for (size_t i = 0; i < list->items.count; i++) {
+        const Value *item = value_array_at(list, i);
+        nasm_unit_init(&units[i], arena);
+        units[i].source = json_string(item, "source");
+        units[i].cwd = json_string(item, "cwd");
+        units[i].format = json_string(item, "format");
+        units[i].nasm = json_string(item, "nasm");
+        json_strings(item, "defines", &units[i].defines);
+        json_strings(item, "include_dirs", &units[i].include_dirs);
+    }
+    bool is_exe = str_equal(f->items[1], STR_LIT("exe"));
+    if (!dos_program_load(arena, units, list->items.count, is_exe, &program, &error)) {
+        printf("erro: %s\n", error.message);
+        return true;
+    }
+    *map = program.map;
+    return true;
+}
+
+static void print_map_lines(const DosSourceMap *map) {
+    for (size_t i = 0; i < map->lines.count; i++) {
+        const DosSourceLine *line = vec_at(&map->lines, i);
+        printf("line %d %d %.*s %llu %llu ", line->unit, line->statement,
+               STR_PRINT(line->section), (unsigned long long)line->offset,
+               (unsigned long long)line->size);
+        for (size_t j = 0; j < line->file.length; j++) {
+            char c = line->file.data[j];
+            putchar(c >= 'A' && c <= 'Z' ? c + 32 : c);
+        }
+        printf(" %d %.*s\n", line->line, STR_PRINT(line->text));
+    }
+}
+
 static bool run_command(Arena *arena, DosSourceMap *map, const Fields *f) {
     Str word = f->items[0];
     if (str_equal(word, STR_LIT("line"))) {
@@ -192,6 +255,13 @@ static bool run_command(Arena *arena, DosSourceMap *map, const Fields *f) {
         }
     } else if (str_equal(word, STR_LIT("dump"))) {
         dump(map);
+    } else if (str_equal(word, STR_LIT("program"))) {
+        return load_program(arena, map, f);
+    } else if (str_equal(word, STR_LIT("maplines"))) {
+        print_map_lines(map);
+    } else if (str_equal(word, STR_LIT("size"))) {
+        printf("size %llu\n", (unsigned long long)dos_program_symbol_size(
+                                   &program, from_hex(arena, f->items[1])));
     }
     return true;
 }

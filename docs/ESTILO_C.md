@@ -45,8 +45,8 @@ core/
   CMakePresets.json
   main.c              entrada do executável: lê a linha de comando e chama o módulo certo
   base/               C1: arena, string, vetor, tabela hash, arquivos, processos, JSON, TOML, erro
-  dos/                C2: CPU 8086/186/386, máquina DOS, disassembler, linker OMF, mapa de linhas, sessão
   nasm/               C3: unidades, diretivas, nasm -E + %line, expressões, parser, símbolos
+  dos/                C2: CPU 8086/186/386, máquina DOS, disassembler, linker OMF, mapa de linhas, sessão
   analysis/           C4: programa/CFG, pilha, valores/ABI, liveness, fluxo, memória, regras, relatórios
   gdb/                C5: protocolo MI, sessão, mapa .asm, explicação de crash
   server/             C6: servidor JSON, CLI, navegação, autocompletar
@@ -61,8 +61,9 @@ Regras:
 
 - **Um módulo = um par `nome.h` + `nome.c`.** O `.h` é a porta de entrada: abrindo só ele dá
   para saber o que o módulo oferece, quem é dono de cada ponteiro e como cada função falha.
-- Uma pasta depende só das pastas "abaixo" dela: `base` não inclui ninguém; `dos` e `nasm`
-  incluem `base`; `analysis` inclui `nasm` e `base`; `server` pode incluir todos. Dependência
+- Uma pasta depende só das pastas "abaixo" dela: `base` não inclui ninguém; `nasm` inclui
+  `base`; `dos` inclui `nasm` e `base` (o mapa de linhas de um programa DOS sai do front-end
+  NASM, em `dos/program`); `analysis` inclui `nasm` e `base`; `server` pode incluir todos. Dependência
   circular entre módulos não existe; se aparecer, o desenho está errado.
 - Includes com o caminho a partir de `core/`: `#include "base/arena.h"`, nunca `"../base/arena.h"`.
 - Todo `.h` começa (depois do comentário de topo) com `#pragma once`, no lugar do include guard

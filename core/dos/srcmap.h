@@ -15,7 +15,7 @@
  * This module reads the listing and the map, and keeps the lines, the section bases and the
  * symbols, answering "which line is at this address" and "which addresses does this line
  * have". Deciding which listing lines are instructions, and where labels without an offset
- * are, needs the NASM parser and symbol table (phase C3): their caller adds the lines and
+ * are, needs the NASM parser and symbol table: dos/program does that and adds the lines and
  * labels with dos_srcmap_add_line and dos_srcmap_set_symbol_default.
  */
 #pragma once
