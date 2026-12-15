@@ -53,10 +53,12 @@ target_link_libraries(asmdbg_dos PUBLIC asmdbg_base)
 
 # nasm: reading NASM sources as the assembler sees them (phase C3).
 add_library(asmdbg_nasm STATIC
+    nasm/directives.c
     nasm/eval.c
     nasm/expr.c
     nasm/registers.c
     nasm/text.c
+    nasm/unit.c
 )
 target_link_libraries(asmdbg_nasm PUBLIC asmdbg_base)
 
