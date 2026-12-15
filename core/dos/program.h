@@ -29,7 +29,7 @@
 #include "nasm/unit.h"
 
 typedef struct {
-    DosSourceMap map;
+    NasmSourceMap map;
     NasmSymbolTable *tables;            /* one per unit used */
     size_t table_count;
     uint16_t load_segment;              /* .COM: the PSP segment; .EXE: the image's */

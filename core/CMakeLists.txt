@@ -39,9 +39,11 @@ add_library(asmdbg_nasm STATIC
     nasm/eval.c
     nasm/expr.c
     nasm/keywords.c
+    nasm/listing.c
     nasm/parser.c
     nasm/preprocess.c
     nasm/registers.c
+    nasm/srcmap.c
     nasm/symbols.c
     nasm/text.c
     nasm/unit.c

@@ -120,7 +120,7 @@ typedef struct {
     Str project_root;           /* for relative paths in breakpoints; empty if none */
     bool timer;
     int speed;                  /* % of the reference 8086; 0 = as fast as possible */
-    const DosSourceMap *source_map;     /* may be nullptr */
+    const NasmSourceMap *source_map;     /* may be nullptr */
     /* The byte size of a data symbol, for a watchpoint without a size; 0 if unknown. Set by
        whoever has the symbol tables (dos_program_symbol_size); may be nullptr. */
     void *symbol_context;
@@ -155,7 +155,7 @@ typedef struct {
    session is not started yet. `cwd` empty means the program's folder. Set `events` and
    `symbol_size` after this call. */
 [[nodiscard]] bool dos_session_init(DosSession *session, Str program, Str args, Str cwd,
-                                    const DosSourceMap *source_map, Str project_root,
+                                    const NasmSourceMap *source_map, Str project_root,
                                     bool timer, Error *error);
 void dos_session_free(DosSession *session);
 
@@ -219,7 +219,7 @@ typedef struct {
     uint32_t address;
     Str seg_off;
     Str text;                   /* the disassembly */
-    const DosSourceLine *line;  /* may be nullptr */
+    const NasmSourceLine *line;  /* may be nullptr */
     Str source;                 /* "main.asm:12", or empty */
 } DosHistoryItem;
 
@@ -241,7 +241,7 @@ bool dos_session_register(const DosSession *session, Str name, uint32_t *value);
 bool dos_session_read_memory(const DosSession *session, uint32_t address, void *buffer,
                              size_t size, size_t *copied);
 bool dos_session_symbol_address(const DosSession *session, Str name, uint32_t *address);
-const DosSourceLine *dos_session_asm_line(const DosSession *session, uint64_t address);
+const NasmSourceLine *dos_session_asm_line(const DosSession *session, uint64_t address);
 
 /* The instruction at `address`, decoded in CS when the address is in it. */
 [[nodiscard]] bool dos_session_instruction_at(const DosSession *session, uint32_t address,
@@ -265,7 +265,7 @@ typedef struct {
     int level;
     uint32_t address;
     Str function;               /* empty if none */
-    const DosSourceLine *line;  /* may be nullptr */
+    const NasmSourceLine *line;  /* may be nullptr */
 } DosFrame;
 
 /* Frame 0 at the PC, then the return addresses of calls found on the stack. */

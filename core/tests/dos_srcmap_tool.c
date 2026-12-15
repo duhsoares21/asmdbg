@@ -29,6 +29,7 @@
 #include "dos/omf.h"
 #include "dos/program.h"
 #include "dos/srcmap.h"
+#include "nasm/listing.h"
 
 static Str from_hex(Arena *arena, Str hex) {
     if (str_equal(hex, STR_LIT("-"))) {
@@ -79,7 +80,7 @@ static bool read_text(Arena *arena, Str path, Str *text) {
     return true;
 }
 
-static bool link_objects(Arena *arena, DosSourceMap *map, const Fields *fields) {
+static bool link_objects(Arena *arena, NasmSourceMap *map, const Fields *fields) {
     int count = fields->count - 2;
     DosOmfModule *modules = arena_alloc(arena, (size_t)(count + 1) * sizeof *modules);
     Error error;
@@ -102,11 +103,11 @@ static bool link_objects(Arena *arena, DosSourceMap *map, const Fields *fields) 
     return true;
 }
 
-static void print_lines_of(Arena *arena, const DosSourceMap *map, Str file) {
-    Vec lines = dos_srcmap_lines_of(arena, map, file);
+static void print_lines_of(Arena *arena, const NasmSourceMap *map, Str file) {
+    Vec lines = nasm_srcmap_lines_of(arena, map, file);
     printf("lines %zu\n", lines.count);
     for (size_t i = 0; i < lines.count; i++) {
-        const DosLineAddresses *entry = vec_at(&lines, i);
+        const NasmLineAddresses *entry = vec_at(&lines, i);
         printf("  %d:", entry->line);
         for (size_t j = 0; j < entry->addresses.count; j++) {
             printf(" %llu", (unsigned long long)*(uint64_t *)vec_at(&entry->addresses, j));
@@ -115,14 +116,14 @@ static void print_lines_of(Arena *arena, const DosSourceMap *map, Str file) {
     }
 }
 
-static void dump(const DosSourceMap *map) {
+static void dump(const NasmSourceMap *map) {
     for (size_t i = 0; i < map->bases.count; i++) {
-        const DosSectionBase *base = vec_at(&map->bases, i);
+        const NasmSectionBase *base = vec_at(&map->bases, i);
         printf("base %d %.*s %llu\n", base->unit, STR_PRINT(base->section),
                (unsigned long long)base->address);
     }
-    for (size_t i = 0; i < map->symbols.count; i++) {
-        const DosMapEntry *symbol = vec_at(&map->symbols, i);
+    for (size_t i = 0; i < map->symbols.entries.count; i++) {
+        const NasmNamedAddress *symbol = vec_at(&map->symbols.entries, i);
         printf("symbol %.*s %llu\n", STR_PRINT(symbol->name), (unsigned long long)symbol->value);
     }
 }
@@ -141,7 +142,7 @@ static void json_strings(const Value *object, const char *key, Vec *out) {
     }
 }
 
-static bool load_program(Arena *arena, DosSourceMap *map, const Fields *f) {
+static bool load_program(Arena *arena, NasmSourceMap *map, const Fields *f) {
     Str text;
     Value *list;
     Error error;
@@ -169,9 +170,9 @@ static bool load_program(Arena *arena, DosSourceMap *map, const Fields *f) {
     return true;
 }
 
-static void print_map_lines(const DosSourceMap *map) {
+static void print_map_lines(const NasmSourceMap *map) {
     for (size_t i = 0; i < map->lines.count; i++) {
-        const DosSourceLine *line = vec_at(&map->lines, i);
+        const NasmSourceLine *line = vec_at(&map->lines, i);
         printf("line %d %d %.*s %llu %llu ", line->unit, line->statement,
                STR_PRINT(line->section), (unsigned long long)line->offset,
                (unsigned long long)line->size);
@@ -183,10 +184,10 @@ static void print_map_lines(const DosSourceMap *map) {
     }
 }
 
-static bool run_command(Arena *arena, DosSourceMap *map, const Fields *f) {
+static bool run_command(Arena *arena, NasmSourceMap *map, const Fields *f) {
     Str word = f->items[0];
     if (str_equal(word, STR_LIT("line"))) {
-        DosSourceLine line = {
+        NasmSourceLine line = {
             .unit = (int)number(arena, f->items[1]),
             .statement = (int)number(arena, f->items[2]),
             .section = from_hex(arena, f->items[3]),
@@ -196,14 +197,14 @@ static bool run_command(Arena *arena, DosSourceMap *map, const Fields *f) {
             .line = (int)number(arena, f->items[7]),
             .text = from_hex(arena, f->items[8]),
         };
-        dos_srcmap_add_line(map, &line);
+        nasm_srcmap_add_line(map, &line);
     } else if (str_equal(word, STR_LIT("base"))) {
-        dos_srcmap_set_base(map, (int)number(arena, f->items[1]), from_hex(arena, f->items[2]),
+        nasm_srcmap_set_base(map, (int)number(arena, f->items[1]), from_hex(arena, f->items[2]),
                             number(arena, f->items[3]));
     } else if (str_equal(word, STR_LIT("symbol"))) {
-        dos_srcmap_set_symbol(map, from_hex(arena, f->items[1]), number(arena, f->items[2]));
+        nasm_srcmap_set_symbol(map, from_hex(arena, f->items[1]), number(arena, f->items[2]));
     } else if (str_equal(word, STR_LIT("default"))) {
-        dos_srcmap_set_symbol_default(map, from_hex(arena, f->items[1]),
+        nasm_srcmap_set_symbol_default(map, from_hex(arena, f->items[1]),
                                       number(arena, f->items[2]));
     } else if (str_equal(word, STR_LIT("com"))) {
         Str text;
@@ -215,9 +216,9 @@ static bool run_command(Arena *arena, DosSourceMap *map, const Fields *f) {
     } else if (str_equal(word, STR_LIT("exe"))) {
         return link_objects(arena, map, f);
     } else if (str_equal(word, STR_LIT("reindex"))) {
-        dos_srcmap_reindex(map);
+        nasm_srcmap_reindex(map);
     } else if (str_equal(word, STR_LIT("lookup"))) {
-        const DosSourceLine *line = dos_srcmap_lookup(map, number(arena, f->items[1]));
+        const NasmSourceLine *line = nasm_srcmap_lookup(map, number(arena, f->items[1]));
         if (line == nullptr) {
             printf("lookup -\n");
         } else {
@@ -225,7 +226,7 @@ static bool run_command(Arena *arena, DosSourceMap *map, const Fields *f) {
                    STR_PRINT(line->text));
         }
     } else if (str_equal(word, STR_LIT("addresses"))) {
-        Vec addresses = dos_srcmap_addresses_for(arena, map, from_hex(arena, f->items[1]),
+        Vec addresses = nasm_srcmap_addresses_for(arena, map, from_hex(arena, f->items[1]),
                                                  (int)number(arena, f->items[2]));
         printf("addresses");
         for (size_t i = 0; i < addresses.count; i++) {
@@ -235,19 +236,19 @@ static bool run_command(Arena *arena, DosSourceMap *map, const Fields *f) {
     } else if (str_equal(word, STR_LIT("lines"))) {
         print_lines_of(arena, map, from_hex(arena, f->items[1]));
     } else if (str_equal(word, STR_LIT("symbol_at"))) {
-        Str name = dos_srcmap_symbol_at(map, number(arena, f->items[1]));
+        Str name = nasm_srcmap_symbol_at(map, number(arena, f->items[1]));
         printf("symbol_at %.*s\n", name.length > 0 ? (int)name.length : 1,
                name.length > 0 ? name.data : "-");
     } else if (str_equal(word, STR_LIT("address"))) {
         uint64_t address;
-        if (dos_srcmap_symbol_address(map, from_hex(arena, f->items[1]), &address)) {
+        if (nasm_srcmap_symbol_address(map, from_hex(arena, f->items[1]), &address)) {
             printf("address %llu\n", (unsigned long long)address);
         } else {
             printf("address -\n");
         }
     } else if (str_equal(word, STR_LIT("first"))) {
         uint64_t address;
-        if (dos_srcmap_first_address_in(map, number(arena, f->items[1]),
+        if (nasm_srcmap_first_address_in(map, number(arena, f->items[1]),
                                         number(arena, f->items[2]), &address)) {
             printf("first %llu\n", (unsigned long long)address);
         } else {
@@ -271,8 +272,8 @@ static int run_script(Arena *arena, Str path) {
     if (!read_text(arena, path, &script)) {
         return 1;
     }
-    DosSourceMap map;
-    dos_srcmap_init(&map, arena);
+    NasmSourceMap map;
+    nasm_srcmap_init(&map, arena);
     size_t at = 0;
     while (at < script.length) {
         size_t end = at;
@@ -298,9 +299,9 @@ int main(int argc, char **argv) {
     } else if (argc == 3 && strcmp(argv[1], "listing") == 0) {
         status = 1;
         if (read_text(&arena, str_from_cstr(argv[2]), &text)) {
-            Vec lines = dos_srcmap_parse_listing(&arena, text);
+            Vec lines = nasm_listing_parse(&arena, text);
             for (size_t i = 0; i < lines.count; i++) {
-                const DosListingLine *line = vec_at(&lines, i);
+                const NasmListingLine *line = vec_at(&lines, i);
                 printf("%d %llu %llu\n", line->line, (unsigned long long)line->offset,
                        (unsigned long long)line->size);
             }
@@ -310,13 +311,13 @@ int main(int argc, char **argv) {
         status = 1;
         if (read_text(&arena, str_from_cstr(argv[2]), &text)) {
             DosNasmMap nasm_map = dos_srcmap_parse_map(&arena, text);
-            for (size_t i = 0; i < nasm_map.sections.count; i++) {
-                const DosMapEntry *entry = vec_at(&nasm_map.sections, i);
+            for (size_t i = 0; i < nasm_map.sections.entries.count; i++) {
+                const NasmNamedAddress *entry = vec_at(&nasm_map.sections.entries, i);
                 printf("section %.*s %llu\n", STR_PRINT(entry->name),
                        (unsigned long long)entry->value);
             }
-            for (size_t i = 0; i < nasm_map.symbols.count; i++) {
-                const DosMapEntry *entry = vec_at(&nasm_map.symbols, i);
+            for (size_t i = 0; i < nasm_map.symbols.entries.count; i++) {
+                const NasmNamedAddress *entry = vec_at(&nasm_map.symbols.entries, i);
                 printf("symbol %.*s %llu\n", STR_PRINT(entry->name),
                        (unsigned long long)entry->value);
             }

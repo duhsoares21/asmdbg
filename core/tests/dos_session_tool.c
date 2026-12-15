@@ -187,7 +187,7 @@ static const struct {
     { "rcont", dos_session_reverse_continue },
 };
 
-static void print_line_place(const DosSourceLine *line) {
+static void print_line_place(const NasmSourceLine *line) {
     if (line != nullptr) {
         printf("%d", line->line);
     } else {

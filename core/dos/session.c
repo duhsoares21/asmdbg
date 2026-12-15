@@ -113,7 +113,7 @@ static Str format(Arena *arena, const char *format_text, ...) {
     return str_copy(arena, (Str){ buffer, size });
 }
 
-static bool same_site(const DosSourceLine *a, const DosSourceLine *b) {
+static bool same_site(const NasmSourceLine *a, const NasmSourceLine *b) {
     return a != nullptr && b != nullptr && a->line == b->line && str_equal(a->file, b->file);
 }
 
@@ -183,7 +183,7 @@ static void flush_loop(void *argument) {
 /* ------------------------------------------------------------------ setting up */
 
 bool dos_session_init(DosSession *session, Str program, Str args, Str cwd,
-                      const DosSourceMap *source_map, Str project_root, bool timer,
+                      const NasmSourceMap *source_map, Str project_root, bool timer,
                       Error *error) {
     memset(session, 0, offsetof(DosSession, machine));
     arena_init(&session->arena, 1 << 16);
@@ -302,13 +302,13 @@ bool dos_session_start(DosSession *session, DosStop *stop, Error *error) {
 
 /* ------------------------------------------------------------------ stops */
 
-const DosSourceLine *dos_session_asm_line(const DosSession *session, uint64_t address) {
-    return session->source_map != nullptr ? dos_srcmap_lookup(session->source_map, address)
+const NasmSourceLine *dos_session_asm_line(const DosSession *session, uint64_t address) {
+    return session->source_map != nullptr ? nasm_srcmap_lookup(session->source_map, address)
                                           : nullptr;
 }
 
 static Str function_at(const DosSession *session, uint64_t address) {
-    return session->source_map != nullptr ? dos_srcmap_symbol_at(session->source_map, address)
+    return session->source_map != nullptr ? nasm_srcmap_symbol_at(session->source_map, address)
                                           : STR_LIT("");
 }
 
@@ -336,7 +336,7 @@ Str dos_session_seg_off(DosSession *session, uint32_t linear) {
 
 /* "main.asm:12" for an instruction with a source line, "CS:IP" otherwise. */
 static Str where(DosSession *session, uint16_t cs, uint16_t ip) {
-    const DosSourceLine *line = dos_session_asm_line(session, ((uint32_t)(cs << 4) + ip) & 0xFFFFF);
+    const NasmSourceLine *line = dos_session_asm_line(session, ((uint32_t)(cs << 4) + ip) & 0xFFFFF);
     if (line != nullptr) {
         return format(&session->arena, "%.*s:%d", STR_PRINT(file_name_of(line->file)),
                       line->line);
@@ -404,7 +404,7 @@ static DosWatchInfo watch_info(DosSession *session) {
     if (dos_machine_history_at(machine, 1, &cs, &ip)) {
         info.by = where(session, cs, ip);
         uint32_t linear = ((uint32_t)(cs << 4) + ip) & 0xFFFFF;
-        const DosSourceLine *line = dos_session_asm_line(session, linear);
+        const NasmSourceLine *line = dos_session_asm_line(session, linear);
         if (line != nullptr) {
             Str code = line->text;
             size_t semicolon;
@@ -626,7 +626,7 @@ bool dos_session_step_line(DosSession *session, bool into, int max_steps, DosSto
     if (!require_machine(session, error)) {
         return false;
     }
-    const DosSourceLine *current = dos_session_asm_line(session,
+    const NasmSourceLine *current = dos_session_asm_line(session,
                                                         dos_machine_pc(&session->machine));
     if (current == nullptr) {
         return step_once(session, into, stop, error);
@@ -639,7 +639,7 @@ bool dos_session_step_line(DosSession *session, bool into, int max_steps, DosSto
         if (strcmp(stop->reason, "end-stepping-range") != 0) {
             return true;
         }
-        const DosSourceLine *line = dos_session_asm_line(session,
+        const NasmSourceLine *line = dos_session_asm_line(session,
                                                          dos_machine_pc(&session->machine));
         if (!same_site(line, current)) {
             return true;
@@ -717,7 +717,7 @@ static bool line_addresses(DosSession *session, Str file, int line, Vec *address
         error_set(error, "sem mapa do fonte");
         return false;
     }
-    Vec found = dos_srcmap_addresses_for(&session->arena, session->source_map, file, line);
+    Vec found = nasm_srcmap_addresses_for(&session->arena, session->source_map, file, line);
     if (found.count == 0) {
         error_set(error, "nenhuma instrucao em %.*s:%d", STR_PRINT(file_name_of(file)), line);
         return false;
@@ -1007,7 +1007,7 @@ bool dos_session_reverse_step_instruction(DosSession *session, DosStop *stop, Er
     return true;
 }
 
-static const DosSourceLine *line_at_pc(DosSession *session) {
+static const NasmSourceLine *line_at_pc(DosSession *session) {
     return dos_session_asm_line(session, dos_machine_pc(&session->machine));
 }
 
@@ -1016,13 +1016,13 @@ bool dos_session_reverse_step_line(DosSession *session, DosStop *stop, Error *er
         return false;
     }
     DosMachine *machine = &session->machine;
-    const DosSourceLine *start = line_at_pc(session);
+    const NasmSourceLine *start = line_at_pc(session);
     if (!undo(session, error)) {
         return false;
     }
     /* Back through the rest of the current line, to the line executed before it. */
     int steps = 1;
-    const DosSourceLine *line;
+    const NasmSourceLine *line;
     for (;;) {
         line = line_at_pc(session);
         if (line != nullptr && (start == nullptr || !same_site(line, start))) {
@@ -1041,7 +1041,7 @@ bool dos_session_reverse_step_line(DosSession *session, DosStop *stop, Error *er
         uint16_t cs;
         uint16_t ip;
         [[maybe_unused]] bool found = dos_machine_history_at(machine, 1, &cs, &ip);
-        const DosSourceLine *previous = dos_session_asm_line(
+        const NasmSourceLine *previous = dos_session_asm_line(
             session, ((uint32_t)(cs << 4) + ip) & 0xFFFFF);
         if (!same_site(previous, line) || dos_machine_undo(machine) != nullptr) {
             break;
@@ -1130,7 +1130,7 @@ bool dos_session_history(DosSession *session, Arena *arena, size_t limit, Vec *i
         if (dos_session_instruction_at(session, linear, &instruction, error)) {
             text = str_copy(arena, str_from_cstr(instruction.text));
         }
-        const DosSourceLine *line = dos_session_asm_line(session, linear);
+        const NasmSourceLine *line = dos_session_asm_line(session, linear);
         DosHistoryItem *item = vec_push(items);
         *item = (DosHistoryItem){
             .address = linear,
@@ -1231,7 +1231,7 @@ bool dos_session_read_memory(const DosSession *session, uint32_t address, void *
 bool dos_session_symbol_address(const DosSession *session, Str name, uint32_t *address) {
     uint64_t value;
     if (session->source_map == nullptr
-        || !dos_srcmap_symbol_address(session->source_map, name, &value)) {
+        || !nasm_srcmap_symbol_address(session->source_map, name, &value)) {
         return false;
     }
     *address = (uint32_t)value;
@@ -1261,7 +1261,7 @@ bool dos_session_disassemble(const DosSession *session, Arena *arena, uint32_t s
     uint64_t address = start;
     uint64_t known;
     if (session->source_map != nullptr
-        && dos_srcmap_first_address_in(session->source_map, start, pc, &known)) {
+        && nasm_srcmap_first_address_in(session->source_map, start, pc, &known)) {
         address = known;
     }
     vec_init(lines, arena, sizeof(DosDisassemblyLine));
@@ -1348,8 +1348,8 @@ static uint32_t stack_top(const DosMachine *machine, uint32_t ss) {
 }
 
 /* A return address: the line before it is a CALL, and is not the line at it. */
-static const DosSourceLine *call_before(const DosSession *session, uint64_t return_address) {
-    const DosSourceLine *line = dos_session_asm_line(session, return_address - 1);
+static const NasmSourceLine *call_before(const DosSession *session, uint64_t return_address) {
+    const NasmSourceLine *line = dos_session_asm_line(session, return_address - 1);
     if (line == nullptr || line->text.length < 4) {
         return nullptr;
     }
@@ -1363,7 +1363,7 @@ static const DosSourceLine *call_before(const DosSession *session, uint64_t retu
 }
 
 static DosFrame make_frame(const DosSession *session, int level, uint64_t address,
-                           const DosSourceLine *line) {
+                           const NasmSourceLine *line) {
     return (DosFrame){ level, (uint32_t)address,
                        function_at(session, level == 0 ? address : address - 1), line };
 }
@@ -1390,7 +1390,7 @@ bool dos_session_backtrace(const DosSession *session, Arena *arena, int limit, V
         uint64_t far = (((uint64_t)stack_word(machine, ss, offset) << 4) + word) & 0xFFFFF;
         uint64_t candidates[2] = { near, far };
         for (int i = 0; i < 2; i++) {
-            const DosSourceLine *call = call_before(session, candidates[i]);
+            const NasmSourceLine *call = call_before(session, candidates[i]);
             if (call == nullptr) {
                 continue;
             }
@@ -1430,7 +1430,7 @@ bool dos_session_stack_words(const DosSession *session, Arena *arena, int count,
         }
         uint16_t value = stack_word(machine, ss, offset);
         Str note = STR_LIT("");
-        const DosSourceLine *call = call_before(session, code_base + value);
+        const NasmSourceLine *call = call_before(session, code_base + value);
         if (call != nullptr) {
             note = format(arena, "retorno para %.*s:%d (%.*s)",
                           STR_PRINT(file_name_of(call->file)), call->line,
@@ -1487,7 +1487,7 @@ bool dos_session_explain(const DosSession *session, Arena *arena, DosExplanation
     uint32_t pc = dos_machine_pc(machine);
     uint16_t cs = machine->cpu.segments[DOS_CS];
     uint16_t ip = machine->cpu.ip;
-    const DosSourceLine *line = dos_session_asm_line(session, pc);
+    const NasmSourceLine *line = dos_session_asm_line(session, pc);
     Str place = line != nullptr ? format(arena, "%.*s:%d", STR_PRINT(file_name_of(line->file)),
                                          line->line)
                                 : format(arena, "%04X:%04X", cs, ip);
