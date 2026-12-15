@@ -4,6 +4,7 @@
  */
 #include <string.h>
 
+#include "nasm/eval.h"
 #include "nasm/expr.h"
 #include "tests/check.h"
 
@@ -95,8 +96,8 @@ static NasmEvalResult evaluate(Arena *arena, const char *text, NasmValue *value,
     NasmExpr expr;
     CHECK(nasm_expr_parse(arena, str_from_cstr(text), (NasmNames){ 0 }, &expr, error));
     NasmValue here = nasm_value_address(STR_LIT(".data"), 30);
-    NasmScope scope = { .lookup = lookup, .here = &here };
-    return nasm_expr_evaluate(expr.root, &scope, value, error);
+    NasmEvalContext context = { .lookup = lookup, .here = &here };
+    return nasm_expr_evaluate(expr.root, &context, value, error);
 }
 
 static int64_t evaluate_number(Arena *arena, const char *text) {

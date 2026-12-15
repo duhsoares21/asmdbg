@@ -3,15 +3,10 @@
  *
  * Expressions appear in operands (`[rbx + item_size*4]`), data (`dw msg_end - msg`), `times`,
  * `res*`, `equ` and `%if`. They are read once into a tree of NasmNode, which the analysis
- * walks to find symbols and registers, and which nasm_expr_evaluate computes when every
- * name in it has a value.
+ * walks to find symbols and registers, and which nasm/eval computes when every name in it
+ * has a value.
  *
- * A value is either a plain number or an address: an offset inside a section, whose final
- * place only the linker knows. The difference of two addresses in the same section is a
- * number again (`msg_end - msg`), which is how most sizes are written.
- *
- * Numbers are 64 bits, as in NASM; arithmetic wraps around. Every node and text lives in the
- * arena given to nasm_expr_parse.
+ * Every node and text lives in the arena given to nasm_expr_parse.
  */
 #pragma once
 
@@ -91,36 +86,3 @@ Str nasm_node_text(Arena *arena, const NasmNode *node);
 Vec nasm_node_symbols(Arena *arena, const NasmNode *node);      /* of Str */
 
 bool nasm_node_has_register(const NasmNode *node);
-
-/* ------------------------------------------------------------------ values */
-
-typedef struct {
-    bool is_address;
-    Str section;                /* is_address: the section the offset is in */
-    int64_t number;             /* the number, or the offset in the section */
-} NasmValue;
-
-NasmValue nasm_value_number(int64_t number);
-NasmValue nasm_value_address(Str section, int64_t offset);
-
-/* Gives the value of a symbol; false when it is not known (yet). */
-typedef bool (*NasmLookup)(void *context, Str name, NasmValue *value);
-
-typedef struct {
-    NasmLookup lookup;
-    void *context;
-    const NasmValue *here;      /* $, or nullptr when the position is not known */
-    const NasmValue *base;      /* $$, or nullptr */
-} NasmScope;
-
-typedef enum : uint8_t {
-    NASM_EVAL_OK,
-    /* Not computable now: an unknown symbol, a float, an operation on addresses whose result
-       only the linker knows. The message names what was missing. */
-    NASM_EVAL_UNRESOLVED,
-    /* Never computable: division by zero, a character constant longer than 8 bytes. */
-    NASM_EVAL_INVALID,
-} NasmEvalResult;
-
-NasmEvalResult nasm_expr_evaluate(const NasmNode *node, const NasmScope *scope,
-                                  NasmValue *value, Error *error);

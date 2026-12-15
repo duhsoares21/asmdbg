@@ -59,3 +59,4 @@ target_link_libraries(dos_srcmap_tool PRIVATE asmdbg_dos)
 # Used by tests/test_core_dos_session.py to compare the C session with the Python one.
 add_executable(dos_session_tool dos_session_tool.c)
 target_link_libraries(dos_session_tool PRIVATE asmdbg_dos)
+
