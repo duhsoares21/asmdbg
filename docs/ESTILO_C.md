@@ -30,10 +30,12 @@ português, como na versão Python, porque fazem parte do protocolo com a UI.
   | `[[nodiscard]]` | funções cujo retorno não pode ser ignorado (as que falham) |
   | `[[fallthrough]]` | queda proposital entre `case` |
   | `[[maybe_unused]]` | parâmetro exigido por uma assinatura e não usado |
+  | `[[gnu::format(gnu_printf, N, M)]]` | funções no estilo printf (`error_set`, `str_format`): o compilador confere o formato contra os argumentos, como faz com o `printf`. É o único atributo do GCC usado; `gnu_printf` porque, no MinGW, `printf` designa o formato antigo da Microsoft, que não conhece `%zu` |
 
 - Recursos que **não usamos**: `auto` para inferir tipo, `typeof` fora de casos muito pontuais,
   `_Generic`, VLAs, `goto` (exceto o padrão de limpeza da seção 7, se um dia for necessário),
-  extensões do GCC (`__attribute__`, expressões-instrução `({ })`, `case 1 ... 5`).
+  extensões do GCC (`__attribute__`, expressões-instrução `({ })`, `case 1 ... 5`), exceto o
+  atributo de formato da tabela acima.
 
 ## 2. Organização em pastas e módulos
 
@@ -179,8 +181,10 @@ Um único padrão em todo o núcleo: **arenas** (implementadas na C1, em `base/a
   [[nodiscard]] bool file_read_all(Arena *arena, Str path, Str *text, Error *error);
   ```
 
-- `malloc`/`free` só aparecem dentro de `base/` (na própria arena e no vetor que cresce). O
-  resto do código nunca chama `malloc`.
+- `malloc`/`free` só aparecem em `base/arena.c`. O resto do código nunca chama `malloc`.
+  O que cresce (vetor, `StrBuilder`, tabela hash) cresce dentro da arena com `arena_grow`:
+  quando o bloco a crescer é o último alocado, ele aumenta no lugar; senão é copiado, e a
+  cópia antiga fica sem uso até a arena ser liberada.
 - Texto é `Str` (ponteiro + tamanho, sem depender do `\0` final), definido em `base/str.h`.
   Conversão para `char *` terminado em zero ou para UTF-16 só na fronteira com a API do Windows
   e com a biblioteca padrão.
@@ -250,8 +254,8 @@ Estas são as marcas que tornam código difícil de confiar e de ler. Nenhuma en
 - **Truques de macro**: macros que geram funções ou tabelas, macros com efeitos colaterais,
   macros no lugar de funções. As únicas macros permitidas são as que só uma macro consegue
   fazer, cada uma explicada no `.h`: `STR_LIT("...")` (tamanho de literal em tempo de
-  compilação), `STR_PRINT(s)` (par tamanho/ponteiro para `%.*s`) e o `CHECK` dos testes
-  (precisa de `__FILE__`/`__LINE__`).
+  compilação), `STR_PRINT(s)` (par tamanho/ponteiro para `%.*s`) e o `CHECK`/`CHECK_STR` dos
+  testes (precisam do texto da expressão e de `__FILE__`/`__LINE__`).
 - **Comentário linha a linha** ou comentário que narra o óbvio.
 - **Arquivos gigantes** e "arquivos de tudo" (`common.c`, `misc.h`).
 - **Abstração por abstração**: interfaces com uma única implementação, `struct` de ponteiros de
@@ -266,7 +270,8 @@ Estas são as marcas que tornam código difícil de confiar e de ler. Nenhuma en
 - Cada módulo da `base/` e as peças com lógica própria (CPU, parser, expressões) têm testes em C
   em `core/tests/test_<modulo>.c`: um executável por módulo, sem framework, rodado pelo CTest.
   Um teste é uma função `static void test_<o_que_confere>(void)` com chamadas a `CHECK(...)`,
-  que mostra arquivo, linha e a expressão que falhou.
+  que mostra arquivo, linha e a expressão que falhou; `CHECK_STR(atual, esperado)` mostra
+  também os dois textos. As duas vêm de `core/tests/check.h`.
 
 ## 12. Build
 
@@ -276,7 +281,7 @@ Estas são as marcas que tornam código difícil de confiar e de ler. Nenhuma en
   ```
   cmake --preset debug          (configura em build/core-debug)
   cmake --build --preset debug
-  ctest --preset debug          (a partir da C1, quando houver testes)
+  ctest --preset debug
   ```
 
   Os comandos `cmake`/`ctest` são os de `%LOCALAPPDATA%\asmdbg\toolchain\cmake-4.5.1\bin`.
