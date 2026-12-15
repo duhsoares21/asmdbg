@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.67 (2026-12-15)
+Versão do documento: 1.68 (2026-12-15)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -434,8 +434,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 |---|---|---|
 | C0 | `docs/ESTILO_C.md` (guia de estilo) + estrutura de pastas e build (CMake + GCC do toolchain) | Concluída e aprovada (2026-12-15) |
 | C1 | Base, módulo-amostra que define a "voz" do código: arena, string, vetor, tabela hash, arquivos, processos/pipes, JSON, TOML | Concluída e aprovada (2026-12-15) |
-| C2 | Emulador DOS: CPU 8086/186/386, máquina (BIOS/DOS), disassembler, linker OMF, mapa de linhas, sessão; testes diferenciais + oráculo | Concluída (2026-12-15), aguardando leitura; o que depende do parser (linhas do mapa, tamanho dos símbolos) fica para a C3 |
-| C3 | Leitura do NASM: unidades, varredura de diretivas, `nasm -E` + `%line`, expressões, parser, tabela de símbolos | Planejada |
+| C2 | Emulador DOS: CPU 8086/186/386, máquina (BIOS/DOS), disassembler, linker OMF, mapa de linhas, sessão; testes diferenciais + oráculo | Concluída (2026-12-15), aguardando leitura; o que dependia do parser (linhas do mapa, tamanho dos símbolos) foi feito na C3 (`dos/program`) |
+| C3 | Leitura do NASM: unidades, varredura de diretivas, `nasm -E` + `%line`, expressões, parser, tabela de símbolos | Concluída (2026-12-15), aguardando leitura |
 | C4 | Análise estática: Program/CFG, pilha, valores/ABI, liveness, fluxo, memória, recursos, higiene, seções, DOS; catálogo e relatórios (texto/JSON/SARIF); corpus idêntico | Planejada |
 | C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Planejada |
 | C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Planejada |
@@ -2183,3 +2183,75 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
       pilha, `dos_session_explain`;
   12. testes: `test_dos_machine.c`, `test_dos_session.c` e um diferencial (`test_core_dos_session.py`).
 - Próximo passo: o usuário lê e aprova a C2; depois a C3 (leitura do NASM).
+
+### Sessão 23 — 2026-12-15 — C3 (leitura do NASM em C)
+- Pedido do usuário: "C2 Aprovada. Pode iniciar a C3". C3 inteira feita antes da leitura, roteiro único no fim.
+- **Base**: `file_is_absolute`, `file_name_of`, `file_join`, `file_same_path` (antes `nasm_same_file`),
+  `file_make_temp_folder`/`file_remove_temp_folder` e `process_find_program` (o `shutil.which`).
+- **C3a** folhas de `nasm/`: `text` (comentário, nomes, strings com escapes de crase, linhas pelas regras
+  do `splitlines`, continuação com `\`), `registers` (registrador decodificado pela forma do nome, sem
+  tabela gigante), `expr` (tokens + árvore + texto de volta) e `eval` (valor com endereço/seção; três
+  resultados: ok, não resolvido, inválido).
+- **C3b** `nasm/unit` (estrutura, argumentos, `compile_commands.json` com as regras do
+  `CommandLineToArgvW`, soma com as configurações do projeto) e `nasm/directives` (varredura do fonte
+  original: `%define`, `%if` com três estados, `%macro`, `%include` até 32 níveis, chamadas de macro).
+- **C3c** `nasm/preprocess`: `nasm -E`, rastreio de `%line` (corpo de macro do NASM 3 volta para a
+  chamada) e reconcile dos ramos com o que o NASM emitiu.
+- **C3d** `nasm/keywords` (mnemônicos gerados das famílias), `nasm/parser` (statement por linha; falha vira
+  `unknown` sem perder o label) e `nasm/symbols` (seções, offsets, equ adiados, tamanhos, strucs).
+- **C3e** `dos/program` (pendência da C2): monta de novo o texto do `nasm -E` com listagem, escolhe as
+  linhas de instrução pelo parser, põe os labels de .EXE sem offset na primeira linha listada da mesma
+  seção e dá à sessão o tamanho dos símbolos (`dos_program_symbol_size`). **Emenda do guia a confirmar
+  na leitura**: `dos` passa a incluir `nasm` (antes só `base`); `nasm` nunca inclui `dos`, sem ciclo.
+  Se preferir outra pasta (ex.: só em `server`, na C6), é mover um módulo.
+- Testes C: nasm_text, nasm_registers, nasm_expr, nasm_directives (varredura + rastreio sem NASM),
+  nasm_parser (statements + tabela), nasm_unit; base ganhou casos em file e process. CTest 27/27 em
+  Debug e Release, sem aviso.
+- Diferenciais: `tests/test_core_nasm.py` (palavras-chave e registradores; ~3100 expressões com texto,
+  símbolos e valor; linhas difíceis do parser; front-end inteiro por unidade — varredura, linhas com
+  posição e site, statements, tabela de símbolos — em todo o corpus, nos exemplos e no Brick Smash win64 e
+  elf64; unidades do projeto e um `compile_commands` com aspas). `test_core_dos_srcmap.py` e
+  `test_core_dos_session.py` agora montam o mapa só pelo lado C (antes recebiam as linhas do Python),
+  e os programas DOS do corpus e dos exemplos entram na comparação. pytest do núcleo + front-end:
+  752 passaram, 26 pulados (casos DOS de `test_parser.py`, que só monta win64/elf64, como antes).
+- Bugs achados no C pelos diferenciais e corrigidos: item de pilha lido depois de diminuir a contagem
+  (`%endmacro`/`%endif`); pai do `%if` lido depois de empilhar o ramo novo.
+- Diferenças deliberadas em relação ao Python:
+  - valores com 64 bits e volta no estouro (o NASM faz o mesmo); o Python usa inteiros sem limite (um
+    número com mais de 64 bits fica de fora do diferencial por isso);
+  - deslocamento negativo dá "deslocamento negativo" (o Python soltava ValueError sem tratar);
+  - o `%if` da varredura usa o mesmo avaliador das expressões (precedência do NASM, `/` e `%` sem sinal);
+    o Python tinha um avaliador próprio, com outra precedência e divisão de float. O reconcile com a saída
+    do `nasm -E` decide os ramos de qualquer jeito;
+  - fontes lidos como bytes (o Python decodificava com `errors="replace"`, e strings em Latin-1/CP437
+    ficavam com tamanho errado);
+  - `\u` com hex inválido consome só os dígitos hex; nome vazio antes de `:` em `global` é pulado (o Python
+    dava IndexError); falha ao ler um arquivo vira erro em vez de exceção;
+  - o executável do NASM das unidades usa `SearchPathW` (como o `shutil.which`, sem PATHEXT inteiro).
+- Adiados: `overlay.py` (texto do editor não salvo) para a C6 (checagem ao vivo); `objfile.py` (leitor
+  COFF/ELF) para a C5 (usado pelo gdb e pelo mapa .asm); leitor do `asmdbg.toml` em C para a C4 (contrato
+  da análise) — até lá `nasm_load_units` recebe os campos já lidos (`NasmProjectSources`).
+- **Pendência da listagem (C2), decidida**: fica como está, idêntica ao Python. Conferido com o NASM 3:
+  uma instrução tem no máximo 15 bytes, ou seja, duas linhas na listagem, e as duas casam (a primeira tem o
+  texto do fonte depois, a última tem espaços de preenchimento): o tamanho sai certo (ex.: 14 bytes). Só
+  dados com 3 ou mais linhas ficam curtos, e dados não entram no mapa. Se algum consumidor precisar do
+  tamanho de dados pela listagem, corrigir nos dois lados.
+- Roteiro de leitura da C3 inteira (cada módulo é `.h` → `.c`):
+  1. base: `file_join`/`file_same_path`/pasta temporária em `base/file`, `process_find_program`;
+  2. `nasm/text` (a "gramática" de baixo: nomes, strings, linhas lógicas);
+  3. `nasm/registers` (`nasm_register_find`: forma do nome → banco, largura, família);
+  4. `nasm/expr.h` (a árvore `NasmNode`) → `expr.c`: tokenizador, depois os níveis de precedência de cima
+     para baixo, `nasm_node_text`; em seguida `nasm/eval` (`apply_binary`, `apply_on_address` para os
+     endereços);
+  5. `nasm/unit` (estrutura → argumentos → linha de comando → `compile_commands` → `nasm_load_units`);
+  6. `nasm/directives.h` (o que a varredura guarda e por quê, no topo) → `directives.c`: expansão de
+     `%define`, condições, `scan_file`;
+  7. `nasm/preprocess.h` (pos × site) → `preprocess.c`: `nasm_trace_lines` (o `Tracer`), depois
+     `nasm_reconcile`;
+  8. `nasm/keywords` (só o começo: como as famílias geram os mnemônicos);
+  9. `nasm/parser.h` (os tipos do statement) → `parser.c`: `nasm_parse_line`, operandos, memória, dados;
+  10. `nasm/symbols.h` → `symbols.c`: o `Builder` na ordem do laço (`define_label`, `handle_equ`, `emit`),
+      depois `finish` (`size_labels_of`, `build_struc`);
+  11. `dos/program` (o fecho da C2) e a emenda de pastas em `docs/ESTILO_C.md` §2;
+  12. testes: `test_nasm_parser.c`, `test_nasm_directives.c` e o diferencial `tests/test_core_nasm.py`.
+- Próximo passo: o usuário lê e aprova a C3 (e a C2, ainda aguardando); depois a C4 (análise estática).
