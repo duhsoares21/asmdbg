@@ -11,7 +11,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "base/arena.h"
 #include "base/error.h"
+#include "base/str.h"
 
 typedef struct {
     uint16_t last_page_bytes;       /* bytes used in the last 512-byte page; 0 = all of it */
@@ -37,3 +39,19 @@ typedef struct {
 /* Relocation `index` (below header->relocation_count) of a parsed file. */
 void dos_mz_relocation(const uint8_t *data, const DosMzHeader *header, int index,
                        uint16_t *segment, uint16_t *offset);
+
+typedef struct {
+    uint32_t segment;               /* relative to the image start */
+    uint32_t offset;
+} DosMzRelocation;
+
+/* An MZ file around `image`: the header, the relocation table padded to a paragraph, then
+   the image. `bss` bytes after the image become the minimum allocation; the maximum is
+   all free memory. Fields are 16 bits wide in the format: larger values are cut. */
+Str dos_mz_build(Arena *arena, const uint8_t *image, size_t image_size,
+                 const DosMzRelocation *relocations, size_t relocation_count, uint64_t bss,
+                 uint32_t entry_cs, uint32_t entry_ip, uint32_t stack_ss, uint32_t stack_sp);
+
+/* A summary of an MZ file, for `asmdbg link --info` (Portuguese, one fact per line). */
+[[nodiscard]] bool dos_mz_describe(Arena *arena, const uint8_t *data, size_t length, Str *text,
+                                   Error *error);

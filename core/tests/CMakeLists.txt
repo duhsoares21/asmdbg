@@ -39,3 +39,7 @@ target_link_libraries(dos_disasm_tool PRIVATE asmdbg_dos)
 # Used by tests/test_core_dos_machine.py to compare the C machine with the Python one.
 add_executable(dos_machine_tool dos_machine_tool.c)
 target_link_libraries(dos_machine_tool PRIVATE asmdbg_dos)
+
+# Used by tests/test_core_dos_omf.py to compare the C linker with the Python one.
+add_executable(dos_omf_tool dos_omf_tool.c)
+target_link_libraries(dos_omf_tool PRIVATE asmdbg_dos)
