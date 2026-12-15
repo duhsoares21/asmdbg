@@ -1,6 +1,6 @@
 # C tests of the core (docs/ESTILO_C.md, section 11): one executable per module, run by CTest.
 
-set(MODULE_TESTS arena str vec map value json toml file process thread)
+set(MODULE_TESTS arena str vec map value json toml file glob process thread)
 foreach(module IN LISTS MODULE_TESTS)
     add_executable(test_${module} test_${module}.c)
     target_link_libraries(test_${module} PRIVATE asmdbg_base)
@@ -27,6 +27,7 @@ target_compile_definitions(test_dos_machine PRIVATE TEST_TEMP_DIR="${CMAKE_CURRE
 target_compile_definitions(test_dos_session PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 
 target_compile_definitions(test_file PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(test_glob PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 
 # The program test_process starts to check arguments, streams and exit codes.
 add_executable(process_child process_child.c)

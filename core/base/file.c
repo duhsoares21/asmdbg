@@ -126,6 +126,114 @@ bool file_same_path(Str a, Str b) {
     return true;
 }
 
+/* The length of the drive part of an absolute path: "C:" or "\\server\share". */
+static size_t drive_length(Str path) {
+    if (path.length >= 2 && path.data[1] == ':') {
+        return 2;
+    }
+    size_t separators = 0;
+    size_t at = 0;
+    while (at < path.length) {
+        if (path.data[at] == '\\' || path.data[at] == '/') {
+            separators += 1;
+            if (separators == 4) {
+                break;
+            }
+        }
+        at += 1;
+    }
+    return at;
+}
+
+/* The parts of the path after the drive, split at the slashes (empty parts skipped). */
+static Vec path_parts(Arena *arena, Str path) {
+    Vec parts;
+    vec_init(&parts, arena, sizeof(Str));
+    size_t start = drive_length(path);
+    for (size_t at = start; at <= path.length; at++) {
+        if (at == path.length || path.data[at] == '\\' || path.data[at] == '/') {
+            if (at > start) {
+                *(Str *)vec_push(&parts) = str_slice(path, start, at);
+            }
+            start = at + 1;
+        }
+    }
+    return parts;
+}
+
+Str file_relative_path(Arena *arena, Str path, Str start) {
+    Str full = file_full_path(arena, path);
+    Str base = file_full_path(arena, start);
+    Str full_drive = str_slice(full, 0, drive_length(full));
+    if (!file_same_path(full_drive, str_slice(base, 0, drive_length(base)))) {
+        return full;
+    }
+
+    Vec path_list = path_parts(arena, full);
+    Vec start_list = path_parts(arena, base);
+    size_t common = 0;
+    while (common < path_list.count && common < start_list.count
+           && file_same_path(*(Str *)vec_at(&path_list, common),
+                             *(Str *)vec_at(&start_list, common))) {
+        common += 1;
+    }
+
+    StrBuilder builder;
+    str_builder_init(&builder, arena);
+    for (size_t i = common; i < start_list.count; i++) {
+        str_builder_append(&builder, builder.length > 0 ? STR_LIT("\\..") : STR_LIT(".."));
+    }
+    for (size_t i = common; i < path_list.count; i++) {
+        if (builder.length > 0) {
+            str_builder_append_char(&builder, '\\');
+        }
+        str_builder_append(&builder, *(Str *)vec_at(&path_list, i));
+    }
+    return builder.length > 0 ? str_builder_result(&builder) : STR_LIT(".");
+}
+
+bool file_is_folder(Str path) {
+    Arena scratch;
+    arena_init(&scratch, 4096);
+    DWORD attributes = GetFileAttributesW(win32_wide_from_str(&scratch, path));
+    arena_free(&scratch);
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+bool file_make_folder(Str path, Error *error) {
+    Arena scratch;
+    arena_init(&scratch, 4096);
+    bool ok = CreateDirectoryW(win32_wide_from_str(&scratch, path), nullptr)
+              || GetLastError() == ERROR_ALREADY_EXISTS;
+    if (!ok) {
+        win32_error_from_last(error, "creating %.*s", STR_PRINT(path));
+    }
+    arena_free(&scratch);
+    return ok;
+}
+
+Vec file_list_folder(Arena *arena, Str folder) {
+    Vec entries;
+    vec_init(&entries, arena, sizeof(FileEntry));
+    Str pattern = file_join(arena, folder, STR_LIT("*"));
+    WIN32_FIND_DATAW found;
+    HANDLE search = FindFirstFileW(win32_wide_from_str(arena, pattern), &found);
+    if (search == INVALID_HANDLE_VALUE) {
+        return entries;
+    }
+    do {
+        Str name = win32_str_from_wide(arena, found.cFileName);
+        if (str_equal(name, STR_LIT(".")) || str_equal(name, STR_LIT(".."))) {
+            continue;
+        }
+        FileEntry *entry = vec_push(&entries);
+        entry->name = name;
+        entry->is_folder = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    } while (FindNextFileW(search, &found));
+    FindClose(search);
+    return entries;
+}
+
 static FileProblem problem_from_last_error(void) {
     switch (GetLastError()) {
     case ERROR_FILE_NOT_FOUND:

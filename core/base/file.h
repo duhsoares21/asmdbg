@@ -12,6 +12,7 @@
 #include "base/arena.h"
 #include "base/error.h"
 #include "base/str.h"
+#include "base/vec.h"
 
 /* Reads the whole file into memory taken from `arena`; the text lives as long as the arena.
    The bytes are returned as they are, with no newline or encoding conversion. */
@@ -40,6 +41,27 @@ Str file_join(Arena *arena, Str folder, Str name);
 /* Whether two paths name the same file as Windows sees it: case and slash do not matter.
    Nothing is resolved: "a\\..\\b" and "b" differ. */
 bool file_same_path(Str a, Str b);
+
+/* `path` as seen from the folder `start`, both made absolute first: "src\\main.asm",
+   "..\\shared\\x.inc", or "." for the folder itself. Case is ignored when comparing the
+   parts, as Windows does, but the parts that remain keep the case of `path`. On another
+   drive there is no relative form, and the absolute path comes back. */
+Str file_relative_path(Arena *arena, Str path, Str start);
+
+/* Whether `path` names an existing folder. */
+bool file_is_folder(Str path);
+
+/* Creates the folder `path`; its parent must exist. A folder that already exists is fine. */
+[[nodiscard]] bool file_make_folder(Str path, Error *error);
+
+typedef struct {
+    Str name;                   /* the name alone, without the folder */
+    bool is_folder;
+} FileEntry;
+
+/* The files and folders directly inside `folder` ("." and ".." left out), in the order the
+   file system gives them. A folder that does not exist, or cannot be read, has no entries. */
+Vec file_list_folder(Arena *arena, Str folder);                     /* FileEntry */
 
 /*
  * Open files, for programs that read and write as they go (the DOS file functions of the

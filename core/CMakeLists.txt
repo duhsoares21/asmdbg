@@ -20,6 +20,7 @@ add_library(asmdbg_base STATIC
     base/clock.c
     base/error.c
     base/file.c
+    base/glob.c
     base/json.c
     base/map.c
     base/process.c
