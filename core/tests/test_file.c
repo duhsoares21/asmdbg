@@ -77,9 +77,22 @@ static void test_open_file_read_write_seek(void) {
     arena_free(&arena);
 }
 
+static void test_full_path(void) {
+    Arena arena;
+    arena_init(&arena, 4096);
+    CHECK_STR(file_full_path(&arena, STR_LIT("C:\\prog\\src\\..\\.\\main.asm")),
+              STR_LIT("C:\\prog\\main.asm"));
+    CHECK_STR(file_full_path(&arena, STR_LIT("C:/prog/a b/x.asm")),
+              STR_LIT("C:\\prog\\a b\\x.asm"));
+    Str relative = file_full_path(&arena, STR_LIT("x.asm"));
+    CHECK(relative.data[1] == ':' && str_ends_with(relative, STR_LIT("\\x.asm")));
+    arena_free(&arena);
+}
+
 int main(void) {
     test_write_then_read();
     test_missing_file();
     test_open_file_read_write_seek();
+    test_full_path();
     return check_exit_code();
 }

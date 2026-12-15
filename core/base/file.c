@@ -70,6 +70,19 @@ bool file_exists(Str path) {
     return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+Str file_full_path(Arena *arena, Str path) {
+    const wchar_t *wide = win32_wide_from_str(arena, path);
+    DWORD needed = GetFullPathNameW(wide, 0, nullptr, nullptr);
+    if (needed == 0) {
+        return str_copy(arena, path);
+    }
+    wchar_t *full = arena_alloc(arena, needed * sizeof(wchar_t));
+    if (GetFullPathNameW(wide, needed, full, nullptr) == 0) {
+        return str_copy(arena, path);
+    }
+    return win32_str_from_wide(arena, full);
+}
+
 static FileProblem problem_from_last_error(void) {
     switch (GetLastError()) {
     case ERROR_FILE_NOT_FOUND:

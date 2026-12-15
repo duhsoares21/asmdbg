@@ -23,6 +23,10 @@
 /* Whether `path` names an existing file (not a directory). */
 bool file_exists(Str path);
 
+/* The absolute form of `path`, with "." and ".." resolved; a relative path starts at the
+   process's current folder. The file need not exist. */
+Str file_full_path(Arena *arena, Str path);
+
 /*
  * Open files, for programs that read and write as they go (the DOS file functions of the
  * emulator). These report only whether a call worked, and for opening and deleting, which
