@@ -1,5 +1,5 @@
 /*
- * tests/test_file.c — whole-file write and read, with a non-ASCII file name.
+ * tests/test_file.c — whole-file write and read, with a non-ASCII file name, and open files.
  *
  * TEST_TEMP_DIR is the build folder of the tests, set by tests/CMakeLists.txt.
  */
@@ -41,8 +41,45 @@ static void test_missing_file(void) {
     arena_free(&arena);
 }
 
+static void test_open_file_read_write_seek(void) {
+    Arena arena;
+    arena_init(&arena, 4096);
+    Str path = str_format(&arena, "%s/aberto.bin", TEST_TEMP_DIR);
+    FileHandle file;
+    FileProblem problem;
+
+    CHECK(file_open(path, FILE_OPEN_CREATE, &file, &problem));
+    CHECK(file_write(file, "abcdef", 6));
+    uint64_t position = 0;
+    CHECK(file_seek(file, 2, FILE_SEEK_FROM_START, &position) && position == 2);
+    char buffer[8] = { 0 };
+    size_t count = 0;
+    CHECK(file_read(file, buffer, 3, &count) && count == 3);
+    CHECK_STR(((Str){ buffer, count }), STR_LIT("cde"));
+    CHECK(file_seek(file, -1, FILE_SEEK_FROM_CURRENT, &position) && position == 4);
+    CHECK(file_truncate(file));
+    CHECK(file_seek(file, 0, FILE_SEEK_FROM_END, &position) && position == 4);
+    CHECK(!file_seek(file, -10, FILE_SEEK_FROM_START, &position));
+    CHECK(file_read(file, buffer, sizeof buffer, &count) && count == 0);
+    file_close(file);
+
+    CHECK(file_open(path, FILE_OPEN_READ, &file, &problem));
+    CHECK(!file_write(file, "x", 1));               /* opened for reading only */
+    file_close(file);
+
+    CHECK(file_delete(path, &problem));
+    CHECK(!file_open(path, FILE_OPEN_READ, &file, &problem));
+    CHECK(problem == FILE_PROBLEM_NOT_FOUND);
+    CHECK(!file_delete(path, &problem) && problem == FILE_PROBLEM_NOT_FOUND);
+    Str in_missing_folder = str_format(&arena, "%s/nao existe/x.bin", TEST_TEMP_DIR);
+    CHECK(!file_open(in_missing_folder, FILE_OPEN_CREATE, &file, &problem));
+    CHECK(problem == FILE_PROBLEM_PATH_NOT_FOUND);
+    arena_free(&arena);
+}
+
 int main(void) {
     test_write_then_read();
     test_missing_file();
+    test_open_file_read_write_seek();
     return check_exit_code();
 }

@@ -69,3 +69,75 @@ bool file_exists(Str path) {
     arena_free(&scratch);
     return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
+
+static FileProblem problem_from_last_error(void) {
+    switch (GetLastError()) {
+    case ERROR_FILE_NOT_FOUND:
+        return FILE_PROBLEM_NOT_FOUND;
+    case ERROR_PATH_NOT_FOUND:
+        return FILE_PROBLEM_PATH_NOT_FOUND;
+    default:
+        return FILE_PROBLEM_DENIED;
+    }
+}
+
+bool file_open(Str path, FileOpenMode mode, FileHandle *file, FileProblem *problem) {
+    DWORD access = mode == FILE_OPEN_READ ? GENERIC_READ : GENERIC_READ | GENERIC_WRITE;
+    DWORD disposition = mode == FILE_OPEN_CREATE ? CREATE_ALWAYS : OPEN_EXISTING;
+    Arena scratch;
+    arena_init(&scratch, 4096);
+    HANDLE handle = CreateFileW(win32_wide_from_str(&scratch, path), access,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, disposition,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        *problem = problem_from_last_error();
+    }
+    arena_free(&scratch);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    file->handle = handle;
+    return true;
+}
+
+bool file_read(FileHandle file, void *buffer, size_t size, size_t *bytes_read) {
+    DWORD count = 0;
+    bool ok = ReadFile(file.handle, buffer, (DWORD)size, &count, nullptr);
+    *bytes_read = count;
+    return ok;
+}
+
+bool file_write(FileHandle file, const void *data, size_t size) {
+    DWORD count = 0;
+    return WriteFile(file.handle, data, (DWORD)size, &count, nullptr) && count == size;
+}
+
+bool file_seek(FileHandle file, int64_t offset, FileSeekOrigin origin, uint64_t *position) {
+    static const DWORD methods[] = { FILE_BEGIN, FILE_CURRENT, FILE_END };
+    LARGE_INTEGER distance = { .QuadPart = offset };
+    LARGE_INTEGER new_position;
+    if (!SetFilePointerEx(file.handle, distance, &new_position, methods[origin])) {
+        return false;
+    }
+    *position = (uint64_t)new_position.QuadPart;
+    return true;
+}
+
+bool file_truncate(FileHandle file) {
+    return SetEndOfFile(file.handle);
+}
+
+void file_close(FileHandle file) {
+    CloseHandle(file.handle);
+}
+
+bool file_delete(Str path, FileProblem *problem) {
+    Arena scratch;
+    arena_init(&scratch, 4096);
+    bool ok = DeleteFileW(win32_wide_from_str(&scratch, path));
+    if (!ok) {
+        *problem = problem_from_last_error();
+    }
+    arena_free(&scratch);
+    return ok;
+}

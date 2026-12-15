@@ -7,6 +7,8 @@
  */
 #pragma once
 
+#include <stdint.h>
+
 #include "base/arena.h"
 #include "base/error.h"
 #include "base/str.h"
@@ -20,3 +22,48 @@
 
 /* Whether `path` names an existing file (not a directory). */
 bool file_exists(Str path);
+
+/*
+ * Open files, for programs that read and write as they go (the DOS file functions of the
+ * emulator). These report only whether a call worked, and for opening and deleting, which
+ * of the three reasons DOS distinguishes made it fail: the emulated program receives that as
+ * a DOS error code, so there is no message to build.
+ */
+typedef enum : uint8_t {
+    FILE_OPEN_READ,             /* must exist */
+    FILE_OPEN_READ_WRITE,       /* must exist */
+    FILE_OPEN_CREATE,           /* created, or emptied if it exists; read and write */
+} FileOpenMode;
+
+typedef enum : uint8_t {
+    FILE_PROBLEM_NOT_FOUND,
+    FILE_PROBLEM_PATH_NOT_FOUND,    /* a folder in the path does not exist */
+    FILE_PROBLEM_DENIED,            /* anything else: in use, read-only, a folder... */
+} FileProblem;
+
+typedef enum : uint8_t {
+    FILE_SEEK_FROM_START,
+    FILE_SEEK_FROM_CURRENT,
+    FILE_SEEK_FROM_END,
+} FileSeekOrigin;
+
+typedef struct {
+    void *handle;
+} FileHandle;
+
+[[nodiscard]] bool file_open(Str path, FileOpenMode mode, FileHandle *file, FileProblem *problem);
+
+/* Reads up to `size` bytes; fewer (down to 0) at the end of the file. */
+[[nodiscard]] bool file_read(FileHandle file, void *buffer, size_t size, size_t *bytes_read);
+[[nodiscard]] bool file_write(FileHandle file, const void *data, size_t size);
+
+/* Moves the position; fails if it would become negative. Returns the new position. */
+[[nodiscard]] bool file_seek(FileHandle file, int64_t offset, FileSeekOrigin origin,
+                             uint64_t *position);
+
+/* Cuts the file at the current position. */
+[[nodiscard]] bool file_truncate(FileHandle file);
+
+void file_close(FileHandle file);
+
+[[nodiscard]] bool file_delete(Str path, FileProblem *problem);
