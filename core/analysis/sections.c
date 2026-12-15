@@ -293,7 +293,8 @@ static void check_data_in_text(Sections *sections) {
                 where = str_format(arena, "no comeco de %.*s, antes dos dados",
                                    STR_PRINT(file_name));
             } else {
-                why = STR_LIT("nenhuma diretiva section antes deste ponto (o NASM comeca em .text)");
+                why = STR_LIT("nenhuma diretiva section antes deste ponto "
+                              "(o NASM comeca em .text)");
                 where = STR_LIT("antes desta linha");
             }
             Str label = statement->label != nullptr
