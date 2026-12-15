@@ -31,6 +31,7 @@ from asmdbg.analysis.regs import effects
 from asmdbg.analysis.cfg_rules import check_cfg
 from asmdbg.analysis.flow_rules import check_decided_branches, check_direction_flag, check_flags
 from asmdbg.analysis.stack import check_stack
+from asmdbg.analysis.dos_rules import check_dos
 from asmdbg.analysis.hygiene import check_hygiene
 from asmdbg.analysis.liveness import check_liveness
 from asmdbg.analysis.resources import check_resources
@@ -287,7 +288,7 @@ FAMILIES = {"stack": check_stack, "flags": check_flags, "decided_branches": chec
             "liveness": lambda prog: check_liveness(prog, project_protos(prog)), "memory": check_memory,
             "resources": lambda prog: check_resources(prog, project_protos(prog)),
             "hygiene": lambda prog: check_hygiene(prog, project_protos(prog)),
-            "sections": check_sections}
+            "sections": check_sections, "dos": lambda prog: check_dos(prog, exe=prog.cfg.is_exe)}
 
 
 def check_rules(tmp_path: Path, family: str, settings: dict, root: Path) -> None:
