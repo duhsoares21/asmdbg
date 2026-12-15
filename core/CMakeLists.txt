@@ -35,6 +35,7 @@ target_include_directories(asmdbg_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # dos: the emulated PC that runs DOS programs (phase C2).
 add_library(asmdbg_dos STATIC
     dos/alu.c
+    dos/cp437.c
     dos/cpu.c
     dos/disasm.c
     dos/font.c
