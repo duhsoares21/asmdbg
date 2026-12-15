@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.65 (2026-12-15)
+Versão do documento: 1.66 (2026-12-15)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -433,8 +433,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | Fase | Conteúdo | Status |
 |---|---|---|
 | C0 | `docs/ESTILO_C.md` (guia de estilo) + estrutura de pastas e build (CMake + GCC do toolchain) | Concluída e aprovada (2026-12-15) |
-| C1 | Base, módulo-amostra que define a "voz" do código: arena, string, vetor, tabela hash, arquivos, processos/pipes, JSON, TOML | Feita, aguardando leitura e aprovação (2026-12-15) |
-| C2 | Emulador DOS: CPU 8086/186/386, máquina (BIOS/DOS), disassembler, linker OMF, mapa de linhas, sessão; testes diferenciais + oráculo | Planejada |
+| C1 | Base, módulo-amostra que define a "voz" do código: arena, string, vetor, tabela hash, arquivos, processos/pipes, JSON, TOML | Concluída e aprovada (2026-12-15) |
+| C2 | Emulador DOS: CPU 8086/186/386, máquina (BIOS/DOS), disassembler, linker OMF, mapa de linhas, sessão; testes diferenciais + oráculo | Em andamento: C2a (ULA + CPU) feita (2026-12-15); C2b–C2f a seguir |
 | C3 | Leitura do NASM: unidades, varredura de diretivas, `nasm -E` + `%line`, expressões, parser, tabela de símbolos | Planejada |
 | C4 | Análise estática: Program/CFG, pilha, valores/ABI, liveness, fluxo, memória, recursos, higiene, seções, DOS; catálogo e relatórios (texto/JSON/SARIF); corpus idêntico | Planejada |
 | C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Planejada |
@@ -2097,3 +2097,33 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   (comentário do topo, `append_quoted_argument`, `collect_until_exit`) → `tests/check.h` e um teste qualquer.
 - Próximo passo: o usuário lê e aprova a C1 (e as emendas); depois C2 (emulador DOS) ou C3, conforme a ordem
   que o usuário preferir (dúvida já registrada em "Decisões ainda abertas").
+
+### Sessão 22 — 2026-12-15 — C2a (ULA e CPU do emulador DOS em C)
+- C1 e emendas ao guia aprovadas pelo usuário ("pode iniciar a C2").
+- A C2 é grande demais para uma sessão (~5.500 linhas de Python); dividida em partes, cada uma com seus
+  commits e roteiro de leitura: **C2a** ULA + CPU (feita); **C2b** disassembler; **C2c** máquina (memória,
+  carga de .COM/.EXE, BIOS/DOS, teclado, PIT/PIC, vídeo, histórico e watchpoints); **C2d** linker OMF;
+  **C2e** mapa de linhas; **C2f** sessão (thread, eventos, paradas). A leitura pode ser por parte ou no fim
+  da C2, como o usuário preferir.
+- `core/dos/alu.{h,c}`: resultados e FLAGS de ADD...CMP, INC/DEC, shifts/rotates, SHLD/SHRD, condições;
+  sem registradores nem memória; tamanho do operando em bytes (1/2/4). Sem `<stdbit.h>` no MinGW: paridade,
+  bsf e bsr escritos à mão.
+- `core/dos/cpu.{h,c}`: o mesmo conjunto e os mesmos detalhes do `cpu.py` + `cpu386.py`. Um `switch` por
+  opcode (faixas antes dele), mapa 0Fh em `execute_0f`, uma função por instrução para as formas de 16 e
+  32 bits (`word_size()`); `regs[]` com 32 bits. A CPU fala com o resto do PC por um `DosBus` (interrupção →
+  DELIVER/HANDLED/STOP, portas, e `before_read`/`before_write` opcionais por byte para histórico e
+  watchpoints; nulos = custo zero). Falta = `bool` que sobe até `dos_cpu_step`, tipo e mensagem idênticos aos
+  do Python; em falta a CPU volta o CS:IP sozinha; `DOS_STEP_STOPPED` quando o barramento pediu parada.
+- Teste diferencial `tests/test_core_dos_cpu.py` + `core/tests/dos_cpu_tool.c`: 96 mil casos aleatórios
+  (8 sementes) nas duas CPUs, estado final idêntico byte a byte (registradores, FLAGS indefinidos inclusive,
+  contagem, falta e mensagem, bytes escritos, escritas em porta). Numa semente todo opcode válido de um byte
+  e do mapa 0Fh executa. Testes em C: `test_dos_alu.c`, `test_dos_cpu.c` (casos à mão).
+- **Bug achado no Python e corrigido** (`cpu386.py`): `jmp rel32` (66h E9) somava o deslocamento ao IP de
+  antes de lê-lo (destino 4 bytes antes). Regressão em `test_dos_386.py`.
+- Conferido: Debug e Release sem aviso; CTest 11/11 nas duas; pytest dos testes C e DOS 147/147.
+- Roteiro de leitura da C2a: `dos/alu.h` → `dos/alu.c` (`dos_alu_arithmetic`, depois `rotate` e
+  `dos_alu_shift`) → `dos/cpu.h` (comentário do topo, `DosBus`, `DosCpu`) → `dos/cpu.c` de cima para baixo
+  pelas seções: faltas, memória e pilha, bytes da instrução, registradores, ModR/M (`decode_modrm`),
+  interrupções, multiplicação/divisão, strings (`string_instruction`), grupos, mapa 0Fh, `execute` e por
+  fim `dos_cpu_step` → `tests/test_dos_cpu.c` (como se dirige a CPU) → `tests/test_core_dos_cpu.py`.
+- Próximo passo: C2b (disassembler), salvo se o usuário quiser ler a C2a antes.
