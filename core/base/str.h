@@ -42,6 +42,21 @@ bool str_find(Str text, Str needle, size_t *index);
 /* The text without spaces, tabs, carriage returns and line feeds at either end. */
 Str str_trim(Str text);
 
+/* Python's white space for str.split() and \s, in ASCII: ' ', '\t' to '\r' and the
+   separators 0x1c to 0x1f. */
+bool str_is_space(char c);
+
+/* A character of \w: a letter, a digit, '_' or any byte from 0x80 up. Those bytes are part
+   of a UTF-8 character, and Python counts accented letters as word characters. */
+bool str_is_word_char(char c);
+
+/* Whether `at` is a word boundary of `text` (\b): a word character on one side only. */
+bool str_is_word_boundary(Str text, size_t at);
+
+/* Copies in `arena` with the ASCII letters changed; other bytes stay. */
+Str str_lower(Arena *arena, Str text);
+Str str_upper(Arena *arena, Str text);
+
 /* A copy of the bytes in `arena`, so the result outlives the original. */
 Str str_copy(Arena *arena, Str text);
 

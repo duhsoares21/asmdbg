@@ -32,30 +32,17 @@ static bool is_one_of(Str word, const char *const *words) {
     return false;
 }
 
-static bool is_space(char c) {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
-}
-
-static Str lower_copy(Arena *arena, Str text) {
-    char *out = arena_alloc(arena, text.length + 1);
-    for (size_t i = 0; i < text.length; i++) {
-        char c = text.data[i];
-        out[i] = c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
-    }
-    return (Str){ out, text.length };
-}
-
 /* The words of `text`, split on white space. */
 static Vec split_words(Arena *arena, Str text) {
     Vec words;
     vec_init(&words, arena, sizeof(Str));
     size_t at = 0;
     while (at < text.length) {
-        while (at < text.length && is_space(text.data[at])) {
+        while (at < text.length && str_is_space(text.data[at])) {
             at += 1;
         }
         size_t end = at;
-        while (end < text.length && !is_space(text.data[end])) {
+        while (end < text.length && !str_is_space(text.data[end])) {
             end += 1;
         }
         if (end > at) {
@@ -85,7 +72,7 @@ static SectionDirective read_section(Arena *arena, const NasmOperation *op) {
         section.name = *(Str *)vec_at(&words, 0);
     }
     for (size_t w = 1; w < words.count; w++) {
-        *(Str *)vec_push(&section.attributes) = lower_copy(arena, *(Str *)vec_at(&words, w));
+        *(Str *)vec_push(&section.attributes) = str_lower(arena, *(Str *)vec_at(&words, w));
     }
     return section;
 }
@@ -197,7 +184,7 @@ static void check_unknown_coff(Sections *sections) {
                 continue;
             }
             map_put(&reported, key, (void *)1);
-            Str low = lower_copy(arena, name);
+            Str low = str_lower(arena, name);
             bool is_data = str_starts_with(low, STR_LIT(".data"))
                            || str_starts_with(low, STR_LIT("data"))
                            || str_starts_with(low, STR_LIT("_data"));

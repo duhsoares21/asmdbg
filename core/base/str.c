@@ -47,6 +47,39 @@ static bool is_space(char c) {
     return c == ' ' || c == '\t' || c == '\r' || c == '\n';
 }
 
+bool str_is_space(char c) {
+    return c == ' ' || (c >= '\t' && c <= '\r') || (c >= 0x1c && c <= 0x1f);
+}
+
+bool str_is_word_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+           || c == '_' || (unsigned char)c >= 0x80;
+}
+
+bool str_is_word_boundary(Str text, size_t at) {
+    bool before = at > 0 && str_is_word_char(text.data[at - 1]);
+    bool after = at < text.length && str_is_word_char(text.data[at]);
+    return before != after;
+}
+
+Str str_lower(Arena *arena, Str text) {
+    char *out = arena_alloc(arena, text.length + 1);
+    for (size_t i = 0; i < text.length; i++) {
+        char c = text.data[i];
+        out[i] = c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+    }
+    return (Str){ out, text.length };
+}
+
+Str str_upper(Arena *arena, Str text) {
+    char *out = arena_alloc(arena, text.length + 1);
+    for (size_t i = 0; i < text.length; i++) {
+        char c = text.data[i];
+        out[i] = c >= 'a' && c <= 'z' ? (char)(c - 'a' + 'A') : c;
+    }
+    return (Str){ out, text.length };
+}
+
 Str str_trim(Str text) {
     size_t begin = 0;
     size_t end = text.length;

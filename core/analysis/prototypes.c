@@ -55,32 +55,20 @@ static const SizedName INTEGERS_LLP64[] = {
 
 /* ------------------------------------------------------------------ characters and words */
 
-/* Python's whitespace for str.split() and \s: ASCII spaces and the separators \x1c-\x1f. */
-static bool is_space(char c) {
-    return c == ' ' || (c >= '\t' && c <= '\r') || (c >= 0x1c && c <= 0x1f);
-}
-
-/* \w: letters, digits, '_' and, for text that is not ASCII, every byte of a multi-byte
-   character (Python counts accented letters as word characters). */
-static bool is_word(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-           || c == '_' || (unsigned char)c >= 0x80;
-}
-
 /* [A-Za-z_] */
 static bool is_name_start(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 }
 
 static size_t skip_spaces(Str text, size_t at) {
-    while (at < text.length && is_space(text.data[at])) {
+    while (at < text.length && str_is_space(text.data[at])) {
         at += 1;
     }
     return at;
 }
 
 static size_t skip_word(Str text, size_t at) {
-    while (at < text.length && is_word(text.data[at])) {
+    while (at < text.length && str_is_word_char(text.data[at])) {
         at += 1;
     }
     return at;
@@ -89,7 +77,7 @@ static size_t skip_word(Str text, size_t at) {
 static Str strip(Str text) {
     size_t begin = skip_spaces(text, 0);
     size_t end = text.length;
-    while (end > begin && is_space(text.data[end - 1])) {
+    while (end > begin && str_is_space(text.data[end - 1])) {
         end -= 1;
     }
     return str_slice(text, begin, end);
@@ -111,7 +99,7 @@ static Vec split_words(Arena *arena, Str text) {
     size_t at = skip_spaces(text, 0);
     while (at < text.length) {
         size_t end = at;
-        while (end < text.length && !is_space(text.data[end])) {
+        while (end < text.length && !str_is_space(text.data[end])) {
             end += 1;
         }
         *(Str *)vec_push(&words) = str_slice(text, at, end);
@@ -143,7 +131,7 @@ static Str collapse_spaces(Arena *arena, Str text) {
    On a match, `start` is where it begins. */
 static bool trailing_name(Str text, size_t *start) {
     size_t at = text.length;
-    while (at > 0 && is_word(text.data[at - 1])) {
+    while (at > 0 && str_is_word_char(text.data[at - 1])) {
         at -= 1;
     }
     while (at < text.length && !is_name_start(text.data[at])) {
@@ -483,7 +471,7 @@ static Vec cut_declarations(Arena *arena, Str text) {
         }
         if (!seen_text) {
             start_line = line;
-            seen_text = !is_space(c);
+            seen_text = !str_is_space(c);
         }
     }
     return declarations;
@@ -498,7 +486,7 @@ static Str expand_macros(const Prototypes *prototypes, Str text) {
         bool changed = false;
         size_t at = 0;
         while (at < text.length) {
-            if (!is_word(text.data[at])) {
+            if (!str_is_word_char(text.data[at])) {
                 str_builder_append_char(&out, text.data[at]);
                 at += 1;
                 continue;
@@ -675,7 +663,7 @@ static CParameter read_parameter(Prototypes *prototypes, Str text, size_t k) {
 
     /* ^(.*?)([A-Za-z_]\w*)\s*$: a type, then the name. */
     Str trimmed = text;
-    while (trimmed.length > 0 && is_space(trimmed.data[trimmed.length - 1])) {
+    while (trimmed.length > 0 && str_is_space(trimmed.data[trimmed.length - 1])) {
         trimmed.length -= 1;
     }
     size_t start;
@@ -695,7 +683,7 @@ static CParameter read_parameter(Prototypes *prototypes, Str text, size_t k) {
    last ')'. */
 static bool match_function(Str text, Str *result, Str *name, Str *parameters) {
     size_t last = text.length;
-    while (last > 0 && is_space(text.data[last - 1])) {
+    while (last > 0 && str_is_space(text.data[last - 1])) {
         last -= 1;
     }
     if (last == 0 || text.data[last - 1] != ')') {
@@ -704,7 +692,7 @@ static bool match_function(Str text, Str *result, Str *name, Str *parameters) {
     size_t close = last - 1;
     for (size_t at = 1; at < text.length; at++) {
         char before = text.data[at - 1];
-        if (!(is_space(before) || before == '*') || !is_name_start(text.data[at])) {
+        if (!(str_is_space(before) || before == '*') || !is_name_start(text.data[at])) {
             continue;
         }
         size_t name_end = skip_word(text, at);
@@ -843,7 +831,7 @@ const CFunction *prototypes_function(const Prototypes *prototypes, Str name) {
 static bool mentions_any(Str text, const Map *names) {
     size_t at = 0;
     while (at < text.length) {
-        if (!is_word(text.data[at])) {
+        if (!str_is_word_char(text.data[at])) {
             at += 1;
             continue;
         }

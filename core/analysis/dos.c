@@ -416,21 +416,12 @@ static const char *segment_description(int64_t value) {
     }
 }
 
-static Str upper_copy(Arena *arena, const char *text) {
-    size_t length = strlen(text);
-    char *out = arena_alloc(arena, length + 1);
-    for (size_t i = 0; i < length; i++) {
-        char c = text[i];
-        out[i] = c >= 'a' && c <= 'z' ? (char)(c - 'a' + 'A') : c;
-    }
-    return (Str){ out, length };
-}
-
 static Str psp_message(Arena *arena, const char *segment, Str what) {
+    Str upper = str_upper(arena, str_from_cstr(segment));
     return str_format(arena, "%.*s com %.*s ainda apontando para o PSP: o .EXE comeca com DS = ES "
                              "= PSP, nao com o segmento dos dados; carregue-o antes (mov ax, "
                              "seg_dos_dados / mov %s, ax)",
-                      STR_PRINT(what), STR_PRINT(upper_copy(arena, segment)), segment);
+                      STR_PRINT(what), STR_PRINT(upper), segment);
 }
 
 /* ------------------------------------------------------------------ DOS005, DOS001 */
@@ -467,7 +458,7 @@ static void check_memory(Dos *dos, size_t statement, const NasmOperation *instru
             Str what = str_format(arena, "[%.*s] e acessado", STR_PRINT(name));
             add(dos, "DOS005", statement, psp_message(arena, segment, what), PROGRAM_NONE, name);
         } else if (value.kind == DOS_NUMBER) {
-            Str upper = upper_copy(arena, segment);
+            Str upper = str_upper(arena, str_from_cstr(segment));
             Str where = hex_text(arena, value.number, 4);
             add(dos, "DOS005", statement,
                 str_format(arena, "[%.*s] usa %.*s = %.*s (%s), nao o segmento do programa: o "
