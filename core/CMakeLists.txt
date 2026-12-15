@@ -79,11 +79,13 @@ add_library(asmdbg_analysis STATIC
     analysis/finding.c
     analysis/flow.c
     analysis/liveness.c
+    analysis/memory.c
     analysis/mnemonics.c
     analysis/program.c
     analysis/project.c
     analysis/prototypes.c
     analysis/regset.c
+    analysis/resources.c
     analysis/report.c
     analysis/stack.c
     analysis/suppress.c

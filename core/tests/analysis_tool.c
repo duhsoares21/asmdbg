@@ -10,7 +10,8 @@
  *     analysis_tool rules FAMILY FILE    FILE as for program: the findings of one family of
  *                                        rules (stack, flags, decided_branches,
  *                                        direction_flag, cfg, values,
- *                                        liveness), in the order they were found
+ *                                        liveness, memory,
+ *                                        resources), in the order they were found
  *     analysis_tool prototypes FILE      FILE is JSON {sources, include_dirs, wanted, llp64}:
  *                                        the prototypes read, as JSON
  *     analysis_tool program FILE         FILE is JSON {settings, root, nasm}: the program's
@@ -31,6 +32,8 @@
 #include "analysis/effects.h"
 #include "analysis/flow.h"
 #include "analysis/liveness.h"
+#include "analysis/memory.h"
+#include "analysis/resources.h"
 #include "analysis/program.h"
 #include "analysis/project.h"
 #include "analysis/report.h"
@@ -461,6 +464,12 @@ static int dump_rules(Arena *arena, const char *family, const Value *input) {
         Prototypes prototypes;
         values_load_prototypes(&program, &prototypes);
         findings = values_check(&program, &prototypes);
+    } else if (strcmp(family, "resources") == 0) {
+        Prototypes prototypes;
+        values_load_prototypes(&program, &prototypes);
+        findings = resources_check(&program, &prototypes);
+    } else if (strcmp(family, "memory") == 0) {
+        findings = memory_check(&program);
     } else if (strcmp(family, "liveness") == 0) {
         Prototypes prototypes;
         values_load_prototypes(&program, &prototypes);
