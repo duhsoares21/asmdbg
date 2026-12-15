@@ -1,0 +1,16 @@
+# Editor settings. The C rules come from docs/ESTILO_C.md, section 4.
+root = true
+
+[core/**.{c,h}]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+max_line_length = 100
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[core/**.{txt,json}]
+charset = utf-8
+indent_style = space
+insert_final_newline = true
