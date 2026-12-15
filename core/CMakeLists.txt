@@ -46,6 +46,7 @@ add_library(asmdbg_dos STATIC
     dos/machine.c
     dos/mz.c
     dos/omf.c
+    dos/srcmap.c
 )
 target_link_libraries(asmdbg_dos PUBLIC asmdbg_base)
 

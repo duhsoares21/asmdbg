@@ -8,7 +8,7 @@ foreach(module IN LISTS MODULE_TESTS)
 endforeach()
 
 set(DOS_MODULE_TESTS dos_alu dos_cpu dos_devices dos_cp437 dos_history dos_mz dos_font
-    dos_machine dos_omf)
+    dos_machine dos_omf dos_srcmap)
 foreach(module IN LISTS DOS_MODULE_TESTS)
     add_executable(test_${module} test_${module}.c)
     target_link_libraries(test_${module} PRIVATE asmdbg_dos)
@@ -43,3 +43,7 @@ target_link_libraries(dos_machine_tool PRIVATE asmdbg_dos)
 # Used by tests/test_core_dos_omf.py to compare the C linker with the Python one.
 add_executable(dos_omf_tool dos_omf_tool.c)
 target_link_libraries(dos_omf_tool PRIVATE asmdbg_dos)
+
+# Used by tests/test_core_dos_srcmap.py to compare the C source map with the Python one.
+add_executable(dos_srcmap_tool dos_srcmap_tool.c)
+target_link_libraries(dos_srcmap_tool PRIVATE asmdbg_dos)
