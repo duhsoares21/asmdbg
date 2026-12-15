@@ -18,6 +18,9 @@
  *     analysis_tool program FILE         FILE is JSON {settings, root, nasm}: the program's
  *                                        functions and, for each code statement, its owner,
  *                                        neighbors, target, register effects and accesses
+ *     analysis_tool check FILE           FILE is JSON {settings, root, nasm, keep_suppressed}:
+ *                                        the whole analysis, each finding with the key of
+ *                                        [suppress] that caught it (or null)
  *
  * Output is UTF-8 with '\n' line ends. On failure the message goes to stdout and the exit
  * code is 1, so the test can show it.
@@ -28,6 +31,7 @@
 #include <string.h>
 
 #include "analysis/catalog.h"
+#include "analysis/check.h"
 #include "analysis/access.h"
 #include "analysis/cfg.h"
 #include "analysis/effects.h"
@@ -499,6 +503,35 @@ static int dump_rules(Arena *arena, const char *family, const Value *input) {
     return 0;
 }
 
+/* ------------------------------------------------------------------ check */
+
+static int dump_check(Arena *arena, const Value *input) {
+    Project project;
+    Vec findings;
+    Error error;
+    Str root = value_object_get(input, STR_LIT("root"))->string;
+    Str nasm = value_object_get(input, STR_LIT("nasm"))->string;
+    bool keep_suppressed = value_object_get(input, STR_LIT("keep_suppressed"))->boolean;
+    if (!project_from_value(arena, value_object_get(input, STR_LIT("settings")), root, &project,
+                            &error)
+        || !check_project(arena, &project, nasm, keep_suppressed, &findings, &error)) {
+        printf("error: %s\n", error.message);
+        return 1;
+    }
+    Value *list = value_new_array(arena);
+    for (size_t i = 0; i < findings.count; i++) {
+        const Finding *finding = *(Finding **)vec_at(&findings, i);
+        Value *value = report_finding_value(arena, finding);
+        value_object_set(value, STR_LIT("suppressed"),
+                         finding->suppressed.length > 0
+                             ? value_new_string(arena, finding->suppressed)
+                             : value_new_null(arena));
+        value_array_push(list, value);
+    }
+    print_value(arena, list);
+    return 0;
+}
+
 /* ------------------------------------------------------------------ main */
 
 static bool read_json(Arena *arena, const char *path, Value **value) {
@@ -524,6 +557,8 @@ int main(int argc, char **argv) {
         status = read_json(&arena, argv[2], &input) ? dump_project(&arena, input) : 1;
     } else if (argc == 4 && strcmp(argv[1], "rules") == 0) {
         status = read_json(&arena, argv[3], &input) ? dump_rules(&arena, argv[2], input) : 1;
+    } else if (argc == 3 && strcmp(argv[1], "check") == 0) {
+        status = read_json(&arena, argv[2], &input) ? dump_check(&arena, input) : 1;
     } else if (argc == 3 && strcmp(argv[1], "program") == 0) {
         status = read_json(&arena, argv[2], &input) ? dump_program(&arena, input) : 1;
     } else if (argc == 3 && strcmp(argv[1], "prototypes") == 0) {
@@ -532,7 +567,8 @@ int main(int argc, char **argv) {
         status = read_json(&arena, argv[3], &input) ? print_report(&arena, argv[2], input) : 1;
     } else {
         fprintf(stderr, "usage: analysis_tool catalog | project FILE | program FILE"
-                        " | rules FAMILY FILE | prototypes FILE | report FORMAT FILE\n");
+                        " | rules FAMILY FILE | prototypes FILE | report FORMAT FILE"
+                        " | check FILE\n");
     }
     fflush(stdout);
     arena_free(&arena);

@@ -75,6 +75,7 @@ add_library(asmdbg_analysis STATIC
     analysis/access.c
     analysis/catalog.c
     analysis/cfg.c
+    analysis/check.c
     analysis/dos.c
     analysis/effects.c
     analysis/finding.c
@@ -97,7 +98,7 @@ add_library(asmdbg_analysis STATIC
 target_link_libraries(asmdbg_analysis PUBLIC asmdbg_nasm asmdbg_base)
 
 add_executable(asmdbg-core main.c)
-target_link_libraries(asmdbg-core PRIVATE asmdbg_base)
+target_link_libraries(asmdbg-core PRIVATE asmdbg_analysis)
 target_compile_definitions(asmdbg-core PRIVATE
     ASMDBG_CORE_VERSION="${PROJECT_VERSION}"
 )
