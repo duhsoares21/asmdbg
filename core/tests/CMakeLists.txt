@@ -7,12 +7,14 @@ foreach(module IN LISTS MODULE_TESTS)
     add_test(NAME ${module} COMMAND test_${module})
 endforeach()
 
-set(DOS_MODULE_TESTS dos_alu dos_cpu dos_devices dos_cp437 dos_history dos_mz dos_font)
+set(DOS_MODULE_TESTS dos_alu dos_cpu dos_devices dos_cp437 dos_history dos_mz dos_font
+    dos_machine)
 foreach(module IN LISTS DOS_MODULE_TESTS)
     add_executable(test_${module} test_${module}.c)
     target_link_libraries(test_${module} PRIVATE asmdbg_dos)
     add_test(NAME ${module} COMMAND test_${module})
 endforeach()
+target_compile_definitions(test_dos_machine PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 
 target_compile_definitions(test_file PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 
@@ -33,3 +35,7 @@ target_link_libraries(dos_cpu_tool PRIVATE asmdbg_dos)
 # Used by tests/test_core_dos_cpu.py to compare the C disassembler with the Python one.
 add_executable(dos_disasm_tool dos_disasm_tool.c)
 target_link_libraries(dos_disasm_tool PRIVATE asmdbg_dos)
+
+# Used by tests/test_core_dos_machine.py to compare the C machine with the Python one.
+add_executable(dos_machine_tool dos_machine_tool.c)
+target_link_libraries(dos_machine_tool PRIVATE asmdbg_dos)
