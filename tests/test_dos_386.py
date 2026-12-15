@@ -364,6 +364,16 @@ def test_offset_above_64k_is_gp_and_486_stops(tmp_path):
     assert st.reason == "fault" and st.kind == "unsupported" and "486" in st.message
 
 
+def test_jmp_rel32_counts_from_the_next_instruction():
+    """66 E9 rel32: o destino conta a partir do fim da instrucao, como no jmp rel16 (o jmp de 32 bits
+    somava o deslocamento ao IP de antes de le-lo; achado pelo teste diferencial do nucleo em C)."""
+    cpu = Cpu(bytearray(0x100000))
+    cpu.mem[0x500:0x506] = bytes((0x66, 0xE9, 0x10, 0x00, 0x00, 0x00))
+    cpu.s[CS], cpu.ip = 0, 0x500
+    cpu.step()
+    assert cpu.ip == 0x506 + 0x10
+
+
 @needs_nasm
 def test_cpu_detection_sees_a_386(tmp_path):
     """Deteccao classica: bits 12-15 do FLAGS presos em 1 = 8086; todos em 0 = 286; IOPL/NT gravaveis = 386."""

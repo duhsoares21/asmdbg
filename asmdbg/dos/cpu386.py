@@ -68,7 +68,7 @@ def build_table32(cpu) -> None:
     t[0xE5] = t[0xED] = lambda op, c=cpu: _in32(c, op)
     t[0xE7] = t[0xEF] = lambda op, c=cpu: _out32(c, op)
     t[0xE8] = lambda op, c=cpu: _call_rel32(c)
-    t[0xE9] = lambda op, c=cpu: _ip32(c, c.ip + c.fd())
+    t[0xE9] = lambda op, c=cpu: _jmp_rel32(c)
     t[0xEA] = lambda op, c=cpu: _jmp_far32(c)
     t[0xF7] = lambda op, c=cpu: _grp3_32(c)
     t[0xFF] = lambda op, c=cpu: _grp5_32(c)
@@ -274,6 +274,11 @@ def _out32(cpu, op: int) -> None:
     v = cpu.g32(AX)
     cpu.port_out(port, v & 0xFFFF, 1)
     cpu.port_out((port + 2) & 0xFFFF, v >> 16, 1)
+
+
+def _jmp_rel32(cpu) -> None:
+    d = cpu.fd()                      # o destino e relativo ao fim da instrucao (IP depois do deslocamento)
+    _ip32(cpu, cpu.ip + d)
 
 
 def _call_rel32(cpu) -> None:
