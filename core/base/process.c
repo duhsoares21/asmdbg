@@ -16,6 +16,7 @@
 
 #include <windows.h>
 
+#include "base/file.h"
 #include "base/win32.h"
 
 /*
@@ -204,6 +205,24 @@ static bool collect_until_exit(HANDLE process, HANDLE stdout_read, HANDLE stderr
         }
     }
     return WaitForSingleObject(process, milliseconds_until(deadline, timeout_ms)) == WAIT_OBJECT_0;
+}
+
+bool process_find_program(Arena *arena, Str name, Str *path) {
+    if (name.length == 0) {
+        return false;
+    }
+    if (file_exists(name)) {
+        *path = file_full_path(arena, name);
+        return true;
+    }
+    wchar_t *wide = win32_wide_from_str(arena, name);
+    wchar_t found[MAX_PATH];
+    DWORD length = SearchPathW(nullptr, wide, L".exe", MAX_PATH, found, nullptr);
+    if (length == 0 || length >= MAX_PATH) {
+        return false;
+    }
+    *path = win32_str_from_wide(arena, found);
+    return true;
 }
 
 bool process_run(Arena *arena, const ProcessCommand *command, ProcessOutput *output,

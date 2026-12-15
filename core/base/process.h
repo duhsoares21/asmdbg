@@ -38,6 +38,10 @@ typedef struct {
     int exit_code;
 } ProcessOutput;
 
+/* Whether `name` names a program that can be started: an existing file, or a name found
+   through PATH (".exe" is tried when it has no extension). The full path goes to `path`. */
+bool process_find_program(Arena *arena, Str name, Str *path);
+
 /* Runs the program until it exits and collects both output streams in `arena`. Standard
    input is empty. A program that runs past the timeout is killed and reported as an error.
    A non-zero exit code is not an error: it is returned for the caller to judge. */

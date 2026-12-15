@@ -159,6 +159,16 @@ static void test_conversation_with_a_running_program(void) {
     process_close(&process);
 }
 
+static void test_find_program(void) {
+    Str path;
+    CHECK(process_find_program(&arena, STR_LIT("cmd"), &path));
+    CHECK(str_ends_with(path, STR_LIT("cmd.exe")) || str_ends_with(path, STR_LIT("CMD.EXE")));
+    Str again;
+    CHECK(process_find_program(&arena, path, &again));      /* a full path: the file itself */
+    CHECK(!process_find_program(&arena, STR_LIT("asmdbg-no-such-program"), &path));
+    CHECK(!process_find_program(&arena, STR_LIT(""), &path));
+}
+
 int main(void) {
     arena_init(&arena, 64 * 1024);
     test_arguments_arrive_intact();
@@ -167,6 +177,7 @@ int main(void) {
     test_large_output_on_both_streams();
     test_timeout_and_missing_program();
     test_conversation_with_a_running_program();
+    test_find_program();
     arena_free(&arena);
     return check_exit_code();
 }
