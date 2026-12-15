@@ -37,6 +37,7 @@ add_library(asmdbg_dos STATIC
     dos/alu.c
     dos/cp437.c
     dos/cpu.c
+    dos/devices.c
     dos/disasm.c
     dos/font.c
     dos/mz.c
