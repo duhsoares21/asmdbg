@@ -78,6 +78,7 @@ add_library(asmdbg_analysis STATIC
     analysis/effects.c
     analysis/finding.c
     analysis/flow.c
+    analysis/liveness.c
     analysis/mnemonics.c
     analysis/program.c
     analysis/project.c
@@ -86,6 +87,7 @@ add_library(asmdbg_analysis STATIC
     analysis/report.c
     analysis/stack.c
     analysis/suppress.c
+    analysis/values.c
 )
 target_link_libraries(asmdbg_analysis PUBLIC asmdbg_nasm asmdbg_base)
 

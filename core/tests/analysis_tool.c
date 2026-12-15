@@ -9,7 +9,8 @@
  *                                        form): the report in FORMAT (text, json, sarif)
  *     analysis_tool rules FAMILY FILE    FILE as for program: the findings of one family of
  *                                        rules (stack, flags, decided_branches,
- *                                        direction_flag, cfg), in the order they were found
+ *                                        direction_flag, cfg, values,
+ *                                        liveness), in the order they were found
  *     analysis_tool prototypes FILE      FILE is JSON {sources, include_dirs, wanted, llp64}:
  *                                        the prototypes read, as JSON
  *     analysis_tool program FILE         FILE is JSON {settings, root, nasm}: the program's
@@ -29,10 +30,12 @@
 #include "analysis/cfg.h"
 #include "analysis/effects.h"
 #include "analysis/flow.h"
+#include "analysis/liveness.h"
 #include "analysis/program.h"
 #include "analysis/project.h"
 #include "analysis/report.h"
 #include "analysis/stack.h"
+#include "analysis/values.h"
 #include "analysis/prototypes.h"
 #include "base/file.h"
 #include "base/json.h"
@@ -454,6 +457,14 @@ static int dump_rules(Arena *arena, const char *family, const Value *input) {
         findings = flow_check_direction_flag(&program);
     } else if (strcmp(family, "cfg") == 0) {
         findings = cfg_check(&program);
+    } else if (strcmp(family, "values") == 0) {
+        Prototypes prototypes;
+        values_load_prototypes(&program, &prototypes);
+        findings = values_check(&program, &prototypes);
+    } else if (strcmp(family, "liveness") == 0) {
+        Prototypes prototypes;
+        values_load_prototypes(&program, &prototypes);
+        findings = liveness_check(&program, &prototypes);
     } else {
         fprintf(stderr, "unknown family: %s\n", family);
         return 2;
