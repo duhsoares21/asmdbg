@@ -197,7 +197,7 @@ class SectionRules:
                     msg += (f". A unidade tem {len(execs)} secoes executaveis com linhas de arquivos diferentes ({desc}), "
                             "combinacao que derruba o NASM 3 com -F cv8: deixe so a .text executavel (SEC001) ou tire "
                             "dela os dados vindos de include (SEC002); qualquer um dos dois costuma bastar")
-                    related = [self.p.location(s) for s in execs.values() if s is not None]
+                    related = [self.p.location(execs[n]) for n in sorted(execs) if execs[n] is not None]
                     for i, st in enumerate(u.table.statements):
                         sec = u.table.placement[i][0] if i < len(u.table.placement) else None
                         if (sec in execs and isinstance(st.op, (Data, Reserve))
