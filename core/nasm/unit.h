@@ -43,3 +43,49 @@ Vec nasm_unit_include_prefixes(Arena *arena, const NasmUnit *unit);         /* S
 
 /* The arguments that decide what the preprocessor sees: -f, -D, -I. */
 Vec nasm_unit_arguments(Arena *arena, const NasmUnit *unit);                /* Str */
+
+/* Splits a command line the way the started program sees its arguments (the rules of
+   Windows' CommandLineToArgvW: quotes group, backslashes are literal unless they come
+   before a quote). */
+Vec nasm_split_command(Arena *arena, Str command);                         /* Str */
+
+/* What a nasm command line says. Absent values stay empty. */
+typedef struct {
+    Str nasm;                   /* argv[0] */
+    Str format;                 /* -f FORMAT or -fFORMAT */
+    Vec defines;                /* Str: -D / -d, joined or separate */
+    Vec include_dirs;           /* Str: -I / -i, joined or separate */
+    Vec build_flags;            /* Str: -g, -O..., -F (always written joined: "-Fcv8") */
+} NasmCommandFlags;
+
+/* Reads the flags of a nasm command; `arguments` holds Str, the program first. */
+NasmCommandFlags nasm_parse_command(Arena *arena, const Vec *arguments);
+
+/* The units of compile_commands.json in `build_dir`: only .asm and .nasm sources, other
+   languages of the same build are skipped. Sources come back as full paths. Fails when the
+   file is missing or is not the expected JSON. */
+[[nodiscard]] bool nasm_read_compile_commands(Arena *arena, Str build_dir, Vec *units,
+                                              Error *error);          /* NasmUnit */
+
+/* The part of a project's settings that decides its units. The caller reads the settings
+   file and resolves source globs and folders to full paths. */
+typedef struct {
+    Str root;                   /* the project folder */
+    Str cwd;                    /* where nasm runs for listed sources; empty: root */
+    Str build_dir;              /* empty: no compile_commands.json */
+    Vec sources;                /* Str, full paths */
+    Vec defines;                /* Str */
+    Vec include_dirs;           /* Str */
+    Vec nasm_flags;             /* Str: extra build flags */
+    Str format;                 /* for listed sources */
+    Str nasm;                   /* the configured nasm; empty: none */
+    Str toolchain_nasm;         /* asmdbg's own nasm, used when nothing else is found */
+} NasmProjectSources;
+
+/* The units of a project: those of compile_commands.json, with the settings' defines,
+   include folders and flags added, then each listed source not already there. The nasm of
+   a unit is the configured one, else the build's, if it exists or is on PATH; else the
+   toolchain's. Fails when no nasm is found or when there is no source at all (an empty
+   check would look like a clean program). */
+[[nodiscard]] bool nasm_load_units(Arena *arena, const NasmProjectSources *project, Vec *units,
+                                   Error *error);                     /* NasmUnit */

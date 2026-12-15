@@ -7,6 +7,7 @@
  *     nasm_tool lines FILE     the lines as `nasm -E` output: their statements
  *     nasm_tool unit FILE      FILE is JSON {source, cwd, format, defines, include_dirs, nasm}:
  *                              the whole front end (scan, lines, statements, symbol table)
+ *     nasm_tool project FILE   FILE is JSON with the fields of NasmProjectSources: its units
  *
  * Paths are printed in lower case and numbers as unsigned 64-bit, so that differences the
  * comparison does not care about (case of a path, Python's unbounded integers) do not show.
@@ -511,9 +512,68 @@ static int dump_unit(Arena *arena, Str text) {
     return 0;
 }
 
+static const char *const ORIGINS[] = { "config", "compile_commands" };
+
+/* A path with forward slashes turned back, as Python's Path prints it. */
+static void print_windows_path(Str path) {
+    for (size_t i = 0; i < path.length; i++) {
+        char c = path.data[i];
+        putchar(c == '/' ? '\\' : c >= 'A' && c <= 'Z' ? c + 32 : c);
+    }
+}
+
+static void print_strings(const char *label, const Vec *strings) {
+    printf(" %s=", label);
+    for (size_t i = 0; i < strings->count; i++) {
+        printf(i > 0 ? "|" : "");
+        print_str(*(Str *)vec_at(strings, i));
+    }
+}
+
+static int dump_project(Arena *arena, Str text) {
+    Value *config;
+    Error error;
+    if (!json_parse(arena, text, &config, &error)) {
+        printf("erro: %s\n", error.message);
+        return 1;
+    }
+    NasmProjectSources project = {
+        .root = json_string(config, "root"), .cwd = json_string(config, "cwd"),
+        .build_dir = json_string(config, "build_dir"), .format = json_string(config, "format"),
+        .nasm = json_string(config, "nasm"), .toolchain_nasm = json_string(config, "toolchain_nasm"),
+    };
+    Vec *lists[] = { &project.sources, &project.defines, &project.include_dirs, &project.nasm_flags };
+    const char *keys[] = { "sources", "defines", "include_dirs", "nasm_flags" };
+    for (size_t i = 0; i < 4; i++) {
+        vec_init(lists[i], arena, sizeof(Str));
+        json_strings(config, keys[i], lists[i]);
+    }
+    Vec units;
+    if (!nasm_load_units(arena, &project, &units, &error)) {
+        printf("erro: %s\n", error.message);
+        return 0;
+    }
+    for (size_t i = 0; i < units.count; i++) {
+        const NasmUnit *unit = vec_at(&units, i);
+        printf("unit ");
+        print_windows_path(unit->source);
+        printf(" cwd=");
+        print_windows_path(unit->cwd);
+        printf(" format=");
+        print_str(unit->format);
+        print_strings("defines", &unit->defines);
+        print_strings("include", &unit->include_dirs);
+        print_strings("flags", &unit->build_flags);
+        printf(" nasm=");
+        print_windows_path(unit->nasm);
+        printf(" origin=%s\n", ORIGINS[unit->origin]);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) {
-        fprintf(stderr, "uso: nasm_tool words|exprs|lines|unit ARQUIVO\n");
+        fprintf(stderr, "uso: nasm_tool words|exprs|lines|unit|project ARQUIVO\n");
         return 2;
     }
     Arena arena;
@@ -533,6 +593,8 @@ int main(int argc, char **argv) {
         dump_lines(&arena, text);
     } else if (strcmp(argv[1], "unit") == 0) {
         status = dump_unit(&arena, text);
+    } else if (strcmp(argv[1], "project") == 0) {
+        status = dump_project(&arena, text);
     } else {
         status = 2;
     }

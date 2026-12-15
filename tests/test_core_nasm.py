@@ -344,11 +344,69 @@ def test_corpus_units_match(variant, tmp_path):
         check_unit(unit, tmp_path)
 
 
+def example_configs() -> list[ProjectConfig]:
+    return [ProjectConfig.load(toml) for toml in sorted((REPO / "examples").glob("*/asmdbg.toml"))]
+
+
 def example_units() -> list[NasmUnit]:
-    units = []
-    for toml in sorted((REPO / "examples").glob("*/asmdbg.toml")):
-        units += load_units(ProjectConfig.load(toml))
-    return units
+    return [unit for config in example_configs() for unit in load_units(config)]
+
+
+# ------------------------------------------------------------------ units of a project
+
+def win_s(p) -> str:
+    return str(p).replace("/", "\\").lower()
+
+
+def python_project_dump(config: ProjectConfig) -> list[str]:
+    try:
+        units = load_units(config)
+    except (ValueError, FileNotFoundError) as e:
+        return [f"erro: {e}"]
+    return [f"unit {win_s(u.source)} cwd={win_s(u.cwd)} format={u.format} defines={'|'.join(u.defines)} "
+            f"include={'|'.join(u.include_dirs)} flags={'|'.join(u.build_flags)} nasm={win_s(u.nasm)} "
+            f"origin={u.origin}" for u in units]
+
+
+def check_project(config: ProjectConfig, tmp_path: Path) -> None:
+    fields = {"root": str(config.root), "cwd": str(config.cwd) if config.cwd else "",
+              "build_dir": str(config.build_dir) if config.build_dir is not None else "",
+              "sources": [str(s) for s in config.sources], "defines": list(config.defines),
+              "include_dirs": [str(p) for p in config.include_dirs], "nasm_flags": list(config.nasm_flags),
+              "format": config.nasm_format, "nasm": config.nasm or "", "toolchain_nasm": NASM}
+    path = tmp_path / "project.json"
+    path.write_text(json.dumps(fields), encoding="utf-8")
+    compare(python_project_dump(config), run_tool("project", path))
+
+
+@pytest.mark.parametrize("variant", all_variants(), ids=str)
+def test_corpus_projects_match(variant, tmp_path):
+    check_project(variant.config(), tmp_path)
+
+
+def test_example_projects_match(tmp_path):
+    for config in example_configs():
+        check_project(config, tmp_path)
+
+
+def test_compile_commands_project_matches(tmp_path):
+    """A build folder with compile_commands.json, settings on top, a source listed twice."""
+    src = tmp_path / "src"
+    src.mkdir()
+    for name in ("a.asm", "b.nasm", "c.asm"):
+        (src / name).write_text("ret\n")
+    entries = [
+        {"directory": str(tmp_path), "file": "src/a.asm",
+         "command": f'"{NASM}" -DWIN32 -I "inc dir/" -g -F cv8 -fwin64 -o a.obj src/a.asm'},
+        {"directory": str(tmp_path), "file": str(src / "b.nasm"),
+         "arguments": ["C:/no/such/nasm.exe", "-dX=1", "-iinc/", "-Ox", "-f", "elf64"]},
+        {"directory": str(tmp_path), "file": "w.c", "command": "gcc -c w.c"},
+    ]
+    (tmp_path / "compile_commands.json").write_text(json.dumps(entries))
+    toml = tmp_path / "asmdbg.toml"
+    toml.write_text('build_dir = "."\nsources = ["src/a.asm", "src/c.asm"]\ndefines = ["WIN32", "EXTRA"]\n'
+                    'include_dirs = ["more"]\n', encoding="utf-8")
+    check_project(ProjectConfig.load(toml), tmp_path)
 
 
 @pytest.mark.parametrize("unit", example_units(), ids=lambda u: u.source.name)
