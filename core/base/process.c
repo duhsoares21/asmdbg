@@ -225,6 +225,30 @@ bool process_find_program(Arena *arena, Str name, Str *path) {
     return true;
 }
 
+bool process_environment_variable(Arena *arena, Str name, Str *value) {
+    wchar_t *wide = win32_wide_from_str(arena, name);
+    DWORD needed = GetEnvironmentVariableW(wide, nullptr, 0);
+    if (needed == 0) {
+        return false;
+    }
+    wchar_t *buffer = arena_alloc(arena, needed * sizeof(wchar_t));
+    if (GetEnvironmentVariableW(wide, buffer, needed) + 1 != needed) {
+        return false;
+    }
+    *value = win32_str_from_wide(arena, buffer);
+    return true;
+}
+
+bool process_terminate_id(uint32_t process_id) {
+    HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, process_id);
+    if (process == nullptr) {
+        return false;
+    }
+    bool ended = TerminateProcess(process, 1) != 0;
+    CloseHandle(process);
+    return ended;
+}
+
 bool process_run(Arena *arena, const ProcessCommand *command, ProcessOutput *output,
                  Error *error) {
     HANDLE stdout_read = nullptr;

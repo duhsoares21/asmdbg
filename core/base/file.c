@@ -192,6 +192,22 @@ Str file_relative_path(Arena *arena, Str path, Str start) {
     return builder.length > 0 ? str_builder_result(&builder) : STR_LIT(".");
 }
 
+bool file_stamp(Str path, FileStamp *stamp) {
+    Arena scratch;
+    arena_init(&scratch, 4096);
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    bool found = GetFileAttributesExW(win32_wide_from_str(&scratch, path), GetFileExInfoStandard,
+                                      &data) != 0
+                 && (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+    arena_free(&scratch);
+    if (found) {
+        stamp->write_time = (uint64_t)data.ftLastWriteTime.dwHighDateTime << 32
+                            | data.ftLastWriteTime.dwLowDateTime;
+        stamp->size = (uint64_t)data.nFileSizeHigh << 32 | data.nFileSizeLow;
+    }
+    return found;
+}
+
 bool file_is_folder(Str path) {
     Arena scratch;
     arena_init(&scratch, 4096);

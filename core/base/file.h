@@ -48,6 +48,16 @@ bool file_same_path(Str a, Str b);
    drive there is no relative form, and the absolute path comes back. */
 Str file_relative_path(Arena *arena, Str path, Str start);
 
+/* What tells one version of a file from the next: its last write time and size. A build
+   that writes the file again changes it. */
+typedef struct {
+    uint64_t write_time;        /* in 100 ns units, as Windows keeps it */
+    uint64_t size;
+} FileStamp;
+
+/* The stamp of the file at `path`; false when it does not exist. */
+bool file_stamp(Str path, FileStamp *stamp);
+
 /* Whether `path` names an existing folder. */
 bool file_is_folder(Str path);
 

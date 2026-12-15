@@ -79,3 +79,7 @@ endforeach()
 # Used by tests/test_core_analysis.py to compare the C analysis with the Python one.
 add_executable(analysis_tool analysis_tool.c)
 target_link_libraries(analysis_tool PRIVATE asmdbg_analysis)
+
+# Used by tests/test_core_gdb.py to compare the C gdb side with the Python one.
+add_executable(gdb_tool gdb_tool.c)
+target_link_libraries(gdb_tool PRIVATE asmdbg_gdb)

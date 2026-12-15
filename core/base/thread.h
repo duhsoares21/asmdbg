@@ -39,5 +39,10 @@ void condition_wake_all(Condition *condition);
    fails when the system is out of resources, which aborts like running out of memory does. */
 void thread_start(Thread *thread, void (*function)(void *argument), void *argument);
 
+/* Makes a blocking read or write the thread is doing now return with a failure (a pipe
+   kept open by another process would otherwise block it for good). Does nothing when the
+   thread is not blocked. */
+void thread_cancel_io(Thread *thread);
+
 /* Waits for the thread to end and releases it. */
 void thread_join(Thread *thread);

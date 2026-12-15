@@ -42,6 +42,14 @@ typedef struct {
    through PATH (".exe" is tried when it has no extension). The full path goes to `path`. */
 bool process_find_program(Arena *arena, Str name, Str *path);
 
+/* The value of the environment variable `name` of asmdbg's own process, copied into
+   `arena`; false when it is not set. */
+bool process_environment_variable(Arena *arena, Str name, Str *value);
+
+/* Ends the process with this id (one asmdbg did not start, such as the program gdb runs),
+   without waiting. False when there is no such process or it cannot be ended. */
+bool process_terminate_id(uint32_t process_id);
+
 /* Runs the program until it exits and collects both output streams in `arena`. Standard
    input is empty. A program that runs past the timeout is killed and reported as an error.
    A non-zero exit code is not an error: it is returned for the caller to judge. */

@@ -55,6 +55,10 @@ void thread_start(Thread *thread, void (*function)(void *argument), void *argume
     }
 }
 
+void thread_cancel_io(Thread *thread) {
+    CancelSynchronousIo(thread->handle);
+}
+
 void thread_join(Thread *thread) {
     WaitForSingleObject(thread->handle, INFINITE);
     CloseHandle(thread->handle);

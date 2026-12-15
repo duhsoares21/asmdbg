@@ -40,6 +40,7 @@ add_library(asmdbg_nasm STATIC
     nasm/expr.c
     nasm/keywords.c
     nasm/listing.c
+    nasm/objfile.c
     nasm/parser.c
     nasm/preprocess.c
     nasm/registers.c
@@ -100,8 +101,16 @@ add_library(asmdbg_analysis STATIC
 )
 target_link_libraries(asmdbg_analysis PUBLIC asmdbg_nasm asmdbg_base)
 
+# gdb: debugging x86-64 programs through gdb's machine interface (phase C5).
+add_library(asmdbg_gdb STATIC
+    gdb/client.c
+    gdb/mi.c
+)
+# The crash explanation and the stack walk use the static analysis: gdb sits above it.
+target_link_libraries(asmdbg_gdb PUBLIC asmdbg_analysis asmdbg_nasm asmdbg_base)
+
 add_executable(asmdbg-core main.c)
-target_link_libraries(asmdbg-core PRIVATE asmdbg_analysis)
+target_link_libraries(asmdbg-core PRIVATE asmdbg_gdb asmdbg_analysis)
 target_compile_definitions(asmdbg-core PRIVATE
     ASMDBG_CORE_VERSION="${PROJECT_VERSION}"
 )

@@ -31,8 +31,10 @@ class Record:
 
 # ------------------------------------------------------------------ parser
 def _cstring(s: str, i: int) -> tuple[str, int]:
+    """String C do MI. Escape octal e um byte cru: o gdb escreve assim os bytes nao-ASCII de texto
+    UTF-8 (antes cada byte virava um caractere Latin-1 e acentos chegavam trocados)."""
     assert s[i] == '"'
-    out = []
+    out = bytearray()
     i += 1
     while i < len(s):
         ch = s[i]
@@ -40,22 +42,22 @@ def _cstring(s: str, i: int) -> tuple[str, int]:
             nxt = s[i + 1]
             esc = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\", "e": "\x1b"}.get(nxt)
             if esc is not None:
-                out.append(esc)
+                out += esc.encode()
                 i += 2
                 continue
             if nxt in "01234567":
                 j = i + 1
                 while j < len(s) and j < i + 4 and s[j] in "01234567":
                     j += 1
-                out.append(chr(int(s[i + 1 : j], 8)))
+                out.append(int(s[i + 1 : j], 8) & 0xFF)
                 i = j
                 continue
-            out.append(nxt)
+            out += nxt.encode("utf-8")
             i += 2
             continue
         if ch == '"':
-            return "".join(out), i + 1
-        out.append(ch)
+            return out.decode("utf-8", errors="replace"), i + 1
+        out += ch.encode("utf-8")
         i += 1
     raise MIError(f"string MI sem fim: {s!r}")
 
@@ -148,7 +150,12 @@ def parse_line(line: str) -> Record | None:
             text = body
         return Record(kind, token=token, text=text)
     cls, _, res = body.partition(",")
-    return Record(kind, cls, token, parse_results(res) if res else {})
+    try:
+        data = parse_results(res) if res else {}
+    except (MIError, ValueError, IndexError, AssertionError):
+        # registro mal formado (ex.: +download,{...}) vira texto: a excecao matava a thread de leitura
+        return Record("target", text=line + "\n")
+    return Record(kind, cls, token, data)
 
 
 # ------------------------------------------------------------------ processo
