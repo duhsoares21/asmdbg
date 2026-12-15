@@ -87,6 +87,7 @@ add_library(asmdbg_analysis STATIC
     analysis/prototypes.c
     analysis/regset.c
     analysis/resources.c
+    analysis/sections.c
     analysis/report.c
     analysis/stack.c
     analysis/suppress.c
