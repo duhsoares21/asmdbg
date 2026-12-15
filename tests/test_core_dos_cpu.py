@@ -1,11 +1,12 @@
-"""C core, phase C2 (core/dos/cpu): the C CPU against the Python one, instruction by instruction.
+"""C core, phase C2 (core/dos/cpu, core/dos/disasm): the C CPU and disassembler against the Python ones.
 
 The Python CPU (asmdbg/dos/cpu.py) is checked against the real processor by test_dos_cpu.py and
 test_dos_386.py. Here both CPUs run the same random cases (random registers, FLAGS, prefixes,
 opcodes and operand bytes, over the same random megabyte of memory) and must end in exactly the
 same state: registers, FLAGS (undefined flags included), instruction count, fault kind and
 message, every byte written and every port write. core/tests/dos_cpu_tool runs the C side; its
-header describes the line format.
+header describes the line format. The disassembler test does the same with random bytes and
+core/tests/dos_disasm_tool: same length, kind and text.
 
 Skipped when the toolchain (asmdbg tools install) is not present.
 """
@@ -143,3 +144,43 @@ def test_c_cpu_matches_python_cpu(tmp_path, seed):
         if c_line != expected:
             mismatches.append(f"case:   {line}\npython: {expected}\nc:      {c_line}")
     assert not mismatches, f"{len(mismatches)} of {len(cases)} differ:\n\n" + "\n\n".join(mismatches[:8])
+
+
+DOS_DISASM_TOOL = BUILD / "tests" / "dos_disasm_tool.exe"
+
+
+def random_instruction_bytes(rng: random.Random) -> bytes:
+    code = bytearray()
+    if rng.random() < 0.5:
+        code += bytes(rng.choice(PREFIXES) for _ in range(rng.randint(1, 3)))
+    if rng.random() < 0.03:
+        code += bytes(rng.choice(PREFIXES) for _ in range(16))       # beyond the 15-byte limit
+    if rng.random() < 0.2:
+        code.append(0x0F)
+    return bytes(code) + rng.randbytes(10)
+
+
+def test_c_disassembler_matches_python(tmp_path):
+    """Length, kind and text of dos/disasm against asmdbg/dos/disasm.py, on random bytes."""
+    from asmdbg.dos.disasm import decode
+
+    rng = random.Random(8088)
+    cases = []
+    for _ in range(60_000):
+        offset = rng.choice((0x0100, rng.randrange(0x10000), 0xFFFA))
+        cases.append((offset, random_instruction_bytes(rng)))
+    lines = [f"{offset:X} {code.hex().upper()}" for offset, code in cases]
+    result = subprocess.run([str(DOS_DISASM_TOOL)], input="\n".join(lines) + "\n",
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    c_lines = result.stdout.splitlines()
+    assert len(c_lines) == len(cases)
+
+    mismatches = []
+    for (offset, code), line, c_line in zip(cases, lines, c_lines):
+        placed = {(offset + k) & 0xFFFF: b for k, b in enumerate(code)}
+        insn = decode(lambda off, placed=placed: placed.get(off, 0), offset)
+        expected = f"{insn.size}\t{insn.kind}\t{insn.text}"
+        if c_line != expected:
+            mismatches.append(f"bytes:  {line}\npython: {expected}\nc:      {c_line}")
+    assert not mismatches, f"{len(mismatches)} of {len(cases)} differ:\n\n" + "\n\n".join(mismatches[:10])

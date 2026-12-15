@@ -29,3 +29,7 @@ target_link_libraries(value_tool PRIVATE asmdbg_base)
 # Used by tests/test_core_dos_cpu.py to compare the C CPU with the Python one.
 add_executable(dos_cpu_tool dos_cpu_tool.c)
 target_link_libraries(dos_cpu_tool PRIVATE asmdbg_dos)
+
+# Used by tests/test_core_dos_cpu.py to compare the C disassembler with the Python one.
+add_executable(dos_disasm_tool dos_disasm_tool.c)
+target_link_libraries(dos_disasm_tool PRIVATE asmdbg_dos)
