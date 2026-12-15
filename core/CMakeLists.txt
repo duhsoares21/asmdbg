@@ -69,6 +69,18 @@ add_library(asmdbg_dos STATIC
 # dos/program builds the source map from NASM units: dos sits above nasm.
 target_link_libraries(asmdbg_dos PUBLIC asmdbg_nasm asmdbg_base)
 
+# analysis: the static analysis of a project and its reports (phase C4).
+add_library(asmdbg_analysis STATIC
+    analysis/abi.c
+    analysis/catalog.c
+    analysis/finding.c
+    analysis/project.c
+    analysis/regset.c
+    analysis/report.c
+    analysis/suppress.c
+)
+target_link_libraries(asmdbg_analysis PUBLIC asmdbg_nasm asmdbg_base)
+
 add_executable(asmdbg-core main.c)
 target_link_libraries(asmdbg-core PRIVATE asmdbg_base)
 target_compile_definitions(asmdbg-core PRIVATE

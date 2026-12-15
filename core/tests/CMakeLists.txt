@@ -66,3 +66,15 @@ target_link_libraries(dos_session_tool PRIVATE asmdbg_dos)
 # Used by tests/test_core_nasm.py to compare the C front end with the Python one.
 add_executable(nasm_tool nasm_tool.c)
 target_link_libraries(nasm_tool PRIVATE asmdbg_nasm)
+
+set(ANALYSIS_MODULE_TESTS analysis_project)
+foreach(module IN LISTS ANALYSIS_MODULE_TESTS)
+    add_executable(test_${module} test_${module}.c)
+    target_link_libraries(test_${module} PRIVATE asmdbg_analysis)
+    target_compile_definitions(test_${module} PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+    add_test(NAME ${module} COMMAND test_${module})
+endforeach()
+
+# Used by tests/test_core_analysis.py to compare the C analysis with the Python one.
+add_executable(analysis_tool analysis_tool.c)
+target_link_libraries(analysis_tool PRIVATE asmdbg_analysis)
