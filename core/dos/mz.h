@@ -1,0 +1,39 @@
+/*
+ * dos/mz.h — the header of a DOS .EXE program (the "MZ" format).
+ *
+ * The file starts with a 1Ch-byte header of 16-bit fields, followed by the relocation table
+ * and padding up to `header_paragraphs` * 16; the load image follows. Each relocation names
+ * a word of the image (segment:offset, relative to the image start) to which DOS adds the
+ * segment where the image was loaded.
+ */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "base/error.h"
+
+typedef struct {
+    uint16_t last_page_bytes;       /* bytes used in the last 512-byte page; 0 = all of it */
+    uint16_t pages;                 /* 512-byte pages in the file, header included */
+    uint16_t relocation_count;
+    uint16_t header_paragraphs;
+    uint16_t min_alloc;             /* paragraphs needed after the image (BSS, stack) */
+    uint16_t max_alloc;             /* paragraphs wanted; FFFFh = all free memory */
+    uint16_t ss;                    /* relative to the load segment */
+    uint16_t sp;
+    uint16_t checksum;
+    uint16_t ip;
+    uint16_t cs;                    /* relative to the load segment */
+    uint16_t relocation_offset;     /* file offset of the relocation table */
+    size_t size;                    /* bytes of the file that belong to the program */
+} DosMzHeader;
+
+/* Reads the header, and checks that the relocation table lies inside the file. The error
+   messages are the ones the user sees. */
+[[nodiscard]] bool dos_mz_parse(const uint8_t *data, size_t length, DosMzHeader *header,
+                                Error *error);
+
+/* Relocation `index` (below header->relocation_count) of a parsed file. */
+void dos_mz_relocation(const uint8_t *data, const DosMzHeader *header, int index,
+                       uint16_t *segment, uint16_t *offset);
