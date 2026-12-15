@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.62 (2026-12-11)
+Versão do documento: 1.63 (2026-12-15)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -441,6 +441,68 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Planejada |
 | C7 | Documentação offline: download (WinHTTP + BCrypt), zip (inflate próprio), importadores, índice de busca | Planejada |
 | C8 | Toolchain, novo projeto, `rcwrap` nativo nos CMakeLists gerados, instalador sem Python embutido; retirar o Python | Planejada |
+| C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Planejada (após C8) |
+| FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
+
+Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
+
+- **C5 (gdb), antes de reescrever a sessão — bug "estado de erro preso"**: durante a semana de 2026-12-08 o
+  asmdbg ficou num estado em que o programa caía com segfault ao rodar; o mesmo código compilado e executado
+  pela outra IDE rodava perfeito. Limpar e recompilar não resolvia; só fechar e abrir o asmdbg resolvia, ou
+  seja, o estado estava no processo da UI/servidor, não no disco. Diagnosticar primeiro na versão Python
+  (para a versão C não herdar a causa) e fechar com teste de regressão. Hipóteses a conferir (nenhuma
+  confirmada): (a) breakpoints de linha `.asm` reinseridos com endereços de um mapa `.asm`↔endereço antigo
+  (srcmap em cache depois de recompilar) — um int3 no meio de uma instrução ou em dados dá exatamente
+  segfault que some ao reabrir; (b) sessão gdb/console_host anterior não encerrada segurando o executável ou
+  as DLLs; (c) ambiente (PATH/DLLs) do processo do servidor diferente do da outra IDE, com DLL errada
+  carregada (o evento `library` mostra de onde veio cada DLL). Regra de projeto para a C5/C6: todo estado
+  derivado do build (mapa, endereços, breakpoints resolvidos) é invalidado quando o executável muda.
+- **C8**: o gerador de projetos em C já nasce preparado para o modo "só C" (a C9 só liga a opção).
+
+## Depois da migração
+
+### C9 — Projetos só em C (sem NASM)
+
+Conferido em 2026-12-11 no 0.4.1: um projeto CMake só com `.c` compila com `asmdbg tools build` e depura bem
+quando aberto pelo executável (breakpoint em `.c`, pilha, passos, avaliar variável), mas abrir a pasta falha
+("nenhum fonte .asm encontrado", `frontend/units.py`) e o assistente Novo sempre gera um `.asm` e
+`LANGUAGES C ASM_NASM`. A fazer: projeto sem `.asm` é válido (lista vazia de unidades); opção "só C" no
+gerador e no assistente (asm / C + asm / só C; CLI e GUI SDL3); conferir os pontos que supõem `.asm`;
+testes (gerar, compilar, parar em breakpoint `.c`, abrir pasta só C). Limite: sem análise estática para C
+(as regras analisam o assembly). Esforço estimado: ~1 sessão.
+
+### FX — Visão de fluxo (pedido do usuário em 2026-12-15)
+
+Objetivo: uma tela no nível da de registradores para **acompanhar o fluxo da aplicação**. Não é um backtrace:
+é o caminho exato de código percorrido, interativo, mostrando os trechos acessados.
+
+- **FX1 — Fluxo gravado**: executar, pausar e voltar pelo caminho percorrido até ali: sequência de blocos
+  básicos/funções executados, com contagem de passagens, ida e volta pelo tempo, clique leva ao código, trechos
+  executados destacados no editor (e os não executados apagados). Lado DOS: o emulador já tem histórico de
+  instruções (base pronta). Lado x86-64: decisão técnica da fase — gdb `record` é lento demais para jogo;
+  alternativas: breakpoints por bloco básico rearmados, ou um depurador nativo próprio sobre a API de depuração
+  do Windows (viável quando o núcleo já for C). Medir o custo num jogo SDL real antes de escolher.
+- **FX2 — Fluxo simulado (sem executar)**: o usuário indica um ponto de partida (e opcionalmente um estado: valores
+  de variáveis/registradores, ou o estado capturado numa pausa real) e o asmdbg mostra o que aconteceria a partir
+  dali: caminhos possíveis, condições de cada desvio, o que é lido e escrito em cada símbolo. Reaproveita o
+  Program/CFG e o fluxo de valores da análise estática (interpretação abstrata/simbólica). Serve para achar
+  problemas de fluxo que nenhuma regra isolada pega.
+- **FX3 — Cenários e previsão**: erros que dependem de uma ação anterior e não acontecem sempre (sequências de
+  eventos: perder → reiniciar → lançar). Comparar fluxos (primeira partida × depois de reiniciar), apontar estado
+  que um caminho inicializa e outro não restaura, e avaliar se vira regra genérica (candidata: "variável escrita
+  na inicialização, lida depois, e não restaurada no caminho de reinício").
+
+Casos reais de teste para FX (Brick Smash vivo, somente leitura; não corrigir nada no Brick Smash, só entender
+a causa e usar como validação):
+
+1. **Bola sem velocidade depois de perder e reiniciar**: tudo parece normal, mas ao apertar espaço para lançar a
+   bola ela muda de estado e não se move. Na FX: gravar a primeira partida e a partida reiniciada, comparar os
+   fluxos até o lançamento e mostrar qual escrita da velocidade acontece na primeira e falta na segunda; na FX2,
+   simular a partir do reinício e mostrar a velocidade lida no lançamento. Critério: o asmdbg leva o usuário à
+   causa sem depurar à mão.
+2. **Erro aleatório ainda não entendido**: o Brick Smash às vezes falha sem padrão aparente. Investigar com
+   FX1/FX3 (gravações de execuções com e sem o erro, comparação de fluxos) e avaliar uma regra ou cenário que
+   preveja esse tipo de falha (ex.: depende de uma ação anterior, mas nem sempre).
 
 Decisões ainda abertas: ordem C2/C3 pode trocar se o usuário preferir começar pela análise; formato do
 índice da documentação (C7); manter ou não o pytest depois da C8 (testes em C ou harness Python só de dev).
@@ -1976,3 +2038,10 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Estimativa de migração do Python para C/C++ discutida com o usuário. Decisão: núcleo em C puro (C23),
   legível como código humano, código e comentários em inglês; plano C0–C8 em "Reescrita do núcleo em C".
 - Início marcado para terça-feira, 2026-12-15, pela C0 (guia de estilo para aprovação).
+
+### Sessão 20 — 2026-12-15 — planejamento: itens encaixados na migração para C
+- Pedido do usuário (a migração para C continua prioridade): projetos só em C viram a C9 (depois da C8);
+  visão de fluxo (gravado, simulado e cenários) vira FX1–FX3 depois da C9, com dois casos reais do Brick Smash
+  como teste (bola sem velocidade após reiniciar; erro aleatório); o bug "estado de erro preso até reabrir o
+  asmdbg" entra no início da C5, diagnosticado na versão Python antes da reescrita.
+- Nenhum código alterado. Próximo passo: C0 (guia de estilo `docs/ESTILO_C.md` para aprovação).
