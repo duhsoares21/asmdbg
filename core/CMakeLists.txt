@@ -14,8 +14,21 @@ add_compile_options(
     $<$<CONFIG:Debug>:-Werror>
 )
 
+# base: the building blocks every other part of the core uses (phase C1).
+add_library(asmdbg_base STATIC
+    base/arena.c
+    base/error.c
+    base/map.c
+    base/str.c
+    base/vec.c
+)
+target_include_directories(asmdbg_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
 add_executable(asmdbg-core main.c)
-target_include_directories(asmdbg-core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(asmdbg-core PRIVATE asmdbg_base)
 target_compile_definitions(asmdbg-core PRIVATE
     ASMDBG_CORE_VERSION="${PROJECT_VERSION}"
 )
+
+enable_testing()
+add_subdirectory(tests)
