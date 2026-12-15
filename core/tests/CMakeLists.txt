@@ -14,6 +14,13 @@ foreach(module IN LISTS DOS_MODULE_TESTS)
     target_link_libraries(test_${module} PRIVATE asmdbg_dos)
     add_test(NAME ${module} COMMAND test_${module})
 endforeach()
+set(NASM_MODULE_TESTS nasm_text nasm_registers nasm_expr)
+foreach(module IN LISTS NASM_MODULE_TESTS)
+    add_executable(test_${module} test_${module}.c)
+    target_link_libraries(test_${module} PRIVATE asmdbg_nasm)
+    add_test(NAME ${module} COMMAND test_${module})
+endforeach()
+
 target_compile_definitions(test_dos_machine PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(test_dos_session PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 

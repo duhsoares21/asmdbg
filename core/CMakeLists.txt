@@ -51,6 +51,14 @@ add_library(asmdbg_dos STATIC
 )
 target_link_libraries(asmdbg_dos PUBLIC asmdbg_base)
 
+# nasm: reading NASM sources as the assembler sees them (phase C3).
+add_library(asmdbg_nasm STATIC
+    nasm/expr.c
+    nasm/registers.c
+    nasm/text.c
+)
+target_link_libraries(asmdbg_nasm PUBLIC asmdbg_base)
+
 add_executable(asmdbg-core main.c)
 target_link_libraries(asmdbg-core PRIVATE asmdbg_base)
 target_compile_definitions(asmdbg-core PRIVATE
