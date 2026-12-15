@@ -18,6 +18,7 @@ the toolchain (asmdbg tools install).
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -306,6 +307,63 @@ def check_rules(tmp_path: Path, family: str, settings: dict, root: Path) -> None
                          ids=lambda v: v if isinstance(v, str) else "")
 def test_rules_match(tmp_path, family, name, settings, root):
     check_rules(tmp_path, family, settings, root)
+
+
+# ------------------------------------------------------------------ check
+
+
+def check_whole(tmp_path: Path, settings: dict, root: Path) -> None:
+    input_file = tmp_path / "check.json"
+    input_file.write_text(json.dumps({"settings": settings, "root": str(root), "nasm": NASM,
+                                      "keep_suppressed": True}), encoding="utf-8")
+    try:
+        findings = api.check(ProjectConfig.from_dict(settings, root), keep_suppressed=True)
+    except ValueError as exc:
+        result = subprocess.run([str(ANALYSIS_TOOL), "check", str(input_file)], capture_output=True)
+        assert result.returncode == 1 and result.stdout.startswith(b"error: "), str(exc)
+        return
+    expected = dumps([formats.to_dict(f) | {"suppressed": f.suppressed} for f in findings])
+    compare(expected, run_tool("check", str(input_file)))
+
+
+@pytest.mark.skipif(NASM is None, reason="nasm not installed")
+@pytest.mark.parametrize("name,settings,root", program_cases(),
+                         ids=lambda v: v if isinstance(v, str) else "")
+def test_check_matches(tmp_path, name, settings, root):
+    check_whole(tmp_path, settings, root)
+
+
+def test_check_rejects_bad_suppress(tmp_path):
+    root = REPO / "examples" / "crashdemo"
+    for suppress in ({"sem-dois-pontos": "STK001"}, {"*.asm:*": "XYZ999"}):
+        settings = {"sources": ["game.asm"], "suppress": suppress}
+        input_file = tmp_path / "check.json"
+        input_file.write_text(json.dumps({"settings": settings, "root": str(root), "nasm": NASM,
+                                          "keep_suppressed": False}), encoding="utf-8")
+        result = subprocess.run([str(ANALYSIS_TOOL), "check", str(input_file)], capture_output=True)
+        assert result.returncode == 1 and b"[suppress]" in result.stdout
+
+
+CORE = BUILD / "asmdbg-core.exe"
+
+
+@pytest.mark.skipif(NASM is None, reason="nasm not installed")
+@pytest.mark.parametrize("path,root", toml_files(), ids=lambda v: v.name if isinstance(v, Path) else "")
+def test_core_check_command_matches(tmp_path, path, root):
+    """asmdbg-core check prints the text report of asmdbg check and exits the same way."""
+    config = ProjectConfig.load(path, root=root)
+    findings = api.check(config)
+    env = dict(os.environ, PATH=str(Path(NASM).parent) + os.pathsep + os.environ["PATH"])
+    result = subprocess.run([str(CORE), "check", "--config", str(path), "--root", str(root)],
+                            capture_output=True, env=env)
+    assert result.returncode == (1 if findings else 0), result.stderr.decode("utf-8", "replace")
+    compare(formats.FORMATS["text"](findings), result.stdout.decode("utf-8").replace("\r\n", "\n"))
+    output = tmp_path / "report.json"
+    result = subprocess.run([str(CORE), "check", "--config", str(path), "--root", str(root),
+                             "--format", "json", "-o", str(output)], capture_output=True, env=env)
+    summary = formats.FORMATS["text"](findings).splitlines()[-1]
+    assert result.stdout.decode("utf-8").replace("\r\n", "\n") == summary + "\n"
+    assert len(json.loads(output.read_text(encoding="utf-8"))["findings"]) == len(findings)
 
 
 # ------------------------------------------------------------------ prototypes
