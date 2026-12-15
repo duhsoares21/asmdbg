@@ -18,12 +18,15 @@ add_compile_options(
 add_library(asmdbg_base STATIC
     base/arena.c
     base/error.c
+    base/file.c
     base/json.c
     base/map.c
+    base/process.c
     base/str.c
     base/toml.c
     base/value.c
     base/vec.c
+    base/win32.c
 )
 target_include_directories(asmdbg_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 

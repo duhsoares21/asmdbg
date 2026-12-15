@@ -1,0 +1,330 @@
+/*
+ * base/process.c — CreateProcessW, pipes and the command-line quoting rules of Windows.
+ *
+ * Windows passes a child one command-line string, not a list of arguments; the child's C
+ * runtime splits it again. So the arguments have to be joined with the quoting that the
+ * splitter undoes exactly, or a path with spaces or a trailing backslash arrives broken.
+ * append_quoted_argument implements those rules.
+ *
+ * process_run reads the child's two output pipes in turns instead of using a thread per
+ * pipe: it asks each pipe how much is waiting (PeekNamedPipe), reads that, and naps for a
+ * millisecond when both are empty. Reading both is necessary because a child that fills one
+ * pipe's buffer stops until somebody empties it; reading only stdout to the end while the
+ * child blocks writing stderr would hang both programs.
+ */
+#include "base/process.h"
+
+#include <windows.h>
+
+#include "base/win32.h"
+
+/*
+ * Quoting rules of the Microsoft C runtime ("Parsing C command-line arguments"): inside
+ * quotes, backslashes are literal unless they come before a quote; there, 2n backslashes
+ * become n, and 2n+1 backslashes followed by a quote become n backslashes and a literal
+ * quote. So each run of backslashes is doubled when a quote, or the closing quote, follows.
+ */
+static void append_quoted_argument(StrBuilder *command_line, Str argument) {
+    bool needs_quotes = argument.length == 0;
+    for (size_t i = 0; i < argument.length; i++) {
+        char c = argument.data[i];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '"') {
+            needs_quotes = true;
+        }
+    }
+    if (!needs_quotes) {
+        str_builder_append(command_line, argument);
+        return;
+    }
+
+    str_builder_append_char(command_line, '"');
+    size_t backslashes = 0;
+    for (size_t i = 0; i < argument.length; i++) {
+        char c = argument.data[i];
+        if (c == '\\') {
+            backslashes++;
+            continue;
+        }
+        size_t copies = c == '"' ? backslashes * 2 + 1 : backslashes;
+        for (size_t j = 0; j < copies; j++) {
+            str_builder_append_char(command_line, '\\');
+        }
+        str_builder_append_char(command_line, c);
+        backslashes = 0;
+    }
+    for (size_t j = 0; j < backslashes * 2; j++) {
+        str_builder_append_char(command_line, '\\');
+    }
+    str_builder_append_char(command_line, '"');
+}
+
+static wchar_t *build_command_line(Arena *arena, const ProcessCommand *command) {
+    StrBuilder command_line;
+    str_builder_init(&command_line, arena);
+    append_quoted_argument(&command_line, command->program);
+    for (size_t i = 0; i < command->argument_count; i++) {
+        str_builder_append_char(&command_line, ' ');
+        append_quoted_argument(&command_line, command->arguments[i]);
+    }
+    return win32_wide_from_str(arena, str_builder_result(&command_line));
+}
+
+/* The environment block CreateProcessW expects: "NAME=value\0" entries, then one more '\0'. */
+static wchar_t *build_environment(Arena *arena, const ProcessCommand *command) {
+    if (command->environment == nullptr) {
+        return nullptr;
+    }
+    StrBuilder block;
+    str_builder_init(&block, arena);
+    for (size_t i = 0; i < command->environment_count; i++) {
+        str_builder_append(&block, command->environment[i]);
+        str_builder_append_char(&block, '\0');
+    }
+    str_builder_append_char(&block, '\0');
+
+    /* The '\0' separators survive because win32_wide_from_str converts by length, not up
+       to the first '\0'. */
+    return win32_wide_from_str(arena, str_builder_result(&block));
+}
+
+/* Starts the child with the three given handles as its standard streams. The handles must
+   be inheritable; the caller closes its copies of the child's ends afterwards. */
+static bool spawn(const ProcessCommand *command, HANDLE standard_input, HANDLE standard_output,
+                  HANDLE standard_error, PROCESS_INFORMATION *started, Error *error) {
+    Arena scratch;
+    arena_init(&scratch, 16 * 1024);
+
+    STARTUPINFOW startup = {
+        .cb = sizeof startup,
+        .dwFlags = STARTF_USESTDHANDLES,
+        .hStdInput = standard_input,
+        .hStdOutput = standard_output,
+        .hStdError = standard_error,
+    };
+    wchar_t *working_directory = command->working_directory.length > 0
+                                     ? win32_wide_from_str(&scratch, command->working_directory)
+                                     : nullptr;
+    bool created = CreateProcessW(nullptr, build_command_line(&scratch, command), nullptr,
+                                  nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                                  build_environment(&scratch, command), working_directory,
+                                  &startup, started);
+    if (!created) {
+        win32_error_from_last(error, "starting %.*s", STR_PRINT(command->program));
+    }
+    arena_free(&scratch);
+    if (!created) {
+        return false;
+    }
+
+    CloseHandle(started->hThread);
+    return true;
+}
+
+/* A pipe whose child end can be inherited and whose end kept by asmdbg cannot, so the
+   child does not hold our end open and we see end-of-file when it exits. */
+static bool create_pipe(HANDLE *parent_end, HANDLE *child_end, bool child_reads, Error *error) {
+    SECURITY_ATTRIBUTES inheritable = { .nLength = sizeof inheritable, .bInheritHandle = TRUE };
+    HANDLE read_end;
+    HANDLE write_end;
+    if (!CreatePipe(&read_end, &write_end, &inheritable, 0)) {
+        win32_error_from_last(error, "creating a pipe");
+        return false;
+    }
+    *parent_end = child_reads ? write_end : read_end;
+    *child_end = child_reads ? read_end : write_end;
+    SetHandleInformation(*parent_end, HANDLE_FLAG_INHERIT, 0);
+    return true;
+}
+
+static HANDLE open_null_device(void) {
+    SECURITY_ATTRIBUTES inheritable = { .nLength = sizeof inheritable, .bInheritHandle = TRUE };
+    return CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable,
+                       OPEN_EXISTING, 0, nullptr);
+}
+
+/* Moves whatever is waiting in the pipe into the builder. Returns false once the pipe is
+   closed on the other side and empty. */
+static bool drain_pipe(HANDLE pipe, StrBuilder *collected, bool *read_something) {
+    DWORD available = 0;
+    if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr)) {
+        return false;  /* ERROR_BROKEN_PIPE: the child closed its end */
+    }
+    while (available > 0) {
+        char buffer[4096];
+        DWORD wanted = available < sizeof buffer ? available : sizeof buffer;
+        DWORD bytes_read = 0;
+        if (!ReadFile(pipe, buffer, wanted, &bytes_read, nullptr) || bytes_read == 0) {
+            return false;
+        }
+        str_builder_append(collected, (Str){ buffer, bytes_read });
+        available -= bytes_read;
+        *read_something = true;
+    }
+    return true;
+}
+
+static void close_handles(HANDLE *handles, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        if (handles[i] != nullptr && handles[i] != INVALID_HANDLE_VALUE) {
+            CloseHandle(handles[i]);
+        }
+    }
+}
+
+/* With timeout 0 there is no deadline: waiting is unlimited. */
+static DWORD milliseconds_until(ULONGLONG deadline, uint32_t timeout_ms) {
+    if (timeout_ms == 0) {
+        return INFINITE;
+    }
+    ULONGLONG now = GetTickCount64();
+    return now < deadline ? (DWORD)(deadline - now) : 0;
+}
+
+/* Collects both streams until the child closes them, then waits for it to exit. Returns
+   false if the deadline passes first. */
+static bool collect_until_exit(HANDLE process, HANDLE stdout_read, HANDLE stderr_read,
+                               StrBuilder *collected_output, StrBuilder *collected_error,
+                               uint32_t timeout_ms) {
+    ULONGLONG deadline = GetTickCount64() + timeout_ms;
+    bool output_open = true;
+    bool error_open = true;
+    while (output_open || error_open) {
+        bool read_something = false;
+        if (output_open) {
+            output_open = drain_pipe(stdout_read, collected_output, &read_something);
+        }
+        if (error_open) {
+            error_open = drain_pipe(stderr_read, collected_error, &read_something);
+        }
+        if (milliseconds_until(deadline, timeout_ms) == 0) {
+            return false;
+        }
+        if (!read_something) {
+            Sleep(1);
+        }
+    }
+    return WaitForSingleObject(process, milliseconds_until(deadline, timeout_ms)) == WAIT_OBJECT_0;
+}
+
+bool process_run(Arena *arena, const ProcessCommand *command, ProcessOutput *output,
+                 Error *error) {
+    HANDLE stdout_read = nullptr;
+    HANDLE stdout_write = nullptr;
+    HANDLE stderr_read = nullptr;
+    HANDLE stderr_write = nullptr;
+    HANDLE null_input = open_null_device();
+    PROCESS_INFORMATION started = {};
+
+    bool ok = create_pipe(&stdout_read, &stdout_write, false, error) &&
+              create_pipe(&stderr_read, &stderr_write, false, error) &&
+              spawn(command, null_input, stdout_write, stderr_write, &started, error);
+
+    /* The child has its own copies now; ours would keep the pipes from ever closing. */
+    HANDLE child_ends[] = { null_input, stdout_write, stderr_write };
+    close_handles(child_ends, 3);
+    if (!ok) {
+        HANDLE parent_ends[] = { stdout_read, stderr_read };
+        close_handles(parent_ends, 2);
+        return false;
+    }
+
+    StrBuilder collected_output;
+    StrBuilder collected_error;
+    str_builder_init(&collected_output, arena);
+    str_builder_init(&collected_error, arena);
+    bool finished = collect_until_exit(started.hProcess, stdout_read, stderr_read,
+                                       &collected_output, &collected_error, command->timeout_ms);
+    DWORD exit_code = 0;
+    if (finished) {
+        GetExitCodeProcess(started.hProcess, &exit_code);
+    } else {
+        TerminateProcess(started.hProcess, 1);
+        error_set(error, "%.*s did not finish within %u ms", STR_PRINT(command->program),
+                  command->timeout_ms);
+    }
+    HANDLE remaining_handles[] = { stdout_read, stderr_read, started.hProcess };
+    close_handles(remaining_handles, 3);
+    if (!finished) {
+        return false;
+    }
+
+    *output = (ProcessOutput){
+        .standard_output = str_builder_result(&collected_output),
+        .standard_error = str_builder_result(&collected_error),
+        .exit_code = (int)exit_code,
+    };
+    return true;
+}
+
+bool process_start(const ProcessCommand *command, Process *process, Error *error) {
+    HANDLE input_write = nullptr;
+    HANDLE input_read = nullptr;
+    HANDLE output_read = nullptr;
+    HANDLE output_write = nullptr;
+    PROCESS_INFORMATION started = {};
+
+    bool ok = create_pipe(&input_write, &input_read, true, error) &&
+              create_pipe(&output_read, &output_write, false, error) &&
+              spawn(command, input_read, output_write, output_write, &started, error);
+
+    HANDLE child_ends[] = { input_read, output_write };
+    close_handles(child_ends, 2);
+    if (!ok) {
+        HANDLE parent_ends[] = { input_write, output_read };
+        close_handles(parent_ends, 2);
+        return false;
+    }
+
+    *process = (Process){ .process = started.hProcess, .input = input_write, .output = output_read };
+    return true;
+}
+
+bool process_write(Process *process, Str text, Error *error) {
+    size_t written = 0;
+    while (written < text.length) {
+        DWORD chunk = 0;
+        if (!WriteFile(process->input, text.data + written, (DWORD)(text.length - written),
+                       &chunk, nullptr)) {
+            win32_error_from_last(error, "writing to the program");
+            return false;
+        }
+        written += chunk;
+    }
+    return true;
+}
+
+bool process_read(Process *process, char *buffer, size_t capacity, size_t *bytes_read,
+                  Error *error) {
+    DWORD count = 0;
+    if (!ReadFile(process->output, buffer, (DWORD)capacity, &count, nullptr)) {
+        if (GetLastError() == ERROR_BROKEN_PIPE) {
+            *bytes_read = 0;
+            return true;
+        }
+        win32_error_from_last(error, "reading from the program");
+        return false;
+    }
+    *bytes_read = count;
+    return true;
+}
+
+bool process_wait(Process *process, int *exit_code, Error *error) {
+    DWORD code = 0;
+    if (WaitForSingleObject(process->process, INFINITE) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(process->process, &code)) {
+        win32_error_from_last(error, "waiting for the program");
+        return false;
+    }
+    *exit_code = (int)code;
+    return true;
+}
+
+void process_kill(Process *process) {
+    TerminateProcess(process->process, 1);
+}
+
+void process_close(Process *process) {
+    HANDLE handles[] = { process->input, process->output, process->process };
+    close_handles(handles, 3);
+    *process = (Process){};
+}
