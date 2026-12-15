@@ -26,3 +26,6 @@ target_compile_definitions(test_process PRIVATE PROCESS_CHILD="$<TARGET_FILE:pro
 add_executable(value_tool value_tool.c)
 target_link_libraries(value_tool PRIVATE asmdbg_base)
 
+# Used by tests/test_core_dos_cpu.py to compare the C CPU with the Python one.
+add_executable(dos_cpu_tool dos_cpu_tool.c)
+target_link_libraries(dos_cpu_tool PRIVATE asmdbg_dos)
