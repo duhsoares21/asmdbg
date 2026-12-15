@@ -7,6 +7,13 @@ foreach(module IN LISTS MODULE_TESTS)
     add_test(NAME ${module} COMMAND test_${module})
 endforeach()
 
+set(DOS_MODULE_TESTS dos_alu)
+foreach(module IN LISTS DOS_MODULE_TESTS)
+    add_executable(test_${module} test_${module}.c)
+    target_link_libraries(test_${module} PRIVATE asmdbg_dos)
+    add_test(NAME ${module} COMMAND test_${module})
+endforeach()
+
 target_compile_definitions(test_file PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 
 # The program test_process starts to check arguments, streams and exit codes.
@@ -18,3 +25,4 @@ target_compile_definitions(test_process PRIVATE PROCESS_CHILD="$<TARGET_FILE:pro
 # Used by tests/test_core_base.py to compare JSON and TOML handling with Python's.
 add_executable(value_tool value_tool.c)
 target_link_libraries(value_tool PRIVATE asmdbg_base)
+
