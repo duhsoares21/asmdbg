@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.69 (2026-12-15)
+Versão do documento: 1.70 (2026-12-15)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -436,7 +436,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C1 | Base, módulo-amostra que define a "voz" do código: arena, string, vetor, tabela hash, arquivos, processos/pipes, JSON, TOML | Concluída e aprovada (2026-12-15) |
 | C2 | Emulador DOS: CPU 8086/186/386, máquina (BIOS/DOS), disassembler, linker OMF, mapa de linhas, sessão; testes diferenciais + oráculo | Concluída e aprovada (2026-12-15); o que dependia do parser (linhas do mapa, tamanho dos símbolos) foi feito na C3 (`dos/program`) |
 | C3 | Leitura do NASM: unidades, varredura de diretivas, `nasm -E` + `%line`, expressões, parser, tabela de símbolos | Concluída e aprovada (2026-12-15) |
-| C4 | Análise estática: Program/CFG, pilha, valores/ABI, liveness, fluxo, memória, recursos, higiene, seções, DOS; catálogo e relatórios (texto/JSON/SARIF); corpus idêntico | Planejada |
+| C4 | Análise estática: Program/CFG, pilha, valores/ABI, liveness, fluxo, memória, recursos, higiene, seções, DOS; catálogo e relatórios (texto/JSON/SARIF); corpus idêntico | Concluída (2026-12-15), aguardando leitura |
 | C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Planejada |
 | C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Planejada |
 | C7 | Documentação offline: download (WinHTTP + BCrypt), zip (inflate próprio), importadores, índice de busca | Planejada |
@@ -2257,3 +2257,71 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Próximo passo: o usuário lê e aprova a C3 (e a C2, ainda aguardando); depois a C4 (análise estática).
 - **Aprovação (2026-12-15)**: o usuário leu e aprovou a C2 e a C3, incluindo a emenda do guia (`dos` inclui
   `nasm`) e a decisão de manter a leitura da listagem igual à do Python. Próxima fase: C4.
+
+### Sessão 24 — 2026-12-15 — C4 (análise estática em C)
+- Pedido do usuário: "Pode avançar para a C4". C4 inteira feita antes da leitura, roteiro único no fim.
+- **Base**: `glob` (padrões `*`, `?`, `[...]`, com e sem caixa), `file_list_folder`, `file_relative_path`
+  (o `os.path.relpath`) e, no fim, os testes de caractere que estavam repetidos em quatro módulos:
+  `str_is_space`, `str_is_word_char`, `str_is_word_boundary`, `str_lower`/`str_upper`.
+- **C4a–C4c** fundação: `analysis/catalog` (as regras, iguais ao catálogo Python), `finding` (lista com a
+  chave de duplicata e `finding_sort` estável), `regset` (48 famílias num `uint64`), `abi`, `project`
+  (o `asmdbg.toml` inteiro, `.asmdbg/` incluído), `suppress`, `report` (texto/JSON/SARIF) e
+  `prototypes` (leitor de C dos `c_sources` e headers, sem regex).
+- **C4d** `mnemonics`, `effects` (leitura/escrita de registradores), `access` (largura e escrita de
+  memória, alinhamento SIMD) e `program` (unidades, funções, alvos, donos, `program_finding`).
+- **C4e** `stack` (STK001–008, MEM008), `flow` (FLAGS001/002, ABI003) e `cfg` (CFG001–004).
+- **C4f** `values` (ABI001/002/004, PRT001–004, RET001) e `liveness` (REG001).
+- **C4g** `memory` (MEM001–011, DIV001) e `resources` (RES001/002).
+- **C4h** `hygiene` (HYG001–009), `includes` (INC001/002, separado da higiene por ser outro conceito; a
+  higiene o chama na mesma ordem do Python), `sections` (SEC001/002, BLD001 montando com as flags do build)
+  e `dos` (DOS001–006).
+- **C4i** `check` (as famílias na ordem do `api.check`, `[suppress]`, ordenação; caminho DOS só com DOS,
+  higiene e BLD001) e o comando `asmdbg-core check [--config] [--root] [--format text|json|sarif] [-o]`,
+  com os mesmos códigos de saída (0/1/2). O NASM do toolchain do asmdbg fica para a C8; até lá vale o do
+  projeto ou o do PATH.
+- Testes: `core/tests/analysis_tool.c` (catálogo, projeto, programa, protótipos, cada família de regras,
+  análise inteira) e o diferencial `tests/test_core_analysis.py`: cada família nos 119 casos (variantes do
+  corpus, exemplos, Brick Smash fixture e o vivo, só leitura), a análise inteira com os suprimidos (564
+  achados, 296 suprimidos), `[suppress]` inválido, protótipos (corpus, Brick Smash com headers do SDL,
+  cantos), relatórios, e o `asmdbg-core check` contra o `asmdbg check`. Testes C novos:
+  `test_analysis_project.c`, `test_analysis_prototypes.c`. CTest 30/30 em Debug e Release, sem aviso.
+  Suíte pytest inteira: 3568 passaram, 40 pulados.
+- Correção no Python: os locais relacionados do BLD001 (queda do NASM com `-F cv8`) vinham da iteração de
+  um `set` e mudavam de ordem com a semente de hash; agora seguem o nome da seção, a ordem da mensagem.
+- Bugs achados no C pelos diferenciais e corrigidos: pilha de trabalho dos valores lida depois de diminuir
+  a contagem; junção de `defs` dos valores; ramo de PRT003 duplicado.
+- Diferenças deliberadas em relação ao Python:
+  - `relpath` entre drives diferentes devolve o caminho absoluto (o Python lançava ValueError);
+  - erros de tipo no `asmdbg.toml` são acusados na leitura; argumentos não-string do `run.toml` são pulados;
+  - protótipos e fontes C lidos como bytes; byte ≥ 0x80 conta como letra nas buscas de palavra inteira
+    (o Python decodificava com `errors="replace"`);
+  - valores seguem saltos para labels só dentro da mesma unidade;
+  - RES001 com várias criações no mesmo mau uso: na ordem dos statements (o Python, na ordem de um
+    `frozenset`);
+  - BLD001: falha ao iniciar o NASM é tratada como o tempo esgotado (o Python lançava exceção);
+  - `asmdbg-core check -o` grava com `\n` (o Python, `\r\n` no Windows); a versão no JSON/SARIF é a do
+    núcleo C.
+- Arquivos acima de ~800 linhas, cada um um conceito só, com seções: `values` (1526), `dos` (~1260),
+  `stack` (1011), `prototypes` (~920), `memory` (915), `hygiene` (~810).
+- Roteiro de leitura da C4 inteira (cada módulo é `.h` → `.c`):
+  1. base: `base/glob`, `file_relative_path` e `file_list_folder` em `base/file`, os testes de caractere
+     em `base/str`;
+  2. `analysis/catalog` → `finding` → `regset` → `abi` (os tipos que todo o resto usa);
+  3. `analysis/project` (o `asmdbg.toml` → `Project`) e `analysis/suppress`;
+  4. `analysis/report` (texto, JSON, SARIF);
+  5. `analysis/prototypes` (tokens → declarações → typedefs → a busca nos headers);
+  6. as folhas das regras: `mnemonics`, `effects`, `access`;
+  7. `analysis/program.h` (Function, Target, ProgramUnit) → `program.c`: `program_init` (funções, alvos,
+     donos), depois `program_target`, `program_owner`, `program_finding`;
+  8. `analysis/stack` (contextos por entrada, cadeias do STK001, STK002 agrupado, shadow space);
+  9. `analysis/flow` (`flow_successors` e as três regras) e `analysis/cfg`;
+  10. `analysis/values` (o maior: `Val`/`RegState`, ponto fixo por função e entre funções, evidências,
+      regras, RET001);
+  11. `analysis/liveness`;
+  12. `analysis/memory` e `analysis/resources`;
+  13. `analysis/hygiene`, `analysis/includes` e `analysis/sections`;
+  14. `analysis/dos` (valores de 16 bits, AH, pilha, a caminhada);
+  15. `analysis/check` e `main.c` (o comando);
+  16. testes: `test_analysis_project.c`, `test_analysis_prototypes.c`, `analysis_tool.c` e o diferencial
+      `tests/test_core_analysis.py`.
+- Próximo passo: o usuário lê e aprova a C4; depois a C5 (gdb/MI).
