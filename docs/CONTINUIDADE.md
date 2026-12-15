@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.66 (2026-12-15)
+Versão do documento: 1.67 (2026-12-15)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -434,7 +434,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 |---|---|---|
 | C0 | `docs/ESTILO_C.md` (guia de estilo) + estrutura de pastas e build (CMake + GCC do toolchain) | Concluída e aprovada (2026-12-15) |
 | C1 | Base, módulo-amostra que define a "voz" do código: arena, string, vetor, tabela hash, arquivos, processos/pipes, JSON, TOML | Concluída e aprovada (2026-12-15) |
-| C2 | Emulador DOS: CPU 8086/186/386, máquina (BIOS/DOS), disassembler, linker OMF, mapa de linhas, sessão; testes diferenciais + oráculo | Em andamento: C2a (ULA + CPU) feita (2026-12-15); C2b–C2f a seguir |
+| C2 | Emulador DOS: CPU 8086/186/386, máquina (BIOS/DOS), disassembler, linker OMF, mapa de linhas, sessão; testes diferenciais + oráculo | Concluída (2026-12-15), aguardando leitura; o que depende do parser (linhas do mapa, tamanho dos símbolos) fica para a C3 |
 | C3 | Leitura do NASM: unidades, varredura de diretivas, `nasm -E` + `%line`, expressões, parser, tabela de símbolos | Planejada |
 | C4 | Análise estática: Program/CFG, pilha, valores/ABI, liveness, fluxo, memória, recursos, higiene, seções, DOS; catálogo e relatórios (texto/JSON/SARIF); corpus idêntico | Planejada |
 | C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Planejada |
@@ -2127,3 +2127,59 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   interrupções, multiplicação/divisão, strings (`string_instruction`), grupos, mapa 0Fh, `execute` e por
   fim `dos_cpu_step` → `tests/test_dos_cpu.c` (como se dirige a CPU) → `tests/test_core_dos_cpu.py`.
 - Próximo passo: C2b (disassembler), salvo se o usuário quiser ler a C2a antes.
+
+### Sessão 22 (cont.) — 2026-12-15 — C2b–C2f (emulador DOS em C completo)
+- Pedido do usuário: concluir a C2 inteira antes de qualquer leitura, com um roteiro único no fim.
+- **C2b** `dos/disasm`: o disassembler do `disasm.py`, kind (call/int/ret/jmp/jcc/loop/string) incluso.
+- **Base**: `base/thread` (Mutex/Condition sobre SRWLOCK, Thread sem malloc), `base/clock` (relógio,
+  sono, hora local) e, em `base/file`, arquivos abertos (`FileHandle`: abrir, ler, gravar, posicionar,
+  truncar, apagar) e `file_full_path` (o `resolve()` dos breakpoints `arquivo:linha`).
+- **C2c** máquina: folhas `dos/cp437`, `dos/mz`, `dos/font` (fontes OEM do Windows como ROM do VGA),
+  `dos/devices` (PIT, PIC, controlador de teclado, porta 61h, DAC), `dos/history` (anel de entradas +
+  diário circular de registros de tamanho variável); `dos/machine` (carga, laço, IRQs, teclado entre
+  threads, relógio virtual, breakpoints/watchpoints/breakpoints de INT, desfazer), `dos/bios` (INT 10h/15h/
+  16h/1Ah, IRQ0/IRQ1) e `dos/kernel` (INT 21h). Um tratador que não termina grava o motivo em
+  `machine->halt` e devolve false até o run (o lugar das exceções do Python). Diferencial
+  `tests/test_core_dos_machine.py` (37 cenários; CRC do megabyte de memória e da paleta).
+- **C2d** `dos/omf` (linker OMF → MZ, `.map`, `--info`) + montagem e resumo do cabeçalho em `dos/mz`.
+  Diferencial `tests/test_core_dos_omf.py` (13 cenários; `.EXE` e `.map` byte a byte, erros, resumos).
+- **C2e** `dos/srcmap`: listagem e `[map all]` do NASM, índice endereço ↔ linha, layout de .COM (map) e
+  .EXE (link). Escolher quais linhas são instruções e onde ficam labels sem offset precisa do parser:
+  fica para a C3 (quem chama acrescenta as linhas). Diferencial `tests/test_core_dos_srcmap.py`.
+- **C2f** `dos/session`: a sessão inteira (paradas com os motivos do gdb, passos por instrução e linha,
+  finish, breakpoints, watchpoints, INT, voltar no tempo, histórico, pilha, registradores, expressões,
+  desmontagem, explicação). O tamanho dos símbolos de dados vem por callback (C3). Diferencial
+  `tests/test_core_dos_session.py` (um .COM e um .EXE, cada linha impressa idêntica).
+- Testes C por módulo: dos_devices, dos_cp437, dos_history, dos_mz, dos_font, dos_machine, dos_omf,
+  dos_srcmap, dos_session (sem NASM). CTest 21/21 em Debug e Release, sem aviso; pytest do núcleo + DOS
+  170/170.
+- Diferenças deliberadas em relação ao Python (só em entradas inválidas): objeto OMF truncado, índice
+  inválido ou dados fora do segmento viram mensagem de erro (o Python soltava exceção); endereços de
+  watch/breakpoint negativos ou acima de 1 MiB são recusados; o watch guarda no máximo 256 bytes do valor
+  antigo; nomes OMF em Latin-1 têm maiúsculas para ASCII e À–Þ, mas ß/µ/ÿ ficam como estão.
+- Bug achado e corrigido no C durante os testes: quando uma instrução sozinha não cabia no diário, o
+  histórico inteiro era descartado; agora só a entrada dela.
+- Achado no Python, **não corrigido** (o C repete, para ficar idêntico): a regex da listagem
+  (`gdb/srcmap.py`) exige espaço depois dos dados, e as linhas de continuação (sem texto do fonte) não
+  casam; uma linha que ocupa mais de uma linha da listagem fica com o tamanho só da primeira (9 bytes).
+  Afeta dados longos e instruções de 386 com mais de 9 bytes. Decidir na C3.
+- Roteiro de leitura da C2 inteira (mais curto primeiro, cada módulo é `.h` → `.c`):
+  1. base: `thread`, `clock`, a parte de arquivos abertos de `file` e `file_full_path`;
+  2. C2a: `dos/alu` → `dos/cpu` (roteiro da sessão 22 acima);
+  3. `dos/disasm` (tabelas no topo, `decode_modrm`, depois `dos_disasm_decode`);
+  4. folhas: `dos/cp437`, `dos/mz`, `dos/font`;
+  5. `dos/devices` (PIT pela contagem no tempo virtual; PIC; teclado; DAC);
+  6. `dos/history` (comentário do topo: anel + diário; `dos_history_record`, percorrer para trás);
+  7. `dos/machine.h` (layout, `DosMachine`, API e a seção de serviços dos tratadores) → `dos/machine.c`
+     pelas seções: registros do histórico e desfazer, watchpoints, teclado, relógio e velocidade, portas,
+     interrupções nativas e o stub, IRQs, `init_bios`, carga (`setup_psp`, `load_com`, `load_exe`), laço
+     (`run_loop`, `dos_machine_run`), API de depuração;
+  8. `dos/bios.c` (`int10` e funções) → `dos/kernel.c` (INT 21h: console, linha, arquivos, blocos);
+  9. `dos/omf.h` (regras de ligação no topo) → `dos/omf.c`: leitura dos registros, `dos_omf_describe`,
+     depois `dos_omf_link` e as etapas na ordem em que ele as chama, e o `.map`;
+  10. `dos/srcmap`;
+  11. `dos/session.h` (mapa das paradas no topo) → `dos/session.c`: saída e descarregador, paradas
+      (`stop_from`, `watch_info`), `run` e os passos, breakpoints, watchpoints, voltar no tempo, estado,
+      pilha, `dos_session_explain`;
+  12. testes: `test_dos_machine.c`, `test_dos_session.c` e um diferencial (`test_core_dos_session.py`).
+- Próximo passo: o usuário lê e aprova a C2; depois a C3 (leitura do NASM).
