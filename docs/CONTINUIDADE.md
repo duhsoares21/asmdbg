@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.70 (2026-12-15)
+Versão do documento: 1.71 (2026-12-15)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -436,7 +436,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C1 | Base, módulo-amostra que define a "voz" do código: arena, string, vetor, tabela hash, arquivos, processos/pipes, JSON, TOML | Concluída e aprovada (2026-12-15) |
 | C2 | Emulador DOS: CPU 8086/186/386, máquina (BIOS/DOS), disassembler, linker OMF, mapa de linhas, sessão; testes diferenciais + oráculo | Concluída e aprovada (2026-12-15); o que dependia do parser (linhas do mapa, tamanho dos símbolos) foi feito na C3 (`dos/program`) |
 | C3 | Leitura do NASM: unidades, varredura de diretivas, `nasm -E` + `%line`, expressões, parser, tabela de símbolos | Concluída e aprovada (2026-12-15) |
-| C4 | Análise estática: Program/CFG, pilha, valores/ABI, liveness, fluxo, memória, recursos, higiene, seções, DOS; catálogo e relatórios (texto/JSON/SARIF); corpus idêntico | Concluída (2026-12-15), aguardando leitura |
+| C4 | Análise estática: Program/CFG, pilha, valores/ABI, liveness, fluxo, memória, recursos, higiene, seções, DOS; catálogo e relatórios (texto/JSON/SARIF); corpus idêntico | Concluída e aprovada (2026-12-15) |
 | C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Planejada |
 | C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Planejada |
 | C7 | Documentação offline: download (WinHTTP + BCrypt), zip (inflate próprio), importadores, índice de busca | Planejada |
@@ -2325,3 +2325,7 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   16. testes: `test_analysis_project.c`, `test_analysis_prototypes.c`, `analysis_tool.c` e o diferencial
       `tests/test_core_analysis.py`.
 - Próximo passo: o usuário lê e aprova a C4; depois a C5 (gdb/MI).
+- Aprovação (mesma data): o usuário aprovou a C4. Antes de publicar, os casos do projeto de referência
+  saíram de `test_core_nasm.py`/`test_core_analysis.py` (que vão para a cópia pública) para o
+  `tests/test_bricksmash_core.py` (só local, 34 testes). Cópia pública de C0–C4 enviada ao `main`
+  (4721d15). Próximo passo: C5 (gdb/MI).
