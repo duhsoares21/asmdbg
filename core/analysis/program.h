@@ -34,6 +34,7 @@ typedef enum : uint8_t {
 } FunctionReason;
 
 typedef struct {
+    size_t index;               /* in Program.functions: rules keep arrays by function */
     size_t unit;
     Str name;
     size_t label;               /* the statement of its label */
@@ -121,6 +122,11 @@ size_t program_defined_in(const Program *program, size_t unit, Str name);
 
 /* Whether some unit of the project defines `name`. */
 bool program_is_internal(const Program *program, Str name);
+
+/* The integer value of an expression of `unit` (numbers, equ, struc fields); false when it
+   is not known or is an address. */
+bool program_constant(const Program *program, size_t unit, const NasmExpr *expr,
+                      int64_t *value);
 
 /* The name a call or jump goes to directly (its operand is a symbol); empty otherwise. */
 Str program_branch_symbol(const NasmOperation *instruction);

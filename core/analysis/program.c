@@ -156,6 +156,25 @@ bool program_is_internal(const Program *program, Str name) {
     return false;
 }
 
+bool program_constant(const Program *program, size_t unit, const NasmExpr *expr,
+                      int64_t *value) {
+    if (expr == nullptr || expr->root == nullptr) {
+        return false;
+    }
+    NasmEvalContext context = {
+        .lookup = nasm_symbol_lookup,
+        .context = (void *)program_unit(program, unit)->table,
+    };
+    NasmValue result;
+    Error error;
+    if (nasm_expr_evaluate(expr->root, &context, &result, &error) != NASM_EVAL_OK
+        || result.is_address) {
+        return false;
+    }
+    *value = result.number;
+    return true;
+}
+
 Str program_branch_symbol(const NasmOperation *instruction) {
     if (instruction->operand_count == 0) {
         return (Str){ 0 };
@@ -185,6 +204,7 @@ static void add_reason(Program *program, size_t unit, Str name, FunctionReason r
     Function *function = map_get(&program->function_index, key);
     if (function == nullptr) {
         function = arena_alloc(program->arena, sizeof(Function));
+        function->index = program->functions.count;
         function->unit = unit;
         function->name = name;
         map_put(&program->function_index, key, function);

@@ -7,6 +7,7 @@ Python objects, and the two must be identical:
   configuration, and settings that exercise patterns, the .asmdbg/ files and the errors);
 - program: the functions found, and for every code statement its owner, neighbors, call or
   jump target, register effects and memory accesses (corpus, examples, Brick Smash);
+- rules: the findings of each family of rules, in the order the analysis found them;
 - prototypes: the C prototypes read from c_sources and the headers (corpus cases, the Brick
   Smash wrapper with the SDL headers, and C written to exercise the reader's corners);
 - report: the text, JSON and SARIF reports of the corpus findings.
@@ -27,6 +28,7 @@ from asmdbg.catalog import RULES
 from asmdbg.analysis.memory import access_width, simd_alignment, writes_memory
 from asmdbg.analysis.program import Program
 from asmdbg.analysis.regs import effects
+from asmdbg.analysis.stack import check_stack
 from asmdbg.frontend.parser import Instruction, Mem
 from asmdbg.toolchain import resolve
 from asmdbg.config import ProjectConfig
@@ -269,6 +271,28 @@ def program_cases() -> list[tuple[str, dict, Path]]:
                          ids=lambda v: v if isinstance(v, str) else "")
 def test_program_matches(tmp_path, name, settings, root):
     check_program(tmp_path, settings, root)
+
+
+# ------------------------------------------------------------------ rules
+
+FAMILIES = {"stack": check_stack}
+
+
+def check_rules(tmp_path: Path, family: str, settings: dict, root: Path) -> None:
+    input_file = tmp_path / "rules.json"
+    input_file.write_text(json.dumps({"settings": settings, "root": str(root), "nasm": NASM}),
+                          encoding="utf-8")
+    findings = FAMILIES[family](Program(ProjectConfig.from_dict(settings, root)))
+    expected = dumps([formats.to_dict(f) for f in findings])
+    compare(expected, run_tool("rules", family, str(input_file)))
+
+
+@pytest.mark.skipif(NASM is None, reason="nasm not installed")
+@pytest.mark.parametrize("family", sorted(FAMILIES))
+@pytest.mark.parametrize("name,settings,root", program_cases(),
+                         ids=lambda v: v if isinstance(v, str) else "")
+def test_rules_match(tmp_path, family, name, settings, root):
+    check_rules(tmp_path, family, settings, root)
 
 
 # ------------------------------------------------------------------ prototypes

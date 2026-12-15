@@ -82,6 +82,7 @@ add_library(asmdbg_analysis STATIC
     analysis/prototypes.c
     analysis/regset.c
     analysis/report.c
+    analysis/stack.c
     analysis/suppress.c
 )
 target_link_libraries(asmdbg_analysis PUBLIC asmdbg_nasm asmdbg_base)
