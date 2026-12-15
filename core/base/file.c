@@ -197,3 +197,53 @@ bool file_delete(Str path, FileProblem *problem) {
     arena_free(&scratch);
     return ok;
 }
+
+/* ------------------------------------------------------------------ temporary folders */
+
+bool file_make_temp_folder(Arena *arena, Str *path, Error *error) {
+    wchar_t temp[MAX_PATH + 1];
+    DWORD length = GetTempPathW(MAX_PATH + 1, temp);
+    if (length == 0 || length > MAX_PATH) {
+        win32_error_from_last(error, "temporary folder");
+        return false;
+    }
+    Str base = win32_str_from_wide(arena, temp);
+    /* The process id and a counter keep names unique inside this process and among
+       several asmdbg processes; a folder left by an earlier run is skipped. */
+    static _Atomic uint32_t counter;
+    for (int attempt = 0; attempt < 100; attempt++) {
+        uint32_t number = counter++;
+        Str folder = str_format(arena, "%.*sasmdbg-%lu-%lu", STR_PRINT(base),
+                                (unsigned long)GetCurrentProcessId(), (unsigned long)number);
+        if (CreateDirectoryW(win32_wide_from_str(arena, folder), nullptr)) {
+            *path = folder;
+            return true;
+        }
+        if (GetLastError() != ERROR_ALREADY_EXISTS) {
+            win32_error_from_last(error, "creating %.*s", STR_PRINT(folder));
+            return false;
+        }
+    }
+    error_set(error, "creating a temporary folder in %.*s: every name is taken", STR_PRINT(base));
+    return false;
+}
+
+void file_remove_temp_folder(Str path) {
+    Arena scratch;
+    arena_init(&scratch, 4096);
+    Str pattern = str_format(&scratch, "%.*s\\*", STR_PRINT(path));
+    WIN32_FIND_DATAW found;
+    HANDLE search = FindFirstFileW(win32_wide_from_str(&scratch, pattern), &found);
+    if (search != INVALID_HANDLE_VALUE) {
+        do {
+            if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+                Str name = win32_str_from_wide(&scratch, found.cFileName);
+                Str file = str_format(&scratch, "%.*s\\%.*s", STR_PRINT(path), STR_PRINT(name));
+                DeleteFileW(win32_wide_from_str(&scratch, file));
+            }
+        } while (FindNextFileW(search, &found));
+        FindClose(search);
+    }
+    RemoveDirectoryW(win32_wide_from_str(&scratch, path));
+    arena_free(&scratch);
+}

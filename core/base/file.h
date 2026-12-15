@@ -85,3 +85,14 @@ typedef struct {
 void file_close(FileHandle file);
 
 [[nodiscard]] bool file_delete(Str path, FileProblem *problem);
+
+/* ------------------------------------------------------------------ temporary folders */
+
+/* Creates a new, empty folder inside the system's temporary folder, for files that a tool
+   writes and asmdbg reads back (a listing, a map). Its path goes to `path`. */
+[[nodiscard]] bool file_make_temp_folder(Arena *arena, Str *path, Error *error);
+
+/* Deletes the files directly inside `path`, then the folder. Subfolders are not entered: a
+   temporary folder of file_make_temp_folder has none. Failures are ignored, as with a
+   temporary file left behind. */
+void file_remove_temp_folder(Str path);

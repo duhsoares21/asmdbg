@@ -111,11 +111,30 @@ static void test_path_parts(void) {
     arena_free(&arena);
 }
 
+static void test_temp_folder(void) {
+    Arena arena;
+    arena_init(&arena, 4096);
+    Str first;
+    Str second;
+    Error error;
+    CHECK(file_make_temp_folder(&arena, &first, &error));
+    CHECK(file_make_temp_folder(&arena, &second, &error));
+    CHECK(!str_equal(first, second));
+    Str inside = file_join(&arena, first, STR_LIT("a.txt"));
+    CHECK(file_write_all(inside, STR_LIT("x"), &error));
+    file_remove_temp_folder(first);
+    file_remove_temp_folder(second);
+    CHECK(!file_exists(inside));
+    CHECK(file_write_all(inside, STR_LIT("x"), &error) == false);     /* the folder is gone */
+    arena_free(&arena);
+}
+
 int main(void) {
     test_write_then_read();
     test_missing_file();
     test_open_file_read_write_seek();
     test_full_path();
     test_path_parts();
+    test_temp_folder();
     return check_exit_code();
 }
