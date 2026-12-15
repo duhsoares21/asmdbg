@@ -74,8 +74,10 @@ add_library(asmdbg_analysis STATIC
     analysis/abi.c
     analysis/access.c
     analysis/catalog.c
+    analysis/cfg.c
     analysis/effects.c
     analysis/finding.c
+    analysis/flow.c
     analysis/mnemonics.c
     analysis/program.c
     analysis/project.c

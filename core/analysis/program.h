@@ -139,6 +139,11 @@ const Function *program_function(const Program *program, size_t unit, Str name);
 /* The function whose start comes before `statement` in its section, or nullptr. */
 const Function *program_owner(const Program *program, size_t unit, size_t statement);
 
+/* A finding at a statement, in the function that owns it (or `fallback` when no function
+   does; nullptr: none). */
+Finding *program_finding(const Program *program, const char *rule, size_t unit,
+                         size_t statement, Str message, const Function *fallback);
+
 /* Where to report something about a statement: its file relative to the project root,
    with '/', and its line. */
 FindingLocation program_location(const Program *program, NasmPosition site);

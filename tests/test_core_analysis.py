@@ -28,6 +28,8 @@ from asmdbg.catalog import RULES
 from asmdbg.analysis.memory import access_width, simd_alignment, writes_memory
 from asmdbg.analysis.program import Program
 from asmdbg.analysis.regs import effects
+from asmdbg.analysis.cfg_rules import check_cfg
+from asmdbg.analysis.flow_rules import check_decided_branches, check_direction_flag, check_flags
 from asmdbg.analysis.stack import check_stack
 from asmdbg.frontend.parser import Instruction, Mem
 from asmdbg.toolchain import resolve
@@ -275,7 +277,8 @@ def test_program_matches(tmp_path, name, settings, root):
 
 # ------------------------------------------------------------------ rules
 
-FAMILIES = {"stack": check_stack}
+FAMILIES = {"stack": check_stack, "flags": check_flags, "decided_branches": check_decided_branches,
+            "direction_flag": check_direction_flag, "cfg": check_cfg}
 
 
 def check_rules(tmp_path: Path, family: str, settings: dict, root: Path) -> None:

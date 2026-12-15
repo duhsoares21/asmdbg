@@ -458,3 +458,14 @@ FindingLocation program_location(const Program *program, NasmPosition site) {
     }
     return (FindingLocation){ .file = { text, relative.length }, .line = site.line };
 }
+
+Finding *program_finding(const Program *program, const char *rule, size_t unit,
+                         size_t statement, Str message, const Function *fallback) {
+    const Function *owner = program_owner(program, unit, statement);
+    if (owner == nullptr) {
+        owner = fallback;
+    }
+    FindingLocation place = program_location(program, program_site(program, unit, statement));
+    return finding_new(program->arena, rule, place, message,
+                       owner != nullptr ? owner->name : (Str){ 0 });
+}

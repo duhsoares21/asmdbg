@@ -8,7 +8,8 @@
  *     analysis_tool report FORMAT FILE   FILE is a JSON list of findings (the protocol's
  *                                        form): the report in FORMAT (text, json, sarif)
  *     analysis_tool rules FAMILY FILE    FILE as for program: the findings of one family of
- *                                        rules (stack), in the order they were found
+ *                                        rules (stack, flags, decided_branches,
+ *                                        direction_flag, cfg), in the order they were found
  *     analysis_tool prototypes FILE      FILE is JSON {sources, include_dirs, wanted, llp64}:
  *                                        the prototypes read, as JSON
  *     analysis_tool program FILE         FILE is JSON {settings, root, nasm}: the program's
@@ -25,7 +26,9 @@
 
 #include "analysis/catalog.h"
 #include "analysis/access.h"
+#include "analysis/cfg.h"
 #include "analysis/effects.h"
+#include "analysis/flow.h"
 #include "analysis/program.h"
 #include "analysis/project.h"
 #include "analysis/report.h"
@@ -443,6 +446,14 @@ static int dump_rules(Arena *arena, const char *family, const Value *input) {
     FindingList findings;
     if (strcmp(family, "stack") == 0) {
         findings = stack_check(&program);
+    } else if (strcmp(family, "flags") == 0) {
+        findings = flow_check_flags(&program);
+    } else if (strcmp(family, "decided_branches") == 0) {
+        findings = flow_check_decided_branches(&program);
+    } else if (strcmp(family, "direction_flag") == 0) {
+        findings = flow_check_direction_flag(&program);
+    } else if (strcmp(family, "cfg") == 0) {
+        findings = cfg_check(&program);
     } else {
         fprintf(stderr, "unknown family: %s\n", family);
         return 2;
