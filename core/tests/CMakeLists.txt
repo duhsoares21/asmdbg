@@ -7,7 +7,7 @@ foreach(module IN LISTS MODULE_TESTS)
     add_test(NAME ${module} COMMAND test_${module})
 endforeach()
 
-set(DOS_MODULE_TESTS dos_alu dos_cpu)
+set(DOS_MODULE_TESTS dos_alu dos_cpu dos_font)
 foreach(module IN LISTS DOS_MODULE_TESTS)
     add_executable(test_${module} test_${module}.c)
     target_link_libraries(test_${module} PRIVATE asmdbg_dos)
