@@ -147,7 +147,7 @@ def test_zip_matches_zipfile(tmp_path: Path):
         assert docs_tool("zip", str(path)) == zipfile_listing(path), path.name
 
 
-REAL_ZIPS = [("nasm", None), ("sdl", None)] + [("rbil", part) for part in
+REAL_ZIPS = [("nasm", None), ("c", None), ("sdl", None)] + [("rbil", part) for part in
                                                 ("inter61a.zip", "inter61b.zip", "inter61c.zip",
                                                  "inter61d.zip")]
 

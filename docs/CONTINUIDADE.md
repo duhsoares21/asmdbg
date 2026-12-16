@@ -440,7 +440,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Concluída e aprovada (2026-12-15) |
 | C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Concluída e aprovada (2026-12-15) |
 | C7a | Documentação offline, parte 1: fontes fixas, download (WinHTTP + BCrypt), zip (inflate próprio), decisão do índice | Concluída (2026-12-15), aguardando leitura |
-| C7b | Documentação offline, parte 2: descompressor xz (cppreference), importadores, gerador de exemplos, índice de busca próprio, comandos `docs_*` no servidor C | Planejada |
+| C7b | Documentação offline, parte 2: importadores, gerador de exemplos, índice de busca próprio, comandos `docs_*` no servidor C | Planejada |
 | C8 | Toolchain, novo projeto, `rcwrap` nativo nos CMakeLists gerados, instalador sem Python embutido; retirar o Python | Planejada |
 | C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Planejada (após C8) |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
@@ -2478,14 +2478,17 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   tokenizador `unicode61 remove_diacritics 2` e a fórmula bm25 do FTS5 (pesos de coluna 10/8/1), o trecho
   (`snippet`) com os marcadores \u0002/\u0003, filtro de biblioteca (`c,sdl3*`) e o JSON da página. O arquivo
   é lido inteiro na memória (como o Python já faz com `deserialize`), para o build poder substituí-lo.
-- cppreference: a fonte é `html-book-20250209.tar.xz`; o inflate não lê xz. Perguntei ao usuário se troca
-  pelo `.zip` oficial do mesmo release (55,7 MB em vez de 6,6 MB) ou se escreve um descompressor xz/LZMA2
-  próprio; sem resposta, nada mudou e o descompressor xz ficou listado na C7b. Decidir antes de começar a C7b.
-- Verificado: `tests/test_core_docs.py` (19 testes): tabela de fontes campo a campo contra a Python; inflate
+- cppreference: a fonte era `html-book-20250209.tar.xz`, que o inflate não lê. Decisão do usuário: usar o
+  `.zip` oficial do mesmo release (`html-book-20250209.zip`, 55,7 MB, SHA256 5389f263...), no Python e no C,
+  em vez de escrever um descompressor xz. Conferido: o importador Python lê as mesmas 618 páginas, idênticas, do
+  zip e do tar.xz; o leitor C lê as 7322 entradas do zip iguais ao `zipfile`. Quem já tem a documentação
+  instalada não é afetado (o `docs_status` olha as fontes do índice, e a chave continua `c`); o próximo
+  `asmdbg docs build` baixa o zip uma vez. O ramo tar do `cppref.read_archive` ficou (lê os dois).
+- Verificado: `tests/test_core_docs.py` (20 testes): tabela de fontes campo a campo contra a Python; inflate
   contra o zlib (6 conteúdos × níveis 0/1/6/9 × estratégias padrão/fixa/só Huffman/RLE × janelas 15/9 bits) e
   fluxos danificados (cortados e com bit trocado: erro, nunca falha de memória); zip contra o `zipfile` (zip
   feito pelo teste com comentário, pasta, nome não ASCII, entradas com descritor de dados, e os 6 zips reais
-  baixados: NASM, SDL wiki, inter61a-d), zip danificado; `docs_fetch` contra `sources.fetch` num servidor HTTP
+  baixados: NASM, cppreference, SDL wiki, inter61a-d), zip danificado; `docs_fetch` contra `sources.fetch` num servidor HTTP
   local (offline sem arquivo, download, já presente com e sem rede, SHA256 fixado diferente com e sem rede,
   404). Também à mão: `docs fetch --offline` confere as 6 fontes instaladas, e um download real
   (nasm, c com o redirecionamento do GitHub, win32 e msdos, 43 arquivos) em 19 s numa pasta temporária. ctest
@@ -2501,5 +2504,4 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   4. `docs/sources` (a tabela) → `docs/fetch` (`docs_fetch`, `fetch_files`, `download`);
   5. `main.c` (`docs fetch`);
   6. testes: `test_docs_inflate.c`, `test_docs_zip.c`, `docs_tool.c` e `tests/test_core_docs.py`.
-- Próximo passo: o usuário lê e aprova a C7a e decide a fonte do cppreference (zip oficial ou xz próprio);
-  depois a C7b.
+- Próximo passo: o usuário lê e aprova a C7a; depois a C7b.

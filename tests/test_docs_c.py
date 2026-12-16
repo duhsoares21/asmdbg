@@ -161,7 +161,7 @@ def test_index_c(tmp_path, pages):
 
 def test_sources_registered():
     s = sources.SOURCES["c"]
-    assert s.filename.endswith(".tar.xz") and len(s.sha256) == 64 and "CC-BY-SA" in s.license
+    assert s.filename.endswith(".zip") and len(s.sha256) == 64 and "CC-BY-SA" in s.license
 
 
 @pytest.mark.parametrize("query, page", [
