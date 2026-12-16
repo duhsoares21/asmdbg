@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "base/clock.h"
+#include "toolchain/toolset.h"
 
 /* One line of gdb's output waiting in a queue. Its memory is an arena of its own, so a
    message is freed alone when its reader is done with it; the Arena that owns the message
@@ -75,6 +76,12 @@ bool gdb_find(Arena *arena, Str requested, Str *path) {
     Str configured;
     if (process_environment_variable(arena, STR_LIT("ASMDBG_GDB"), &configured)
         && configured.length > 0 && process_find_program(arena, configured, path)) {
+        return true;
+    }
+    Toolset toolset;
+    toolset_resolve(arena, &toolset);
+    if (toolset.paths[TOOL_GDB].length > 0) {
+        *path = toolset.paths[TOOL_GDB];
         return true;
     }
     return process_find_program(arena, STR_LIT("gdb"), path);

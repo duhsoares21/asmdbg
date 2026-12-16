@@ -20,7 +20,7 @@
 #include "docs/html_blocks.h"
 #include "docs/source_page.h"
 #include "docs/text.h"
-#include "docs/zip.h"
+#include "base/zip.h"
 
 static const char LIBRARY[] = "nasm";
 
@@ -879,20 +879,20 @@ static Vec convert_manual(Arena *arena, Map *files, Str version) {
 
 bool docs_nasm_manual_import(Arena *arena, Str path, Str version, Vec *pages, Error *error) {
     Str bytes;
-    DocsZip zip;
-    if (!file_read_all(arena, path, &bytes, error) || !docs_zip_open(arena, bytes, &zip, error)) {
+    ZipArchive zip;
+    if (!file_read_all(arena, path, &bytes, error) || !zip_open(arena, bytes, &zip, error)) {
         return false;
     }
     Map files;
     map_init(&files, arena);
     for (size_t i = 0; i < zip.entries.count; i++) {
-        const DocsZipEntry *entry = vec_at(&zip.entries, i);
+        const ZipEntry *entry = vec_at(&zip.entries, i);
         if (!str_starts_with(entry->name, STR_LIT("doc/html/"))
             || !str_ends_with(entry->name, STR_LIT(".html"))) {
             continue;
         }
         Str contents;
-        if (!docs_zip_read(arena, &zip, entry, &contents, error)) {
+        if (!zip_read(arena, &zip, entry, &contents, error)) {
             return false;
         }
         map_put(&files, file_name_of(entry->name), new_str(arena, contents));

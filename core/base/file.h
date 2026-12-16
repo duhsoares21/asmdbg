@@ -72,6 +72,15 @@ bool file_is_folder(Str path);
 /* Creates the folder `path` and every missing folder above it (Python's mkdir(parents=True)). */
 [[nodiscard]] bool file_make_folders(Str path, Error *error);
 
+/* Deletes the folder `path` with everything inside it (Python's shutil.rmtree). A folder that
+   does not exist is fine. */
+[[nodiscard]] bool file_remove_tree(Str path, Error *error);
+
+/* The short (8.3) form Windows keeps for an existing path, such as "C:\\MEUSPR~1\\x.rc";
+   empty when the file does not exist or the volume keeps no short names. Tools that split
+   paths at spaces (windres) receive this form. */
+Str file_short_path(Arena *arena, Str path);
+
 /* Renames `from` to `to`, replacing `to` if it exists: how a finished download takes the
    place of the old file in one step. */
 [[nodiscard]] bool file_replace(Str from, Str to, Error *error);

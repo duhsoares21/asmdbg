@@ -262,11 +262,15 @@ bool process_find_program(Arena *arena, Str name, Str *path) {
     return true;
 }
 
-Str process_own_folder(Arena *arena) {
+Str process_own_path(Arena *arena) {
     wchar_t path[32768];
     DWORD length = GetModuleFileNameW(nullptr, path, sizeof path / sizeof path[0]);
     path[length < sizeof path / sizeof path[0] ? length : 0] = L'\0';
-    Str full = win32_str_from_wide(arena, path);
+    return win32_str_from_wide(arena, path);
+}
+
+Str process_own_folder(Arena *arena) {
+    Str full = process_own_path(arena);
     size_t end = full.length;
     while (end > 0 && full.data[end - 1] != '\\' && full.data[end - 1] != '/') {
         end -= 1;

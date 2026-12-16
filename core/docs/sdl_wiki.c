@@ -18,7 +18,7 @@
 #include "docs/markdown.h"
 #include "docs/source_page.h"
 #include "docs/text.h"
-#include "docs/zip.h"
+#include "base/zip.h"
 
 static const char WIKI[] = "https://wiki.libsdl.org/";
 static const char WIKI_HTTP[] = "http://wiki.libsdl.org/";
@@ -205,18 +205,18 @@ static bool split_entry_name(Str entry, Str *folder, Str *name) {
 
 bool docs_sdl_wiki_read(Arena *arena, Str path, Vec *files, Error *error) {
     Str bytes;
-    DocsZip zip;
-    if (!file_read_all(arena, path, &bytes, error) || !docs_zip_open(arena, bytes, &zip, error)) {
+    ZipArchive zip;
+    if (!file_read_all(arena, path, &bytes, error) || !zip_open(arena, bytes, &zip, error)) {
         return false;
     }
     vec_init(files, arena, sizeof(DocsSdlWikiFile));
     for (size_t i = 0; i < zip.entries.count; i++) {
-        const DocsZipEntry *entry = vec_at(&zip.entries, i);
+        const ZipEntry *entry = vec_at(&zip.entries, i);
         DocsSdlWikiFile file = { 0 };
         if (!split_entry_name(entry->name, &file.folder, &file.name)) {
             continue;
         }
-        if (!docs_zip_read(arena, &zip, entry, &file.text, error)) {
+        if (!zip_read(arena, &zip, entry, &file.text, error)) {
             return false;
         }
         file.categories = categories_of(arena, file.text);

@@ -94,10 +94,29 @@ static bool start_request(Arena *arena, HINTERNET request, Error *error) {
     return true;
 }
 
+/* The size the server announced; 0 when it sent no Content-Length. */
+static uint64_t announced_size(HINTERNET request) {
+    DWORD length = 0;
+    DWORD size = sizeof length;
+    if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &length, &size,
+                             WINHTTP_NO_HEADER_INDEX)) {
+        return 0;
+    }
+    return length;
+}
+
+typedef struct {
+    HttpProgress *report;
+    void *context;
+} Progress;
+
 /* Reads the body into `file`, hashing it on the way. */
 static bool receive_body(Arena *arena, HINTERNET request, FileHandle file, Sha256 *sha,
-                         Error *error) {
+                         Progress progress, Error *error) {
     char *buffer = arena_alloc(arena, HTTP_READ_SIZE);
+    uint64_t total = announced_size(request);
+    uint64_t done = 0;
     for (;;) {
         DWORD received = 0;
         if (!WinHttpReadData(request, buffer, (DWORD)HTTP_READ_SIZE, &received)) {
@@ -112,11 +131,15 @@ static bool receive_body(Arena *arena, HINTERNET request, FileHandle file, Sha25
             return false;
         }
         sha256_update(sha, buffer, received);
+        done += received;
+        if (progress.report != nullptr) {
+            progress.report(progress.context, done, total);
+        }
     }
 }
 
 static bool transfer(Arena *arena, Str url, HINTERNET session, Str path, Str *sha256,
-                     Error *error) {
+                     Progress progress, Error *error) {
     UrlParts parts;
     if (!split_url(arena, url, &parts, error)) {
         return false;
@@ -144,7 +167,7 @@ static bool transfer(Arena *arena, Str url, HINTERNET session, Str path, Str *sh
     }
     Sha256 sha;
     if (ok && sha256_begin(&sha, error)) {
-        ok = receive_body(arena, request, file, &sha, error);
+        ok = receive_body(arena, request, file, &sha, progress, error);
         *sha256 = sha256_finish(&sha, arena);
     } else {
         ok = false;
@@ -163,7 +186,8 @@ static bool transfer(Arena *arena, Str url, HINTERNET session, Str path, Str *sh
     return ok;
 }
 
-bool http_download(Arena *arena, Str url, Str user_agent, Str path, Str *sha256, Error *error) {
+bool http_download(Arena *arena, Str url, Str user_agent, Str path, Str *sha256,
+                   HttpProgress *progress, void *context, Error *error) {
     HINTERNET session = WinHttpOpen(win32_wide_from_str(arena, user_agent),
                                     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
                                     WINHTTP_NO_PROXY_BYPASS, 0);
@@ -173,7 +197,7 @@ bool http_download(Arena *arena, Str url, Str user_agent, Str path, Str *sha256,
     }
     WinHttpSetTimeouts(session, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS);
 
-    bool ok = transfer(arena, url, session, path, sha256, error);
+    bool ok = transfer(arena, url, session, path, sha256, (Progress){ progress, context }, error);
     WinHttpCloseHandle(session);
     return ok;
 }

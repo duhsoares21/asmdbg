@@ -1,12 +1,12 @@
 /*
- * tests/test_docs_inflate.c — the DEFLATE decoder on streams made by zlib (Python's
+ * tests/test_inflate.c — the DEFLATE decoder on streams made by zlib (Python's
  * zlib.compressobj with wbits=-15): one of each block type, and damaged streams.
  * tests/test_core_docs.py checks many more streams against zlib itself.
  */
 #include <string.h>
 
 #include "check.h"
-#include "docs/inflate.h"
+#include "base/inflate.h"
 
 /* "hello, hello, hello, hello!\n" with the fixed Huffman codes (Z_FIXED). */
 static const uint8_t FIXED[] = {
@@ -55,21 +55,21 @@ static Str bytes_of(const uint8_t *data, size_t size) {
 static void test_fixed_block(void) {
     uint8_t output[28];
     Error error;
-    CHECK(docs_inflate(bytes_of(FIXED, sizeof FIXED), output, sizeof output, &error));
+    CHECK(inflate_raw(bytes_of(FIXED, sizeof FIXED), output, sizeof output, &error));
     CHECK_STR(bytes_of(output, sizeof output), STR_LIT("hello, hello, hello, hello!\n"));
 }
 
 static void test_stored_block(void) {
     uint8_t output[12];
     Error error;
-    CHECK(docs_inflate(bytes_of(STORED, sizeof STORED), output, sizeof output, &error));
+    CHECK(inflate_raw(bytes_of(STORED, sizeof STORED), output, sizeof output, &error));
     CHECK_STR(bytes_of(output, sizeof output), STR_LIT("stored bytes"));
 }
 
 static void test_dynamic_block(void) {
     uint8_t output[2264];
     Error error;
-    CHECK(docs_inflate(bytes_of(DYNAMIC, sizeof DYNAMIC), output, sizeof output, &error));
+    CHECK(inflate_raw(bytes_of(DYNAMIC, sizeof DYNAMIC), output, sizeof output, &error));
     CHECK_STR(bytes_of(output, 56),
               STR_LIT("line 0: the quick brown fox jumps over the lazy dog 0\nli"));
     CHECK_STR(bytes_of(output + sizeof output - 9, 9), STR_LIT("dog 1521\n"));
@@ -78,26 +78,26 @@ static void test_dynamic_block(void) {
 static void test_wrong_size_is_refused(void) {
     uint8_t output[64];
     Error error;
-    CHECK(!docs_inflate(bytes_of(FIXED, sizeof FIXED), output, 28 - 1, &error));
+    CHECK(!inflate_raw(bytes_of(FIXED, sizeof FIXED), output, 28 - 1, &error));
     CHECK(strstr(error.message, "larger than expected") != nullptr);
-    CHECK(!docs_inflate(bytes_of(FIXED, sizeof FIXED), output, 28 + 1, &error));
+    CHECK(!inflate_raw(bytes_of(FIXED, sizeof FIXED), output, 28 + 1, &error));
     CHECK(strstr(error.message, "smaller than expected") != nullptr);
 }
 
 static void test_damaged_streams_are_refused(void) {
     uint8_t output[2264];
     Error error;
-    CHECK(!docs_inflate(bytes_of(DYNAMIC, sizeof DYNAMIC / 2), output, sizeof output, &error));
+    CHECK(!inflate_raw(bytes_of(DYNAMIC, sizeof DYNAMIC / 2), output, sizeof output, &error));
     CHECK(strstr(error.message, "damaged") != nullptr);
 
     static const uint8_t RESERVED_TYPE[] = { 0x07 };
-    CHECK(!docs_inflate(bytes_of(RESERVED_TYPE, 1), output, 1, &error));
+    CHECK(!inflate_raw(bytes_of(RESERVED_TYPE, 1), output, 1, &error));
     CHECK(strstr(error.message, "block type") != nullptr);
 
     uint8_t bad_length[sizeof STORED];
     memcpy(bad_length, STORED, sizeof STORED);
     bad_length[3] ^= 0xff;
-    CHECK(!docs_inflate(bytes_of(bad_length, sizeof bad_length), output, 12, &error));
+    CHECK(!inflate_raw(bytes_of(bad_length, sizeof bad_length), output, 12, &error));
     CHECK(strstr(error.message, "stored block length") != nullptr);
 }
 

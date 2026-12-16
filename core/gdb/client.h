@@ -66,8 +66,8 @@ typedef struct {
 } GdbClient;
 
 /* The gdb to use: `requested` (a path, or a name found on PATH), else the ASMDBG_GDB
-   environment variable, else `gdb` on PATH. False when none is found.
-   TODO(C8): asmdbg's own gdb comes from the toolchain module, before PATH. */
+   environment variable, else asmdbg's own (toolchain/toolset), else `gdb` on PATH. False
+   when none is found. */
 bool gdb_find(Arena *arena, Str requested, Str *path);
 
 /* Starts gdb in `working_directory`. `environment` ("NAME=value" entries) replaces the

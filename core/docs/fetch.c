@@ -44,7 +44,8 @@ static bool has_pinned_hash(Arena *arena, Str path, Str expected) {
 static bool download(Arena *arena, Str url, Str sha256, Str target, Error *error) {
     Str part = str_format(arena, "%.*s.part", STR_PRINT(target));
     Str actual;
-    if (!http_download(arena, url, str_from_cstr(USER_AGENT), part, &actual, error)) {
+    if (!http_download(arena, url, str_from_cstr(USER_AGENT), part, &actual, nullptr, nullptr,
+                       error)) {
         error_prefix(error, "falha ao baixar %.*s", STR_PRINT(url));
         return false;
     }

@@ -1,5 +1,5 @@
 /*
- * docs/zip.c — the zip format, from PKWARE's APPNOTE.TXT.
+ * base/zip.c — the zip format, from PKWARE's APPNOTE.TXT.
  *
  * A zip archive ends with the "end of central directory" record, which points to the central
  * directory: one header per entry with its name, sizes, CRC and the position of the entry's
@@ -8,11 +8,11 @@
  * central header. Sizes come from the central directory because entries written with a data
  * descriptor (general purpose bit 3) have zeros in their local header.
  */
-#include "docs/zip.h"
+#include "base/zip.h"
 
 #include <string.h>
 
-#include "docs/inflate.h"
+#include "base/inflate.h"
 
 constexpr uint32_t END_SIGNATURE = 0x06054b50;
 constexpr uint32_t CENTRAL_SIGNATURE = 0x02014b50;
@@ -49,7 +49,7 @@ static bool find_end_record(Str bytes, size_t *position) {
     return false;
 }
 
-static bool read_central_header(Str bytes, size_t *position, DocsZipEntry *entry, Error *error) {
+static bool read_central_header(Str bytes, size_t *position, ZipEntry *entry, Error *error) {
     const uint8_t *data = (const uint8_t *)bytes.data;
     size_t at = *position;
     if (bytes.length - at < CENTRAL_HEADER_SIZE || read_u32(data + at) != CENTRAL_SIGNATURE) {
@@ -65,7 +65,7 @@ static bool read_central_header(Str bytes, size_t *position, DocsZipEntry *entry
         return false;
     }
 
-    *entry = (DocsZipEntry){
+    *entry = (ZipEntry){
         .name = { (const char *)data + at + CENTRAL_HEADER_SIZE, name_length },
         .method = read_u16(data + at + 10),
         .crc32 = read_u32(data + at + 16),
@@ -86,7 +86,7 @@ static bool read_central_header(Str bytes, size_t *position, DocsZipEntry *entry
     return true;
 }
 
-bool docs_zip_open(Arena *arena, Str bytes, DocsZip *zip, Error *error) {
+bool zip_open(Arena *arena, Str bytes, ZipArchive *zip, Error *error) {
     size_t end = 0;
     if (!find_end_record(bytes, &end)) {
         error_set(error, "not a zip archive");
@@ -105,10 +105,10 @@ bool docs_zip_open(Arena *arena, Str bytes, DocsZip *zip, Error *error) {
     }
 
     zip->bytes = bytes;
-    vec_init(&zip->entries, arena, sizeof(DocsZipEntry));
+    vec_init(&zip->entries, arena, sizeof(ZipEntry));
     size_t position = directory_offset;
     for (size_t i = 0; i < entry_count; i++) {
-        DocsZipEntry *entry = vec_push(&zip->entries);
+        ZipEntry *entry = vec_push(&zip->entries);
         if (!read_central_header(bytes, &position, entry, error)) {
             return false;
         }
@@ -116,9 +116,9 @@ bool docs_zip_open(Arena *arena, Str bytes, DocsZip *zip, Error *error) {
     return true;
 }
 
-const DocsZipEntry *docs_zip_find(const DocsZip *zip, Str name) {
+const ZipEntry *zip_find(const ZipArchive *zip, Str name) {
     for (size_t i = 0; i < zip->entries.count; i++) {
-        const DocsZipEntry *entry = vec_at(&zip->entries, i);
+        const ZipEntry *entry = vec_at(&zip->entries, i);
         if (str_equal(entry->name, name)) {
             return entry;
         }
@@ -145,7 +145,7 @@ static uint32_t crc32_of(const uint8_t *data, size_t size) {
 }
 
 /* Where the entry's data starts, after its local header. */
-static bool locate_data(const DocsZip *zip, const DocsZipEntry *entry, Str *compressed,
+static bool locate_data(const ZipArchive *zip, const ZipEntry *entry, Str *compressed,
                         Error *error) {
     const uint8_t *data = (const uint8_t *)zip->bytes.data;
     size_t length = zip->bytes.length;
@@ -163,8 +163,8 @@ static bool locate_data(const DocsZip *zip, const DocsZipEntry *entry, Str *comp
     return true;
 }
 
-bool docs_zip_read(Arena *arena, const DocsZip *zip, const DocsZipEntry *entry, Str *contents,
-                   Error *error) {
+bool zip_read(Arena *arena, const ZipArchive *zip, const ZipEntry *entry, Str *contents,
+              Error *error) {
     Str compressed;
     if (!locate_data(zip, entry, &compressed, error)) {
         return false;
@@ -178,7 +178,7 @@ bool docs_zip_read(Arena *arena, const DocsZip *zip, const DocsZipEntry *entry, 
         }
         memcpy(output, compressed.data, entry->size);
     } else if (entry->method == 8) {
-        if (!docs_inflate(compressed, output, entry->size, error)) {
+        if (!inflate_raw(compressed, output, entry->size, error)) {
             error_prefix(error, "%.*s", STR_PRINT(entry->name));
             return false;
         }

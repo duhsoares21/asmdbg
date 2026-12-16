@@ -1,5 +1,5 @@
 /*
- * docs/inflate.c — a DEFLATE decoder written from RFC 1951.
+ * base/inflate.c — a DEFLATE decoder written from RFC 1951.
  *
  * A DEFLATE stream is a series of blocks, each either stored (raw bytes), or compressed with
  * the fixed Huffman codes of the RFC, or compressed with codes the block describes first.
@@ -9,7 +9,7 @@
  * That is slower than a lookup table, but the documentation is decoded once per build and
  * the walk is easy to check against the RFC.
  */
-#include "docs/inflate.h"
+#include "base/inflate.h"
 
 #include <string.h>
 
@@ -313,7 +313,7 @@ static bool inflate_dynamic(Inflater *inflater, Error *error) {
     return inflate_codes(inflater, &literals, &distances, error);
 }
 
-bool docs_inflate(Str compressed, uint8_t *output, size_t output_size, Error *error) {
+bool inflate_raw(Str compressed, uint8_t *output, size_t output_size, Error *error) {
     Inflater inflater = {
         .input = (const uint8_t *)compressed.data,
         .input_size = compressed.length,

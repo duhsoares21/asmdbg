@@ -43,6 +43,9 @@ typedef struct {
    through PATH (".exe" is tried when it has no extension). The full path goes to `path`. */
 bool process_find_program(Arena *arena, Str name, Str *path);
 
+/* The path of asmdbg's own executable. */
+Str process_own_path(Arena *arena);
+
 /* The folder of asmdbg's own executable, where its companion programs live. */
 Str process_own_folder(Arena *arena);
 

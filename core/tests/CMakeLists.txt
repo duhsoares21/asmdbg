@@ -1,6 +1,6 @@
 # C tests of the core (docs/ESTILO_C.md, section 11): one executable per module, run by CTest.
 
-set(MODULE_TESTS arena str vec map value json toml file glob process thread)
+set(MODULE_TESTS arena str vec map value json toml file glob process thread inflate zip)
 foreach(module IN LISTS MODULE_TESTS)
     add_executable(test_${module} test_${module}.c)
     target_link_libraries(test_${module} PRIVATE asmdbg_base)
@@ -84,12 +84,16 @@ target_link_libraries(analysis_tool PRIVATE asmdbg_analysis)
 add_executable(gdb_tool gdb_tool.c)
 target_link_libraries(gdb_tool PRIVATE asmdbg_gdb)
 
-set(DOCS_MODULE_TESTS docs_inflate docs_zip docs_html docs_source_page docs_call_example)
+set(DOCS_MODULE_TESTS docs_html docs_source_page docs_call_example)
 foreach(module IN LISTS DOCS_MODULE_TESTS)
     add_executable(test_${module} test_${module}.c)
     target_link_libraries(test_${module} PRIVATE asmdbg_docs)
     add_test(NAME ${module} COMMAND test_${module})
 endforeach()
+
+# Used by tests/test_core_toolchain.py to compare the C toolchain with the Python one.
+add_executable(toolchain_tool toolchain_tool.c)
+target_link_libraries(toolchain_tool PRIVATE asmdbg_toolchain)
 
 # Used by tests/test_core_docs.py to compare the C documentation side with the Python one.
 add_executable(docs_tool docs_tool.c)

@@ -1,7 +1,7 @@
 /*
  * server/workspace.h — the commands about the project itself: opening it, analysing it,
- * its run settings, navigation and completion, and the ones still answered by the Python
- * version through the bridge (toolchain, new project).
+ * its run settings, the toolchain's state, navigation and completion, and the one still
+ * answered by the Python version through the bridge (new project).
  *
  * The project lives in its own arena, replaced when another project is opened. A reload
  * while a debugging session runs keeps the old one alive until the session closes, since
@@ -47,12 +47,12 @@ bool workspace_signature(Server *server, Arena *arena, const Value *args, Value 
 bool workspace_bridged(Server *server, Arena *arena, Str command, const Value *args,
                        Value **result, Error *error);
 
-/* Asks the toolchain's state, puts its folders in front of PATH (nasm, gdb, the DLLs of
-   the programs it builds) and returns asmdbg's own nasm; empty when Python or the toolchain
-   is missing (then the nasm of the project or of PATH is used). */
+/* Puts the toolchain's folders in front of PATH (nasm, gdb, the DLLs of the programs it
+   builds) and returns asmdbg's own nasm; empty when it is not installed (then the nasm of
+   PATH is used). */
 Str workspace_toolchain_nasm(Server *server, Arena *arena);
 
-/* The project's NASM units, with asmdbg's nasm as the last resort. */
+/* The project's NASM units: the nasm the project names, else asmdbg's, else PATH's. */
 [[nodiscard]] bool workspace_units(Server *server, Arena *arena, Vec *units, Error *error);
 
 /* The arguments and working folder of the program: those given to open, else the

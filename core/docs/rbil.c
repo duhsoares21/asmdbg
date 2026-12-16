@@ -15,7 +15,7 @@
 #include "docs/source_page.h"
 #include "docs/text.h"
 #include "docs/unicode61.h"
-#include "docs/zip.h"
+#include "base/zip.h"
 #include "dos/cp437.h"
 
 static const char LIBRARY[] = "dosint";
@@ -122,14 +122,14 @@ static bool read_texts(Arena *arena, Str folder, Vec *texts, Error *error) {
     vec_init(&named, arena, sizeof(Named));
     for (size_t p = 0; p < sizeof PARTS / sizeof PARTS[0]; p++) {
         Str bytes;
-        DocsZip zip;
+        ZipArchive zip;
         Str path = file_join(arena, folder, str_from_cstr(PARTS[p]));
         if (!file_read_all(arena, path, &bytes, error)
-            || !docs_zip_open(arena, bytes, &zip, error)) {
+            || !zip_open(arena, bytes, &zip, error)) {
             return false;
         }
         for (size_t i = 0; i < zip.entries.count; i++) {
-            const DocsZipEntry *entry = vec_at(&zip.entries, i);
+            const ZipEntry *entry = vec_at(&zip.entries, i);
             Str name = entry->name;
             bool is_part = name.length == 10 && str_starts_with(name, STR_LIT("INTERRUP."))
                            && name.data[9] >= 'A' && name.data[9] <= 'R';
@@ -137,7 +137,7 @@ static bool read_texts(Arena *arena, Str folder, Vec *texts, Error *error) {
             if (!is_part) {
                 continue;
             }
-            if (!docs_zip_read(arena, &zip, entry, &contents, error)) {
+            if (!zip_read(arena, &zip, entry, &contents, error)) {
                 return false;
             }
             *(Named *)vec_push(&named) = (Named){ name, dos_cp437_decode(arena, contents) };

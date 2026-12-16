@@ -19,6 +19,9 @@
 #include "server/autodetect.h"
 #include "server/documentation.h"
 #include "server/protocol.h"
+#include "toolchain/cmake_build.h"
+#include "toolchain/dos_build.h"
+#include "toolchain/toolset.h"
 
 static const char SUPPRESS_FILE[] = ".asmdbg\\suppress.toml";
 static const char RUN_FILE[] = ".asmdbg/run.toml";
@@ -30,64 +33,11 @@ static int compare_str(Str a, Str b) {
 
 /* ------------------------------------------------------------------ the toolchain */
 
-static void put_folders_in_path(Arena *arena, const Value *folders) {
-    StrBuilder path;
-    str_builder_init(&path, arena);
-    Vec dirs;
-    vec_init(&dirs, arena, sizeof(Str));
-    for (size_t i = 0; folders != nullptr && folders->kind == VALUE_ARRAY && i < folders->items.count; i++) {
-        const Value *folder = value_array_at(folders, i);
-        if (folder->kind == VALUE_STRING) {
-            *(Str *)vec_push(&dirs) = folder->string;
-            if (path.length > 0) {
-                str_builder_append_char(&path, ';');
-            }
-            str_builder_append(&path, folder->string);
-        }
-    }
-    if (dirs.count == 0) {
-        return;
-    }
-    Str current = { 0 };
-    (void)process_environment_variable(arena, STR_LIT("PATH"), &current);
-    size_t start = 0;
-    for (size_t i = 0; i <= current.length; i++) {
-        if (i < current.length && current.data[i] != ';') {
-            continue;
-        }
-        Str entry = str_slice(current, start, i);
-        start = i + 1;
-        bool is_toolchain = false;
-        for (size_t d = 0; d < dirs.count && !is_toolchain; d++) {
-            is_toolchain = str_equal(*(Str *)vec_at(&dirs, d), entry);
-        }
-        if (entry.length > 0 && !is_toolchain) {
-            str_builder_append_char(&path, ';');
-            str_builder_append(&path, entry);
-        }
-    }
-    process_set_environment_variable(STR_LIT("PATH"), str_builder_result(&path));
-}
-
-Str workspace_toolchain_nasm(Server *server, Arena *arena) {
-    Value *status;
-    Error error;
-    if (!bridge_call(&server->bridge, arena, STR_LIT("tools_status"), nullptr, &status, &error)
-        || status->kind != VALUE_OBJECT) {
-        return (Str){ 0 };
-    }
-    put_folders_in_path(arena, value_object_get(status, STR_LIT("bin_dirs")));
-    const Value *tools = value_object_get(status, STR_LIT("tools"));
-    for (size_t i = 0; tools != nullptr && tools->kind == VALUE_ARRAY && i < tools->items.count; i++) {
-        const Value *row = value_array_at(tools, i);
-        const Value *name = value_object_get(row, STR_LIT("tool"));
-        const Value *path = value_object_get(row, STR_LIT("path"));
-        if (name != nullptr && name->kind == VALUE_STRING && str_equal(name->string, STR_LIT("nasm"))
-            && path != nullptr && path->kind == VALUE_STRING) {
-            return path->string;
-        }
-    }
-    return (Str){ 0 };
+Str workspace_toolchain_nasm([[maybe_unused]] Server *server, Arena *arena) {
+    Toolset toolset;
+    toolset_resolve(arena, &toolset);
+    toolset_put_on_path(arena, &toolset);
+    return toolset.paths[TOOL_NASM];
 }
 
 bool workspace_units(Server *server, Arena *arena, Vec *units, Error *error) {
@@ -256,10 +206,10 @@ static Value *project_info(Server *server, Arena *arena, const Vec *notes) {
     if (project != nullptr && project_is_dos(project)) {
         protocol_set_string(info, arena, "target",
                             project->target == PROJECT_DOS_EXE ? STR_LIT("exe") : STR_LIT("com"));
-        bool has_output = project->sources.count > 0 && project->output.length > 0;
-        protocol_set_string_or_null(info, arena, "output", has_output ? project->output : (Str){ 0 });
+        Str output = toolchain_dos_output(arena, project);
+        protocol_set_string_or_null(info, arena, "output", output);
         /* A DOS program runs on asmdbg's emulator; the program is what the build writes. */
-        server->program = has_output ? str_copy(&server->arena, project->output) : (Str){ 0 };
+        server->program = str_copy(&server->arena, output);
     }
     if (project != nullptr) {
         Vec units;
@@ -853,24 +803,50 @@ bool workspace_build_type(Server *server, Arena *arena, const Value *args, Value
     return is_done && workspace_tools_status(server, arena, nullptr, result, error);
 }
 
-/* ------------------------------------------------------------------ through the bridge */
+/* ------------------------------------------------------------------ the toolchain */
 
 bool workspace_tools_status(Server *server, Arena *arena, const Value *args, Value **result,
-                            Error *error) {
-    Value *request = value_new_object(arena);
+                            [[maybe_unused]] Error *error) {
     mutex_lock(&server->state_lock);
-    Str root = protocol_optional_string(args, "root", server->has_project ? server->project.root : (Str){ 0 });
+    Str root = protocol_optional_string(args, "root", server->has_project ? server->project.root
+                                                                          : (Str){ 0 });
     Str build_type = protocol_optional_string(args, "build_type",
-                                              server->has_project ? server->project.build_type : (Str){ 0 });
-    if (root.length > 0) {
-        protocol_set_string(request, arena, "root", str_copy(arena, root));
-    }
-    if (build_type.length > 0) {
-        protocol_set_string(request, arena, "build_type", str_copy(arena, build_type));
-    }
+                                              server->has_project ? server->project.build_type
+                                                                  : STR_LIT("Debug"));
+    root = str_copy(arena, root);
+    build_type = str_copy(arena, build_type);
     mutex_unlock(&server->state_lock);
-    return bridge_call(&server->bridge, arena, STR_LIT("tools_status"), request, result, error);
+
+    Toolset toolset;
+    toolset_resolve(arena, &toolset);
+    Value *status = toolset_status(arena, &toolset);
+    StrBuilder prefix;
+    str_builder_init(&prefix, arena);
+    for (size_t i = 0; i < toolset.bin_dirs.count; i++) {
+        str_builder_append(&prefix, i > 0 ? STR_LIT(";") : STR_LIT(""));
+        str_builder_append(&prefix, *(Str *)vec_at(&toolset.bin_dirs, i));
+    }
+    protocol_set_string(status, arena, "path_prefix", str_builder_result(&prefix));
+    protocol_set_string_or_null(status, arena, "cmake", toolset.paths[TOOL_CMAKE]);
+    if (root.length > 0) {
+        Value *project = value_new_object(arena);
+        bool has_cmake = cmake_has_lists(arena, root);
+        protocol_set_string(project, arena, "root", root);
+        protocol_set_bool(project, arena, "has_cmake", has_cmake);
+        protocol_set_string(project, arena, "build_type", build_type);
+        if (has_cmake && toolset_is_ready(&toolset)) {
+            bool is_configured;
+            Str folder = cmake_build_folder(arena, root, &toolset, build_type, &is_configured);
+            protocol_set_string(project, arena, "build_dir", folder);
+            protocol_set_bool(project, arena, "configured", is_configured);
+        }
+        protocol_set(status, "project", project);
+    }
+    *result = status;
+    return true;
 }
+
+/* ------------------------------------------------------------------ through the bridge */
 
 bool workspace_bridged(Server *server, Arena *arena, Str command, const Value *args,
                        Value **result, Error *error) {

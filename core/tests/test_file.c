@@ -1,5 +1,6 @@
 /*
- * tests/test_file.c — whole-file write and read, with a non-ASCII file name, and open files.
+ * tests/test_file.c — whole-file write and read, with a non-ASCII file name, open files, and
+ * removing a folder tree.
  *
  * TEST_TEMP_DIR is the build folder of the tests, set by tests/CMakeLists.txt.
  */
@@ -132,6 +133,25 @@ static void test_temp_folder(void) {
     arena_free(&arena);
 }
 
+static void test_remove_tree(void) {
+    Arena arena;
+    arena_init(&arena, 4096);
+    Error error;
+    Str top = str_format(&arena, "%s\\tree com espaco", TEST_TEMP_DIR);
+    Str deep = file_join(&arena, top, STR_LIT("a\\b"));
+    CHECK(file_make_folders(deep, &error));
+    CHECK(file_write_all(file_join(&arena, deep, STR_LIT("x.txt")), STR_LIT("x"), &error));
+    CHECK(file_write_all(file_join(&arena, top, STR_LIT("y.txt")), STR_LIT("y"), &error));
+    Str short_form = file_short_path(&arena, top);
+    CHECK(short_form.length > 0);
+    CHECK(file_is_folder(short_form));
+    CHECK(file_remove_tree(top, &error));
+    CHECK(!file_is_folder(top));
+    CHECK(file_remove_tree(top, &error));            /* already gone: fine */
+    CHECK(file_short_path(&arena, top).length == 0);
+    arena_free(&arena);
+}
+
 int main(void) {
     test_write_then_read();
     test_missing_file();
@@ -139,5 +159,6 @@ int main(void) {
     test_full_path();
     test_path_parts();
     test_temp_folder();
+    test_remove_tree();
     return check_exit_code();
 }

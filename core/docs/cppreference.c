@@ -20,7 +20,7 @@
 #include "docs/mediawiki.h"
 #include "docs/source_page.h"
 #include "docs/text.h"
-#include "docs/zip.h"
+#include "base/zip.h"
 
 static const char LIBRARY[] = "c";
 static const char SITE[] = "https://en.cppreference.com/w/";
@@ -726,8 +726,8 @@ static int compare_ids(const void *a, const void *b) {
 bool docs_cppreference_import(Arena *arena, Str path, [[maybe_unused]] Str version, Vec *pages,
                               Error *error) {
     Str bytes;
-    DocsZip zip;
-    if (!file_read_all(arena, path, &bytes, error) || !docs_zip_open(arena, bytes, &zip, error)) {
+    ZipArchive zip;
+    if (!file_read_all(arena, path, &bytes, error) || !zip_open(arena, bytes, &zip, error)) {
         return false;
     }
     /* The pages taken, by id; the value is the zip entry. Paths are rebuilt from
@@ -737,7 +737,7 @@ bool docs_cppreference_import(Arena *arena, Str path, [[maybe_unused]] Str versi
     Map paths;
     map_init(&paths, arena);
     for (size_t i = 0; i < zip.entries.count; i++) {
-        const DocsZipEntry *entry = vec_at(&zip.entries, i);
+        const ZipEntry *entry = vec_at(&zip.entries, i);
         size_t found;
         if (!str_ends_with(entry->name, STR_LIT(".html"))
             || !str_find(entry->name, STR_LIT("reference/en/"), &found)) {
@@ -769,7 +769,7 @@ bool docs_cppreference_import(Arena *arena, Str path, [[maybe_unused]] Str versi
         Arena scratch;
         arena_init(&scratch, 1 << 20);
         Str html;
-        if (!docs_zip_read(&scratch, &zip, map_get(&wanted, id), &html, error)) {
+        if (!zip_read(&scratch, &zip, map_get(&wanted, id), &html, error)) {
             arena_free(&scratch);
             return false;
         }

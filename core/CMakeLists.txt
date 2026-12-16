@@ -23,6 +23,7 @@ add_library(asmdbg_base STATIC
     base/file.c
     base/glob.c
     base/http.c
+    base/inflate.c
     base/json.c
     base/map.c
     base/process.c
@@ -33,6 +34,7 @@ add_library(asmdbg_base STATIC
     base/value.c
     base/vec.c
     base/win32.c
+    base/zip.c
 )
 target_include_directories(asmdbg_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # WinHTTP for downloads, CNG (bcrypt) for SHA-256: both ship with Windows.
@@ -108,6 +110,18 @@ add_library(asmdbg_analysis STATIC
 )
 target_link_libraries(asmdbg_analysis PUBLIC asmdbg_nasm asmdbg_base)
 
+# toolchain: the tools asmdbg downloads, and the builds made with them (phase C8).
+add_library(asmdbg_toolchain STATIC
+    toolchain/cli.c
+    toolchain/cmake_build.c
+    toolchain/dos_build.c
+    toolchain/packages.c
+    toolchain/rc_wrap.c
+    toolchain/toolset.c
+)
+# The DOS build reads the project settings and links with dos/omf.
+target_link_libraries(asmdbg_toolchain PUBLIC asmdbg_analysis asmdbg_dos asmdbg_base)
+
 # gdb: debugging x86-64 programs through gdb's machine interface (phase C5).
 add_library(asmdbg_gdb STATIC
     gdb/aligncheck.c
@@ -118,8 +132,9 @@ add_library(asmdbg_gdb STATIC
     gdb/session.c
     gdb/srcmap.c
 )
-# The crash explanation and the stack walk use the static analysis: gdb sits above it.
-target_link_libraries(asmdbg_gdb PUBLIC asmdbg_analysis asmdbg_nasm asmdbg_base)
+# The crash explanation and the stack walk use the static analysis: gdb sits above it. Its gdb
+# and DLLs come from the toolchain.
+target_link_libraries(asmdbg_gdb PUBLIC asmdbg_toolchain asmdbg_analysis asmdbg_nasm asmdbg_base)
 
 # docs: the offline documentation: pinned sources, downloads, zip archives, the HTML reader,
 # the page model and the importers, the build of the index, the index and its search (C7).
@@ -135,7 +150,6 @@ add_library(asmdbg_docs STATIC
     docs/html.c
     docs/html_blocks.c
     docs/index.c
-    docs/inflate.c
     docs/markdown.c
     docs/mediawiki.c
     docs/msdos.c
@@ -149,7 +163,6 @@ add_library(asmdbg_docs STATIC
     docs/win32_api.c
     docs/win32_docs.c
     docs/win32_markdown.c
-    docs/zip.c
 )
 # The DOS documents are code page 437 text: docs reads them with dos/cp437.
 target_link_libraries(asmdbg_docs PUBLIC asmdbg_dos asmdbg_nasm asmdbg_base)
@@ -171,8 +184,8 @@ add_library(asmdbg_server STATIC
 # The version the server says hello with: the asmdbg release (pyproject.toml), which the UI
 # shows; asmdbg-core keeps its own until the Python version is retired (phase C8).
 target_compile_definitions(asmdbg_server PRIVATE ASMDBG_VERSION="0.4.1")
-target_link_libraries(asmdbg_server PUBLIC asmdbg_gdb asmdbg_dos asmdbg_analysis asmdbg_nasm
-    asmdbg_docs asmdbg_base)
+target_link_libraries(asmdbg_server PUBLIC asmdbg_gdb asmdbg_toolchain asmdbg_dos asmdbg_analysis
+    asmdbg_nasm asmdbg_docs asmdbg_base)
 
 # The console that outlives the debugged program (phase C5); only base.
 add_executable(asmdbg-console-host console_host.c)

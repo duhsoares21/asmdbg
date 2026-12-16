@@ -41,7 +41,7 @@ public sealed class Backend : IDisposable
             File.Exists(Path.Combine(RepoRoot, "asmdbg", "__init__.py")))
             psi.Environment["PYTHONPATH"] = RepoRoot;
         psi.Environment["PYTHONIOENCODING"] = "utf-8";
-        // o servidor em C repassa documentacao, ferramentas e novo projeto a este mesmo Python (ate a C8)
+        // o servidor em C repassa o novo projeto a este mesmo Python (ate a C8b)
         psi.Environment["ASMDBG_PYTHON"] = PythonPath;
         psi.Environment["ASMDBG_ROOT"] = RepoRoot;
         _proc = Process.Start(psi) ?? throw new InvalidOperationException("nao consegui iniciar o servidor do asmdbg");
@@ -51,14 +51,18 @@ public sealed class Backend : IDisposable
         _proc.BeginErrorReadLine();
     }
 
-    /// <summary>Outro comando do asmdbg com o mesmo Python e PYTHONPATH do servidor (ex.: "docs build").</summary>
+    /// <summary>Outro comando do asmdbg (ex.: "tools build", "docs build"). Com o servidor em C, as
+    /// ferramentas (C8a) e o docs build (C7e) sao do asmdbg-core; o resto, do mesmo Python e PYTHONPATH
+    /// do servidor.</summary>
     public ProcessStartInfo AsmdbgCommand(string args)
     {
-        var psi = new ProcessStartInfo(PythonPath, "-m asmdbg " + args)
+        bool inCore = CorePath != null && (args.StartsWith("tools ") || args == "docs build");
+        var psi = new ProcessStartInfo(inCore ? CorePath! : PythonPath, inCore ? args : "-m asmdbg " + args)
         {
             RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
             WorkingDirectory = RepoRoot, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
         };
+        if (inCore) return psi;
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASMDBG_PYTHON")) &&
             File.Exists(Path.Combine(RepoRoot, "asmdbg", "__init__.py")))
             psi.Environment["PYTHONPATH"] = RepoRoot;
@@ -66,17 +70,8 @@ public sealed class Backend : IDisposable
         return psi;
     }
 
-    /// <summary>O 'docs build' (baixa com SHA256 fixo, converte e grava o docs.index): o do nucleo em C
-    /// quando o servidor e o asmdbg-core (C7e), senao o do Python.</summary>
-    public ProcessStartInfo DocsBuildCommand()
-    {
-        if (CorePath == null) return AsmdbgCommand("docs build");
-        return new ProcessStartInfo(CorePath, "docs build")
-        {
-            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
-            WorkingDirectory = RepoRoot, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-        };
-    }
+    /// <summary>O 'docs build' (baixa com SHA256 fixo, converte e grava o docs.index).</summary>
+    public ProcessStartInfo DocsBuildCommand() => AsmdbgCommand("docs build");
 
     public static string FindRepoRoot()
     {

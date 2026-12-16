@@ -52,13 +52,13 @@
 #include "docs/html.h"
 #include "docs/html_blocks.h"
 #include "docs/index.h"
-#include "docs/inflate.h"
+#include "base/inflate.h"
 #include "docs/markdown.h"
 #include "docs/sdl_wiki.h"
 #include "docs/source_page.h"
 #include "docs/sources.h"
 #include "docs/win32_markdown.h"
-#include "docs/zip.h"
+#include "base/zip.h"
 
 static int fail(const Error *error) {
     printf("error: %s\n", error->message);
@@ -96,15 +96,15 @@ static void print_sources(void) {
 
 static int list_zip(Arena *arena, Str path) {
     Str bytes;
-    DocsZip zip;
+    ZipArchive zip;
     Error error;
-    if (!file_read_all(arena, path, &bytes, &error) || !docs_zip_open(arena, bytes, &zip, &error)) {
+    if (!file_read_all(arena, path, &bytes, &error) || !zip_open(arena, bytes, &zip, &error)) {
         return fail(&error);
     }
     for (size_t i = 0; i < zip.entries.count; i++) {
-        const DocsZipEntry *entry = vec_at(&zip.entries, i);
+        const ZipEntry *entry = vec_at(&zip.entries, i);
         Str contents;
-        if (!docs_zip_read(arena, &zip, entry, &contents, &error)) {
+        if (!zip_read(arena, &zip, entry, &contents, &error)) {
             return fail(&error);
         }
         printf("%.*s\t%zu\t%.*s\n", STR_PRINT(entry->name), contents.length,
@@ -120,7 +120,7 @@ static int inflate_file(Arena *arena, Str path, size_t size) {
         return fail(&error);
     }
     uint8_t *output = arena_alloc(arena, size);
-    if (!docs_inflate(compressed, output, size, &error)) {
+    if (!inflate_raw(compressed, output, size, &error)) {
         return fail(&error);
     }
     printf("%.*s\n", STR_PRINT(sha256_of(arena, (Str){ (const char *)output, size })));

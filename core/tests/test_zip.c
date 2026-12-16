@@ -1,12 +1,12 @@
 /*
- * tests/test_docs_zip.c — the zip reader on a small archive written by Python's zipfile: a
+ * tests/test_zip.c — the zip reader on a small archive written by Python's zipfile: a
  * folder entry, a stored entry and a DEFLATE entry. tests/test_core_docs.py reads the real
  * documentation archives and compares every entry with zipfile.
  */
 #include <string.h>
 
 #include "check.h"
-#include "docs/zip.h"
+#include "base/zip.h"
 
 static const uint8_t ARCHIVE[] = {
     0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x28, 0xb7,
@@ -46,11 +46,11 @@ static Str archive_bytes(void) {
 static void test_lists_entries_in_directory_order(void) {
     Arena arena;
     arena_init(&arena, 4096);
-    DocsZip zip;
+    ZipArchive zip;
     Error error;
-    CHECK(docs_zip_open(&arena, archive_bytes(), &zip, &error));
+    CHECK(zip_open(&arena, archive_bytes(), &zip, &error));
     CHECK(zip.entries.count == 3);
-    const DocsZipEntry *entries = zip.entries.items;
+    const ZipEntry *entries = zip.entries.items;
     CHECK_STR(entries[0].name, STR_LIT("docs/"));
     CHECK_STR(entries[1].name, STR_LIT("docs/a.txt"));
     CHECK(entries[1].method == 0);
@@ -62,31 +62,31 @@ static void test_lists_entries_in_directory_order(void) {
 static void test_reads_stored_and_deflated_entries(void) {
     Arena arena;
     arena_init(&arena, 4096);
-    DocsZip zip;
+    ZipArchive zip;
     Error error;
-    CHECK(docs_zip_open(&arena, archive_bytes(), &zip, &error));
+    CHECK(zip_open(&arena, archive_bytes(), &zip, &error));
 
     Str contents;
-    CHECK(docs_zip_read(&arena, &zip, docs_zip_find(&zip, STR_LIT("docs/a.txt")), &contents,
-                        &error));
+    CHECK(zip_read(&arena, &zip, zip_find(&zip, STR_LIT("docs/a.txt")), &contents,
+                   &error));
     CHECK_STR(contents, STR_LIT("stored text\n"));
-    CHECK(docs_zip_read(&arena, &zip, docs_zip_find(&zip, STR_LIT("docs/b.txt")), &contents,
-                        &error));
+    CHECK(zip_read(&arena, &zip, zip_find(&zip, STR_LIT("docs/b.txt")), &contents,
+                   &error));
     CHECK(contents.length == 84);
     CHECK_STR(str_slice(contents, 0, 28), STR_LIT("hello, hello, hello, hello!\n"));
-    CHECK(docs_zip_read(&arena, &zip, docs_zip_find(&zip, STR_LIT("docs/")), &contents,
-                        &error));
+    CHECK(zip_read(&arena, &zip, zip_find(&zip, STR_LIT("docs/")), &contents,
+                   &error));
     CHECK(contents.length == 0);
-    CHECK(docs_zip_find(&zip, STR_LIT("docs/missing.txt")) == nullptr);
+    CHECK(zip_find(&zip, STR_LIT("docs/missing.txt")) == nullptr);
     arena_free(&arena);
 }
 
 static void test_damage_is_reported(void) {
     Arena arena;
     arena_init(&arena, 4096);
-    DocsZip zip;
+    ZipArchive zip;
     Error error;
-    CHECK(!docs_zip_open(&arena, STR_LIT("not an archive at all, just some text"), &zip, &error));
+    CHECK(!zip_open(&arena, STR_LIT("not an archive at all, just some text"), &zip, &error));
     CHECK(strstr(error.message, "not a zip archive") != nullptr);
 
     /* A changed byte in the stored entry's data: the CRC-32 no longer matches. */
@@ -96,10 +96,10 @@ static void test_damage_is_reported(void) {
     size_t at = 0;
     CHECK(str_find(copy, STR_LIT("stored text"), &at));
     changed[at] = 'S';
-    CHECK(docs_zip_open(&arena, copy, &zip, &error));
+    CHECK(zip_open(&arena, copy, &zip, &error));
     Str contents;
-    CHECK(!docs_zip_read(&arena, &zip, docs_zip_find(&zip, STR_LIT("docs/a.txt")), &contents,
-                         &error));
+    CHECK(!zip_read(&arena, &zip, zip_find(&zip, STR_LIT("docs/a.txt")), &contents,
+                    &error));
     CHECK(strstr(error.message, "CRC-32") != nullptr);
     arena_free(&arena);
 }

@@ -262,6 +262,42 @@ bool file_replace(Str from, Str to, Error *error) {
     return ok;
 }
 
+bool file_remove_tree(Str path, Error *error) {
+    if (!file_is_folder(path)) {
+        return true;
+    }
+    Arena scratch;
+    arena_init(&scratch, 4096);
+    Vec entries = file_list_folder(&scratch, path);
+    bool ok = true;
+    for (size_t i = 0; i < entries.count && ok; i++) {
+        const FileEntry *entry = vec_at(&entries, i);
+        Str inside = file_join(&scratch, path, entry->name);
+        if (entry->is_folder) {
+            ok = file_remove_tree(inside, error);
+        } else if (!DeleteFileW(win32_wide_from_str(&scratch, inside))) {
+            win32_error_from_last(error, "deleting %.*s", STR_PRINT(inside));
+            ok = false;
+        }
+    }
+    if (ok && !RemoveDirectoryW(win32_wide_from_str(&scratch, path))) {
+        win32_error_from_last(error, "deleting %.*s", STR_PRINT(path));
+        ok = false;
+    }
+    arena_free(&scratch);
+    return ok;
+}
+
+Str file_short_path(Arena *arena, Str path) {
+    wchar_t buffer[MAX_PATH * 4];
+    DWORD length = GetShortPathNameW(win32_wide_from_str(arena, path), buffer,
+                                     sizeof buffer / sizeof buffer[0]);
+    if (length == 0 || length >= sizeof buffer / sizeof buffer[0]) {
+        return (Str){ 0 };
+    }
+    return win32_str_from_wide(arena, buffer);
+}
+
 Vec file_list_folder(Arena *arena, Str folder) {
     Vec entries;
     vec_init(&entries, arena, sizeof(FileEntry));

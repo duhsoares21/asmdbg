@@ -1,9 +1,8 @@
 /*
  * gdb/runner.c — the `run` command. See runner.h.
  *
- * TODO(C8): gdb and the program get asmdbg's environment as it is; the toolchain module will
- * put its folders first on PATH (the DLLs of gdb and of MinGW programs), as the Python
- * version does.
+ * gdb and the program get asmdbg's environment with the toolchain's folders first on PATH:
+ * the DLLs of gdb and of the MinGW programs it runs, as the Python version does.
  */
 #include "gdb/runner.h"
 
@@ -12,6 +11,7 @@
 #include "gdb/aligncheck.h"
 #include "gdb/explain.h"
 #include "gdb/session.h"
+#include "toolchain/toolset.h"
 
 constexpr double RUN_TIMEOUT = 120.0;
 
@@ -48,6 +48,9 @@ int gdb_run(Arena *arena, const GdbRunOptions *options, Str *output, Str *proble
         }
         has_project = true;
     }
+    Toolset toolset;
+    toolset_resolve(arena, &toolset);
+    toolset_put_on_path(arena, &toolset);
     GdbSessionOptions session_options = {
         .program = options->program,
         .arguments = options->arguments,

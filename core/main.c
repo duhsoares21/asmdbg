@@ -9,6 +9,8 @@
  *     asmdbg-core link [-o OUT] [--map FILE] [--no-map] [--info] OBJECTS...
  *     asmdbg-core docs fetch [--offline] [--folder DIR] [SOURCES...]
  *     asmdbg-core docs build [--offline] [--dir DIR] [SOURCES...]
+ *     asmdbg-core tools status|install|configure|build ...
+ *     asmdbg-core rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT
  *
  * `check` runs the static analysis, like `asmdbg check`: the report goes to standard output,
  * or to FILE with -o (then only the summary line is printed). The exit code is 0 with no
@@ -31,6 +33,8 @@
  * documentation folder, or DIR: fetches what is missing into downloads/, converts each source
  * and writes docs.index, printing the progress (docs/build). The exit code is 1 when it fails.
  *
+ * `tools` and `rcwrap` are the toolchain's commands: see toolchain/cli.h.
+ *
  * This file stays a thin dispatcher: each command hands the work to its module. It is the
  * only place allowed to call exit() or print usage.
  */
@@ -48,6 +52,8 @@
 #include "dos/omf.h"
 #include "gdb/runner.h"
 #include "server/serve.h"
+#include "toolchain/cli.h"
+#include "toolchain/toolset.h"
 
 constexpr size_t ARENA_BLOCK = 4 * 1024 * 1024;
 
@@ -61,7 +67,12 @@ static void print_usage(void) {
                     "       asmdbg-core link [-o OUT] [--map FILE] [--no-map] [--info]"
                     " OBJECTS...\n"
                     "       asmdbg-core docs fetch [--offline] [--folder DIR] [SOURCES...]\n"
-                    "       asmdbg-core docs build [--offline] [--dir DIR] [SOURCES...]\n");
+                    "       asmdbg-core docs build [--offline] [--dir DIR] [SOURCES...]\n"
+                    "       asmdbg-core tools status [--json]\n"
+                    "       asmdbg-core tools install [--only mingw|cmake|ninja|nasm]...\n"
+                    "       asmdbg-core tools configure [ROOT] [--release]\n"
+                    "       asmdbg-core tools build [ROOT] [--clean] [--release]\n"
+                    "       asmdbg-core rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT\n");
 }
 
 typedef struct {
@@ -113,10 +124,12 @@ static int run_check(Arena *arena, const CheckOptions *options) {
     Project project;
     Vec findings;
     Error error;
-    /* TODO(C8): asmdbg's own nasm comes from the toolchain module; until then the project's
-       nasm or the one on PATH is used. */
+    /* A nasm the project names comes first, then asmdbg's own, then one on PATH. */
+    Toolset toolset;
+    toolset_resolve(arena, &toolset);
     bool is_done = project_load(arena, options->config, options->root, &project, &error)
-                   && check_project(arena, &project, (Str){ 0 }, false, &findings, &error);
+                   && check_project(arena, &project, toolset.paths[TOOL_NASM], false, &findings,
+                                    &error);
     if (!is_done) {
         fprintf(stderr, "asmdbg: %s\n", error.message);
         return 2;
@@ -438,6 +451,15 @@ int main(int argc, char **argv) {
         }
         arena_free(&arena);
         return status;
+    }
+    if (argc >= 2 && strcmp(argv[1], "tools") == 0) {
+        int status = toolchain_cli_tools(argc, argv);
+        if (status >= 0) {
+            return status;
+        }
+    }
+    if (argc >= 2 && strcmp(argv[1], "rcwrap") == 0) {
+        return toolchain_cli_rc_wrap(argc, argv);
     }
 
     print_usage();
