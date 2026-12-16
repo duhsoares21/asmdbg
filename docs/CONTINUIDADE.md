@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.77 (2026-12-16)
+Versão do documento: 1.78 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -442,8 +442,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C7a | Documentação offline, parte 1: fontes fixas, download (WinHTTP + BCrypt), zip (inflate próprio), decisão do índice | Concluída e aprovada (2026-12-16) |
 | C7b | Documentação offline, parte 2: índice de busca próprio (`docs.index`, tokenizador unicode61, bm25 e trecho do FTS5) e comandos `docs_*` no servidor C | Concluída e aprovada (2026-12-16) |
 | C7c | Documentação offline, parte 3: modelo de página + conversor de HTML (entidades), importadores NASM e cppreference | Concluída e aprovada (2026-12-16) |
-| C7d | Documentação offline, parte 4: gerador de exemplos de chamada (`callgen`: protótipos, tipos, System V e x64) e importador do SDL wiki (markdown) | Concluída (2026-12-16), aguardando leitura |
-| C7e | Documentação offline, parte 5: importadores Win32 e DOS, `asmdbg-core docs build` gravando o `docs.index` (JSON compacto) | Planejada |
+| C7d | Documentação offline, parte 4: gerador de exemplos de chamada (`callgen`: protótipos, tipos, System V e x64) e importador do SDL wiki (markdown) | Concluída e aprovada (2026-12-16) |
+| C7e | Documentação offline, parte 5: importadores Win32 e DOS, `asmdbg-core docs build` gravando o `docs.index` (JSON compacto) | Concluída (2026-12-16), aguardando leitura |
 | C8 | Toolchain, novo projeto, `rcwrap` nativo nos CMakeLists gerados, instalador sem Python embutido; retirar o Python | Planejada |
 | C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Planejada (após C8) |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
@@ -2652,3 +2652,65 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   8. testes: `test_docs_call_example.c`, `docs_tool` (`import sdl`, `calls`, `calls-from`, `markdown`) e a parte
      C7d de `tests/test_core_docs.py`.
 - Próximo passo: o usuário lê e aprova a C7d; depois a C7e (Win32, DOS, `docs build` em C).
+
+### Sessão C7e — 2026-12-16 (documento 1.78)
+
+- O usuário aprovou a C7d e pediu a C7e.
+- Núcleo C, `core/docs/`:
+  - `win32_markdown` (o `md_to_html` do `win32docs.py`): as páginas do Learn são markdown com HTML misturado;
+    viram HTML (front matter, cercas, títulos com as seções `-param`/`-field` do Learn, tabelas, citações e
+    alertas, listas, parágrafos; em linha: código, links, negrito, itálico, escapes) e passam pelo mesmo
+    conversor do cppreference (`mediawiki`). Como no Python, o teste de código/tag é no primeiro caractere do
+    pedaço, não em como ele foi cortado (um texto que começa com crase sem par também vira `<code>`).
+  - `win32_api` (as declarações escritas à mão: PROTOS, STRUCTS, CALLBACKS, CONSTANTS, os tipos do Windows) e
+    o que sai delas: Syntax, struct C + `struc` NASM com o padding do x64, `#define` + `equ`, e as notas dos
+    exemplos (chamada x64, `struc`, `equ`). `win32_docs` é o importador: nome pelo front matter, links para
+    as páginas da lista (o nome ANSI acha a página W) ou de volta ao Learn, Syntax/Exemplo/Definição depois
+    da descrição, o exemplo oficial em C (não C++) no lugar do bloco da página, aliases, constantes das
+    tabelas como termos `@`, a página de índice.
+  - `msdos` (o `convert_msdos`) e `rbil` (o `convert_rbil`): cada expressão regular virou uma função de
+    varredura que repete o retrocesso dela (o `\s*` dos EQUs do DOSSYM.ASM atravessa linhas; o resumo do
+    `Name:` vai até a primeira linha em branco; o `SeeAlso` casa inteiro ou nada). Texto CP437 por
+    `dos_cp437_decode`; por isso o `asmdbg_docs` passa a ligar o `asmdbg_dos`.
+  - `build` (o `build.py` + a metade `docs.index` do `index.py`): busca o que falta (`docs_fetch`), roda o
+    importador de cada fonte, junta `about/licenses` e `about/index`, calcula termos e pesos, palavras-chave
+    ordenadas e o corpo do FTS, e grava o `docs.index` (`.tmp` renomeado por cima, com novas tentativas se
+    outro processo segura o antigo). O JSON da página vai compacto: `json_write_compact` em `base/json`.
+  - `source_page`: `is_official_first` (o exemplo Win32 grava `official` antes de `variants`);
+    `docs_text_space_length` devolve 0 no fim do texto; `docs_markdown_split_row` ficou pública.
+- `asmdbg-core docs build [--offline] [--dir DIR] [SOURCES...]` em `main.c`, com as mesmas linhas de
+  progresso do Python. A UI: o botão Instalar da aba Docs roda o docs build do `asmdbg-core` quando o servidor
+  é o C (`Backend.DocsBuildCommand`); com `ASMDBG_SERVER=python` continua o do Python.
+- Verificado: `tests/test_core_docs.py` (+6): **as 44 páginas Win32, as 44 do MS-DOS e as 984 da Interrupt List
+  idênticas** às do Python (JSON, palavras-chave, âncoras, corpo); `md_to_html`/`_inline_md` em 57 casos feitos
+  para as bordas, 3.500 textos aleatórios dos tokens que as expressões olham e os 42 arquivos reais; e o gate da
+  fase: **o `docs.index` do `asmdbg-core docs build --offline` é idêntico byte a byte ao do Python** (6.966
+  páginas, 35,6 MB), mais as falhas (fonte desconhecida = 2, fonte faltando offline = 1 sem deixar índice).
+  `test_json.c` +1 (saída compacta). ctest 36/36 (debug), release sem avisos, `test_core_docs.py`/
+  `test_core_base.py`/`test_core_server.py`/`test_docs.py`/`test_ui_editor.py` verdes (186). Tempo do build
+  completo (Release, offline): 2,1 s contra 21 s do Python.
+- Diferenças deliberadas: o build em C grava só o `docs.index` (não o `docs.sqlite`, que só o servidor Python
+  lê); quem roda com `ASMDBG_SERVER=python` usa o build do Python. Limites conhecidos (não ocorrem nas fontes):
+  `\w` fora do ASCII = tudo menos espaço e pontuação Latin-1/General Punctuation (as páginas só têm o espaço
+  sem quebra e um travessão); stem de caminho do pathlib simplificado (último ponto depois do primeiro caractere).
+- Pendências: instalador não regerado (a versão instalada continua no Python até o próximo release); o comando
+  mostrado na página "documentação não instalada" continua `asmdbg docs build` (o executável só ganha o nome
+  final na C8). `win32_markdown.c`, `win32_docs.c` e `rbil.c` têm ~790 linhas.
+- Roteiro de leitura da C7e:
+  1. `base/json.h` (`json_write_compact`) e `docs/source_page` (`is_official_first`);
+  2. `docs/win32_markdown.h` → `.c`: em linha (`code_span_length`, `tag_length`, `append_piece`, `link_end`,
+     `replace_bold`, `replace_italics`), formas de linha (`read_fence`, `read_heading`, `read_list_item`,
+     `starts_with_block_tag`) e blocos (`convert_line` e os `convert_*`);
+  3. `docs/win32_api.h` → `.c` (tabelas, `struct_c`, `docs_win32_function`, `struc_nasm`, as notas);
+  4. `docs/win32_docs.h` → `.c` (`read_front_matter`, `page_name`, `learn_link`, `function_example`,
+     `constant_example`, `convert_file`, `index_page`);
+  5. `docs/msdos.h` → `.c` (`document_pages`, `match_equ`/`syscall_numbers`, `equ_of`, `read_call_header`,
+     as páginas);
+  6. `docs/rbil.h` → `.c` (`read_texts`, `read_header`, `read_entries`, `index_entries`, `see_also_target`,
+     `entry_page`, `interrupt_page`, `index_page`);
+  7. `docs/build.h` → `.c` (`licenses_page`, `home_page`, `page_terms`, `keywords_text`,
+     `docs_build_write_index`, `docs_build`) e o `docs build` em `main.c`;
+  8. UI: `Backend.DocsBuildCommand` e `InstallDocs` em `MainForm.cs`;
+  9. testes: `docs_tool` (`import` de qualquer fonte, `win32-html`, `win32-inline`) e a parte C7e de
+     `tests/test_core_docs.py`.
+- Próximo passo: o usuário lê e aprova a C7e; depois a C8 (toolchain, novo projeto, instalador sem Python).
