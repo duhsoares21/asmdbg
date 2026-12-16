@@ -45,7 +45,13 @@ typedef enum : uint8_t {
     DOCS_BLOCK_CODE,
     DOCS_BLOCK_LIST,
     DOCS_BLOCK_TABLE,
+    DOCS_BLOCK_EXAMPLE,         /* how to call a function, in C and in NASM (D3) */
 } DocsBlockKind;
+
+typedef struct {
+    Str language;               /* "c" or "nasm" */
+    Str text;
+} DocsExampleVariant;
 
 typedef struct {
     DocsBlockKind kind;
@@ -61,6 +67,10 @@ typedef struct {
     bool is_numbered;           /* list made of cppreference's numbered items; not written */
     bool has_header;            /* table: the first row is a header */
     Vec rows;                   /* table: Vec per row, of Vec per cell, of DocsSpan */
+    Vec variants;               /* example: DocsExampleVariant, the C one first */
+    bool is_official;           /* example: the page's own code, not built from the prototype */
+    Str missing;                /* example: why there is no NASM variant; empty when there is */
+    Vec notes;                  /* example: notes on the NASM variant, a Vec of DocsSpan each */
 } DocsBlock;
 
 typedef struct {
@@ -101,7 +111,8 @@ Vec docs_spans_normalize(Arena *arena, const Vec *spans);
 Str docs_spans_text(Arena *arena, const Vec *spans);
 
 /* The plain text of blocks, one line per paragraph, heading, list item or table row: what
-   the full-text search indexes as the page's body. */
+   the full-text search indexes as the page's body. Of an example only the C variant counts:
+   the NASM one is generated. */
 Str docs_blocks_text(Arena *arena, const Vec *blocks);
 
 /* The page as the viewer receives it: id, library, title, kind, signature, parent, blocks. */

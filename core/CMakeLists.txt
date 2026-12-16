@@ -124,6 +124,10 @@ target_link_libraries(asmdbg_gdb PUBLIC asmdbg_analysis asmdbg_nasm asmdbg_base)
 # docs: the offline documentation: pinned sources, downloads, zip archives, the HTML reader,
 # the page model and the importers, the index and its search (phase C7).
 add_library(asmdbg_docs STATIC
+    docs/c_prototype.c
+    docs/c_text.c
+    docs/c_types.c
+    docs/call_example.c
     docs/cppreference.c
     docs/fetch.c
     docs/fulltext.c
@@ -139,7 +143,7 @@ add_library(asmdbg_docs STATIC
     docs/unicode61.c
     docs/zip.c
 )
-target_link_libraries(asmdbg_docs PUBLIC asmdbg_base)
+target_link_libraries(asmdbg_docs PUBLIC asmdbg_nasm asmdbg_base)
 
 # server: the JSON server the UI talks to, navigation and completion (phase C6).
 add_library(asmdbg_server STATIC

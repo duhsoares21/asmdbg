@@ -34,6 +34,8 @@ DocsBlock *docs_block_new(Arena *arena, DocsBlockKind kind) {
     vec_init(&block->items, arena, sizeof(Vec *));
     vec_init(&block->labels, arena, sizeof(Str));
     vec_init(&block->rows, arena, sizeof(Vec));
+    vec_init(&block->variants, arena, sizeof(DocsExampleVariant));
+    vec_init(&block->notes, arena, sizeof(Vec));
     return block;
 }
 
@@ -222,6 +224,14 @@ Str docs_blocks_text(Arena *arena, const Vec *blocks) {
                 add_line(&out, str_builder_result(&line));
             }
             break;
+        case DOCS_BLOCK_EXAMPLE:
+            for (size_t k = 0; k < block->variants.count; k++) {
+                const DocsExampleVariant *variant = vec_at(&block->variants, k);
+                if (str_equal(variant->language, STR_LIT("c"))) {
+                    add_line(&out, variant->text);
+                }
+            }
+            break;
         }
     }
     return str_builder_result(&out);
@@ -248,6 +258,36 @@ static Value *spans_json(Arena *arena, const Vec *spans) {
         value_array_push(array, item);
     }
     return array;
+}
+
+/* {"t": "example", "variants": [{"lang", "text"}...], "official", "notes": {"nasm": [spans...]},
+   "missing": {"nasm": reason}}; notes and missing only when there are any. */
+static void example_json(Arena *arena, Value *object, const DocsBlock *block) {
+    set_string(arena, object, STR_LIT("t"), STR_LIT("example"));
+    Value *variants = value_new_array(arena);
+    for (size_t i = 0; i < block->variants.count; i++) {
+        const DocsExampleVariant *variant = vec_at(&block->variants, i);
+        Value *item = value_new_object(arena);
+        set_string(arena, item, STR_LIT("lang"), variant->language);
+        set_string(arena, item, STR_LIT("text"), variant->text);
+        value_array_push(variants, item);
+    }
+    value_object_set(object, STR_LIT("variants"), variants);
+    value_object_set(object, STR_LIT("official"), value_new_bool(arena, block->is_official));
+    if (block->notes.count > 0) {
+        Value *notes = value_new_array(arena);
+        for (size_t i = 0; i < block->notes.count; i++) {
+            value_array_push(notes, spans_json(arena, vec_at(&block->notes, i)));
+        }
+        Value *by_language = value_new_object(arena);
+        value_object_set(by_language, STR_LIT("nasm"), notes);
+        value_object_set(object, STR_LIT("notes"), by_language);
+    }
+    if (block->missing.length > 0) {
+        Value *by_language = value_new_object(arena);
+        set_string(arena, by_language, STR_LIT("nasm"), block->missing);
+        value_object_set(object, STR_LIT("missing"), by_language);
+    }
 }
 
 static Value *block_json(Arena *arena, const DocsBlock *block) {
@@ -301,6 +341,9 @@ static Value *block_json(Arena *arena, const DocsBlock *block) {
         value_object_set(object, STR_LIT("rows"), rows);
         break;
     }
+    case DOCS_BLOCK_EXAMPLE:
+        example_json(arena, object, block);
+        break;
     }
     return object;
 }
