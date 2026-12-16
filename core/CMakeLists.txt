@@ -137,7 +137,9 @@ add_library(asmdbg_docs STATIC
     docs/inflate.c
     docs/markdown.c
     docs/mediawiki.c
+    docs/msdos.c
     docs/nasm_manual.c
+    docs/rbil.c
     docs/sdl_wiki.c
     docs/source_page.c
     docs/sources.c
@@ -148,7 +150,8 @@ add_library(asmdbg_docs STATIC
     docs/win32_markdown.c
     docs/zip.c
 )
-target_link_libraries(asmdbg_docs PUBLIC asmdbg_nasm asmdbg_base)
+# The DOS documents are code page 437 text: docs reads them with dos/cp437.
+target_link_libraries(asmdbg_docs PUBLIC asmdbg_dos asmdbg_nasm asmdbg_base)
 
 # server: the JSON server the UI talks to, navigation and completion (phase C6).
 add_library(asmdbg_server STATIC

@@ -27,5 +27,8 @@ void dos_cp437_append_utf8(StrBuilder *builder, uint8_t byte);
 /* The character in UTF-8 (every CP437 character takes at most 3 bytes); returns the length. */
 int dos_cp437_to_utf8(uint8_t byte, char utf8[3]);
 
+/* CP437 `bytes` as UTF-8 text (Python's bytes.decode("cp437")): DOS-era documents. */
+Str dos_cp437_decode(Arena *arena, Str bytes);
+
 /* `text` (UTF-8) in CP437. Invalid UTF-8 becomes '?' too. */
 Str dos_cp437_from_utf8(Arena *arena, Str text);

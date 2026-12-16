@@ -63,6 +63,15 @@ int dos_cp437_to_utf8(uint8_t byte, char utf8[3]) {
     return 3;
 }
 
+Str dos_cp437_decode(Arena *arena, Str bytes) {
+    StrBuilder text;
+    str_builder_init(&text, arena);
+    for (size_t i = 0; i < bytes.length; i++) {
+        dos_cp437_append_utf8(&text, (uint8_t)bytes.data[i]);
+    }
+    return str_builder_result(&text);
+}
+
 /* Decodes the UTF-8 sequence at text[*at] and moves past it. A malformed sequence (a stray
    continuation byte, a cut-off or overlong sequence, a surrogate) yields -1 and skips one
    byte. */
