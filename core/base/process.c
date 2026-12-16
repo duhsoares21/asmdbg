@@ -382,6 +382,18 @@ bool process_start(const ProcessCommand *command, Process *process, Error *error
     return true;
 }
 
+bool process_start_detached(const ProcessCommand *command, Error *error) {
+    HANDLE null_device = open_null_device();
+    PROCESS_INFORMATION started = {};
+    bool ok = spawn_with(command, null_device, null_device, null_device,
+                         CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, &started, error);
+    CloseHandle(null_device);
+    if (ok) {
+        CloseHandle(started.hProcess);
+    }
+    return ok;
+}
+
 bool process_write(Process *process, Str text, Error *error) {
     size_t written = 0;
     while (written < text.length) {

@@ -1,4 +1,4 @@
-"""C core, phase C8b (core/toolchain/new_project): `asmdbg-core new` and the server's new_project
+"""C core, phase C8b (core/toolchain/new_project): `asmdbg.exe new` and the server's new_project
 against `asmdbg new` and asmdbg/newproject.py.
 
 Every option combination is created by both and the trees must be identical byte for byte, with
@@ -26,7 +26,7 @@ from asmdbg.newproject import NewProjectOptions, create
 from tests.test_core_base import BUILD, CMAKE_BIN, REPO, built_core  # noqa: F401 - builds core/
 from tests.test_core_server import compare
 
-CORE = BUILD / "asmdbg-core.exe"
+CORE = BUILD / "asmdbg.exe"
 TOOL = BUILD / "tests" / "toolchain_tool.exe"
 PYTHON = Path(sys.executable)
 

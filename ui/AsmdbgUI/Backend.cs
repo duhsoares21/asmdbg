@@ -5,9 +5,8 @@ using System.Text.Json.Nodes;
 
 namespace AsmdbgUI;
 
-/// <summary>Processo do servidor: pedidos JSON por linha, respostas e eventos. Desde a C6 e o
-/// 'asmdbg-core serve' (nucleo em C), com o 'python -m asmdbg serve' como reserva (ASMDBG_SERVER=python
-/// ou executavel nao encontrado).</summary>
+/// <summary>Processo do servidor ('asmdbg serve', o nucleo em C): pedidos JSON por linha, respostas e
+/// eventos. Desde a C8c nao ha mais Python: o mesmo asmdbg.exe roda os outros comandos (tools, docs build).</summary>
 public sealed class Backend : IDisposable
 {
     private readonly Process _proc;
@@ -19,31 +18,20 @@ public sealed class Backend : IDisposable
     public event Action<JsonObject>? EventReceived;
     public event Action<string>? Log;
 
-    public string PythonPath { get; }
-    public string RepoRoot { get; }
-    /// <summary>O asmdbg-core.exe em uso, ou null quando o servidor e o Python.</summary>
-    public string? CorePath { get; }
+    /// <summary>O asmdbg.exe em uso.</summary>
+    public string CorePath { get; }
 
     public Backend()
     {
-        RepoRoot = FindRepoRoot();
-        PythonPath = FindPython(RepoRoot);
-        CorePath = FindCore(RepoRoot);
-        var psi = new ProcessStartInfo(CorePath ?? PythonPath, CorePath != null ? "serve" : "-m asmdbg serve")
+        CorePath = FindCore() ?? throw new InvalidOperationException(
+            "asmdbg.exe nao encontrado ao lado do AsmdbgUI.exe (reinstale o asmdbg)");
+        var psi = new ProcessStartInfo(CorePath, "serve")
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = RepoRoot,
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(CorePath)!,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             StandardInputEncoding = new UTF8Encoding(false),
         };
-        // Com ASMDBG_PYTHON (lancado por 'asmdbg ui') usa o pacote instalado; senao, o clone do repositorio.
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASMDBG_PYTHON")) &&
-            File.Exists(Path.Combine(RepoRoot, "asmdbg", "__init__.py")))
-            psi.Environment["PYTHONPATH"] = RepoRoot;
-        psi.Environment["PYTHONIOENCODING"] = "utf-8";
-        // o servidor em C repassa o novo projeto a este mesmo Python (ate a C8b)
-        psi.Environment["ASMDBG_PYTHON"] = PythonPath;
-        psi.Environment["ASMDBG_ROOT"] = RepoRoot;
         _proc = Process.Start(psi) ?? throw new InvalidOperationException("nao consegui iniciar o servidor do asmdbg");
         _proc.OutputDataReceived += (_, e) => { if (e.Data != null) OnLine(e.Data); };
         _proc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrEmpty(e.Data)) Log?.Invoke(e.Data); };
@@ -51,71 +39,33 @@ public sealed class Backend : IDisposable
         _proc.BeginErrorReadLine();
     }
 
-    /// <summary>Outro comando do asmdbg (ex.: "tools build", "docs build"). Com o servidor em C, as
-    /// ferramentas (C8a) e o docs build (C7e) sao do asmdbg-core; o resto, do mesmo Python e PYTHONPATH
-    /// do servidor.</summary>
-    public ProcessStartInfo AsmdbgCommand(string args)
-    {
-        bool inCore = CorePath != null && (args.StartsWith("tools ") || args == "docs build");
-        var psi = new ProcessStartInfo(inCore ? CorePath! : PythonPath, inCore ? args : "-m asmdbg " + args)
+    /// <summary>Outro comando do asmdbg (ex.: "tools build", "docs build"), com a saida redirecionada.</summary>
+    public ProcessStartInfo AsmdbgCommand(string args) =>
+        new(CorePath, args)
         {
             RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
-            WorkingDirectory = RepoRoot, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+            WorkingDirectory = Path.GetDirectoryName(CorePath)!, StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
         };
-        if (inCore) return psi;
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASMDBG_PYTHON")) &&
-            File.Exists(Path.Combine(RepoRoot, "asmdbg", "__init__.py")))
-            psi.Environment["PYTHONPATH"] = RepoRoot;
-        psi.Environment["PYTHONIOENCODING"] = "utf-8";
-        return psi;
-    }
 
     /// <summary>O 'docs build' (baixa com SHA256 fixo, converte e grava o docs.index).</summary>
     public ProcessStartInfo DocsBuildCommand() => AsmdbgCommand("docs build");
 
-    public static string FindRepoRoot()
+    /// <summary>asmdbg.exe: ASMDBG_CORE, ao lado do AsmdbgUI.exe (instalado) ou o build do clone do repositorio
+    /// acima da pasta do exe (build/core-release, depois build/core-debug).</summary>
+    public static string? FindCore()
     {
-        var env = Environment.GetEnvironmentVariable("ASMDBG_ROOT");
-        if (!string.IsNullOrEmpty(env) && File.Exists(Path.Combine(env, "asmdbg", "__init__.py"))) return env;
-        // instalado (P5): <instalacao>\python\asmdbg ao lado do AsmdbgUI.exe
-        var bundled = Path.Combine(AppContext.BaseDirectory, "python");
-        if (File.Exists(Path.Combine(bundled, "asmdbg", "__init__.py"))) return bundled;
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "asmdbg", "__init__.py"))) return dir.FullName;
-            dir = dir.Parent;
-        }
-        return Environment.CurrentDirectory;
-    }
-
-    /// <summary>asmdbg-core.exe: ASMDBG_CORE, ao lado do AsmdbgUI.exe (instalado) ou o build do clone
-    /// (build/core-release, depois build/core-debug). ASMDBG_SERVER=python usa o servidor Python.</summary>
-    public static string? FindCore(string root)
-    {
-        if (string.Equals(Environment.GetEnvironmentVariable("ASMDBG_SERVER"), "python", StringComparison.OrdinalIgnoreCase))
-            return null;
         var env = Environment.GetEnvironmentVariable("ASMDBG_CORE");
         if (!string.IsNullOrEmpty(env) && File.Exists(env)) return env;
-        foreach (var candidate in new[]
-                 {
-                     Path.Combine(AppContext.BaseDirectory, "asmdbg-core.exe"),
-                     Path.Combine(root, "build", "core-release", "asmdbg-core.exe"),
-                     Path.Combine(root, "build", "core-debug", "asmdbg-core.exe"),
-                 })
-            if (File.Exists(candidate)) return candidate;
+        var beside = Path.Combine(AppContext.BaseDirectory, "asmdbg.exe");
+        if (File.Exists(beside)) return beside;
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+            foreach (var build in new[] { "core-release", "core-debug" })
+            {
+                var candidate = Path.Combine(dir.FullName, "build", build, "asmdbg.exe");
+                if (File.Exists(candidate)) return candidate;
+            }
         return null;
-    }
-
-    private static string FindPython(string root)
-    {
-        var env = Environment.GetEnvironmentVariable("ASMDBG_PYTHON");
-        if (!string.IsNullOrEmpty(env) && File.Exists(env)) return env;
-        var bundled = Path.Combine(AppContext.BaseDirectory, "python", "python.exe");
-        if (File.Exists(bundled)) return bundled;
-        var venv = Path.Combine(root, ".venv", "Scripts", "python.exe");
-        if (File.Exists(venv)) return venv;
-        return "python";
     }
 
     private void OnLine(string line)

@@ -287,8 +287,8 @@ Estas são as marcas que tornam código difícil de confiar e de ler. Nenhuma en
 
   Os comandos `cmake`/`ctest` são os de `%LOCALAPPDATA%\asmdbg\toolchain\cmake-4.5.1\bin`.
 - `debug`: `-O0 -g`, avisos como erro, `assert` ligado. `release`: `-O2`, `assert` desligado.
-- O executável se chama `asmdbg-core` durante a migração, para não se confundir com a versão
-  Python; ganha o nome definitivo na C8.
+- O executável é `asmdbg.exe` (foi `asmdbg-core` durante a migração, para não se confundir com a
+  versão Python, até a C8c). O desinstalador é `asmdbg-uninstall.exe`, instalado como `uninstall.exe`.
 
 ## 13. Commits e processo
 

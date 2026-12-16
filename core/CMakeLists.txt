@@ -1,9 +1,9 @@
 # Build of the asmdbg core in C. See docs/ESTILO_C.md, section 12.
 #
-# During the migration the executable is called asmdbg-core so it is never mistaken for the
-# Python version; it takes the final name in phase C8.
+# The executable is asmdbg.exe (asmdbg-core.exe until phase C8c retired the Python version).
+# The version is the asmdbg release: the server says hello with it and the UI shows it.
 cmake_minimum_required(VERSION 3.28)
-project(asmdbg_core VERSION 0.0.0 LANGUAGES C)
+project(asmdbg_core VERSION 0.5.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -19,6 +19,7 @@ add_library(asmdbg_base STATIC
     base/arena.c
     base/clock.c
     base/console.c
+    base/dialog.c
     base/error.c
     base/file.c
     base/glob.c
@@ -27,6 +28,7 @@ add_library(asmdbg_base STATIC
     base/json.c
     base/map.c
     base/process.c
+    base/registry.c
     base/sha256.c
     base/str.c
     base/thread.c
@@ -37,8 +39,9 @@ add_library(asmdbg_base STATIC
     base/zip.c
 )
 target_include_directories(asmdbg_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-# WinHTTP for downloads, CNG (bcrypt) for SHA-256: both ship with Windows.
-target_link_libraries(asmdbg_base PUBLIC winhttp bcrypt)
+# WinHTTP for downloads, CNG (bcrypt) for SHA-256, the registry and message boxes: all ship
+# with Windows.
+target_link_libraries(asmdbg_base PUBLIC winhttp bcrypt advapi32 user32)
 
 # nasm: reading NASM sources as the assembler sees them (phase C3).
 add_library(asmdbg_nasm STATIC
@@ -173,7 +176,6 @@ target_link_libraries(asmdbg_docs PUBLIC asmdbg_dos asmdbg_nasm asmdbg_base)
 # server: the JSON server the UI talks to, navigation and completion (phase C6).
 add_library(asmdbg_server STATIC
     server/autodetect.c
-    server/bridge.c
     server/complete.c
     server/debugging.c
     server/documentation.c
@@ -184,9 +186,7 @@ add_library(asmdbg_server STATIC
     server/server.c
     server/workspace.c
 )
-# The version the server says hello with: the asmdbg release (pyproject.toml), which the UI
-# shows; asmdbg-core keeps its own until the Python version is retired (phase C8).
-target_compile_definitions(asmdbg_server PRIVATE ASMDBG_VERSION="0.4.1")
+target_compile_definitions(asmdbg_server PRIVATE ASMDBG_VERSION="${PROJECT_VERSION}")
 target_link_libraries(asmdbg_server PUBLIC asmdbg_gdb asmdbg_toolchain asmdbg_dos asmdbg_analysis
     asmdbg_nasm asmdbg_docs asmdbg_base)
 
@@ -194,11 +194,13 @@ target_link_libraries(asmdbg_server PUBLIC asmdbg_gdb asmdbg_toolchain asmdbg_do
 add_executable(asmdbg-console-host console_host.c)
 target_link_libraries(asmdbg-console-host PRIVATE asmdbg_base)
 
-add_executable(asmdbg-core main.c)
-target_link_libraries(asmdbg-core PRIVATE asmdbg_server asmdbg_docs)
-target_compile_definitions(asmdbg-core PRIVATE
-    ASMDBG_CORE_VERSION="${PROJECT_VERSION}"
-)
+add_executable(asmdbg main.c)
+target_link_libraries(asmdbg PRIVATE asmdbg_server asmdbg_docs)
+target_compile_definitions(asmdbg PRIVATE ASMDBG_VERSION="${PROJECT_VERSION}")
+
+# The uninstaller the installer puts next to the UI as uninstall.exe (phase C8c); only base.
+add_executable(asmdbg-uninstall WIN32 uninstall.c)
+target_link_libraries(asmdbg-uninstall PRIVATE asmdbg_base)
 
 enable_testing()
 add_subdirectory(tests)

@@ -1,7 +1,7 @@
 /*
  * analysis/report.h — findings written out: readable text, JSON, and SARIF 2.1.0.
  *
- * Text is what `asmdbg-core check` prints by default. JSON is the same list for tools, and
+ * Text is what `asmdbg check` prints by default. JSON is the same list for tools, and
  * report_finding_value is how each finding travels in the protocol with the UI. SARIF is the
  * format code-scanning services read; every rule of the catalog goes in its rule list.
  *

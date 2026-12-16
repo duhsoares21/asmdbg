@@ -1,9 +1,9 @@
-"""C core, phase C8a (core/toolchain): `asmdbg-core tools` against `asmdbg tools`.
+"""C core, phase C8a (core/toolchain): `asmdbg.exe tools` against `asmdbg tools`.
 
 The pinned packages, the installation (from a local HTTP server, so no network), the status,
 the choice of the build folder, the CMake configure and build with the real toolchain, the
 resource rule (rcwrap) and the DOS build. Deliberate differences: the .rc rule calls
-`asmdbg-core rcwrap` instead of `python rcwrap.py`, and a build folder whose rule names another
+`asmdbg.exe rcwrap` instead of `python rcwrap.py`, and a build folder whose rule names another
 executable is configured again; a failed extraction removes its .part folder.
 
 Skipped without the asmdbg toolchain.
@@ -31,7 +31,7 @@ from asmdbg.toolchain.packages import Package
 from tests.test_core_base import BUILD, CMAKE_BIN, REPO, TOOLCHAIN, built_core  # noqa: F401
 from tests.test_core_server import compare
 
-CORE = BUILD / "asmdbg-core.exe"
+CORE = BUILD / "asmdbg.exe"
 TOOL = BUILD / "tests" / "toolchain_tool.exe"
 PYTHON = Path(sys.executable)
 NASM = TOOLCHAIN / "nasm-3.02" / "nasm.exe"

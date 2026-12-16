@@ -20,7 +20,6 @@ void server_init(Server *server, FILE *output) {
     mutex_init(&server->docs_lock);
     mutex_init(&server->queue_lock);
     condition_init(&server->queue_changed);
-    bridge_init(&server->bridge);
     server->own_folder = process_own_folder(&server->arena);
     vec_init(&server->retired_projects, &server->arena, sizeof(Arena));
     vec_init(&server->arguments, &server->arena, sizeof(Str));
@@ -102,7 +101,6 @@ void server_free(Server *server) {
     if (server->has_nodebug_host) {
         process_close(&server->nodebug_host);
     }
-    bridge_close(&server->bridge);
     if (server->has_project) {
         arena_free(&server->project_arena);
     }

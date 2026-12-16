@@ -273,9 +273,10 @@ bool file_remove_tree(Str path, Error *error) {
     for (size_t i = 0; i < entries.count && ok; i++) {
         const FileEntry *entry = vec_at(&entries, i);
         Str inside = file_join(&scratch, path, entry->name);
+        wchar_t *wide = win32_wide_from_str(&scratch, inside);
         if (entry->is_folder) {
             ok = file_remove_tree(inside, error);
-        } else if (!DeleteFileW(win32_wide_from_str(&scratch, inside))) {
+        } else if (!SetFileAttributesW(wide, FILE_ATTRIBUTE_NORMAL) || !DeleteFileW(wide)) {
             win32_error_from_last(error, "deleting %.*s", STR_PRINT(inside));
             ok = false;
         }
@@ -286,6 +287,19 @@ bool file_remove_tree(Str path, Error *error) {
     }
     arena_free(&scratch);
     return ok;
+}
+
+bool file_is_in_use(Str path) {
+    Arena scratch;
+    arena_init(&scratch, 1024);
+    HANDLE file = CreateFileW(win32_wide_from_str(&scratch, path), GENERIC_READ, 0, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    bool is_in_use = file == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
+    if (file != INVALID_HANDLE_VALUE) {
+        CloseHandle(file);
+    }
+    arena_free(&scratch);
+    return is_in_use;
 }
 
 Str file_short_path(Arena *arena, Str path) {

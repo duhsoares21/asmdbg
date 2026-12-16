@@ -616,7 +616,7 @@ public sealed partial class MainForm : Form
             "",
             $"   versão .................... {BootOverlay.Version}",
             $"   projeto ................... {target}",
-            $"   backend python ............ {_backendStatus}",
+            $"   núcleo .................... {_backendStatus}",
             "",
             "   >>> PRONTO PARA CORRER",
         ]);
@@ -633,15 +633,15 @@ public sealed partial class MainForm : Form
         {
             _backend = new Backend();
             _backend.EventReceived += ev => BeginInvoke(() => OnEvent(ev));
-            _backend.Log += line => BeginInvoke(() => Log("[python] " + line));
-            Log($"backend: {_backend.PythonPath} (repo {_backend.RepoRoot})");
+            _backend.Log += line => BeginInvoke(() => Log("[asmdbg] " + line));
+            Log($"servidor: {_backend.CorePath}");
             _backendStatus = "ok";
             UpdateButtons();
         }
         catch (Exception ex)
         {
             _backendStatus = "erro";
-            MessageBox.Show(this, "Não consegui iniciar o backend Python: " + ex.Message, "asmdbg");
+            MessageBox.Show(this, "Não consegui iniciar o servidor do asmdbg: " + ex.Message, "asmdbg");
             return;
         }
         string? target = null, line = null;
@@ -1277,11 +1277,11 @@ public sealed partial class MainForm : Form
         }
     }
 
-    /// <summary>Outro comando do asmdbg (mesmo Python do servidor), saida linha a linha na aba Saida.</summary>
+    /// <summary>Outro comando do asmdbg.exe (o mesmo do servidor), saida linha a linha na aba Saida.</summary>
     private async Task<int> RunAsmdbg(string args, string prefix, Action<string>? onLine = null)
     {
         var psi = _backend!.AsmdbgCommand(args);
-        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("nao consegui iniciar o Python");
+        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("nao consegui iniciar o asmdbg.exe");
         void Line(string? text)
         {
             if (string.IsNullOrEmpty(text)) return;

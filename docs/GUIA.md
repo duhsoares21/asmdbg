@@ -26,21 +26,27 @@ Três peças:
 
 ### Instalador (Windows, sem pré-requisitos)
 
-`asmdbg-setup-0.4.1.exe` instala só para o usuário (sem administrador) em
-`%LOCALAPPDATA%\Programs\asmdbg`, com atalho no Menu Iniciar e entrada em Aplicativos
-(desinstalar por lá ou `uninstall.exe /uninstall`). Leva junto a UI com o runtime do .NET e um Python
-3.14 embutido com o asmdbg; compilador, depurador, CMake, Ninja e NASM são baixados na primeira
-compilação e a documentação pelo botão da aba Docs. Modo silencioso: `asmdbg-setup-0.4.1.exe /S
-[/D=pasta] [/noshortcut]`; `uninstall.exe /uninstall /S [/purge]` (`/purge` apaga também
-`%LOCALAPPDATA%\asmdbg`, com as ferramentas e a documentação baixadas).
+`asmdbg-setup-0.5.0.exe` instala só para o usuário (sem administrador) em
+`%LOCALAPPDATA%\Programs\asmdbg`, com atalho no Menu Iniciar e entrada em Aplicativos. Leva a UI
+com o runtime do .NET e o núcleo em C (`asmdbg.exe`, que também é a linha de comando); compilador,
+depurador, CMake, Ninja e NASM são baixados na primeira compilação e a documentação pelo botão da aba
+Docs. Modo silencioso: `asmdbg-setup-0.5.0.exe /S [/D=pasta] [/noshortcut]`.
 
-Montar o instalador a partir do repositório (precisa só do SDK .NET 10): `python
-tools/build_dist.py` -> `dist/asmdbg-setup-0.4.1.exe`. O Python embutido é o pacote oficial da
-python.org com versão e SHA256 fixos em `tools/build_dist.py`.
+Desinstalar: pela entrada em Aplicativos ou pelo `uninstall.exe` da pasta instalada (`/S` = sem
+perguntar). Ele apaga tudo o que o asmdbg pôs no computador: a pasta do programa,
+`%LOCALAPPDATA%\asmdbg` (ferramentas, documentação e configurações), o atalho e a entrada em
+Aplicativos. Os seus projetos não são tocados.
+
+Montar o instalador a partir do repositório (precisa do SDK .NET 10 e do toolchain do asmdbg para
+compilar o núcleo): `python tools/build_dist.py` -> `dist/asmdbg-setup-0.5.0.exe`.
 
 ### A partir do repositório
 
-Requisitos: Python 3.11+. Para a UI: SDK .NET 10. Compilador, gdb, CMake, Ninja e NASM não
+Requisitos: o núcleo em C compila com o próprio toolchain do asmdbg (`core/`, ver
+`docs/ESTILO_C.md`, seção 12) e gera `build/core-release/asmdbg.exe`; a UI acha esse executável
+subindo a partir da pasta dela. Para a UI: SDK .NET 10. Python 3.11+ só para os testes (pytest) e
+para montar o instalador: a versão Python do asmdbg (`asmdbg/`) ficou no repositório como oráculo
+dos testes diferenciais e não vai mais no instalador. Compilador, gdb, CMake, Ninja e NASM não
 precisam estar instalados: `asmdbg tools install` (ou o primeiro Executar da UI) baixa as próprias
 do asmdbg para `%LOCALAPPDATA%\asmdbg\toolchain` (~320 MB baixados, ~830 MB instalados):
 

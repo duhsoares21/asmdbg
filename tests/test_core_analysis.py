@@ -336,11 +336,11 @@ def test_check_rejects_bad_suppress(tmp_path):
         assert result.returncode == 1 and b"[suppress]" in result.stdout
 
 
-CORE = BUILD / "asmdbg-core.exe"
+CORE = BUILD / "asmdbg.exe"
 
 
 def check_command(tmp_path: Path, path: Path, root: Path) -> None:
-    """asmdbg-core check prints the text report of asmdbg check and exits the same way."""
+    """asmdbg.exe check prints the text report of asmdbg check and exits the same way."""
     config = ProjectConfig.load(path, root=root)
     findings = api.check(config)
     env = dict(os.environ, PATH=str(Path(NASM).parent) + os.pathsep + os.environ["PATH"])

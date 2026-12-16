@@ -10,7 +10,7 @@ namespace AsmdbgSetup;
 public static class Installer
 {
     public const string AppName = "asmdbg";
-    public const string Version = "0.4.1";
+    public const string Version = "0.5.0";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\asmdbg";
 
     public static string DefaultDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "asmdbg");
@@ -18,13 +18,18 @@ public static class Installer
 
     public static Stream? Payload() => typeof(Installer).Assembly.GetManifestResourceStream("payload.zip");
 
-    /// <summary>Extrai o pacote em dir (substitui uma instalacao anterior), copia o instalador como
-    /// uninstall.exe, cria o atalho e registra a desinstalacao.</summary>
+    /// <summary>Extrai o pacote em dir (substitui uma instalacao anterior, inclusive o python\ e o
+    /// uninstall.exe das versoes ate a 0.4), cria o atalho e registra o uninstall.exe do pacote.</summary>
     public static void Install(string dir, bool shortcut, Action<int, string>? progress = null)
     {
         using var payload = Payload() ?? throw new InvalidOperationException("instalador sem pacote (payload.zip): gere com tools/build_dist.py");
         using var zip = new ZipArchive(payload, ZipArchiveMode.Read);
-        if (Directory.Exists(dir)) RemoveFiles(dir, keepSelf: false);
+        if (Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any())
+        {
+            if (!File.Exists(Path.Combine(dir, "AsmdbgUI.exe")))
+                throw new InvalidOperationException($"a pasta {dir} nao esta vazia e nao e uma instalacao do asmdbg: escolha outra");
+            RemoveFiles(dir);
+        }
         Directory.CreateDirectory(dir);
         string root = Path.GetFullPath(dir) + Path.DirectorySeparatorChar;
         int n = 0, total = zip.Entries.Count;
@@ -37,10 +42,7 @@ public static class Installer
             e.ExtractToFile(target, overwrite: true);
             if (++n % 50 == 0 || n == total) progress?.Invoke(n * 100 / Math.Max(1, total), e.FullName);
         }
-        string self = Environment.ProcessPath ?? "";
         string uninstall = Path.Combine(dir, "uninstall.exe");
-        if (File.Exists(self) && !string.Equals(Path.GetFullPath(self), uninstall, StringComparison.OrdinalIgnoreCase))
-            File.Copy(self, uninstall, overwrite: true);
         string exe = Path.Combine(dir, "AsmdbgUI.exe");
         if (shortcut) CreateShortcut(ShortcutPath, exe, dir, "asmdbg - depurador NASM + C");
         using var key = Registry.CurrentUser.CreateSubKey(UninstallKey);
@@ -49,36 +51,12 @@ public static class Installer
         key.SetValue("Publisher", "asmdbg");
         key.SetValue("InstallLocation", dir);
         key.SetValue("DisplayIcon", exe);
-        key.SetValue("UninstallString", $"\"{uninstall}\" /uninstall");
-        key.SetValue("QuietUninstallString", $"\"{uninstall}\" /uninstall /S");
+        key.SetValue("UninstallString", $"\"{uninstall}\"");
+        key.SetValue("QuietUninstallString", $"\"{uninstall}\" /S");
         key.SetValue("NoModify", 1, RegistryValueKind.DWord);
         key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
         key.SetValue("EstimatedSize", (int)(DirSize(dir) / 1024), RegistryValueKind.DWord);
         progress?.Invoke(100, "pronto");
-    }
-
-    /// <summary>Remove a instalacao (atalho, registro e arquivos). As ferramentas e a documentacao baixadas
-    /// (%LOCALAPPDATA%\asmdbg) ficam, a menos que removeData.</summary>
-    public static void Uninstall(string dir, bool removeData)
-    {
-        if (File.Exists(ShortcutPath)) File.Delete(ShortcutPath);
-        Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
-        RemoveFiles(dir, keepSelf: true);
-        if (removeData)
-        {
-            string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "asmdbg");
-            if (Directory.Exists(data)) Directory.Delete(data, recursive: true);
-        }
-        // o uninstall.exe em execucao nao pode se apagar: um cmd espera ele sair e apaga a pasta
-        string self = Environment.ProcessPath ?? "";
-        if (self.StartsWith(Path.GetFullPath(dir), StringComparison.OrdinalIgnoreCase))
-        {
-            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe",
-                $"/c ping -n 3 127.0.0.1 > nul & del /f /q \"{self}\" & rmdir /s /q \"{dir}\"")
-            { CreateNoWindow = true, UseShellExecute = false };
-            System.Diagnostics.Process.Start(psi);
-        }
-        else if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
     }
 
     public static string? InstalledDir()
@@ -87,12 +65,10 @@ public static class Installer
         return key?.GetValue("InstallLocation") as string;
     }
 
-    private static void RemoveFiles(string dir, bool keepSelf)
+    private static void RemoveFiles(string dir)
     {
-        string self = Path.GetFullPath(Environment.ProcessPath ?? "");
         foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
         {
-            if (keepSelf && string.Equals(Path.GetFullPath(f), self, StringComparison.OrdinalIgnoreCase)) continue;
             File.SetAttributes(f, FileAttributes.Normal);
             File.Delete(f);
         }

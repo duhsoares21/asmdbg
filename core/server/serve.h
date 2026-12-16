@@ -1,5 +1,5 @@
 /*
- * server/serve.h — `asmdbg-core serve`: reading requests, the worker that runs them, and the
+ * server/serve.h — `asmdbg serve`: reading requests, the worker that runs them, and the
  * table of commands. See server/server.h for the protocol.
  */
 #pragma once

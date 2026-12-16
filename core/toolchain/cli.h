@@ -1,12 +1,12 @@
 /*
  * toolchain/cli.h — the command-line face of the toolchain: `tools`, `rcwrap` and `new`.
  *
- *     asmdbg-core tools status [--json]
- *     asmdbg-core tools install [--only mingw|cmake|ninja|nasm]...
- *     asmdbg-core tools configure [ROOT] [--release]
- *     asmdbg-core tools build [ROOT] [--clean] [--release]
- *     asmdbg-core rcwrap WINDRES [windres options] SOURCE.rc OUTPUT
- *     asmdbg-core new NAME [--dir DIR] [--platform windows|linux|both] [--main asm|c]
+ *     asmdbg tools status [--json]
+ *     asmdbg tools install [--only mingw|cmake|ninja|nasm]...
+ *     asmdbg tools configure [ROOT] [--release]
+ *     asmdbg tools build [ROOT] [--clean] [--release]
+ *     asmdbg rcwrap WINDRES [windres options] SOURCE.rc OUTPUT
+ *     asmdbg new NAME [--dir DIR] [--platform windows|linux|both] [--main asm|c]
  *                     [--wrapper] [--gui|--com|--exe] [--no-sample] [--platform-inc] [--git]
  *                     [--no-toml]
  *

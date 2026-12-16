@@ -4,7 +4,7 @@ Documento para quem vai **mexer no código**: como as peças se encaixam, onde f
 onde começar uma alteração. Para o uso do programa, veja o [guia](GUIA.md); para a especificação das
 regras de análise, [REGRAS.md](REGRAS.md); para o linker de DOS, [LINKER.md](LINKER.md).
 
-Versão do código descrita: 0.4.1.
+Versão do código descrita: 0.4.1 (núcleo Python). Desde a 0.5.0 o núcleo é C (`core/`, ver `docs/ESTILO_C.md` e o diário do CONTINUIDADE); a versão Python ficou no repositório só como oráculo dos testes.
 
 ---
 
@@ -31,8 +31,8 @@ O asmdbg tem dois programas que conversam por um protocolo JSON:
 - **UI C#** (`ui/AsmdbgUI/`, ~12 mil linhas, só .NET/WinForms + P/Invoke): toda a interface é
   pintada à mão (sem componentes prontos de editor, sem WebView). Não tem lógica de análise nem de
   depuração: pede tudo ao núcleo.
-- **Instalador C#** (`ui/AsmdbgSetup/`): extrai o pacote (UI self-contained + Python embutido com o
-  pacote `asmdbg`) e cria os atalhos.
+- **Instalador C#** (`ui/AsmdbgSetup/`): extrai o pacote (UI self-contained + núcleo em C, sem
+  Python desde a 0.5.0) e cria os atalhos; o desinstalador é `core/uninstall.c`.
 
 Regra de projeto que vale para todo o código: **nenhuma biblioteca de terceiros**. Python só com a
 biblioteca padrão; C# só com .NET/WinForms e API do Windows. Ferramentas externas (NASM, GCC, GDB,
@@ -417,10 +417,11 @@ Aplicação WinForms única: `Program.Main` inicializa o `Theme` (DPI) e abre o 
 
 ### 5.4 Instalador (`ui/AsmdbgSetup/`)
 
-`Program.cs` interpreta `/S`, `/D=pasta`, `/noshortcut`, `/uninstall`, `/purge`; `Installer.cs`
-extrai o pacote embutido, cria atalho (COM `IShellLinkW`) e a entrada de desinstalação;
+`Program.cs` interpreta `/S`, `/D=pasta`, `/noshortcut`; `Installer.cs` extrai o pacote embutido,
+cria atalho (COM `IShellLinkW`) e a entrada de desinstalação, que aponta para o `uninstall.exe` do
+pacote (C, `core/uninstall.c`: apaga a pasta, `%LOCALAPPDATA%\asmdbg`, o atalho e a entrada);
 `SetupForm.cs` é a janela. O pacote é montado por `tools/build_dist.py` (UI self-contained +
-Python embutido oficial com o pacote `asmdbg`).
+`asmdbg.exe`, `asmdbg-console-host.exe` e `uninstall.exe`).
 
 ---
 

@@ -72,7 +72,7 @@ def random_floats(count: int) -> list[float]:
 
 
 DOCUMENTS = {
-    "protocol": {"event": "hello", "version": "0.4.1", "id": 3, "ok": True, "error": None,
+    "protocol": {"event": "hello", "version": "0.5.0", "id": 3, "ok": True, "error": None,
                  "registers": [{"name": "rax", "value": 18446744073709551615, "changed": False},
                                {"name": "rsp", "value": 6422016, "changed": True}],
                  "text": "acentuação \"aspas\" \\ \t\n\u0001 \U0001F600"},

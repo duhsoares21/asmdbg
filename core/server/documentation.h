@@ -5,8 +5,9 @@
  *
  * The index (docs/index) is loaded on the first request and kept, and loaded again when
  * docs.index changes on disk: the UI's install button runs `asmdbg docs build`, which writes
- * a new one while the server runs. A documentation installed before the C server has only
- * the Python version's docs.sqlite; the bridge converts it once (docs_convert).
+ * a new one while the server runs. A documentation installed by asmdbg 0.4 and older has only
+ * the Python version's docs.sqlite: it counts as not installed, and the install button
+ * builds docs.index from the downloads already there.
  */
 #pragma once
 

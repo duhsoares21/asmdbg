@@ -31,7 +31,7 @@ static void add_block(Arena *arena, size_t minimum_capacity) {
     size_t capacity = minimum_capacity > arena->block_size ? minimum_capacity : arena->block_size;
     ArenaBlock *block = malloc(sizeof(ArenaBlock) + capacity);
     if (block == nullptr) {
-        fprintf(stderr, "asmdbg-core: out of memory (asked for %zu bytes)\n", capacity);
+        fprintf(stderr, "asmdbg: out of memory (asked for %zu bytes)\n", capacity);
         abort();
     }
     block->previous = arena->current;

@@ -50,7 +50,7 @@ void thread_start(Thread *thread, void (*function)(void *argument), void *argume
     thread->argument = argument;
     thread->handle = CreateThread(nullptr, 0, run_thread, thread, 0, nullptr);
     if (thread->handle == nullptr) {
-        fputs("asmdbg-core: could not start a thread\n", stderr);
+        fputs("asmdbg: could not start a thread\n", stderr);
         abort();
     }
 }

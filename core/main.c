@@ -1,17 +1,17 @@
 /*
- * main.c — entry point of asmdbg-core.
+ * main.c — entry point of asmdbg.
  *
- *     asmdbg-core --version
- *     asmdbg-core check [--config FILE] [--root DIR] [--format text|json|sarif] [-o FILE]
- *     asmdbg-core run [--config FILE] [--root DIR] [--gdb PATH] [--check-alignment] PROGRAM
+ *     asmdbg --version
+ *     asmdbg check [--config FILE] [--root DIR] [--format text|json|sarif] [-o FILE]
+ *     asmdbg run [--config FILE] [--root DIR] [--gdb PATH] [--check-alignment] PROGRAM
  *                     [ARGS...]
- *     asmdbg-core serve
- *     asmdbg-core link [-o OUT] [--map FILE] [--no-map] [--info] OBJECTS...
- *     asmdbg-core docs fetch [--offline] [--folder DIR] [SOURCES...]
- *     asmdbg-core docs build [--offline] [--dir DIR] [SOURCES...]
- *     asmdbg-core tools status|install|configure|build ...
- *     asmdbg-core rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT
- *     asmdbg-core new NAME [OPTIONS]
+ *     asmdbg serve
+ *     asmdbg link [-o OUT] [--map FILE] [--no-map] [--info] OBJECTS...
+ *     asmdbg docs fetch [--offline] [--folder DIR] [SOURCES...]
+ *     asmdbg docs build [--offline] [--dir DIR] [SOURCES...]
+ *     asmdbg tools status|install|configure|build ...
+ *     asmdbg rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT
+ *     asmdbg new NAME [OPTIONS]
  *
  * `check` runs the static analysis, like `asmdbg check`: the report goes to standard output,
  * or to FILE with -o (then only the summary line is printed). The exit code is 0 with no
@@ -59,22 +59,22 @@
 constexpr size_t ARENA_BLOCK = 4 * 1024 * 1024;
 
 static void print_usage(void) {
-    fprintf(stderr, "usage: asmdbg-core --version\n"
-                    "       asmdbg-core check [--config FILE] [--root DIR]"
+    fprintf(stderr, "usage: asmdbg --version\n"
+                    "       asmdbg check [--config FILE] [--root DIR]"
                     " [--format text|json|sarif] [-o FILE]\n"
-                    "       asmdbg-core run [--config FILE] [--root DIR] [--gdb PATH]"
+                    "       asmdbg run [--config FILE] [--root DIR] [--gdb PATH]"
                     " [--check-alignment] PROGRAM [ARGS...]\n"
-                    "       asmdbg-core serve\n"
-                    "       asmdbg-core link [-o OUT] [--map FILE] [--no-map] [--info]"
+                    "       asmdbg serve\n"
+                    "       asmdbg link [-o OUT] [--map FILE] [--no-map] [--info]"
                     " OBJECTS...\n"
-                    "       asmdbg-core docs fetch [--offline] [--folder DIR] [SOURCES...]\n"
-                    "       asmdbg-core docs build [--offline] [--dir DIR] [SOURCES...]\n"
-                    "       asmdbg-core tools status [--json]\n"
-                    "       asmdbg-core tools install [--only mingw|cmake|ninja|nasm]...\n"
-                    "       asmdbg-core tools configure [ROOT] [--release]\n"
-                    "       asmdbg-core tools build [ROOT] [--clean] [--release]\n"
-                    "       asmdbg-core rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT\n"
-                    "       asmdbg-core new NAME [--dir DIR] [--platform windows|linux|both]"
+                    "       asmdbg docs fetch [--offline] [--folder DIR] [SOURCES...]\n"
+                    "       asmdbg docs build [--offline] [--dir DIR] [SOURCES...]\n"
+                    "       asmdbg tools status [--json]\n"
+                    "       asmdbg tools install [--only mingw|cmake|ninja|nasm]...\n"
+                    "       asmdbg tools configure [ROOT] [--release]\n"
+                    "       asmdbg tools build [ROOT] [--clean] [--release]\n"
+                    "       asmdbg rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT\n"
+                    "       asmdbg new NAME [--dir DIR] [--platform windows|linux|both]"
                     " [--main asm|c] [--wrapper] [--gui|--com|--exe] [--no-sample]"
                     " [--platform-inc] [--git] [--no-toml]\n");
 }
@@ -138,7 +138,7 @@ static int run_check(Arena *arena, const CheckOptions *options) {
         fprintf(stderr, "asmdbg: %s\n", error.message);
         return 2;
     }
-    Str version = STR_LIT(ASMDBG_CORE_VERSION);
+    Str version = STR_LIT(ASMDBG_VERSION);
     Str report = str_equal(options->format, STR_LIT("json"))
                      ? report_json(arena, &findings, version)
                  : str_equal(options->format, STR_LIT("sarif"))
@@ -397,7 +397,7 @@ static int build_docs(Arena *arena, const FetchOptions *options) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
-        printf("asmdbg-core %s\n", ASMDBG_CORE_VERSION);
+        printf("asmdbg %s\n", ASMDBG_VERSION);
         return 0;
     }
     if (argc >= 2 && strcmp(argv[1], "check") == 0) {

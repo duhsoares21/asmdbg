@@ -3,7 +3,7 @@ index with its search (core/docs/index, core/docs/fulltext) against DocsIndex on
 HTML reader and the NASM/cppreference importers (core/docs/html, html_blocks, nasm_manual,
 cppreference) against html.parser, html.unescape and asmdbg/docs/nasm.py, cppref.py, the call
 examples and the SDL wiki (callgen.py, sdlwiki.py), the Win32 and DOS importers (win32docs.py,
-dosdocs.py) and `asmdbg-core docs build`, whose docs.index must equal the Python one byte for
+dosdocs.py) and `asmdbg.exe docs build`, whose docs.index must equal the Python one byte for
 byte.
 
 The C code (core/docs, base/http, base/sha256) is compared with what the Python version
@@ -790,11 +790,11 @@ def test_win32_markdown_matches_python(tmp_path: Path):
     assert converted_lines(tmp_path, "win32-html", pages) == [win32docs.md_to_html(x) for x in pages]
 
 
-CORE_EXE = BUILD / "asmdbg-core.exe"
+CORE_EXE = BUILD / "asmdbg.exe"
 
 
 def test_docs_build_matches_python(real_index):
-    """`asmdbg-core docs build --offline` over the same downloads writes the same docs.index as
+    """`asmdbg.exe docs build --offline` over the same downloads writes the same docs.index as
     the Python build, byte for byte (pages, terms and weights, keywords, body, compact JSON)."""
     folder = real_index.path.parent
     index = folder / "docs.index"

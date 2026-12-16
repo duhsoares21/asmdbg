@@ -86,6 +86,10 @@ typedef struct {
 [[nodiscard]] bool process_read(Process *process, char *buffer, size_t capacity,
                                 size_t *bytes_read, Error *error);
 
+/* Starts the program and lets it go: no pipes (its streams are the NUL device), no window,
+   nothing to wait for. It keeps running after asmdbg exits. */
+[[nodiscard]] bool process_start_detached(const ProcessCommand *command, Error *error);
+
 /* Starts the program in asmdbg's own console, with the console as its standard input,
    output and error (the console host runs the program there). Only process_wait,
    process_kill, process_id and process_close apply to it. */

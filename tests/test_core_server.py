@@ -1,10 +1,10 @@
-"""C core, phase C6: `asmdbg-core serve` against `asmdbg serve`.
+"""C core, phase C6: `asmdbg.exe serve` against `asmdbg serve`.
 
 Both servers get the same requests, one at a time (each waits for its answer), and must give
 the same answers and the same events: the UI talks to either without telling them apart.
 Deliberate differences: no "trace" in errors, the message of a missing argument, the pid of a
 program run without the debugger, and the program's own output in that mode (the Python
-server let it into the protocol stream; the C server drops it). `asmdbg-core link` writes the
+server let it into the protocol stream; the C server drops it). `asmdbg.exe link` writes the
 .map with \n line ends. Addresses of a live process
 are masked, as in test_core_gdb.
 
@@ -29,7 +29,7 @@ import pytest
 
 from tests.test_core_base import BUILD, CMAKE_BIN, REPO, built_core  # noqa: F401 - builds core/
 
-CORE = BUILD / "asmdbg-core.exe"
+CORE = BUILD / "asmdbg.exe"
 PYTHON = Path(sys.executable)
 DEMO = REPO / "examples" / "crashdemo"
 FIXTURE = REPO / "tests" / "fixtures" / "bricksmash_c524549"
@@ -368,12 +368,12 @@ def test_link_command_matches(tmp_path):
 
 
 def test_docs_commands(tmp_path, monkeypatch):
-    """Only a docs.sqlite (installed before the C server): the C server converts it once
-    through the bridge and then answers like the Python one. "path" names each one's file."""
+    """The C server reads docs.index, the Python one docs.sqlite (both written by write_sample):
+    same answers. "path" names each one's file. A folder with only the docs.sqlite of asmdbg
+    0.4 counts as not installed (the install button builds docs.index again)."""
     from tests.test_core_docs import write_sample
 
     write_sample(tmp_path)
-    (tmp_path / "docs.index").unlink()
     monkeypatch.setenv("ASMDBG_DOCS_DIR", str(tmp_path))
     requests = [
         {"id": 1, "cmd": "docs_status"},
@@ -386,13 +386,15 @@ def test_docs_commands(tmp_path, monkeypatch):
     ]
     expected, _ = exchange("py", requests)
     actual, _ = exchange("c", requests)
-    assert (tmp_path / "docs.index").exists()
     assert expected[1]["result"].pop("path").endswith("docs.sqlite")
     assert actual[1]["result"].pop("path").endswith("docs.index")
     for request in requests:
         assert normalized(actual[request["id"]]) == normalized(expected[request["id"]]), request
     assert actual[1]["result"]["installed"] and actual[1]["result"]["missing_sources"]
 
+    (tmp_path / "docs.index").unlink()
+    only_old, _ = exchange("c", [{"id": 1, "cmd": "docs_status"}])
+    assert only_old[1]["result"]["installed"] is False
     monkeypatch.setenv("ASMDBG_DOCS_DIR", str(tmp_path / "vazia"))
     answers, _ = exchange("c", [{"id": 1, "cmd": "docs_status"}, {"id": 2, "cmd": "docs_search",
                                                                   "args": {"query": "x"}}])

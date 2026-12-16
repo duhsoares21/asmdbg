@@ -2,7 +2,7 @@
  * docs/build.h — building the offline documentation: every source fetched, converted and
  * written into one index.
  *
- * `asmdbg-core docs build` (and the UI's install button) downloads the pinned sources that
+ * `asmdbg docs build` (and the UI's install button) downloads the pinned sources that
  * are missing (docs/fetch.h), runs each one's importer (the NASM manual, cppreference, the
  * SDL wiki, Win32, MS-DOS and the interrupt list), adds the two pages of the "about" library
  * (the home page that links every library, and the licenses and attribution of each source)

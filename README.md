@@ -103,6 +103,9 @@ baixados na primeira compilação, com versão e SHA256 fixos. Crie um projeto p
 2. Execute. A instalação é por usuário, sem administrador, e cria o atalho no Menu Iniciar.
 3. Abra o asmdbg, crie um projeto em **Novo** ou abra uma pasta existente e aperte **F5**.
 
+Para remover, use a entrada em Aplicativos (ou o `uninstall.exe` da pasta instalada): ele apaga o
+programa, as ferramentas e a documentação baixadas e as configurações. Os seus projetos não são tocados.
+
 Requisitos: Windows de 64 bits. Na primeira compilação, cerca de 320 MB de ferramentas são
 baixados.
 

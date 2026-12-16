@@ -288,12 +288,12 @@ def test_session_scripts_match(demo, tmp_path, name):
     compare(PySession().run(lines), actual)
 
 
-CORE = BUILD / "asmdbg-core.exe"
+CORE = BUILD / "asmdbg.exe"
 
 
 @pytest.mark.parametrize("case", ["crash", "exit", "align_crash", "align_exit", "no_config", "missing"])
 def test_run_matches(demo, tmp_path, case):
-    """`asmdbg-core run` and `asmdbg run`: same output, same messages, same exit code."""
+    """`asmdbg.exe run` and `asmdbg run`: same output, same messages, same exit code."""
     exe_bad, cfg_bad = demo["bad"]
     exe_ok, cfg_ok = demo["ok"]
     args = {

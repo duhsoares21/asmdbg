@@ -1,5 +1,5 @@
 /*
- * gdb/runner.h — `asmdbg-core run`: runs a program under gdb and explains its crash.
+ * gdb/runner.h — `asmdbg run`: runs a program under gdb and explains its crash.
  *
  * The program runs to the end (or with the alignment checker, which stops at its probes and
  * goes on); what it printed comes first, then the crash explanation, or how it ended. With

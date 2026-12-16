@@ -1,9 +1,9 @@
 /*
- * server/server.h — the state of `asmdbg-core serve`, the JSON protocol the desktop UI
+ * server/server.h — the state of `asmdbg serve`, the JSON protocol the desktop UI
  * speaks, and the way messages go out.
  *
- * One JSON object per line on standard input and output, as the Python server
- * (asmdbg/ui/server.py) does, so the UI cannot tell them apart:
+ * One JSON object per line on standard input and output, as the Python server of asmdbg 0.4
+ * (asmdbg/ui/server.py) did, so the UI did not change when the server became C:
  *
  *     request:  {"id": 1, "cmd": "open", "args": {...}}
  *     answer:   {"id": 1, "ok": true, "result": {...}}  or  {"id": 1, "ok": false, "error": "..."}
@@ -44,7 +44,6 @@
 #include "dos/program.h"
 #include "dos/session.h"
 #include "gdb/session.h"
-#include "server/bridge.h"
 #include "server/complete.h"
 #include "server/navigate.h"
 
@@ -77,7 +76,6 @@ typedef struct Server {
     Mutex write_lock;
     Mutex state_lock;           /* the project, the navigation index, the catalog */
     Mutex session_lock;         /* the session pointers, against the reading thread */
-    Bridge bridge;
     Str own_folder;             /* where asmdbg-console-host is */
 
     /* The project. */
@@ -152,7 +150,7 @@ typedef bool (*ServerCommand)(Server *server, Arena *arena, const Value *args, V
 /* Prepares an empty server writing to `output`; it must stay where it is while it runs. */
 void server_init(Server *server, FILE *output);
 
-/* Closes the sessions and the bridge and frees everything. */
+/* Closes the sessions and frees everything. */
 void server_free(Server *server);
 
 /* Writes one message (an answer or an event) as a line. Any thread. */

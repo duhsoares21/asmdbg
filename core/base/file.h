@@ -72,9 +72,13 @@ bool file_is_folder(Str path);
 /* Creates the folder `path` and every missing folder above it (Python's mkdir(parents=True)). */
 [[nodiscard]] bool file_make_folders(Str path, Error *error);
 
-/* Deletes the folder `path` with everything inside it (Python's shutil.rmtree). A folder that
-   does not exist is fine. */
+/* Deletes the folder `path` with everything inside it (Python's shutil.rmtree), read-only
+   files included. A folder that does not exist is fine. */
 [[nodiscard]] bool file_remove_tree(Str path, Error *error);
+
+/* Whether another process holds the file open without letting others open it: a program
+   that is running, for its executable. False when the file does not exist. */
+bool file_is_in_use(Str path);
 
 /* The short (8.3) form Windows keeps for an existing path, such as "C:\\MEUSPR~1\\x.rc";
    empty when the file does not exist or the volume keeps no short names. Tools that split

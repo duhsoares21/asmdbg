@@ -1,7 +1,6 @@
 /*
  * server/workspace.h — the commands about the project itself: opening it, analysing it,
- * its run settings, the toolchain's state, navigation and completion, and the one still
- * answered by the Python version through the bridge (new project).
+ * its run settings, the toolchain's state, navigation and completion, and new projects.
  *
  * The project lives in its own arena, replaced when another project is opened. A reload
  * while a debugging session runs keeps the old one alive until the session closes, since

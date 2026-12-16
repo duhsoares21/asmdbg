@@ -21,15 +21,6 @@ static Str index_path(Arena *arena) {
 /* The index, loaded or reloaded as needed. Under docs_lock. */
 static bool loaded_index(Server *server, Arena *arena, const DocsIndex **index, Error *error) {
     Str path = index_path(arena);
-    if (!file_exists(path)) {
-        Str old = file_join(arena, docs_fetch_folder(arena), STR_LIT("docs.sqlite"));
-        Value *ignored_result;
-        Error ignored;
-        if (file_exists(old)) {
-            (void)bridge_call(&server->bridge, arena, STR_LIT("docs_convert"), nullptr,
-                              &ignored_result, &ignored);
-        }
-    }
     FileStamp stamp;
     if (!file_stamp(path, &stamp)) {
         error_set(error, "%.*s nao existe: rode 'asmdbg docs build'", STR_PRINT(path));
