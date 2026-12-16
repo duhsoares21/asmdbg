@@ -19,7 +19,8 @@
 /* Whether `code` is white space for Python's str.isspace() and the regular expression \s. */
 bool docs_text_is_space(uint32_t code);
 
-/* The length in bytes of the white space character at `at`, or 0 when there is none. */
+/* The length in bytes of the white space character at `at`, or 0 when there is none (also
+   at or past the end of the text). */
 size_t docs_text_space_length(Str text, size_t at);
 
 /* The text without white space at the start, at the end, or both (str.lstrip, rstrip, strip). */

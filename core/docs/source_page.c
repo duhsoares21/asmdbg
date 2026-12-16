@@ -261,9 +261,14 @@ static Value *spans_json(Arena *arena, const Vec *spans) {
 }
 
 /* {"t": "example", "variants": [{"lang", "text"}...], "official", "notes": {"nasm": [spans...]},
-   "missing": {"nasm": reason}}; notes and missing only when there are any. */
+   "missing": {"nasm": reason}}; notes and missing only when there are any. The Win32 pages
+   write "official" before "variants": the order is part of the JSON the index stores. */
 static void example_json(Arena *arena, Value *object, const DocsBlock *block) {
     set_string(arena, object, STR_LIT("t"), STR_LIT("example"));
+    Value *official = value_new_bool(arena, block->is_official);
+    if (block->is_official_first) {
+        value_object_set(object, STR_LIT("official"), official);
+    }
     Value *variants = value_new_array(arena);
     for (size_t i = 0; i < block->variants.count; i++) {
         const DocsExampleVariant *variant = vec_at(&block->variants, i);
@@ -273,7 +278,9 @@ static void example_json(Arena *arena, Value *object, const DocsBlock *block) {
         value_array_push(variants, item);
     }
     value_object_set(object, STR_LIT("variants"), variants);
-    value_object_set(object, STR_LIT("official"), value_new_bool(arena, block->is_official));
+    if (!block->is_official_first) {
+        value_object_set(object, STR_LIT("official"), official);
+    }
     if (block->notes.count > 0) {
         Value *notes = value_new_array(arena);
         for (size_t i = 0; i < block->notes.count; i++) {

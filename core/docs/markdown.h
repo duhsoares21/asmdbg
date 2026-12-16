@@ -29,3 +29,7 @@ Vec docs_markdown_blocks(Arena *arena, const Vec *lines, const DocsMarkdownHooks
 
 /* The spans of one line of inline Markdown, normalized (docs_spans_normalize). */
 Vec docs_markdown_spans(Arena *arena, Str text, const DocsMarkdownHooks *hooks);
+
+/* The cells (Str, trimmed) of a table row: "| a | `b|c` | d \| e |" has "a", "`b|c`" and
+   "d | e": a '|' inside code does not split, "\|" is a '|' (sdlwiki.py's _split_row). */
+Vec docs_markdown_split_row(Arena *arena, Str row);

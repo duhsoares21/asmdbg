@@ -13,6 +13,9 @@ bool docs_text_is_space(uint32_t code) {
 }
 
 size_t docs_text_space_length(Str text, size_t at) {
+    if (at >= text.length) {
+        return 0;
+    }
     size_t next = at;
     return docs_text_is_space(docs_read_utf8(text, &next)) ? next - at : 0;
 }

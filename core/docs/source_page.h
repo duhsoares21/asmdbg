@@ -69,6 +69,7 @@ typedef struct {
     Vec rows;                   /* table: Vec per row, of Vec per cell, of DocsSpan */
     Vec variants;               /* example: DocsExampleVariant, the C one first */
     bool is_official;           /* example: the page's own code, not built from the prototype */
+    bool is_official_first;     /* example: "official" written before "variants" (Win32 pages) */
     Str missing;                /* example: why there is no NASM variant; empty when there is */
     Vec notes;                  /* example: notes on the NASM variant, a Vec of DocsSpan each */
 } DocsBlock;

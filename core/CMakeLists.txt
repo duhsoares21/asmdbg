@@ -143,6 +143,9 @@ add_library(asmdbg_docs STATIC
     docs/sources.c
     docs/text.c
     docs/unicode61.c
+    docs/win32_api.c
+    docs/win32_docs.c
+    docs/win32_markdown.c
     docs/zip.c
 )
 target_link_libraries(asmdbg_docs PUBLIC asmdbg_nasm asmdbg_base)

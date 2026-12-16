@@ -582,8 +582,7 @@ static void read_heading(const Reader *reader, int level, Str title, Vec *out) {
     add_block(out, block);
 }
 
-/* Python's _split_row: the cells of "| a | `b|c` | d \| e |". */
-static Vec split_row(Arena *arena, Str row) {
+Vec docs_markdown_split_row(Arena *arena, Str row) {
     row = docs_text_strip(row);
     if (char_at(row, 0, '|')) {
         row = str_slice(row, 1, row.length);
@@ -640,7 +639,7 @@ static DocsBlock *read_table(const Reader *reader, const Vec *rows) {
     Vec cells;                  /* Vec of Str per row */
     vec_init(&cells, arena, sizeof(Vec));
     for (size_t i = 0; i < rows->count; i++) {
-        *(Vec *)vec_push(&cells) = split_row(arena, line_at(rows, i));
+        *(Vec *)vec_push(&cells) = docs_markdown_split_row(arena, line_at(rows, i));
     }
     DocsBlock *block = docs_block_new(arena, DOCS_BLOCK_TABLE);
     size_t first = 0;
