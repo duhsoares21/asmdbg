@@ -2256,7 +2256,7 @@ public sealed partial class MainForm : Form
         SetState("docs: baixando e indexando…");
         _bottomTabs.Select(_tabOutput);
         Log("[docs] asmdbg docs build");
-        using var proc = Process.Start(_backend.AsmdbgCommand("docs build")) ?? throw new InvalidOperationException("nao consegui iniciar o Python");
+        using var proc = Process.Start(_backend.DocsBuildCommand()) ?? throw new InvalidOperationException("nao consegui iniciar o docs build");
         proc.OutputDataReceived += (_, ev) => { if (ev.Data != null) BeginInvoke(() => Log("[docs] " + ev.Data)); };
         proc.ErrorDataReceived += (_, ev) => { if (!string.IsNullOrEmpty(ev.Data)) BeginInvoke(() => Log("[docs] " + ev.Data)); };
         proc.BeginOutputReadLine();

@@ -66,6 +66,18 @@ public sealed class Backend : IDisposable
         return psi;
     }
 
+    /// <summary>O 'docs build' (baixa com SHA256 fixo, converte e grava o docs.index): o do nucleo em C
+    /// quando o servidor e o asmdbg-core (C7e), senao o do Python.</summary>
+    public ProcessStartInfo DocsBuildCommand()
+    {
+        if (CorePath == null) return AsmdbgCommand("docs build");
+        return new ProcessStartInfo(CorePath, "docs build")
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = RepoRoot, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+        };
+    }
+
     public static string FindRepoRoot()
     {
         var env = Environment.GetEnvironmentVariable("ASMDBG_ROOT");

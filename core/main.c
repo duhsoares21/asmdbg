@@ -8,6 +8,7 @@
  *     asmdbg-core serve
  *     asmdbg-core link [-o OUT] [--map FILE] [--no-map] [--info] OBJECTS...
  *     asmdbg-core docs fetch [--offline] [--folder DIR] [SOURCES...]
+ *     asmdbg-core docs build [--offline] [--dir DIR] [SOURCES...]
  *
  * `check` runs the static analysis, like `asmdbg check`: the report goes to standard output,
  * or to FILE with -o (then only the summary line is printed). The exit code is 0 with no
@@ -26,6 +27,10 @@
  * documentation folder's downloads/, or into DIR, skipping files already there with the
  * pinned SHA-256; it prints where each source is. The exit code is 1 when a source fails.
  *
+ * `docs build` builds the offline documentation (all sources, or the keys given) into the
+ * documentation folder, or DIR: fetches what is missing into downloads/, converts each source
+ * and writes docs.index, printing the progress (docs/build). The exit code is 1 when it fails.
+ *
  * This file stays a thin dispatcher: each command hands the work to its module. It is the
  * only place allowed to call exit() or print usage.
  */
@@ -36,6 +41,7 @@
 #include "analysis/report.h"
 #include "base/arena.h"
 #include "base/file.h"
+#include "docs/build.h"
 #include "docs/fetch.h"
 #include "docs/sources.h"
 #include "dos/mz.h"
@@ -54,7 +60,8 @@ static void print_usage(void) {
                     "       asmdbg-core serve\n"
                     "       asmdbg-core link [-o OUT] [--map FILE] [--no-map] [--info]"
                     " OBJECTS...\n"
-                    "       asmdbg-core docs fetch [--offline] [--folder DIR] [SOURCES...]\n");
+                    "       asmdbg-core docs fetch [--offline] [--folder DIR] [SOURCES...]\n"
+                    "       asmdbg-core docs build [--offline] [--dir DIR] [SOURCES...]\n");
 }
 
 typedef struct {
@@ -297,18 +304,21 @@ static int link_objects(Arena *arena, const LinkOptions *options) {
 
 typedef struct {
     Vec sources;                /* const DocsSource * */
-    Str folder;                 /* empty: the documentation folder's downloads */
+    Str folder;                 /* fetch: the downloads; build: the documentation; empty: default */
     bool is_offline;
 } FetchOptions;
 
-static bool read_fetch_options(Arena *arena, int argc, char **argv, FetchOptions *options) {
+/* The options of `docs fetch` and `docs build`: the folder option is --folder for the first,
+   --dir for the second. */
+static bool read_fetch_options(Arena *arena, int argc, char **argv, const char *folder_option,
+                               FetchOptions *options) {
     *options = (FetchOptions){ 0 };
     vec_init(&options->sources, arena, sizeof(const DocsSource *));
     for (int i = 3; i < argc; i++) {
         const char *option = argv[i];
         if (strcmp(option, "--offline") == 0) {
             options->is_offline = true;
-        } else if (strcmp(option, "--folder") == 0) {
+        } else if (strcmp(option, folder_option) == 0) {
             if (i + 1 == argc) {
                 return false;
             }
@@ -351,6 +361,19 @@ static int fetch_docs(Arena *arena, const FetchOptions *options) {
             return 1;
         }
         printf("%s: %.*s\n", source->key, STR_PRINT(path));
+    }
+    return 0;
+}
+
+static int build_docs(Arena *arena, const FetchOptions *options) {
+    Str folder = options->folder.length > 0 ? options->folder : docs_fetch_folder(arena);
+    Str index_path;
+    size_t page_count;
+    Error error;
+    if (!docs_build(arena, folder, &options->sources, options->is_offline, print_progress,
+                    nullptr, &index_path, &page_count, &error)) {
+        fprintf(stderr, "%s\n", error.message);
+        return 1;
     }
     return 0;
 }
@@ -401,13 +424,15 @@ int main(int argc, char **argv) {
         arena_free(&arena);
         return status;
     }
-    if (argc >= 3 && strcmp(argv[1], "docs") == 0 && strcmp(argv[2], "fetch") == 0) {
+    bool is_fetch = argc >= 3 && strcmp(argv[1], "docs") == 0 && strcmp(argv[2], "fetch") == 0;
+    bool is_build = argc >= 3 && strcmp(argv[1], "docs") == 0 && strcmp(argv[2], "build") == 0;
+    if (is_fetch || is_build) {
         Arena arena;
         arena_init(&arena, ARENA_BLOCK);
         FetchOptions options;
         int status = 2;
-        if (read_fetch_options(&arena, argc, argv, &options)) {
-            status = fetch_docs(&arena, &options);
+        if (read_fetch_options(&arena, argc, argv, is_fetch ? "--folder" : "--dir", &options)) {
+            status = is_fetch ? fetch_docs(&arena, &options) : build_docs(&arena, &options);
         } else {
             print_usage();
         }

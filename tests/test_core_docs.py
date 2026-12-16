@@ -1,7 +1,10 @@
-"""C core, phases C7a-C7c: the documentation's pinned sources, downloads, zip archives, the
-index with its search (core/docs/index, core/docs/fulltext) against DocsIndex on SQLite, and
-the HTML reader and the NASM/cppreference importers (core/docs/html, html_blocks,
-nasm_manual, cppreference) against html.parser, html.unescape and asmdbg/docs/nasm.py, cppref.py.
+"""C core, phases C7a-C7e: the documentation's pinned sources, downloads, zip archives, the
+index with its search (core/docs/index, core/docs/fulltext) against DocsIndex on SQLite, the
+HTML reader and the NASM/cppreference importers (core/docs/html, html_blocks, nasm_manual,
+cppreference) against html.parser, html.unescape and asmdbg/docs/nasm.py, cppref.py, the call
+examples and the SDL wiki (callgen.py, sdlwiki.py), the Win32 and DOS importers (win32docs.py,
+dosdocs.py) and `asmdbg-core docs build`, whose docs.index must equal the Python one byte for
+byte.
 
 The C code (core/docs, base/http, base/sha256) is compared with what the Python version
 uses: asmdbg/docs/sources.py for the pinned table and the download rules, zlib for DEFLATE
@@ -520,21 +523,23 @@ def test_real_pages_tokens_match_htmlparser(tmp_path: Path):
         assert got == python_tokens(data.decode("utf-8"))
 
 
-@pytest.mark.parametrize("key", ["nasm", "c", "sdl"])
+@pytest.mark.parametrize("key", ["nasm", "c", "sdl", "win32", "msdos", "rbil"])
 def test_importer_matches_python(key: str):
-    """The C importer builds the same pages as asmdbg/docs/nasm.py, cppref.py or sdlwiki.py:
-    blocks (the JSON the viewer receives), keywords, anchor titles and the body text the search
-    indexes."""
+    """The C importer builds the same pages as asmdbg/docs/nasm.py, cppref.py, sdlwiki.py,
+    win32docs.py or dosdocs.py: blocks (the JSON the viewer receives), keywords, anchor titles
+    and the body text the search indexes."""
     import json
 
-    from asmdbg.docs import cppref, nasm, sdlwiki
+    from asmdbg.docs import cppref, dosdocs, nasm, sdlwiki, win32docs
     from asmdbg.docs.model import blocks_text
 
     source = sources.SOURCES[key]
     found = _real_archive(source)
     if found is None:
         pytest.skip(f"{key} not downloaded (asmdbg docs build)")
-    convert = {"nasm": nasm.convert_zip, "c": cppref.convert_archive, "sdl": sdlwiki.convert_archive}[key]
+    convert = {"nasm": nasm.convert_zip, "c": cppref.convert_archive, "sdl": sdlwiki.convert_archive,
+               "win32": win32docs.convert_folder, "msdos": dosdocs.convert_msdos,
+               "rbil": dosdocs.convert_rbil}[key]
     expected = [json.dumps({"page": p.to_json(), "keywords": p.keywords, "anchors": p.anchors,
                             "body": blocks_text(p.blocks)}, ensure_ascii=False)
                 for p in convert(found, source.version)]
@@ -715,3 +720,109 @@ def test_markdown_matches_python(tmp_path: Path, name: str):
     path.write_bytes(text.encode("utf-8"))
     expected = sdlwiki._Md(lambda href: href).blocks(text.split("\n"))
     assert json.loads(docs_tool("markdown", str(path))) == expected
+
+
+# ------------------------------------------------------------------ C7e: Win32, DOS, docs build
+
+WIN32_INLINE = [
+    "", "plain", "`code`", "``a`b``", "`unclosed", "``", "```x", "a ` b", "`a` `b", "a`", "`",
+    "<b>x</b> and <br/>", "< not a tag", "<>", "x <y", "<y `z`",
+    "[label](target)", "[l](t \"title\")", "[l](t 'x')", "[l](t \"x\" )", "[](x)", "[a](b c)",
+    "[a]( b)", "[a [b] c](d)", "[**b**](u)", "**[a](b)**", "<a href=\"x\">*i*</a>",
+    "**bold** and **x**y**", "****", "** a **", "*it* x*y* *z*w *a b* *\u00a0x* \u2013*q*\u2013 **",
+    "a*b*", "_*x*_", "*a**b*", "*a*b", "x *a* y", "*a `b* c`", "caf\u00e9*x*", "*x*caf\u00e9",
+    "\\*not\\* \\\\ \\q \\` \\|", "a & b < c > d \"e\" 'f'", "`<&>`",
+]
+
+WIN32_PAGES = [
+    "---\ntitle: x\n---\n# T\n\npara\nline two\n\n## -description\n\ntext *i*",
+    "---\nno end\n# X",
+    "```c\nint a < b;\n```\n```  CPP\nx\n```\n```text\ny\n```\n``` \nz",
+    "```\nunterminated",
+    "## Heading <b>bold</b> \\ x\n### -param hWnd [in]\n### -field cbSize\n#### -returns\n"
+    "## -see-also\n####### seven\n#nospace\n##### five",
+    "| a | b |\n|---|:-:|\n| `x|y` | *z* |\n\n| only | row |\n\n| h |\n| x |\n\n|  |  |\n| a | b |\n| | |",
+    "> [!NOTE]\n> Be careful.\n> More.\n\n> plain quote\n>> nested\n\n> [!warning] \n> x",
+    "- one\n- two\n  continued\n* three\n\n1. first\n2. second\n3.bad\n\n  - indented\n<li>tag</li>\n- after",
+    "text\n<table>\n<tr><td>x</td></tr>\n</table>\nmore text\n<p>para</p>\n<Pre>\nx",
+    "line\n\n\n\nline2   \n   indented",
+    "## Name (x)\n\n- `a`\n- b\n\n<dl>\n<dt>A</dt>\n<dd>B</dd>\n</dl>",
+    "\r\nwindows\r\nlines\r\n", "--- not front matter at start? \nx",
+    "1) not a list\n+ plus item\n-no space\n10. ten",
+]
+
+
+def win32_cases(seed: int) -> tuple[list[str], list[str]]:
+    """The hand-made cases plus random text made of the tokens the expressions look at."""
+    rng = random.Random(seed)
+    tokens = ["*", "**", "`", "``", "<b>", "</b>", "<", ">", "[", "]", "(", ")", "\"", "\\", "\\*",
+              "a", "bc", " ", "  ", "\t", "_", "#", "|", "-", "1.", "> ", "\n", "\u00a0", "\u2013",
+              "\u00e9", "x\n", "## ", "### -param ", "```c\n", "```\n", "[!NOTE]", "---\n", "&", "'",
+              ":", "- ", "* ", "+ "]
+
+    def text(size: int) -> str:
+        return "".join(rng.choice(tokens) for _ in range(rng.randrange(size)))
+
+    inline = WIN32_INLINE + [text(25).replace("\n", " ") for _ in range(2000)]
+    pages = WIN32_PAGES + [text(60) for _ in range(1500)]
+    return inline, pages
+
+
+def converted_lines(tmp_path: Path, mode: str, items: list[str]) -> list[str]:
+    import json
+
+    path = tmp_path / "cases.txt"
+    path.write_text("".join(json.dumps(item) + "\n" for item in items), encoding="utf-8")
+    return [json.loads(line) for line in output_lines(docs_tool(mode, str(path)))]
+
+
+def test_win32_markdown_matches_python(tmp_path: Path):
+    """Learn's Markdown into HTML (core/docs/win32_markdown) against win32docs.md_to_html and
+    _inline_md: cases made for the edges of their expressions, random text, and the real files
+    when downloaded."""
+    from asmdbg.docs import win32docs
+
+    inline, pages = win32_cases(715)
+    found = _real_archive(sources.SOURCES["win32"])
+    if found is not None:
+        pages += [p.read_text(encoding="utf-8") for p in sorted(found.rglob("*.md"))]
+    assert converted_lines(tmp_path, "win32-inline", inline) == [win32docs._inline_md(x) for x in inline]
+    assert converted_lines(tmp_path, "win32-html", pages) == [win32docs.md_to_html(x) for x in pages]
+
+
+CORE_EXE = BUILD / "asmdbg-core.exe"
+
+
+def test_docs_build_matches_python(real_index):
+    """`asmdbg-core docs build --offline` over the same downloads writes the same docs.index as
+    the Python build, byte for byte (pages, terms and weights, keywords, body, compact JSON)."""
+    folder = real_index.path.parent
+    index = folder / "docs.index"
+    expected = index.read_bytes()
+    keys = list(real_index.meta()["sources"])
+    try:
+        result = subprocess.run([str(CORE_EXE), "docs", "build", "--offline", "--dir", str(folder),
+                                 *keys], capture_output=True)
+        assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+        pages = sum(library["pages"] for library in real_index.libraries())
+        last = result.stdout.decode("utf-8").replace("\r\n", "\n").splitlines()[-1]
+        assert last == f"indice: {index} ({pages} paginas)"
+        got = index.read_bytes()
+        assert len(got) == len(expected)
+        assert got == expected
+    finally:
+        index.write_bytes(expected)
+
+
+def test_docs_build_failures(tmp_path: Path):
+    """An unknown source is a usage error (2); a source missing offline fails (1) with the
+    download's message and leaves no index behind."""
+    unknown = subprocess.run([str(CORE_EXE), "docs", "build", "--offline", "--dir", str(tmp_path),
+                              "nope"], capture_output=True)
+    assert unknown.returncode == 2
+    assert b"fonte desconhecida: nope" in unknown.stderr
+    missing = subprocess.run([str(CORE_EXE), "docs", "build", "--offline", "--dir", str(tmp_path),
+                              "nasm"], capture_output=True)
+    assert missing.returncode == 1
+    assert b"rode 'asmdbg docs build' com rede" in missing.stderr
+    assert not (tmp_path / "docs.index").exists()

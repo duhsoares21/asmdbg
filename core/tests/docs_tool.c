@@ -21,9 +21,9 @@
  *                                             [KIND, TEXT, [[NAME, VALUE]...]], KIND one of
  *                                             "start", "end", "empty", "text"
  *     docs_tool blocks FILE                   the blocks of FILE (docs_html_blocks, no hooks), JSON
- *     docs_tool import nasm|c|sdl ARCHIVE VERSION
- *                                             one JSON line per page: {"page", "keywords",
- *                                             "anchors", "body"}
+ *     docs_tool import SOURCE ARCHIVE VERSION  one JSON line per page: {"page", "keywords",
+ *                                             "anchors", "body"}; SOURCE one of nasm, c, sdl,
+ *                                             win32, msdos, rbil (ARCHIVE may be a folder)
  *     docs_tool calls ARCHIVE                 for every function page of the SDL wiki, one JSON
  *                                             line: {"page", "name", "return", "parameters",
  *                                             "variadic", "inline", "c", "sysv", "win64"}; a
@@ -32,6 +32,9 @@
  *                                             [CODE...]} (no page; {"parsed": false} when a
  *                                             prototype is not one)
  *     docs_tool markdown FILE                 the blocks of a Markdown FILE, JSON
+ *     docs_tool win32-html FILE               FILE has one JSON string per line, each a whole
+ *                                             Learn page; prints its HTML as a JSON string
+ *     docs_tool win32-inline FILE             the same, one line of inline Markdown each
  *
  * Failures print "error: MESSAGE" on standard output, so the test can compare them too.
  */
@@ -43,18 +46,18 @@
 #include "base/file.h"
 #include "base/json.h"
 #include "base/sha256.h"
+#include "docs/build.h"
 #include "docs/call_example.h"
-#include "docs/cppreference.h"
 #include "docs/fetch.h"
 #include "docs/html.h"
 #include "docs/html_blocks.h"
 #include "docs/index.h"
 #include "docs/inflate.h"
 #include "docs/markdown.h"
-#include "docs/nasm_manual.h"
 #include "docs/sdl_wiki.h"
 #include "docs/source_page.h"
 #include "docs/sources.h"
+#include "docs/win32_markdown.h"
 #include "docs/zip.h"
 
 static int fail(const Error *error) {
@@ -244,7 +247,8 @@ static void print_value(Arena *arena, const Value *value) {
     printf("%.*s\n", STR_PRINT(json));
 }
 
-static int unescape_lines(Arena *arena, Str path) {
+/* Each line of FILE is a JSON string; prints convert(string) as a JSON string. */
+static int convert_lines(Arena *arena, Str path, Str (*convert)(Arena *arena, Str text)) {
     Str text;
     Error error;
     if (!file_read_all(arena, path, &text, &error)) {
@@ -259,7 +263,7 @@ static int unescape_lines(Arena *arena, Str path) {
         if (!json_parse(arena, str_slice(text, begin, at), &line, &error)) {
             return fail(&error);
         }
-        print_value(arena, value_new_string(arena, docs_html_unescape(arena, line->string)));
+        print_value(arena, value_new_string(arena, convert(arena, line->string)));
         begin = at + 1;
     }
     return 0;
@@ -303,18 +307,10 @@ static int print_blocks(Arena *arena, Str path) {
     return 0;
 }
 
-static int import_pages(Arena *arena, const char *source, Str path, Str version) {
+static int import_pages(Arena *arena, DocsImporter *import, Str path, Str version) {
     Vec pages;
     Error error;
-    bool ok;
-    if (strcmp(source, "nasm") == 0) {
-        ok = docs_nasm_manual_import(arena, path, version, &pages, &error);
-    } else if (strcmp(source, "c") == 0) {
-        ok = docs_cppreference_import(arena, path, version, &pages, &error);
-    } else {
-        ok = docs_sdl_wiki_import(arena, path, version, &pages, &error);
-    }
-    if (!ok) {
+    if (!import(arena, path, version, &pages, &error)) {
         return fail(&error);
     }
     for (size_t i = 0; i < pages.count; i++) {
@@ -491,15 +487,19 @@ int main(int argc, char **argv) {
     } else if (argc == 3 && strcmp(argv[1], "query") == 0) {
         status = query(&arena, str_from_cstr(argv[2]));
     } else if (argc == 3 && strcmp(argv[1], "unescape") == 0) {
-        status = unescape_lines(&arena, str_from_cstr(argv[2]));
+        status = convert_lines(&arena, str_from_cstr(argv[2]), docs_html_unescape);
     } else if (argc == 3 && strcmp(argv[1], "tokens") == 0) {
         status = print_tokens(&arena, str_from_cstr(argv[2]));
     } else if (argc == 3 && strcmp(argv[1], "blocks") == 0) {
         status = print_blocks(&arena, str_from_cstr(argv[2]));
     } else if (argc == 5 && strcmp(argv[1], "import") == 0
-               && (strcmp(argv[2], "nasm") == 0 || strcmp(argv[2], "c") == 0
-                   || strcmp(argv[2], "sdl") == 0)) {
-        status = import_pages(&arena, argv[2], str_from_cstr(argv[3]), str_from_cstr(argv[4]));
+               && docs_build_importer(str_from_cstr(argv[2])) != nullptr) {
+        status = import_pages(&arena, docs_build_importer(str_from_cstr(argv[2])),
+                              str_from_cstr(argv[3]), str_from_cstr(argv[4]));
+    } else if (argc == 3 && strcmp(argv[1], "win32-html") == 0) {
+        status = convert_lines(&arena, str_from_cstr(argv[2]), docs_win32_markdown_html);
+    } else if (argc == 3 && strcmp(argv[1], "win32-inline") == 0) {
+        status = convert_lines(&arena, str_from_cstr(argv[2]), docs_win32_markdown_inline);
     } else if (argc == 3 && strcmp(argv[1], "calls") == 0) {
         status = sdl_calls(&arena, str_from_cstr(argv[2]));
     } else if (argc == 3 && strcmp(argv[1], "calls-from") == 0) {

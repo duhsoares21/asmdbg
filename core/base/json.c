@@ -467,11 +467,15 @@ static void write_newline(StrBuilder *builder, int indent, int depth) {
     }
 }
 
-/* What goes between items: ", " on one line, or "," and a new indented line. */
+/* A negative indent writes compact JSON (json_write_compact). */
+static constexpr int COMPACT = -1;
+
+/* What goes between items: ", " on one line ("," when compact), or "," and a new indented
+   line. */
 static void write_separator(StrBuilder *builder, int indent, int depth, bool is_first) {
-    if (indent == 0) {
+    if (indent <= 0) {
         if (!is_first) {
-            str_builder_append(builder, STR_LIT(", "));
+            str_builder_append(builder, indent == COMPACT ? STR_LIT(",") : STR_LIT(", "));
         }
         return;
     }
@@ -519,7 +523,7 @@ static void write_value(StrBuilder *builder, const Value *value, int indent, int
             const ValueMember *member = vec_at(&value->members, i);
             write_separator(builder, indent, depth + 1, i == 0);
             write_string(builder, member->key);
-            str_builder_append(builder, STR_LIT(": "));
+            str_builder_append(builder, indent == COMPACT ? STR_LIT(":") : STR_LIT(": "));
             write_value(builder, member->value, indent, depth + 1);
         }
         if (indent > 0 && value->members.count > 0) {
@@ -532,4 +536,8 @@ static void write_value(StrBuilder *builder, const Value *value, int indent, int
 
 void json_write(StrBuilder *builder, const Value *value, int indent) {
     write_value(builder, value, indent, 0);
+}
+
+void json_write_compact(StrBuilder *builder, const Value *value) {
+    write_value(builder, value, COMPACT, 0);
 }

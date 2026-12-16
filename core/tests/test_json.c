@@ -25,6 +25,18 @@ static Str round_trip(Str text, int indent) {
     return str_builder_result(&builder);
 }
 
+static Str compact(Str text) {
+    Value *value;
+    Error error;
+    if (!json_parse(&arena, text, &value, &error)) {
+        return str_format(&arena, "error: %s", error.message);
+    }
+    StrBuilder builder;
+    str_builder_init(&builder, &arena);
+    json_write_compact(&builder, value);
+    return str_builder_result(&builder);
+}
+
 static Str float_text(double number) {
     StrBuilder builder;
     str_builder_init(&builder, &arena);
@@ -90,6 +102,15 @@ static void test_floats_like_python_repr(void) {
     CHECK_STR(round_trip(STR_LIT("1E3"), 0), STR_LIT("1000.0"));
 }
 
+/* json.dumps(value, ensure_ascii=False, separators=(",", ":")) */
+static void test_compact_output_matches_python(void) {
+    CHECK_STR(compact(STR_LIT("{\"a\": 1, \"b\": [true, false, null, 2.5], \"c\": {}, \"d\": []}")),
+              STR_LIT("{\"a\":1,\"b\":[true,false,null,2.5],\"c\":{},\"d\":[]}"));
+    CHECK_STR(compact(STR_LIT("[\"x, y\", {\"k\": \"a: b\"}]")),
+              STR_LIT("[\"x, y\",{\"k\":\"a: b\"}]"));
+    CHECK_STR(compact(STR_LIT(" 3.0 ")), STR_LIT("3.0"));
+}
+
 static void test_errors_say_where(void) {
     CHECK_STR(parse_error(STR_LIT("{\"a\" 1}")),
               STR_LIT("line 1, column 6: expected ':' after an object key"));
@@ -121,6 +142,7 @@ int main(void) {
     test_strings_and_escapes();
     test_integers_up_to_unsigned_64_bits();
     test_floats_like_python_repr();
+    test_compact_output_matches_python();
     test_errors_say_where();
     test_nesting_limit();
     arena_free(&arena);

@@ -122,8 +122,9 @@ add_library(asmdbg_gdb STATIC
 target_link_libraries(asmdbg_gdb PUBLIC asmdbg_analysis asmdbg_nasm asmdbg_base)
 
 # docs: the offline documentation: pinned sources, downloads, zip archives, the HTML reader,
-# the page model and the importers, the index and its search (phase C7).
+# the page model and the importers, the build of the index, the index and its search (C7).
 add_library(asmdbg_docs STATIC
+    docs/build.c
     docs/c_prototype.c
     docs/c_text.c
     docs/c_types.c
