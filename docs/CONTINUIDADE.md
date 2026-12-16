@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.73 (2026-12-15)
+Versão do documento: 1.74 (2026-12-15)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -425,7 +425,7 @@ Princípios (viram o guia `docs/ESTILO_C.md` na C0, aprovado pelo usuário antes
 - Commits pequenos, um conceito por commit, mensagem em português explicando a decisão.
 - Mesmo protocolo JSON do `server.py`: a UI C# não percebe a troca. Os testes pytest continuam como cliente e
   comparam as saídas da versão C com a Python (corpus, exemplos, programas DOS) até a Python ser retirada.
-- Busca da documentação: índice invertido próprio em vez de SQLite FTS5 (decidir na C7).
+- Busca da documentação: índice invertido próprio em vez de SQLite FTS5 (decidido na C7a, ver o diário 1.74).
 
 Processo por fase: implementar → roteiro de leitura (por qual arquivo começar, que fluxo seguir) → o usuário
 lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
@@ -438,8 +438,9 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C3 | Leitura do NASM: unidades, varredura de diretivas, `nasm -E` + `%line`, expressões, parser, tabela de símbolos | Concluída e aprovada (2026-12-15) |
 | C4 | Análise estática: Program/CFG, pilha, valores/ABI, liveness, fluxo, memória, recursos, higiene, seções, DOS; catálogo e relatórios (texto/JSON/SARIF); corpus idêntico | Concluída e aprovada (2026-12-15) |
 | C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Concluída e aprovada (2026-12-15) |
-| C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Concluída (2026-12-15), aguardando leitura |
-| C7 | Documentação offline: download (WinHTTP + BCrypt), zip (inflate próprio), importadores, índice de busca | Planejada |
+| C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Concluída e aprovada (2026-12-15) |
+| C7a | Documentação offline, parte 1: fontes fixas, download (WinHTTP + BCrypt), zip (inflate próprio), decisão do índice | Concluída (2026-12-15), aguardando leitura |
+| C7b | Documentação offline, parte 2: descompressor xz (cppreference), importadores, gerador de exemplos, índice de busca próprio, comandos `docs_*` no servidor C | Planejada |
 | C8 | Toolchain, novo projeto, `rcwrap` nativo nos CMakeLists gerados, instalador sem Python embutido; retirar o Python | Planejada |
 | C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Planejada (após C8) |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
@@ -506,7 +507,7 @@ a causa e usar como validação):
    preveja esse tipo de falha (ex.: depende de uma ação anterior, mas nem sempre).
 
 Decisões ainda abertas: ordem C2/C3 pode trocar se o usuário preferir começar pela análise; formato do
-índice da documentação (C7); manter ou não o pytest depois da C8 (testes em C ou harness Python só de dev).
+manter ou não o pytest depois da C8 (testes em C ou harness Python só de dev).
 
 ## Riscos e limites conhecidos
 
@@ -2454,3 +2455,51 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   7. `main.c` (`serve`, `link`), `ui/AsmdbgUI/Backend.cs` (`FindCore`), `tools/build_dist.py` (`build_core`);
   8. testes: `tests/test_core_server.py`.
 - Próximo passo: o usuário lê e aprova a C6; depois a C7 (documentação offline em C).
+
+### Sessão C7a — 2026-12-15 (documento 1.74)
+
+- O usuário aprovou a C6 e, com pouco orçamento de tokens, pediu a C7 dividida em duas: C7a (download, zip,
+  decisão do índice) e C7b (o resto).
+- Núcleo C:
+  - base: `sha256` (BCrypt, por partes, `sha256_file`), `http` (`http_download`: WinHTTP, http/https,
+    redirecionamentos, proxy do sistema, 60 s por espera, status != 200 é falha, hash calculado enquanto grava,
+    arquivo parcial apagado na falha; as mensagens de erro do WinHTTP vêm do winhttp.dll), `file_make_folders`
+    e `file_replace` em `base/file`. O `asmdbg_base` passa a ligar `winhttp` e `bcrypt` (DLLs do sistema).
+  - pasta nova `core/docs/` (biblioteca `asmdbg_docs`): `inflate` (DEFLATE do RFC 1951, decodificação canônica
+    no estilo do puff.c), `zip` (diretório central, stored/DEFLATE, CRC-32; sem zip64 nem criptografia, que
+    nenhuma fonte usa), `sources` (a tabela fixa, igual à `asmdbg/docs/sources.py`), `fetch` (as regras do
+    `sources.fetch`: pasta `ASMDBG_DOCS_DIR`/`%LOCALAPPDATA%\asmdbg\docs`, baixa só o que falta ou difere,
+    `.part` renomeado só com o SHA256 certo, modo offline, mesmas mensagens em português).
+  - `asmdbg-core docs fetch [--offline] [--folder DIR] [FONTES...]`.
+- Decisão do índice (C7b): **índice invertido próprio**, num arquivo do asmdbg no lugar do `docs.sqlite`. O
+  SQLite seria biblioteca de terceiros (ESTILO_C, seção 1), e a UI não lê o banco: só fala com o servidor
+  (`docs_status/search/page/lookup/catalog`), então o formato é livre. O que a C7b precisa reproduzir do
+  `index.py`: tabela de termos exatos com pesos (nome idêntico, depois prefixo), busca de texto livre com o
+  tokenizador `unicode61 remove_diacritics 2` e a fórmula bm25 do FTS5 (pesos de coluna 10/8/1), o trecho
+  (`snippet`) com os marcadores \u0002/\u0003, filtro de biblioteca (`c,sdl3*`) e o JSON da página. O arquivo
+  é lido inteiro na memória (como o Python já faz com `deserialize`), para o build poder substituí-lo.
+- cppreference: a fonte é `html-book-20250209.tar.xz`; o inflate não lê xz. Perguntei ao usuário se troca
+  pelo `.zip` oficial do mesmo release (55,7 MB em vez de 6,6 MB) ou se escreve um descompressor xz/LZMA2
+  próprio; sem resposta, nada mudou e o descompressor xz ficou listado na C7b. Decidir antes de começar a C7b.
+- Verificado: `tests/test_core_docs.py` (19 testes): tabela de fontes campo a campo contra a Python; inflate
+  contra o zlib (6 conteúdos × níveis 0/1/6/9 × estratégias padrão/fixa/só Huffman/RLE × janelas 15/9 bits) e
+  fluxos danificados (cortados e com bit trocado: erro, nunca falha de memória); zip contra o `zipfile` (zip
+  feito pelo teste com comentário, pasta, nome não ASCII, entradas com descritor de dados, e os 6 zips reais
+  baixados: NASM, SDL wiki, inter61a-d), zip danificado; `docs_fetch` contra `sources.fetch` num servidor HTTP
+  local (offline sem arquivo, download, já presente com e sem rede, SHA256 fixado diferente com e sem rede,
+  404). Também à mão: `docs fetch --offline` confere as 6 fontes instaladas, e um download real
+  (nasm, c com o redirecionamento do GitHub, win32 e msdos, 43 arquivos) em 19 s numa pasta temporária. ctest
+  33/33 (debug), release sem avisos, `test_core_base.py` + `test_docs.py` verdes.
+- Diferenças deliberadas: no 404 o urllib acrescenta a frase do servidor ("HTTP Error 404: File not found"), o
+  C escreve só o código; o arquivo de uma lista de arquivos passa por `.part` também (o Python segurava os
+  bytes na memória e gravava depois de conferir).
+- Roteiro de leitura da C7a (cada módulo `.h` → `.c`):
+  1. `base/sha256` → `base/http` (`transfer`: crack da URL, pedido, status, corpo) e `file_make_folders`/
+     `file_replace` em `base/file.c`;
+  2. `docs/inflate` (de baixo para cima: `read_bits`, `build_huffman`, `decode_symbol`, os três tipos de bloco);
+  3. `docs/zip` (registro final → diretório central → cabeçalho local → dados + CRC);
+  4. `docs/sources` (a tabela) → `docs/fetch` (`docs_fetch`, `fetch_files`, `download`);
+  5. `main.c` (`docs fetch`);
+  6. testes: `test_docs_inflate.c`, `test_docs_zip.c`, `docs_tool.c` e `tests/test_core_docs.py`.
+- Próximo passo: o usuário lê e aprova a C7a e decide a fonte do cppreference (zip oficial ou xz próprio);
+  depois a C7b.
