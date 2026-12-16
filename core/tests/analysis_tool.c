@@ -514,7 +514,7 @@ static int dump_check(Arena *arena, const Value *input) {
     bool keep_suppressed = value_object_get(input, STR_LIT("keep_suppressed"))->boolean;
     if (!project_from_value(arena, value_object_get(input, STR_LIT("settings")), root, &project,
                             &error)
-        || !check_project(arena, &project, nasm, keep_suppressed, &findings, &error)) {
+        || !check_project(arena, &project, nasm, nullptr, keep_suppressed, &findings, &error)) {
         printf("error: %s\n", error.message);
         return 1;
     }

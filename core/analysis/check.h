@@ -9,6 +9,7 @@
  */
 #pragma once
 
+#include "analysis/c_compiler.h"
 #include "analysis/project.h"
 #include "base/arena.h"
 #include "base/error.h"
@@ -16,6 +17,8 @@
 
 /* The findings (Finding *) sorted by file, line and rule. Suppressed findings are dropped,
    unless `keep_suppressed`: then they stay, with Finding.suppressed set to the key that
-   caught them. Fails when the units cannot be loaded or [suppress] is invalid. */
+   caught them. Fails when the units cannot be loaded or [suppress] is invalid. The C sources
+   of an x86-64 project are checked by `c_compiler` (nullptr: not checked). */
 [[nodiscard]] bool check_project(Arena *arena, const Project *project, Str toolchain_nasm,
-                                 bool keep_suppressed, Vec *findings, Error *error);
+                                 const CCompiler *c_compiler, bool keep_suppressed,
+                                 Vec *findings, Error *error);

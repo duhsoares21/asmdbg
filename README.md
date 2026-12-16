@@ -32,9 +32,10 @@ português, apontando a linha `.asm` de onde ele veio.
 
 ### 🔍 Acha o bug antes de você executar
 
-56 regras de análise estática feitas para NASM + C: pilha e alinhamento, flags, fluxo de controle,
+59 regras de análise estática feitas para NASM + C: pilha e alinhamento, flags, fluxo de controle,
 convenção de chamada (Win64 e System V), protótipos C, recursos, memória, higiene, includes,
-seções e programas DOS (.COM e .EXE). Cada achado traz a cadeia de chamadas, a origem do problema e **como corrigir**.
+seções e programas DOS (.COM e .EXE). O C do projeto passa pelo próprio gcc com `-Wall -Wextra
+-fanalyzer` (vazamentos, uso depois do free, NULL, estouros), e os avisos viram achados. Cada achado traz a cadeia de chamadas, a origem do problema e **como corrigir**.
 
 ![Análise estática: STK001, call com RSP desalinhado, com a cadeia GameLoop → Step → Render](docs/screenshots/analise-estatica.png)
 
@@ -88,7 +89,7 @@ baixados na primeira compilação, com versão e SHA256 fixos. Crie um projeto p
 ## Recursos
 
 - Editor com realce de NASM e C, ir para a definição (F12), usos (Shift+F12) e navegação entre `.asm` e `.c`
-- Análise estática com 56 regras, supressões por projeto e relatórios em texto, JSON e SARIF (CI, VS Code, CLion)
+- Análise estática com 59 regras (3 delas o gcc julgando o C), supressões por projeto e relatórios em texto, JSON e SARIF (CI, VS Code, CLion)
 - Depuração com gdb/MI: breakpoints em linhas `.asm`, passos por linha e por instrução, anexar a um processo já rodando
 - Explicação de crash com instrução, alinhamento, cadeia de chamadas, origem do ponteiro e DLLs carregadas
 - Verificação de alinhamento da pilha em tempo de execução

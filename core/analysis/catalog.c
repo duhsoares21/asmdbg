@@ -3,7 +3,7 @@
  *
  * The rows follow the order of the Python catalog, which is the order of docs/REGRAS.md:
  * stack, flags, ABI, prototypes, values, resources, control flow, memory, hygiene, includes,
- * sections and build, DOS.
+ * sections and build, DOS; then the C rules, which only the C version has.
  */
 #include "analysis/catalog.h"
 
@@ -450,6 +450,31 @@ static const CatalogRule RULES[] = {
         .title = "execução cai nos dados",
         .hint = "Termine a rotina com ret ou jmp antes dos dados e corrija o salto que aponta "
                 "para um label de dados.",
+    },
+    /* The C sources, judged by gcc (analysis/c_compiler); the Python version has none. */
+    {
+        .id = "CC001",
+        .severity = CATALOG_WARNING,
+        .phase = "C10a",
+        .title = "aviso do compilador C",
+        .hint = "Corrija o trecho do .c que o gcc aponta; se o aviso não se aplica, suprima pela "
+                "opção do gcc (ex.: \"main.c:-Wunused-parameter\" = \"CC001\").",
+    },
+    {
+        .id = "CC002",
+        .severity = CATALOG_WARNING,
+        .phase = "C10a",
+        .title = "problema achado pelo analisador do gcc (-fanalyzer)",
+        .hint = "Siga o caminho em 'related' (onde o valor nasce até onde dá errado) e corrija o "
+                "ponto que falta: liberar, conferir NULL, inicializar ou limitar o tamanho.",
+    },
+    {
+        .id = "CC003",
+        .severity = CATALOG_ERROR,
+        .phase = "C10a",
+        .title = "fonte C não compila",
+        .hint = "Corrija o erro que o gcc aponta na linha; erros seguintes costumam ser efeito "
+                "do primeiro.",
     },
 };
 

@@ -12,6 +12,7 @@
 #include "analysis/catalog.h"
 #include "analysis/check.h"
 #include "analysis/program.h"
+#include "analysis/prototypes.h"
 #include "analysis/report.h"
 #include "base/file.h"
 #include "base/toml.h"
@@ -201,6 +202,27 @@ static int compare_functions(const void *a, const void *b) {
     return order != 0 ? order : (x->line > y->line) - (x->line < y->line);
 }
 
+/* The functions the project's C sources define (phase C10a), read by the same reader of C
+   declarations that gives the analysis its prototypes. */
+static Vec defined_c_functions(Arena *arena, const Project *project) {
+    Vec places;
+    vec_init(&places, arena, sizeof(FunctionPlace));
+    Prototypes prototypes;
+    prototypes_init(&prototypes, arena, true);
+    Vec none;
+    vec_init(&none, arena, sizeof(Str));
+    prototypes_load(&prototypes, &project->c_sources, &none, &none);
+    for (size_t i = 0; i < prototypes.functions.entries.count; i++) {
+        const MapEntry *entry = vec_at(&prototypes.functions.entries, i);
+        const CFunction *function = entry->value;
+        if (function->is_defined) {
+            *(FunctionPlace *)vec_push(&places) = (FunctionPlace){
+                file_full_path(arena, function->file), function->line, function->name };
+        }
+    }
+    return places;
+}
+
 static Value *project_info(Server *server, Arena *arena, const Vec *notes) {
     Value *info = value_new_object(arena);
     protocol_set(info, "notes", protocol_string_array(arena, notes));
@@ -276,13 +298,18 @@ static Value *project_info(Server *server, Arena *arena, const Vec *notes) {
         }
         Program program;
         program_init(&program, arena, project, &tables);
-        FunctionPlace *places = arena_alloc(arena, (program.functions.count + 1) * sizeof *places);
+        Vec c_functions = defined_c_functions(arena, project);
+        size_t count = program.functions.count + c_functions.count;
+        FunctionPlace *places = arena_alloc(arena, (count + 1) * sizeof *places);
         for (size_t i = 0; i < program.functions.count; i++) {
             const Function *function = *(const Function **)vec_at(&program.functions, i);
             places[i] = (FunctionPlace){ function->site.file, function->site.line, function->name };
         }
-        qsort(places, program.functions.count, sizeof *places, compare_functions);
-        for (size_t i = 0; i < program.functions.count; i++) {
+        for (size_t i = 0; i < c_functions.count; i++) {
+            places[program.functions.count + i] = *(FunctionPlace *)vec_at(&c_functions, i);
+        }
+        qsort(places, count, sizeof *places, compare_functions);
+        for (size_t i = 0; i < count; i++) {
             Value *function = value_new_object(arena);
             protocol_set_string(function, arena, "name", places[i].name);
             protocol_set_string(function, arena, "file", places[i].file);
@@ -404,9 +431,13 @@ static bool run_check(Server *server, Arena *arena, const NasmOverlay *overlay, 
     }
     Project project = server->project;
     project.overlay = overlay;
-    Str nasm = workspace_toolchain_nasm(server, arena);
+    Toolset toolset;
+    toolset_resolve(arena, &toolset);
+    toolset_put_on_path(arena, &toolset);
+    CCompiler c_compiler = { toolset.paths[TOOL_GCC], &server->c_compiler_cache };
     Vec findings;
-    if (!check_project(arena, &project, nasm, true, &findings, error)) {
+    if (!check_project(arena, &project, toolset.paths[TOOL_NASM], &c_compiler, true, &findings,
+                       error)) {
         return false;
     }
     Value *list = value_new_array(arena);

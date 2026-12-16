@@ -131,9 +131,11 @@ static int run_check(Arena *arena, const CheckOptions *options) {
     /* A nasm the project names comes first, then asmdbg's own, then one on PATH. */
     Toolset toolset;
     toolset_resolve(arena, &toolset);
+    toolset_put_on_path(arena, &toolset);
+    CCompiler c_compiler = { toolset.paths[TOOL_GCC], nullptr };
     bool is_done = project_load(arena, options->config, options->root, &project, &error)
-                   && check_project(arena, &project, toolset.paths[TOOL_NASM], false, &findings,
-                                    &error);
+                   && check_project(arena, &project, toolset.paths[TOOL_NASM], &c_compiler, false,
+                                    &findings, &error);
     if (!is_done) {
         fprintf(stderr, "asmdbg: %s\n", error.message);
         return 2;

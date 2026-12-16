@@ -9,7 +9,7 @@ tamanho que o NASM monta como byte.
 
 Três peças:
 
-- `asmdbg check` — análise estática (56 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções, montagem real e DOS .COM).
+- `asmdbg check` — análise estática (59 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções, montagem real, DOS .COM e o C julgado pelo gcc com `-Wall -Wextra -fanalyzer`).
 - `asmdbg run` — executa sob o gdb e explica o crash (instrução, alinhamento, cadeia de chamadas
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
 - `asmdbg ui` — interface desktop (Windows): abre a pasta do projeto (CMake) ou
@@ -277,6 +277,9 @@ Especificação completa (definição, onde reporta, o que não reporta, supress
 | DOS004 | erro | programa .COM termina sem INT 21h/4Ch ou INT 20h | Termine o programa principal com mov ax, 4C00h / int 21h (ou int 20h, ou ret com a pilha do início) antes dos dados e das sub-rotinas. |
 | DOS005 | erro | variável acessada com segmento que não é o do programa | Restaure o segmento antes de acessar as variáveis do programa (push ds / pop ds em volta do trecho, ou push cs / pop ds), ou use o prefixo cs: no acesso. |
 | DOS006 | erro | execução cai nos dados | Termine a rotina com ret ou jmp antes dos dados e corrija o salto que aponta para um label de dados. |
+| CC001 | aviso | aviso do compilador C | Corrija o trecho do .c que o gcc aponta; se o aviso não se aplica, suprima pela opção do gcc (ex.: "main.c:-Wunused-parameter" = "CC001"). |
+| CC002 | aviso | problema achado pelo analisador do gcc (-fanalyzer) | Siga o caminho em 'related' (onde o valor nasce até onde dá errado) e corrija o ponto que falta: liberar, conferir NULL, inicializar ou limitar o tamanho. |
+| CC003 | erro | fonte C não compila | Corrija o erro que o gcc aponta na linha; erros seguintes costumam ser efeito do primeiro. |
 
 ## Interface desktop
 

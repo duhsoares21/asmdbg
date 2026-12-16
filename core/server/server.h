@@ -31,6 +31,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "analysis/c_compiler.h"
 #include "analysis/project.h"
 #include "base/arena.h"
 #include "base/error.h"
@@ -110,6 +111,7 @@ typedef struct Server {
     bool has_catalog;
     Arena catalog_arena;
     LibraryCatalog catalog;
+    CCompilerCache c_compiler_cache; /* gcc's last output per C source (state_lock) */
 
     /* The documentation, loaded on the first request (server/documentation). */
     Mutex docs_lock;

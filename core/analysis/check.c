@@ -39,7 +39,7 @@ static void collect_dos(const Program *program, const Prototypes *prototypes, Ve
 }
 
 static void collect_x86_64(const Program *program, const Prototypes *prototypes,
-                           Vec *findings) {
+                           const CCompiler *c_compiler, Vec *findings) {
     FindingList families[] = {
         stack_check(program),
         flow_check_flags(program),
@@ -52,6 +52,7 @@ static void collect_x86_64(const Program *program, const Prototypes *prototypes,
         memory_check(program),
         hygiene_check(program, prototypes),
         sections_check(program),
+        c_compiler_check(program->arena, program->project, c_compiler),
     };
     for (size_t f = 0; f < sizeof families / sizeof families[0]; f++) {
         append(findings, &families[f]);
@@ -59,7 +60,8 @@ static void collect_x86_64(const Program *program, const Prototypes *prototypes,
 }
 
 bool check_project(Arena *arena, const Project *project, Str toolchain_nasm,
-                   bool keep_suppressed, Vec *findings, Error *error) {
+                   const CCompiler *c_compiler, bool keep_suppressed, Vec *findings,
+                   Error *error) {
     Program program;
     if (!program_load(&program, arena, project, toolchain_nasm, error)
         || !suppress_validate(project, error)) {
@@ -71,8 +73,13 @@ bool check_project(Arena *arena, const Project *project, Str toolchain_nasm,
     vec_init(&all, arena, sizeof(Finding *));
     if (project_is_dos(project)) {
         collect_dos(&program, &prototypes, &all);
+    } else if (program.units.count == 0) {
+        /* Only C (phase C9): the asm rules have nothing to read, and HYG008 would call every
+           C function nobody calls a wrapper; gcc judges the C. */
+        FindingList c_findings = c_compiler_check(arena, project, c_compiler);
+        append(&all, &c_findings);
     } else {
-        collect_x86_64(&program, &prototypes, &all);
+        collect_x86_64(&program, &prototypes, c_compiler, &all);
     }
     vec_init(findings, arena, sizeof(Finding *));
     for (size_t i = 0; i < all.count; i++) {

@@ -74,8 +74,13 @@ def dumps(value) -> str:
 # ------------------------------------------------------------------ catalog
 
 def test_catalog_matches():
+    """The rules of the Python catalog, then the C rules only the C version has (CC*, phase
+    C10a: gcc on the C sources), which tests/test_core_c_compiler.py covers."""
     expected = [[r.id, r.title, r.severity.value, r.phase, r.hint] for r in RULES.values()]
-    compare(dumps(expected), run_tool("catalog"))
+    got = json.loads(run_tool("catalog"))
+    c_only = [rule for rule in got if rule[3] == "C10a"]
+    assert [rule[0] for rule in c_only] == ["CC001", "CC002", "CC003"]
+    compare(dumps(expected), dumps([rule for rule in got if rule[3] != "C10a"]))
 
 
 # ------------------------------------------------------------------ project
@@ -499,4 +504,22 @@ def test_reports_match(tmp_path, monkeypatch, corpus_findings, format_):
     input_file.write_text(json.dumps([formats.to_dict(f) for f in corpus_findings], ensure_ascii=False),
                           encoding="utf-8")
     expected = formats.FORMATS[format_](corpus_findings)
-    compare(expected, run_tool("report", format_, str(input_file)))
+    got = run_tool("report", format_, str(input_file))
+    if format_ == "sarif":
+        assert without_c_rules(json.loads(got)) == json.loads(expected)
+        return
+    compare(expected, got)
+
+
+def without_c_rules(sarif: dict) -> dict:
+    """The SARIF lists every rule of the catalog; the CC* rules (phase C10a) only exist in C.
+    Drops them and moves each result's ruleIndex to the list without them."""
+    run = sarif["runs"][0]
+    rules = run["tool"]["driver"]["rules"]
+    kept = [i for i, rule in enumerate(rules) if not rule["id"].startswith("CC")]
+    new_index = {old: new for new, old in enumerate(kept)}
+    run["tool"]["driver"]["rules"] = [rules[i] for i in kept]
+    for result in run["results"]:
+        if "ruleIndex" in result:
+            result["ruleIndex"] = new_index[result["ruleIndex"]]
+    return sarif

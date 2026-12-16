@@ -97,7 +97,25 @@ def normalized(answer):
         return None
     answer = dict(answer)
     answer.pop("trace", None)
-    return answer
+    return without_c_only(answer)
+
+
+def without_c_only(value):
+    """What only the C server has (phase C10a): the functions of the C sources in `open` and
+    gcc's findings (CC*) in `check`. The frozen Python oracle has neither; they are tested by
+    behaviour in tests/test_core_c_compiler.py."""
+    if isinstance(value, dict):
+        result = {k: without_c_only(v) for k, v in value.items()}
+        if isinstance(result.get("functions"), list):
+            result["functions"] = [f for f in result["functions"]
+                                   if not str(f.get("file", "")).lower().endswith(".c")]
+        if isinstance(result.get("findings"), list):
+            result["findings"] = [f for f in result["findings"]
+                                  if not str(f.get("id", "")).startswith("CC")]
+        return result
+    if isinstance(value, list):
+        return [without_c_only(v) for v in value]
+    return value
 
 
 def masked(value):

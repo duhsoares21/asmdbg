@@ -17,6 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 REGRAS = ROOT / "docs" / "REGRAS.md"
 SEV = {Severity.ERROR: "erro", Severity.WARNING: "aviso"}
 ID = re.compile(r"^[A-Z]+\d{3}$")
+# Rules only the C version has (CC*, phase C10a: gcc on the C sources). The frozen Python
+# catalog has none; tests/test_core_c_compiler.py checks their rows against the C catalog.
+C_ONLY = re.compile(r"^CC\d{3}$")
+C_ONLY_COUNT = 3
 
 
 def _section(text: str, title: str) -> str:
@@ -30,7 +34,7 @@ def _rows(text: str) -> list[list[str]]:
     for line in text.splitlines():
         if line.startswith("|"):
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if cells and ID.match(cells[0]):
+            if cells and ID.match(cells[0]) and not C_ONLY.match(cells[0]):
                 out.append(cells)
     return out
 
@@ -51,7 +55,7 @@ def test_guide_table_matches_catalog():
     guide = (ROOT / "docs" / "GUIA.md").read_text(encoding="utf-8")
     rows = _rows(guide)
     assert {r[0]: (r[1], r[2], r[3]) for r in rows} == {r.id: (SEV[r.severity], r.title, r.hint) for r in RULES.values()}
-    assert f"({len(RULES)} regras" in guide
+    assert f"({len(RULES) + C_ONLY_COUNT} regras" in guide
 
 
 def test_every_rule_has_actionable_hint():

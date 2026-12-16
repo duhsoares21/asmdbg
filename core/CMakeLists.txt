@@ -90,6 +90,7 @@ add_library(asmdbg_analysis STATIC
     analysis/access.c
     analysis/catalog.c
     analysis/cfg.c
+    analysis/c_compiler.c
     analysis/check.c
     analysis/dos.c
     analysis/effects.c

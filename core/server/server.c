@@ -28,6 +28,7 @@ void server_init(Server *server, FILE *output) {
     vec_init(&server->dos_int_breaks, &server->arena, sizeof(ServerDosIntBreak));
     arena_init(&server->registers_arena, 16 * 1024);
     vec_init(&server->previous_registers, &server->registers_arena, sizeof(GdbRegister));
+    c_compiler_cache_init(&server->c_compiler_cache);
 }
 
 void server_send(Server *server, const Value *message) {
@@ -114,5 +115,6 @@ void server_free(Server *server) {
         arena_free(&server->docs_arena);
     }
     arena_free(&server->registers_arena);
+    c_compiler_cache_free(&server->c_compiler_cache);
     arena_free(&server->arena);
 }

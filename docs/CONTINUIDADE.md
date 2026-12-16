@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.82 (2026-12-16)
+Versão do documento: 1.83 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -447,7 +447,9 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C8a | Toolchain: pacotes fixos (download + zip), conjunto de ferramentas, configure/build CMake, `rcwrap` nativo, build DOS; `asmdbg-core tools` e `tools_status` no servidor C | Concluída e aprovada (2026-12-16) |
 | C8b | Novo projeto em C (`asmdbg-core new` e `new_project` no servidor), já preparado para o modo "só C" da C9 | Concluída e aprovada (2026-12-16) |
 | C8c | Retirar o Python: fim da ponte (`docs_convert` incluso), executável com o nome final, instalador sem Python embutido, decisão sobre o pytest; desinstalador novo (pedido do usuário) | Concluída e aprovada (2026-12-16) |
-| C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Concluída (2026-12-16), aguardando leitura |
+| C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Concluída e aprovada (2026-12-16) |
+| C10a | C com o mesmo valor do asm, parte 1: achados do gcc (`-Wall -Wextra -fanalyzer`) e lista de funções do C | Concluída (2026-12-16), aguardando leitura |
+| C10b | C, parte 2: variáveis locais e argumentos no depurador, explicação de crash e memória com os tipos do C, definição/usos dentro do projeto | Planejada |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
@@ -478,6 +480,16 @@ quando aberto pelo executável (breakpoint em `.c`, pilha, passos, avaliar vari�
 gerador e no assistente (asm / C + asm / só C; CLI e GUI SDL3); conferir os pontos que supõem `.asm`;
 testes (gerar, compilar, parar em breakpoint `.c`, abrir pasta só C). Limite: sem análise estática para C
 (as regras analisam o assembly). Esforço estimado: ~1 sessão. **Feito na C9** (diário 1.82).
+
+### C10 — O C com o mesmo valor do asm (decidido em 2026-12-16, antes das FX)
+
+Meta: não as mesmas regras (o gcc já garante pilha, ABI, flags...), mas uma experiência equivalente.
+Nível 1 (esta fase, dividida): C10a = achados do próprio gcc (avisos, `-fanalyzer`, erros) e lista de
+funções do C; C10b = painel de variáveis locais/argumentos, explicação de crash e memória tipada com os
+tipos do C pelo gdb, ir para definição/usos de funções do projeto em C. Nível 2 (regras próprias sobre
+um leitor leve de C: RES para SDL, extern sem definição, fronteira C↔asm) só quando o usuário sentir
+falta de uma regra. Nível 3 (análise própria completa de C) não recomendado; só importaria para a FX2
+em projetos só C. **C10a feita** (diário 1.83).
 
 ### FX — Visão de fluxo (pedido do usuário em 2026-12-15)
 
@@ -2936,3 +2948,53 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   6. testes: o fim de `tests/test_core_new_project.py` e `TestNewProjectOnlyC` em
      `ui/AsmdbgUI.Tests/NewProjectTests.cs`.
 - Próximo passo: o usuário lê e aprova a C9; depois a FX1 (fluxo gravado).
+
+### Sessão C10a — 2026-12-16 (documento 1.83)
+
+- O usuário aprovou a C9 (pediu a C10a). Plano da C10 registrado em "Depois da migração".
+- Núcleo C, `analysis/c_compiler` (novo): cada fonte de `c_sources` é compilado de novo com o gcc do
+  toolchain e as opções do build (entrada do `compile_commands.json` de `build_dir` ou, quando o toml
+  não diz, de `cmake-build-debug|asmdbg|release|asmdbg-release`), mais `-Wall -Wextra -fanalyzer`
+  na frente (um `-Wno-...` do build continua valendo), sem `-o/-c/-M*/-Werror`, com
+  `-fdiagnostics-plain-output -S -o <temp> -MD -MF <temp>`. A saída vira achados: aviso → CC001,
+  `-Wanalyzer-*` → CC002, erro → CC003; objeto = opção do gcc sem `=` (suprimível:
+  `"main.c:-Wunused-variable" = "CC001"`), função = "In function", notas = `related` (o caminho de
+  eventos do analisador). Só lugares dentro da raiz e fora das pastas de build. Fonte sem entrada no
+  build usa `c_include_dirs`; se falta header ("No such file"), fica de fora (não vira CC003 falso).
+  Texto do editor (overlay) vai por cópia temporária com `-I` da pasta original (mesmo mecanismo do NASM).
+- Cache no servidor (`Server.c_compiler_cache`, sob `state_lock`): por fonte, a chave é gcc + pasta +
+  opções + texto; vale enquanto os carimbos de todos os arquivos do `.d` não mudarem; esvazia a cada 256
+  compilações. Medido: ~0,12 s por fonte simples, ~0,6 s com SDL3; com cache 0,002 s.
+- `check_project` ganhou `const CCompiler *` (nullptr = sem C): servidor e `asmdbg check` passam o gcc do
+  toolset (o CLI agora também põe o toolset no PATH); a sessão gdb e o `analysis_tool` passam nullptr
+  (os testes diferenciais com o Python continuam iguais). Projeto sem unidades NASM (só C) roda só a
+  família C: antes rodava a higiene, e o HYG008 chamaria toda função C não chamada de "wrapper".
+- Catálogo: CC001 (aviso), CC002 (aviso), CC003 (erro), fase "C10a", no fim da tabela; REGRAS.md
+  (seção "C pelo gcc" + 3 linhas), GUIA (59 regras + linhas), README (59 regras).
+- `open`: a lista de funções inclui as funções definidas nos `.c` (o leitor de protótipos já guardava
+  arquivo/linha/corpo), ordenadas com as do asm por arquivo e linha.
+- UI: a análise ao digitar manda também o texto dos `.c` não salvos (`LiveCheck`); `.h` só depois de
+  salvo (o gcc lê os headers do disco). A lista de funções e os achados já eram genéricos.
+- Testes: novo `tests/test_core_c_compiler.py` (17): linhas CC do REGRAS/GUIA iguais ao catálogo C;
+  avisos/analisador/lugares/`related` e header de biblioteca fora da raiz ignorado; CC003; supressão
+  pela opção; opções do `compile_commands.json` (‑D/‑I, `-Wno-` vence, `-Werror` sai); header de
+  biblioteca faltando sem build → fonte de fora; servidor (lista de funções do C, cache, texto do
+  editor, header alterado no disco visto pelo mesmo processo); 9 projetos gerados (asm/C/só C, CLI/GUI,
+  com e sem wrapper) compilados e abertos com e sem asmdbg.toml **sem achados**. Ajustados: o
+  diferencial do servidor ignora o que só o C tem (funções de `.c`, achados CC*), o do catálogo e do
+  SARIF tiram as CC*, `test_docs_sync` soma as 3 regras C, `test_only_c_server_open_check_and_debug`
+  espera `main` na lista de funções. Verdes: test_core_base (ctest), test_core_server,
+  test_core_toolchain, test_core_new_project, os 2060 de test_core_analysis/nasm/gdb, test_docs_sync,
+  test_ui_editor; debug (-Werror) e release sem avisos. Brick Smash vivo: 0 achados, intocado.
+- Pendências: instalador não regerado (fica para o fim da C10, como combinado); olhar os achados CC na
+  UI de verdade (conferido só pelo servidor).
+- Roteiro de leitura da C10a:
+  1. `core/analysis/c_compiler.h` (o contrato) e `c_compiler.c` na ordem: `check_source` (comando,
+     cache, execução), `build_commands`/`add_build_flags`, `read_output`/`read_diagnostic`,
+     `project_file`, `read_dependencies` e o cache;
+  2. `check_project` em `analysis/check.c`/`.h` (o parâmetro novo e o ramo só C);
+  3. as linhas CC no fim de `analysis/catalog.c`;
+  4. `run_check` e `defined_c_functions` em `server/workspace.c`; o cache em `server/server.c`/`.h`;
+  5. `LiveCheck` em `ui/AsmdbgUI/MainForm.cs`;
+  6. testes: `tests/test_core_c_compiler.py`, `without_c_only` em `tests/test_core_server.py`.
+- Próximo passo: o usuário lê e aprova a C10a; depois a C10b.

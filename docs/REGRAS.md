@@ -167,6 +167,21 @@ globais e trechos órfãos que o caminho principal não alcança) começam com A
 desconhecidos, que nunca geram achado. `int 21h` com AH = 4Ch/00h/31h e `int 20h`/`int 27h` encerram o
 caminho; `call` deixa os registradores desconhecidos e mantém os segmentos.
 
+### C pelo gcc (CC001-CC003)
+
+Só na versão C do asmdbg (fase C10a). As regras acima leem assembly; o C do projeto é julgado pelo
+próprio gcc do toolchain. Cada fonte de `c_sources` é compilado de novo com as opções do build (a
+entrada dele no `compile_commands.json` de `build_dir` ou de `cmake-build-*`), mais `-Wall -Wextra
+-fanalyzer` (antes das opções do build, para um `-Wno-...` do projeto continuar valendo; `-Werror` sai),
+numa pasta temporária. O que o gcc imprime vira achado: aviso → CC001, aviso `-Wanalyzer-*` → CC002,
+erro → CC003. O objeto do achado é a opção do gcc sem o `=` final (`-Wunused-variable`), o que permite
+suprimir uma classe de aviso. As notas do gcc (o caminho de eventos do `-fanalyzer`, "declarado aqui")
+viram `related`. Só contam lugares dentro da raiz do projeto e fora das pastas de build. Fonte que o
+build não lista é compilado só com `c_include_dirs`; se faltar um header (de biblioteca que o build
+acharia), o fonte fica de fora em vez de virar CC003. O servidor guarda a última compilação de cada
+fonte e só compila de novo quando o texto, as opções ou um arquivo incluído mudam. Num projeto só C
+(sem unidades NASM) só estas regras rodam.
+
 ## Regras
 
 | ID | Sev. | Título | Definição | Onde reporta | Não reporta / limites | Como corrigir |
@@ -227,6 +242,9 @@ caminho; `call` deixa os registradores desconhecidos e mantém os segmentos.
 | DOS004 | erro | programa .COM termina sem INT 21h/4Ch ou INT 20h | caminho do programa principal (a partir da primeira instrução da imagem) que cai, sem INT 21h AH=4Ch/00h/31h, INT 20h/27h, `ret` ou `jmp`, nos dados, no fim do código ou numa sub-rotina chamada por `call` | a última instrução do caminho; objeto = a sub-rotina em que a execução cai | AH desconhecido no último `int 21h` (pode ser a saída) | Termine o programa principal com mov ax, 4C00h / int 21h (ou int 20h, ou ret com a pilha do início) antes dos dados e das sub-rotinas. |
 | DOS005 | erro | variável acessada com segmento que não é o do programa | acesso à memória de um label do programa com o segmento usado (prefixo explícito, SS para base BP, senão DS) carregado com uma constante (ex.: `mov ax, 0B800h` / `mov ds, ax`); `int 21h`/09h com DS constante | o acesso; objeto = label (ou ds) | segmento desconhecido (vindo do chamador, `lds`/`les`, memória); `push cs`/`pop ds` e `push ds`/`pop ds` restauram | Restaure o segmento antes de acessar as variáveis do programa (push ds / pop ds em volta do trecho, ou push cs / pop ds), ou use o prefixo cs: no acesso. |
 | DOS006 | erro | execução cai nos dados | `jmp`/`jcc`/`call` para um label de dados, ou sub-rotina (alvo de `call`, global ou trecho órfão) cujo caminho cai nos dados ou no fim do código sem `ret`/`jmp` | o salto / a última instrução; objeto = label de dados | o programa principal (é o DOS004) | Termine a rotina com ret ou jmp antes dos dados e corrija o salto que aponta para um label de dados. |
+| CC001 | aviso | aviso do compilador C | aviso do gcc com as opções do build + `-Wall -Wextra` num fonte de `c_sources` | a linha do aviso; objeto = opção do gcc; `related` = notas do gcc | lugares fora da raiz ou nas pastas de build (headers de biblioteca) | Corrija o trecho do .c que o gcc aponta; se o aviso não se aplica, suprima pela opção do gcc (ex.: "main.c:-Wunused-parameter" = "CC001"). |
+| CC002 | aviso | problema achado pelo analisador do gcc (-fanalyzer) | aviso `-Wanalyzer-*` do `-fanalyzer` (vazamento, uso depois do free, NULL, estouro, valor não inicializado) | a linha do problema; objeto = opção; `related` = caminho de eventos | o que o analisador do gcc não acha (ele analisa cada fonte sozinho) | Siga o caminho em 'related' (onde o valor nasce até onde dá errado) e corrija o ponto que falta: liberar, conferir NULL, inicializar ou limitar o tamanho. |
+| CC003 | erro | fonte C não compila | erro (ou erro fatal) do gcc no fonte | a linha do erro (linha 1 do fonte quando o erro não tem lugar) | fonte fora do build sem um header de biblioteca (fica de fora) | Corrija o erro que o gcc aponta na linha; erros seguintes costumam ser efeito do primeiro. |
 
 ## Supressão (`[suppress]`)
 

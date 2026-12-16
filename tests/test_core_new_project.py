@@ -240,7 +240,9 @@ def test_only_c_server_open_check_and_debug(tmp_path):
             {"id": 7, "cmd": "kill"},
         ])
         opened = answers[1]["result"]
-        assert opened["files"] == [str(main)] and opened["functions"] == []
+        main_line = main.read_text().splitlines().index("int main(void)") + 1
+        assert opened["files"] == [str(main)]
+        assert opened["functions"] == [{"name": "main", "file": str(main), "line": main_line}]
         assert opened["program"] == str(root / "cmake-build-debug" / "puro.exe")
         assert any(n.startswith("projeto so em C (sem .asm)") for n in opened["notes"]), opened
         assert answers[2]["ok"] and answers[2]["result"]["findings"] == []

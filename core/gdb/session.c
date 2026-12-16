@@ -1104,8 +1104,8 @@ const GdbAnalysis *gdb_session_analysis(GdbSession *session) {
     program_init(&session->analysis.program, arena, session->project, &tables);
     session->analysis.stack = stack_analyze(&session->analysis.program);
     Error error;
-    if (!check_project(arena, session->project, (Str){ 0 }, false, &session->analysis.findings,
-                       &error)) {
+    if (!check_project(arena, session->project, (Str){ 0 }, nullptr, false,
+                       &session->analysis.findings, &error)) {
         /* Debugging goes on without the findings. */
         vec_init(&session->analysis.findings, arena, sizeof(Finding *));
     }

@@ -1431,7 +1431,9 @@ public sealed partial class MainForm : Form
         if (_backend == null || _root == null) return;
         // com o programa rodando o servidor esta ocupado; tenta de novo depois
         if (_busy || _run == RunState.Running || _liveRunning) { ScheduleLiveCheck(); return; }
-        var texts = _editors.Where(kv => kv.Value.View.IsDirty && kv.Value.View.IsAsm)
+        // .c tambem (C10a: o gcc julga o C); um .h so conta depois de salvo
+        var texts = _editors.Where(kv => kv.Value.View.IsDirty
+                && (kv.Value.View.IsAsm || kv.Key.EndsWith(".c", StringComparison.OrdinalIgnoreCase)))
             .ToDictionary(kv => kv.Key, kv => kv.Value.View.SourceText);
         if (texts.Count == 0) return;
         _liveRunning = true;
