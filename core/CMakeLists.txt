@@ -120,14 +120,16 @@ add_library(asmdbg_gdb STATIC
 # The crash explanation and the stack walk use the static analysis: gdb sits above it.
 target_link_libraries(asmdbg_gdb PUBLIC asmdbg_analysis asmdbg_nasm asmdbg_base)
 
-# docs: the offline documentation: pinned sources, downloads, zip archives, the index and
-# its search (phase C7).
+# docs: the offline documentation: pinned sources, downloads, zip archives, the HTML reader,
+# the page model and the importers, the index and its search (phase C7).
 add_library(asmdbg_docs STATIC
     docs/fetch.c
     docs/fulltext.c
+    docs/html.c
     docs/index.c
     docs/inflate.c
     docs/sources.c
+    docs/text.c
     docs/unicode61.c
     docs/zip.c
 )
