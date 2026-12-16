@@ -1,0 +1,160 @@
+/*
+ * server/server.h — the state of `asmdbg-core serve`, the JSON protocol the desktop UI
+ * speaks, and the way messages go out.
+ *
+ * One JSON object per line on standard input and output, as the Python server
+ * (asmdbg/ui/server.py) does, so the UI cannot tell them apart:
+ *
+ *     request:  {"id": 1, "cmd": "open", "args": {...}}
+ *     answer:   {"id": 1, "ok": true, "result": {...}}  or  {"id": 1, "ok": false, "error": "..."}
+ *     event:    {"event": "stopped" | "output" | "library" | "running" | "log" | ..., ...}
+ *
+ * Requests are served in order by a worker thread, so a command that runs the program
+ * (continue, step) can wait as long as the program runs. A few commands are answered at
+ * once by the reading thread, even while the program runs: pausing it, the documentation,
+ * completion, the keyboard and screen of a DOS program, and running without the debugger.
+ * "kill" also asks the running program to stop before it joins the queue, so the command
+ * waiting for it returns.
+ *
+ * Three locks keep the threads apart: one for writing lines, one for the project and what
+ * is derived from it (navigation index, catalog), taken by the commands that read or change
+ * them, and one for the session pointers: only the worker opens and closes sessions, and the
+ * reading thread holds that lock while it touches a session.
+ *
+ * The reading thread and the worker are in server/serve; the commands themselves in
+ * server/workspace (project, analysis, navigation), server/debugging (gdb sessions and what
+ * both debuggers share) and server/dos_debugging.
+ */
+#pragma once
+
+#include <stdint.h>
+#include <stdio.h>
+
+#include "analysis/project.h"
+#include "base/arena.h"
+#include "base/error.h"
+#include "base/process.h"
+#include "base/str.h"
+#include "base/thread.h"
+#include "base/value.h"
+#include "base/vec.h"
+#include "dos/program.h"
+#include "dos/session.h"
+#include "gdb/session.h"
+#include "server/bridge.h"
+#include "server/complete.h"
+#include "server/navigate.h"
+
+typedef struct {
+    Str id;
+    Str file;                   /* absolute */
+    int line;
+    Str gdb_number;             /* empty: not set in a session (null in the protocol) */
+} ServerBreakpoint;
+
+typedef struct {
+    Str id;
+    Str expression;
+    Str kind;
+    int session_id;             /* the DOS session's number; 0: not set there */
+} ServerDosWatch;
+
+typedef struct {
+    Str id;
+    int number;
+    int ah;                     /* -1: any */
+    int session_id;
+} ServerDosIntBreak;
+
+typedef struct ServerJob ServerJob;
+
+typedef struct Server {
+    Arena arena;                /* state kept while the server runs */
+    FILE *output;
+    Mutex write_lock;
+    Mutex state_lock;           /* the project, the navigation index, the catalog */
+    Mutex session_lock;         /* the session pointers, against the reading thread */
+    Bridge bridge;
+    Str own_folder;             /* where asmdbg-console-host is */
+
+    /* The project. */
+    bool has_opened;            /* how it was opened, for reload */
+    Str opened_config;
+    Str opened_root;
+    Str opened_program;
+    Str opened_folder;
+    bool has_project;
+    Arena project_arena;
+    Project project;
+    Vec retired_projects;       /* Arena: projects a live session still points to */
+    Str program;                /* the executable; empty: none */
+    Vec arguments;              /* Str: set by open; empty: the project's */
+    bool is_session_stale;      /* the run settings changed: the next run opens a new one */
+
+    Vec breakpoints;            /* ServerBreakpoint */
+    Vec dos_watches;            /* ServerDosWatch */
+    Vec dos_int_breaks;         /* ServerDosIntBreak */
+    int next_breakpoint;
+    bool has_dos_speed;
+    int dos_speed;              /* % of the reference 8086 */
+    Arena registers_arena;
+    Vec previous_registers;     /* GdbRegister: the values at the last stop */
+
+    bool has_navigation;
+    Arena navigation_arena;
+    NavIndex navigation;
+    Vec navigation_sources;     /* Str: the sources the index was built from */
+    bool has_libraries;
+    Vec libraries;              /* Str, in navigation_arena */
+    bool has_catalog;
+    Arena catalog_arena;
+    LibraryCatalog catalog;
+
+    /* The debugging session: gdb or DOS, at most one. */
+    bool has_gdb;
+    GdbSession gdb;
+    bool has_dos;
+    DosSession dos;
+    bool has_dos_program;
+    Arena dos_program_arena;
+    DosProgram dos_program;
+
+    /* "Run without debugging". */
+    bool has_nodebug_host;
+    Process nodebug_host;
+    Thread nodebug_waiter;
+    bool has_nodebug_waiter;
+    bool has_nodebug_dos;
+    DosSession nodebug_dos;
+    Thread nodebug_dos_thread;
+
+    /* The worker's queue. */
+    Mutex queue_lock;
+    Condition queue_changed;
+    ServerJob *queue_head;
+    ServerJob *queue_tail;
+    Thread worker;
+} Server;
+
+typedef bool (*ServerCommand)(Server *server, Arena *arena, const Value *args, Value **result,
+                              Error *error);
+
+/* Prepares an empty server writing to `output`; it must stay where it is while it runs. */
+void server_init(Server *server, FILE *output);
+
+/* Closes the sessions and the bridge and frees everything. */
+void server_free(Server *server);
+
+/* Writes one message (an answer or an event) as a line. Any thread. */
+void server_send(Server *server, const Value *message);
+
+/* {"event": "log", "text": ...} */
+void server_log(Server *server, Str text);
+
+/* Ends the debugging session (gdb or DOS) and the DOS "run without debugging", forgets the
+   registers of the last stop, and frees the projects only that session still used. Worker
+   thread only. */
+void server_close_session(Server *server);
+
+/* The project, or nullptr when none is open. */
+const Project *server_project(const Server *server);

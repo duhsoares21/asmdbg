@@ -23,7 +23,7 @@ from asmdbg.config import (SUPPRESS_FILE, ProjectConfig, merge_suppress, read_lo
 
 EXEC_CMDS = {"run", "start", "cont", "step", "next", "stepi", "nexti", "finish", "align_check", "back"}
 # so leitura e independentes do gdb: atendidos na hora, mesmo com o programa rodando
-INLINE_CMDS = {"interrupt", "docs_status", "docs_search", "docs_page", "docs_lookup", "tools_status",
+INLINE_CMDS = {"interrupt", "docs_status", "docs_search", "docs_page", "docs_lookup", "docs_catalog", "tools_status",
                "run_nodebug", "run_settings", "completions", "signature", "dos_key", "dos_screen",
                "dos_keyevent", "dos_speed", "dos_font"}
 
@@ -1112,6 +1112,16 @@ class Server:
         if page is None:
             raise ValueError(f"pagina nao encontrada: {id}")
         return page
+
+    def cmd_docs_catalog(self) -> dict:
+        """Ponte do servidor em C (C6): as paginas que o autocompletar le (LibCatalog), ate a C7."""
+        try:
+            docs = self._docs_index()
+        except (FileNotFoundError, OSError):
+            return {"rows": None}
+        rows = docs.con.execute("SELECT library, title, kind, signature FROM pages WHERE kind IN "
+                                "('function', 'macro', 'datatype', 'struct', 'enum', 'enumerator', 'symbol')").fetchall()
+        return {"rows": [list(r) for r in rows]}
 
     def cmd_docs_lookup(self, word: str, library: str | None = None) -> dict:
         """F1 no editor: melhor pagina para a palavra (None se nao houver termo exato)."""

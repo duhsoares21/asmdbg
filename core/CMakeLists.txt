@@ -119,9 +119,19 @@ target_link_libraries(asmdbg_gdb PUBLIC asmdbg_analysis asmdbg_nasm asmdbg_base)
 # server: the JSON server the UI talks to, navigation and completion (phase C6).
 add_library(asmdbg_server STATIC
     server/autodetect.c
+    server/bridge.c
     server/complete.c
+    server/debugging.c
+    server/dos_debugging.c
     server/navigate.c
+    server/protocol.c
+    server/serve.c
+    server/server.c
+    server/workspace.c
 )
+# The version the server says hello with: the asmdbg release (pyproject.toml), which the UI
+# shows; asmdbg-core keeps its own until the Python version is retired (phase C8).
+target_compile_definitions(asmdbg_server PRIVATE ASMDBG_VERSION="0.4.1")
 target_link_libraries(asmdbg_server PUBLIC asmdbg_gdb asmdbg_dos asmdbg_analysis asmdbg_nasm
     asmdbg_base)
 

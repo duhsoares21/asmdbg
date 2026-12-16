@@ -5,6 +5,8 @@
  *     asmdbg-core check [--config FILE] [--root DIR] [--format text|json|sarif] [-o FILE]
  *     asmdbg-core run [--config FILE] [--root DIR] [--gdb PATH] [--check-alignment] PROGRAM
  *                     [ARGS...]
+ *     asmdbg-core serve
+ *     asmdbg-core link [-o OUT] [--map FILE] [--no-map] [--info] OBJECTS...
  *
  * `check` runs the static analysis, like `asmdbg check`: the report goes to standard output,
  * or to FILE with -o (then only the summary line is printed). The exit code is 0 with no
@@ -12,6 +14,12 @@
  *
  * `run` runs PROGRAM under gdb, like `asmdbg run`: its output, then the crash explanation or
  * how it ended. The exit code is 0, 3 when the program crashed, and 2 when it could not run.
+ *
+ * `serve` speaks the UI's JSON protocol on standard input and output (server/serve).
+ *
+ * `link` is asmdbg's OMF linker, the one the build of a DOS .EXE project uses: objects of
+ * `nasm -f obj` become an MZ program (and a .map), like `asmdbg link`. With --info it only
+ * describes the objects and programs given. The exit code is 1 when linking fails.
  *
  * This file stays a thin dispatcher: each command hands the work to its module. It is the
  * only place allowed to call exit() or print usage.
@@ -23,7 +31,10 @@
 #include "analysis/report.h"
 #include "base/arena.h"
 #include "base/file.h"
+#include "dos/mz.h"
+#include "dos/omf.h"
 #include "gdb/runner.h"
+#include "server/serve.h"
 
 constexpr size_t ARENA_BLOCK = 4 * 1024 * 1024;
 
@@ -32,7 +43,10 @@ static void print_usage(void) {
                     "       asmdbg-core check [--config FILE] [--root DIR]"
                     " [--format text|json|sarif] [-o FILE]\n"
                     "       asmdbg-core run [--config FILE] [--root DIR] [--gdb PATH]"
-                    " [--check-alignment] PROGRAM [ARGS...]\n");
+                    " [--check-alignment] PROGRAM [ARGS...]\n"
+                    "       asmdbg-core serve\n"
+                    "       asmdbg-core link [-o OUT] [--map FILE] [--no-map] [--info]"
+                    " OBJECTS...\n");
 }
 
 typedef struct {
@@ -155,6 +169,124 @@ static int run_program(Arena *arena, const GdbRunOptions *options) {
     return status;
 }
 
+typedef struct {
+    Vec objects;                /* Str */
+    Str output;
+    Str map;
+    bool has_no_map;
+    bool is_info;
+} LinkOptions;
+
+static bool read_link_options(Arena *arena, int argc, char **argv, LinkOptions *options) {
+    *options = (LinkOptions){ 0 };
+    vec_init(&options->objects, arena, sizeof(Str));
+    for (int i = 2; i < argc; i++) {
+        const char *option = argv[i];
+        if (strcmp(option, "--no-map") == 0) {
+            options->has_no_map = true;
+        } else if (strcmp(option, "--info") == 0) {
+            options->is_info = true;
+        } else if (strcmp(option, "-o") == 0 || strcmp(option, "--output") == 0
+                   || strcmp(option, "--map") == 0) {
+            if (i + 1 == argc) {
+                return false;
+            }
+            Str value = str_from_cstr(argv[++i]);
+            *(strcmp(option, "--map") == 0 ? &options->map : &options->output) = value;
+        } else if (option[0] == '-' && option[1] != '\0') {
+            return false;
+        } else {
+            *(Str *)vec_push(&options->objects) = str_from_cstr(option);
+        }
+    }
+    return options->objects.count > 0;
+}
+
+/* `path` with its extension replaced (Python's Path.with_suffix), slashes made backslashes
+   as Python prints a Windows path. */
+static Str with_suffix(Arena *arena, Str path, const char *suffix) {
+    size_t end = path.length;
+    size_t name = path.length;
+    while (name > 0 && path.data[name - 1] != '\\' && path.data[name - 1] != '/') {
+        name -= 1;
+    }
+    for (size_t dot = path.length; dot > name + 1; dot--) {
+        if (path.data[dot - 1] == '.') {
+            end = dot - 1;
+            break;
+        }
+    }
+    return str_format(arena, "%.*s%s", (int)end, path.data, suffix);
+}
+
+static Str windows_path(Arena *arena, Str path) {
+    char *copy = arena_alloc(arena, path.length + 1);
+    for (size_t i = 0; i < path.length; i++) {
+        copy[i] = path.data[i] == '/' ? '\\' : path.data[i];
+    }
+    return (Str){ copy, path.length };
+}
+
+static int describe_objects(Arena *arena, const LinkOptions *options) {
+    for (size_t i = 0; i < options->objects.count; i++) {
+        Str path = *(Str *)vec_at(&options->objects, i);
+        Str data;
+        Str text;
+        Error error;
+        DosOmfModule module;
+        const uint8_t *bytes = nullptr;
+        bool is_read = file_read_all(arena, path, &data, &error);
+        if (is_read) {
+            bytes = (const uint8_t *)data.data;
+            bool is_mz = data.length >= 2 && ((bytes[0] == 'M' && bytes[1] == 'Z')
+                                              || (bytes[0] == 'Z' && bytes[1] == 'M'));
+            is_read = is_mz ? dos_mz_describe(arena, bytes, data.length, &text, &error)
+                            : dos_omf_read(arena, bytes, data.length, path, &module, &error);
+            if (is_read && !is_mz) {
+                text = dos_omf_describe(arena, &module);
+            }
+        }
+        if (!is_read) {
+            fprintf(stderr, "erro de link: %s\n", error.message);
+            return 1;
+        }
+        printf("%s== %.*s\n%.*s\n", i > 0 ? "\n" : "", STR_PRINT(windows_path(arena, path)),
+               STR_PRINT(text));
+    }
+    return 0;
+}
+
+static int link_objects(Arena *arena, const LinkOptions *options) {
+    if (options->is_info) {
+        return describe_objects(arena, options);
+    }
+    Str first = *(Str *)vec_at(&options->objects, 0);
+    Str output = windows_path(arena, options->output.length > 0 ? options->output
+                                                                : with_suffix(arena, first, ".exe"));
+    Str map = options->has_no_map           ? (Str){ 0 }
+              : options->map.length > 0     ? windows_path(arena, options->map)
+                                            : with_suffix(arena, output, ".map");
+    DosOmfLink link;
+    Error error;
+    if (!dos_omf_link_files(arena, options->objects.items, (int)options->objects.count, output, map,
+                            &link, &error)) {
+        fprintf(stderr, "erro de link: %s\n", error.message);
+        return 1;
+    }
+    for (size_t i = 0; i < link.warnings.count; i++) {
+        fprintf(stderr, "aviso: %.*s\n", STR_PRINT(*(Str *)vec_at(&link.warnings, i)));
+    }
+    printf("%.*s (%zu bytes; entrada %04llX:%04llX, pilha %04llX:%04llX, %zu relocacoes)",
+           STR_PRINT(output), link.exe.length, (unsigned long long)link.entry_cs,
+           (unsigned long long)link.entry_ip, (unsigned long long)link.stack_ss,
+           (unsigned long long)link.stack_sp, link.relocations.count);
+    if (map.length > 0) {
+        printf("; mapa em %.*s", STR_PRINT(map));
+    }
+    printf("\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
         printf("asmdbg-core %s\n", ASMDBG_CORE_VERSION);
@@ -179,6 +311,22 @@ int main(int argc, char **argv) {
         int status = 2;
         if (read_run_options(&arena, argc, argv, &options)) {
             status = run_program(&arena, &options);
+        } else {
+            print_usage();
+        }
+        arena_free(&arena);
+        return status;
+    }
+    if (argc == 2 && strcmp(argv[1], "serve") == 0) {
+        return serve_run();
+    }
+    if (argc >= 2 && strcmp(argv[1], "link") == 0) {
+        Arena arena;
+        arena_init(&arena, ARENA_BLOCK);
+        LinkOptions options;
+        int status = 2;
+        if (read_link_options(&arena, argc, argv, &options)) {
+            status = link_objects(&arena, &options);
         } else {
             print_usage();
         }
