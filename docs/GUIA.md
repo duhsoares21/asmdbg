@@ -307,10 +307,20 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   para no primeiro frame asm) e a coluna "Pilha · RSP" (torre por frame, com endereços de
   retorno e células alinhadas em 16).
 - Abaixo: achados (com "como corrigir"; filtro por severidade com a contagem de cada uma e
-  ordenação por severidade, ID, arquivo:linha, função ou mensagem clicando no cabeçalho), saída do programa, disassembly, pilha em memória (por
-  frame, com alinhamento e endereços de retorno), memória tipada (`simbolo` ou
+  ordenação por severidade, ID, arquivo:linha, função ou mensagem clicando no cabeçalho),
+  variáveis do C, saída do programa, disassembly, pilha em memória (por
+  frame, com alinhamento e endereços de retorno), memória tipada (variável do C, `simbolo` ou
   `simbolo@Struc`), console gdb, DLLs carregadas (as de fora do sistema em laranja), explicação
   do crash e verificação de alinhamento em runtime.
+- Aba `Variáveis`: argumentos (em ciano) e variáveis locais do C no frame escolhido na pilha de
+  chamadas, com tipo e valor; Enter ou duplo clique abre structs, unions, arrays e ponteiros (os
+  membros de union/struct anônima aparecem no lugar dela, como o C os nomeia). O que estava aberto
+  continua aberto nos próximos passos dentro da mesma função, e o valor que mudou desde a parada
+  anterior fica em destaque. Clique direito: "Ver na memória (tipos do C)" mostra na aba Memória
+  cada campo com deslocamento, tipo, tamanho e valor, mais os bytes do objeto (de um ponteiro, o
+  objeto apontado). A aba Memória aceita a expressão C direto (`bola`, `p->pos`, `v[3]`). Frames C
+  acima de uma função asm sem informação de desempilhamento (achados pela pilha do asm) não têm
+  variáveis: o gdb não sabe reconstruir os registradores deles.
 - Botão `Registradores` (barra de cima): mapa interativo dos registradores x86-64, com o conteúdo de
   `docs/register-map.jpeg` (GPR e seus aliases de 32/16/8 bits, R8–R15, notas, SIMD XMM/YMM/ZMM com
   seletor do registrador 0–31, K0–K7, MXCSR, RIP, RFLAGS, segmentos, CR, DR, x87, referência rápida,

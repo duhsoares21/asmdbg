@@ -949,6 +949,7 @@ bool gdb_session_backtrace(GdbSession *session, Arena *arena, int limit, Vec *fr
         if (!number_of(mi_string(frame, "addr"), &out->address)) {
             out->address = 0;
         }
+        out->is_from_gdb = true;
         out->function = mi_string(frame, "func");
         out->file = mi_string(frame, "fullname");
         if (out->file.length == 0) {

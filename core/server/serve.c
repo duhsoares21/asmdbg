@@ -16,6 +16,7 @@
 #include "server/dos_debugging.h"
 #include "server/protocol.h"
 #include "server/server.h"
+#include "server/variables.h"
 #include "server/workspace.h"
 
 typedef struct {
@@ -64,6 +65,8 @@ static const CommandEntry COMMANDS[] = {
     { "memory", debugging_memory, false },
     { "symbol", debugging_symbol, false },
     { "evaluate", debugging_evaluate, false },
+    { "variables", variables_of_frame, false },
+    { "variable", variables_view, false },
     { "console", debugging_console, false },
     { "libraries", debugging_libraries, false },
     { "watch", debugging_watch, false },

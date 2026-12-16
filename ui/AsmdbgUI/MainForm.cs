@@ -57,6 +57,7 @@ public sealed partial class MainForm : Form
     private readonly TextBox _console = MakeText(readOnly: true);
     private readonly TextBox _consoleInput = new();
     private readonly NeonGrid _libs = new();
+    private readonly VariablesPanel _vars;
     private readonly DocView _explain = new();
     private readonly NeonGrid _align = new();
     private readonly NeonTabs _bottomTabs = new() { Dock = DockStyle.Fill };
@@ -197,6 +198,21 @@ public sealed partial class MainForm : Form
         _findingsList.ItemActivate += async (_, _) => await Guard(JumpToFinding);
         WireFindingsMenu();
         _tabFindings = _bottomTabs.Add("Achados", BuildFindingsTab());
+        _vars = new VariablesPanel(() => _backend == null ? null : (cmd, a) => _backend.Call(cmd, a));
+        _vars.Failed += ex => Log("[asmdbg] variáveis: " + ex.Message);
+        _vars.ShowInMemory += async (expr, _) =>
+        {
+            _memAddr.Text = expr;
+            _bottomTabs.Select(_tabMemory!);   // criada mais abaixo; o clique so vem depois
+            await Guard(ReadMemory);
+        };
+        _bottomTabs.Add("Variáveis", _vars).Tip = VariablesPanel.Tip;
+        // o frame escolhido na pilha de chamadas decide de quem sao as variaveis
+        _frames.SelectedIndexChanged += async (_, _) =>
+        {
+            if (_stopped && !IsComProject && _frames.SelectedRow is { } row && int.TryParse(row.Cells[0], out int level))
+                await Guard(() => _vars.Load(level));
+        };
         _tabOutput = _bottomTabs.Add("Saída", Padded(_output));
         _errors.AddColumn("Tipo", 90);
         _errors.AddColumn("Arquivo:linha", 260);
@@ -298,7 +314,7 @@ public sealed partial class MainForm : Form
         memWatch.Click += async (_, _) => await Guard(() => WatchSymbol("write"));
         memWatchR.Click += async (_, _) => await Guard(() => WatchSymbol("read"));
         _memAddr.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await Guard(ReadMemory); } };
-        bar.Controls.AddRange([new Label { Text = "Símbolo (ex.: orbs@OrbDefinition), endereço ou expressão:", AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall, Margin = new Padding(Theme.S(3), Theme.S(9), Theme.S(6), 0) },
+        bar.Controls.AddRange([new Label { Text = "Variável do C, símbolo asm (ex.: bolas@Bola), endereço ou expressão:", AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall, Margin = new Padding(Theme.S(3), Theme.S(9), Theme.S(6), 0) },
             new Field(_memAddr, Theme.S(320)), memRead, memWatch, memWatchR]);
         var body = Padded(_memory);
         body.Dock = DockStyle.Fill;
@@ -1835,6 +1851,7 @@ public sealed partial class MainForm : Form
         _registers.Clear();
         _tower.SetCells([]);
         _frames.Clear();
+        _vars.Clear(VariablesPanel.IdleText);
         _stack.Clear();
         _disasm.Clear();
         _paneStack.Note = "";
@@ -1865,7 +1882,12 @@ public sealed partial class MainForm : Form
 
     private async void ShowState(JsonObject st, bool hit = false)
     {
-        if (st["arch"]?.GetValue<string>() == "x86-16") { await ShowDosState(st, hit); return; }
+        if (st["arch"]?.GetValue<string>() == "x86-16")
+        {
+            _vars.Clear("Programas DOS não têm variáveis do C.");
+            await ShowDosState(st, hit);
+            return;
+        }
         _tower.SpName = "rsp";
         _paneStack.Title = "Pilha · RSP";
         // registradores em blocos
@@ -1927,6 +1949,7 @@ public sealed partial class MainForm : Form
             frames.Add(row);
         }
         _frames.SetRows(frames);
+        await Guard(() => _vars.Load(0));   // os erros do servidor ficam no proprio painel
         // disassembly
         var dis = new List<GridRow>();
         foreach (var d in st["disassembly"]?.AsArray() ?? [])
@@ -2045,6 +2068,23 @@ public sealed partial class MainForm : Form
         var lines = new List<string>();
         JsonObject? res;
         bool isAddr = q.StartsWith("0x", StringComparison.OrdinalIgnoreCase) || q.StartsWith('$') || q.StartsWith('*');
+        if (!isAddr && !q.Contains('@') && !IsComProject)
+        {
+            // C10b: com tipo do C (variavel, campo, elemento, ponteiro), no frame escolhido na aba Variaveis
+            try
+            {
+                res = await _backend.Call("variable", new { expr = q, frame = _vars.Frame }) as JsonObject;
+                lines.AddRange(VariablesPanel.TypedMemoryLines(res!));
+                if (res!["block"] is JsonObject block)
+                {
+                    lines.Add("");
+                    lines.AddRange(HexDump(ToLong(block["addr"]), block["hex"]!.GetValue<string>()));
+                }
+                _memory.Text = string.Join(Environment.NewLine, lines);
+                return;
+            }
+            catch (BackendException) { lines.Clear(); }
+        }
         if (!isAddr)
         {
             try

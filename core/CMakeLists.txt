@@ -138,6 +138,7 @@ add_library(asmdbg_gdb STATIC
     gdb/runner.c
     gdb/session.c
     gdb/srcmap.c
+    gdb/variables.c
 )
 # The crash explanation and the stack walk use the static analysis: gdb sits above it. Its gdb
 # and DLLs come from the toolchain.
@@ -185,6 +186,7 @@ add_library(asmdbg_server STATIC
     server/protocol.c
     server/serve.c
     server/server.c
+    server/variables.c
     server/workspace.c
 )
 target_compile_definitions(asmdbg_server PRIVATE ASMDBG_VERSION="${PROJECT_VERSION}")

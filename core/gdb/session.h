@@ -81,6 +81,7 @@ typedef struct {
     Str file;                   /* gdb's file (C sources); empty when none */
     int line;                   /* 0 when none */
     const NasmSourceLine *asm_line;     /* the .asm line, from the map */
+    bool is_from_gdb;           /* listed by gdb, not found by the walk over asm frames */
 } GdbFrame;
 
 /* "game.asm:36", "main.c:12" or "0x401000". */

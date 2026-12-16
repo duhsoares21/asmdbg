@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.83 (2026-12-16)
+Versão do documento: 1.84 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -448,8 +448,9 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C8b | Novo projeto em C (`asmdbg-core new` e `new_project` no servidor), já preparado para o modo "só C" da C9 | Concluída e aprovada (2026-12-16) |
 | C8c | Retirar o Python: fim da ponte (`docs_convert` incluso), executável com o nome final, instalador sem Python embutido, decisão sobre o pytest; desinstalador novo (pedido do usuário) | Concluída e aprovada (2026-12-16) |
 | C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Concluída e aprovada (2026-12-16) |
-| C10a | C com o mesmo valor do asm, parte 1: achados do gcc (`-Wall -Wextra -fanalyzer`) e lista de funções do C | Concluída (2026-12-16), aguardando leitura |
-| C10b | C, parte 2: variáveis locais e argumentos no depurador, explicação de crash e memória com os tipos do C, definição/usos dentro do projeto | Planejada |
+| C10a | C com o mesmo valor do asm, parte 1: achados do gcc (`-Wall -Wextra -fanalyzer`) e lista de funções do C | Concluída e aprovada (2026-12-16) |
+| C10b | C, parte 2: painel de variáveis locais e argumentos no depurador e memória com os tipos do C (ambos pelas variáveis do gdb) | Concluída (2026-12-16), aguardando leitura |
+| C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Planejada |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
@@ -485,11 +486,12 @@ testes (gerar, compilar, parar em breakpoint `.c`, abrir pasta só C). Limite: s
 
 Meta: não as mesmas regras (o gcc já garante pilha, ABI, flags...), mas uma experiência equivalente.
 Nível 1 (esta fase, dividida): C10a = achados do próprio gcc (avisos, `-fanalyzer`, erros) e lista de
-funções do C; C10b = painel de variáveis locais/argumentos, explicação de crash e memória tipada com os
-tipos do C pelo gdb, ir para definição/usos de funções do projeto em C. Nível 2 (regras próprias sobre
+funções do C; C10b = painel de variáveis locais/argumentos e memória tipada com os tipos do C pelo gdb;
+C10c = explicação de crash em C e ir para definição/usos de funções do projeto em C (a C10b original foi
+dividida em b/c pelo usuário no início da sessão C10b). Nível 2 (regras próprias sobre
 um leitor leve de C: RES para SDL, extern sem definição, fronteira C↔asm) só quando o usuário sentir
 falta de uma regra. Nível 3 (análise própria completa de C) não recomendado; só importaria para a FX2
-em projetos só C. **C10a feita** (diário 1.83).
+em projetos só C. **C10a feita** (diário 1.83). **C10b feita** (diário 1.84).
 
 ### FX — Visão de fluxo (pedido do usuário em 2026-12-15)
 
@@ -2998,3 +3000,57 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   5. `LiveCheck` em `ui/AsmdbgUI/MainForm.cs`;
   6. testes: `tests/test_core_c_compiler.py`, `without_c_only` em `tests/test_core_server.py`.
 - Próximo passo: o usuário lê e aprova a C10a; depois a C10b.
+
+### Sessão C10b — 2026-12-16 (documento 1.84)
+
+- O usuário aprovou a C10a (pediu a C10b) e, no início, escolheu dividir a C10b planejada: C10b = painel de
+  variáveis + memória tipada (as duas pelas variáveis do gdb); C10c = explicação de crash em C +
+  definição/usos em C.
+- Núcleo C, `gdb/variables` (novo): `gdb_frame_variables` (argumentos e locais de um frame:
+  `-stack-list-variables` duas vezes, `--simple-values` para os tipos e `--all-values` para os valores de
+  structs/arrays; o gdb não dá os dois num modo só) e `gdb_variable_view` (uma expressão por um variable
+  object do gdb: filhos com a expressão C de cada um por `-var-info-path-expression`, endereço e `sizeof`
+  por `-data-evaluate-expression`, deslocamento no bloco e os bytes do bloco; de um ponteiro para objeto o
+  bloco é o objeto apontado). Membros de struct/union anônima entram no lugar dela, com a expressão montada
+  pelo asmdbg (o gdb escreve `(p).i` mesmo quando `p` é ponteiro: corrigido para `(p)->i`). Valores longos
+  cortados em 500 caracteres; bloco até 4096 bytes. `char *`, `void *`, ponteiro de função e ponteiro nulo
+  não abrem. Expressão sem tipo do C (label asm: tipo `<data variable, no debug info>`) falha com mensagem
+  própria. O frame é selecionado para as perguntas e o 0 volta a ser o selecionado depois.
+- `GdbFrame.is_from_gdb`: o frame veio da lista do gdb (os achados pela pilha do asm não). Só esses têm
+  variáveis.
+- Servidor, `server/variables` (novo; `debugging.c` já passava de 1400 linhas): `variables {frame}` →
+  `{frame, func, where, variables: [{name, expr, type, value, arg, expand}], note}` e
+  `variable {expr, frame, first, count}` → `{expr, type, value, expand, addr, size, block, children:
+  [{..., addr, size, offset}], total, more}`. Exige o programa parado numa sessão gdb (DOS recusa).
+  O `state` não mudou (o diferencial com o Python continua igual).
+- UI: aba "Variáveis" (segunda, depois de Achados; `VariablesPanel` em `ui/AsmdbgUI/Variables.cs`):
+  árvore Nome/Tipo/Valor com ▶/▼, argumentos em ciano, valor que mudou desde a parada anterior em
+  destaque, aberturas lembradas por função (voltar a uma função reabre o que estava aberto), frame
+  escolhido na Pilha de chamadas troca as variáveis; clique direito: ver na memória (tipos do C), copiar
+  valor/expressão. A aba Memória tenta primeiro a expressão como variável do C (no frame da aba Variáveis)
+  e mostra campo por campo (`VariablesPanel.TypedMemoryLines`) + o dump do bloco; sem tipo do C cai no
+  caminho antigo (símbolo asm/`simbolo@Struc`, depois endereço). O exemplo do rótulo da aba Memória
+  deixou de citar nomes do Brick Smash. GUIA com a aba Variáveis.
+- Limite medido (não resolvido): frames C acima de uma função asm sem informação de desempilhamento (ex.:
+  `main` em C chamando o laço em asm, parado num callback C) não têm variáveis. O gdb não desempilha além
+  do asm, e `frame view STACK PC` foi testado: ele usa os registradores do frame atual (rbp do callback),
+  então os valores saem errados. Resolver pediria reconstruir rbp/rsp do frame pelo que a análise sabe da
+  pilha do asm; fica como ideia (o painel diz "frame achado pela pilha do asm ...: sem variaveis").
+- Verificado: novo `tests/test_core_variables.py` (4: variáveis dos frames, visão tipada de struct,
+  ponteiro, array com faixa, `char **`, array global de 300 com `more`, ponteiro nulo, erros/estados e o
+  lado asm do crashdemo); `ui/AsmdbgUI.Tests` 84 (novos `TestVariablesPanelOpensAndRemembers`,
+  `TestVariablesPanelShowsServerError`, `TestTypedMemoryLines`); test_core_server, test_core_gdb,
+  test_core_c_compiler, test_docs_sync, test_ui_editor e ctest (36) verdes; debug (-Werror) e release sem
+  avisos. O painel foi desenhado num bitmap (projeto de rascunho com dados de servidor falso) e conferido
+  na imagem: glifos ▶/▼, recuo e cores certos. Não conferido: a UI de verdade parada num programa.
+- Pendências: instalador não regerado (fim da C10, como combinado); olhar a aba na UI de verdade.
+- Roteiro de leitura da C10b:
+  1. `core/gdb/variables.h` (o contrato) e `variables.c`: `gdb_frame_variables`, `can_expand`,
+     `gdb_variable_view` → `read_block` → `add_children` (anônimos e `place`);
+  2. `is_from_gdb` em `gdb/session.h` e em `gdb_session_backtrace`;
+  3. `core/server/variables.c` (os dois comandos) e as duas linhas novas em `server/serve.c`;
+  4. `ui/AsmdbgUI/Variables.cs` (`Load`/`Apply`, `Remembered`, `Toggle`/`Expand`, `TypedMemoryLines`) e, em
+     `MainForm.cs`, `_vars` no construtor, o fim da parte de frames de `ShowState` e o começo de
+     `ReadMemory`;
+  5. testes: `tests/test_core_variables.py` e `ui/AsmdbgUI.Tests/VariablesTests.cs`.
+- Próximo passo: o usuário lê e aprova a C10b; depois a C10c (explicação de crash em C, definição/usos em C).
