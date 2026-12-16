@@ -1,5 +1,5 @@
 /*
- * toolchain/cli.c — the `tools` and `rcwrap` commands. See cli.h.
+ * toolchain/cli.c — the `tools`, `rcwrap` and `new` commands. See cli.h.
  */
 #include "toolchain/cli.h"
 
@@ -10,6 +10,7 @@
 #include "base/json.h"
 #include "base/process.h"
 #include "toolchain/dos_build.h"
+#include "toolchain/new_project.h"
 #include "toolchain/rc_wrap.h"
 
 constexpr size_t ARENA_BLOCK = 1024 * 1024;
@@ -282,4 +283,88 @@ int toolchain_cli_rc_wrap(int argc, char **argv) {
     }
     arena_free(&arena);
     return exit_code;
+}
+
+/* ------------------------------------------------------------------ new */
+
+/* Reads the options of `new` into `options`; false on a wrong one. Of --com, --exe and
+   --gui the first in that order wins, as in the Python version. */
+static bool read_new_options(int argc, char **argv, NewProjectOptions *options) {
+    bool has_name = false;
+    bool is_com = false;
+    bool is_exe = false;
+    bool is_gui = false;
+    *options = new_project_defaults((Str){ 0 }, STR_LIT("."));
+    for (int i = 2; i < argc; i++) {
+        const char *option = argv[i];
+        bool has_value = i + 1 < argc;
+        if (strcmp(option, "--dir") == 0 && has_value) {
+            options->location = str_from_cstr(argv[++i]);
+        } else if (strcmp(option, "--platform") == 0 && has_value) {
+            Str platform = str_from_cstr(argv[++i]);
+            bool is_both = str_equal(platform, STR_LIT("both"));
+            options->has_windows = is_both || str_equal(platform, STR_LIT("windows"));
+            options->has_linux = is_both || str_equal(platform, STR_LIT("linux"));
+            if (!options->has_windows && !options->has_linux) {
+                return false;
+            }
+        } else if (strcmp(option, "--main") == 0 && has_value) {
+            options->language = new_project_main_from_text(str_from_cstr(argv[++i]));
+            if (options->language == NEW_PROJECT_UNKNOWN_LANGUAGE) {
+                return false;
+            }
+        } else if (strcmp(option, "--wrapper") == 0) {
+            options->has_wrapper = true;
+        } else if (strcmp(option, "--no-sample") == 0) {
+            options->has_sample = false;
+        } else if (strcmp(option, "--platform-inc") == 0) {
+            options->has_platform_inc = true;
+        } else if (strcmp(option, "--git") == 0) {
+            options->has_git = true;
+        } else if (strcmp(option, "--no-toml") == 0) {
+            options->has_settings = false;
+        } else if (strcmp(option, "--com") == 0) {
+            is_com = true;
+        } else if (strcmp(option, "--exe") == 0) {
+            is_exe = true;
+        } else if (strcmp(option, "--gui") == 0) {
+            is_gui = true;
+        } else if (option[0] != '-' && !has_name) {
+            options->name = str_from_cstr(option);
+            has_name = true;
+        } else {
+            return false;
+        }
+    }
+    options->kind = is_com   ? NEW_PROJECT_DOS_COM
+                    : is_exe ? NEW_PROJECT_DOS_EXE
+                    : is_gui ? NEW_PROJECT_GUI
+                             : NEW_PROJECT_CLI;
+    return has_name;
+}
+
+int toolchain_cli_new(int argc, char **argv) {
+    NewProjectOptions options;
+    if (!read_new_options(argc, argv, &options)) {
+        return -1;
+    }
+    Arena arena;
+    arena_init(&arena, ARENA_BLOCK);
+    options.location = file_full_path(&arena, options.location);
+    NewProjectResult result;
+    Error error;
+    int status = 0;
+    if (new_project_create(&arena, &options, &result, &error)) {
+        printf("projeto criado em %.*s\n", STR_PRINT(result.root));
+        for (size_t i = 0; i < result.files.count; i++) {
+            printf("  %.*s\n", STR_PRINT(*(Str *)vec_at(&result.files, i)));
+        }
+        for (size_t i = 0; i < result.notes.count; i++) {
+            printf("%.*s\n", STR_PRINT(*(Str *)vec_at(&result.notes, i)));
+        }
+    } else {
+        status = fail(&error);
+    }
+    arena_free(&arena);
+    return status;
 }

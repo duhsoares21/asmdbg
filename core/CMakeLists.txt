@@ -110,12 +110,15 @@ add_library(asmdbg_analysis STATIC
 )
 target_link_libraries(asmdbg_analysis PUBLIC asmdbg_nasm asmdbg_base)
 
-# toolchain: the tools asmdbg downloads, and the builds made with them (phase C8).
+# toolchain: the tools asmdbg downloads, the builds made with them and new projects (phase C8).
 add_library(asmdbg_toolchain STATIC
     toolchain/cli.c
     toolchain/cmake_build.c
     toolchain/dos_build.c
+    toolchain/new_project.c
     toolchain/packages.c
+    toolchain/project_cmake.c
+    toolchain/project_sources.c
     toolchain/rc_wrap.c
     toolchain/toolset.c
 )

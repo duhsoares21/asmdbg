@@ -20,7 +20,7 @@
 
 typedef struct {
     const char *name;
-    ServerCommand run;          /* nullptr: passed to the Python version (server/bridge) */
+    ServerCommand run;
     bool is_at_once;
 } CommandEntry;
 
@@ -34,7 +34,7 @@ static const CommandEntry COMMANDS[] = {
     { "definition", workspace_definition, false },
     { "references", workspace_references, false },
     { "build_type", workspace_build_type, false },
-    { "new_project", nullptr, false },
+    { "new_project", workspace_new_project, false },
     { "completions", workspace_completions, true },
     { "signature", workspace_signature, true },
     { "run_settings", workspace_run_settings, true },
@@ -125,9 +125,7 @@ static void handle(Server *server, Arena *arena, const Value *request) {
     }
     const Value *args = value_object_get(request, STR_LIT("args"));
     Value *result = nullptr;
-    bool is_ok = entry->run != nullptr
-                     ? entry->run(server, arena, args, &result, &error)
-                     : workspace_bridged(server, arena, name, args, &result, &error);
+    bool is_ok = entry->run(server, arena, args, &result, &error);
     if (is_ok && result == nullptr) {
         result = value_new_object(arena);
     }

@@ -43,9 +43,10 @@ bool workspace_completions(Server *server, Arena *arena, const Value *args, Valu
 bool workspace_signature(Server *server, Arena *arena, const Value *args, Value **result,
                          Error *error);
 
-/* The commands passed as they are to the Python version: new_project. */
-bool workspace_bridged(Server *server, Arena *arena, Str command, const Value *args,
-                       Value **result, Error *error);
+/* Creates a project (toolchain/new_project) without opening it: the UI opens the folder
+   it answers with. */
+bool workspace_new_project(Server *server, Arena *arena, const Value *args, Value **result,
+                           Error *error);
 
 /* Puts the toolchain's folders in front of PATH (nasm, gdb, the DLLs of the programs it
    builds) and returns asmdbg's own nasm; empty when it is not installed (then the nasm of

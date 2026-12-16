@@ -1,16 +1,16 @@
 /*
  * server/bridge.h — the Python version of the server, for what is not in C yet.
  *
- * New projects (phase C8b) are still Python, and so is the conversion of a documentation
- * index installed before the C server (docs_convert). Until then the C server keeps one
- * `python -m asmdbg serve` running in the background and passes it those requests as they
- * came, getting the answer back. The UI never sees it: it talks to the C server only.
+ * Only the conversion of a documentation index installed before the C server (docs_convert)
+ * is still Python. For it the C server starts one `python -m asmdbg serve` in the background
+ * and passes it the request, getting the answer back. The UI never sees it: it talks to the
+ * C server only.
  *
  * The Python and the package are found as the UI found them: ASMDBG_PYTHON and ASMDBG_ROOT
  * when set; otherwise the installed layout (python\ next to the executable) or a clone of
  * the repository above it (with its .venv).
  *
- * TODO(C8b/C8c): new_project moves to C in C8b; the bridge goes away in C8c.
+ * TODO(C8c): the bridge goes away with the Python version.
  */
 #pragma once
 

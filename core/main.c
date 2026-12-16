@@ -11,6 +11,7 @@
  *     asmdbg-core docs build [--offline] [--dir DIR] [SOURCES...]
  *     asmdbg-core tools status|install|configure|build ...
  *     asmdbg-core rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT
+ *     asmdbg-core new NAME [OPTIONS]
  *
  * `check` runs the static analysis, like `asmdbg check`: the report goes to standard output,
  * or to FILE with -o (then only the summary line is printed). The exit code is 0 with no
@@ -33,7 +34,7 @@
  * documentation folder, or DIR: fetches what is missing into downloads/, converts each source
  * and writes docs.index, printing the progress (docs/build). The exit code is 1 when it fails.
  *
- * `tools` and `rcwrap` are the toolchain's commands: see toolchain/cli.h.
+ * `tools`, `rcwrap` and `new` are the toolchain's commands: see toolchain/cli.h.
  *
  * This file stays a thin dispatcher: each command hands the work to its module. It is the
  * only place allowed to call exit() or print usage.
@@ -72,7 +73,10 @@ static void print_usage(void) {
                     "       asmdbg-core tools install [--only mingw|cmake|ninja|nasm]...\n"
                     "       asmdbg-core tools configure [ROOT] [--release]\n"
                     "       asmdbg-core tools build [ROOT] [--clean] [--release]\n"
-                    "       asmdbg-core rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT\n");
+                    "       asmdbg-core rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT\n"
+                    "       asmdbg-core new NAME [--dir DIR] [--platform windows|linux|both]"
+                    " [--main asm|c] [--wrapper] [--gui|--com|--exe] [--no-sample]"
+                    " [--platform-inc] [--git] [--no-toml]\n");
 }
 
 typedef struct {
@@ -460,6 +464,12 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "rcwrap") == 0) {
         return toolchain_cli_rc_wrap(argc, argv);
+    }
+    if (argc >= 2 && strcmp(argv[1], "new") == 0) {
+        int status = toolchain_cli_new(argc, argv);
+        if (status >= 0) {
+            return status;
+        }
     }
 
     print_usage();

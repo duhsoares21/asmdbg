@@ -6,6 +6,9 @@
  *     toolchain_tool human BYTES...               toolchain_human_size of each
  *     toolchain_tool install ROOT SPEC [KEYS...]  installs the packages described in SPEC (a
  *                                                 JSON list, the fields of Package) into ROOT
+ *     toolchain_tool new-only-c DIR NAME cli|gui windows|linux|both sample|blank
+ *                                                 creates a project without asm (phase C9 puts
+ *                                                 it in the wizard) and prints its files
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +16,7 @@
 
 #include "base/file.h"
 #include "base/json.h"
+#include "toolchain/new_project.h"
 #include "toolchain/packages.h"
 
 static const char *text_of(Arena *arena, const Value *object, const char *name) {
@@ -129,6 +133,27 @@ static int install(Arena *arena, int argc, char **argv) {
     return 0;
 }
 
+static int new_only_c(Arena *arena, char **argv) {
+    NewProjectOptions options = new_project_defaults(str_from_cstr(argv[3]),
+                                                     str_from_cstr(argv[2]));
+    options.language = NEW_PROJECT_ONLY_C;
+    options.kind = new_project_kind_from_text(str_from_cstr(argv[4]));
+    options.has_windows = strcmp(argv[5], "linux") != 0;
+    options.has_linux = strcmp(argv[5], "windows") != 0;
+    options.has_sample = strcmp(argv[6], "sample") == 0;
+    NewProjectResult result;
+    Error error;
+    if (!new_project_create(arena, &options, &result, &error)) {
+        fprintf(stderr, "%s\n", error.message);
+        return 1;
+    }
+    for (size_t i = 0; i < result.files.count; i++) {
+        printf("%.*s\n", STR_PRINT(*(Str *)vec_at(&result.files, i)));
+    }
+    printf("main %.*s\n", STR_PRINT(result.main));
+    return 0;
+}
+
 int main(int argc, char **argv) {
     Arena arena;
     arena_init(&arena, 1 << 20);
@@ -143,9 +168,11 @@ int main(int argc, char **argv) {
         status = 0;
     } else if (argc >= 4 && strcmp(argv[1], "install") == 0) {
         status = install(&arena, argc, argv);
+    } else if (argc == 7 && strcmp(argv[1], "new-only-c") == 0) {
+        status = new_only_c(&arena, argv);
     } else {
         fprintf(stderr, "usage: toolchain_tool packages | human BYTES... | install ROOT SPEC"
-                        " [KEYS...]\n");
+                        " [KEYS...] | new-only-c DIR NAME KIND PLATFORMS SAMPLE\n");
     }
     arena_free(&arena);
     return status;

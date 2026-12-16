@@ -21,6 +21,7 @@
 #include "server/protocol.h"
 #include "toolchain/cmake_build.h"
 #include "toolchain/dos_build.h"
+#include "toolchain/new_project.h"
 #include "toolchain/toolset.h"
 
 static const char SUPPRESS_FILE[] = ".asmdbg\\suppress.toml";
@@ -846,11 +847,48 @@ bool workspace_tools_status(Server *server, Arena *arena, const Value *args, Val
     return true;
 }
 
-/* ------------------------------------------------------------------ through the bridge */
+/* ------------------------------------------------------------------ new project */
 
-bool workspace_bridged(Server *server, Arena *arena, Str command, const Value *args,
-                       Value **result, Error *error) {
-    return bridge_call(&server->bridge, arena, command, args, result, error);
+bool workspace_new_project([[maybe_unused]] Server *server, Arena *arena, const Value *args,
+                           Value **result, Error *error) {
+    Str name;
+    Str location;
+    if (!protocol_string(args, "name", &name, error)
+        || !protocol_string(args, "location", &location, error)) {
+        return false;
+    }
+    if (protocol_value(args, "platforms") == nullptr) {
+        error_set(error, "falta o argumento 'platforms'");
+        return false;
+    }
+    NewProjectOptions options = new_project_defaults(name, location);
+    options.has_windows = false;
+    options.has_linux = false;
+    Vec platforms = protocol_string_list(arena, args, "platforms");
+    for (size_t i = 0; i < platforms.count; i++) {
+        new_project_add_platform(&options, *(Str *)vec_at(&platforms, i));
+    }
+    Str language = protocol_optional_string(args, "main_lang", STR_LIT("asm"));
+    options.language = new_project_main_from_text(language);
+    options.kind = new_project_kind_from_text(protocol_optional_string(args, "kind",
+                                                                       STR_LIT("cli")));
+    options.has_wrapper = protocol_optional_bool(args, "wrapper", false);
+    options.has_sample = protocol_optional_bool(args, "sample", true);
+    options.has_git = protocol_optional_bool(args, "git", false);
+    options.has_settings = protocol_optional_bool(args, "toml", true);
+    options.has_platform_inc = protocol_optional_bool(args, "platform_inc", false);
+
+    NewProjectResult created;
+    if (!new_project_create(arena, &options, &created, error)) {
+        return false;
+    }
+    Value *answer = value_new_object(arena);
+    protocol_set_string(answer, arena, "root", created.root);
+    protocol_set(answer, "files", protocol_string_array(arena, &created.files));
+    protocol_set_string(answer, arena, "main", created.main);
+    protocol_set(answer, "notes", protocol_string_array(arena, &created.notes));
+    *result = answer;
+    return true;
 }
 
 /* ------------------------------------------------------------------ navigation */
