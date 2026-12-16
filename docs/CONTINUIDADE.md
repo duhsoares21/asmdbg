@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.87 (2026-12-16)
+Versão do documento: 1.88 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -451,7 +451,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C10a | C com o mesmo valor do asm, parte 1: achados do gcc (`-Wall -Wextra -fanalyzer`) e lista de funções do C | Concluída e aprovada (2026-12-16) |
 | C10b | C, parte 2: painel de variáveis locais e argumentos no depurador e memória com os tipos do C (ambos pelas variáveis do gdb) | Concluída e aprovada (2026-12-16) |
 | C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Concluída e aprovada (2026-12-16) |
-| FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
+| FX1–FX3 | TimeFlow: visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
 
@@ -493,7 +493,10 @@ um leitor leve de C: RES para SDL, extern sem definição, fronteira C↔asm) s�
 falta de uma regra. Nível 3 (análise própria completa de C) não recomendado; só importaria para a FX2
 em projetos só C. **C10a feita** (diário 1.83). **C10b feita** (diário 1.84). **C10c feita** (diário 1.86).
 
-### FX — Visão de fluxo (pedido do usuário em 2026-12-15)
+### FX — TimeFlow: visão de fluxo (pedido do usuário em 2026-12-15; nome comercial em 2026-12-16)
+
+Nome comercial: **TimeFlow**. Ideia do usuário: uma viagem no tempo pelo fluxo da aplicação, apresentada como
+uma linha do tempo (timeline) onde se retrocede, avança e se entende o que mudou entre um ponto e outro.
 
 Objetivo: uma tela no nível da de registradores para **acompanhar o fluxo da aplicação**. Não é um backtrace:
 é o caminho exato de código percorrido, interativo, mostrando os trechos acessados.
@@ -513,6 +516,12 @@ Objetivo: uma tela no nível da de registradores para **acompanhar o fluxo da ap
   eventos: perder → reiniciar → lançar). Comparar fluxos (primeira partida × depois de reiniciar), apontar estado
   que um caminho inicializa e outro não restaura, e avaliar se vira regra genérica (candidata: "variável escrita
   na inicialização, lida depois, e não restaurada no caminho de reinício").
+- **Relatório de divergência (proposta do usuário, 2026-12-16)**: o TimeFlow compara as passagens pelo MESMO
+  ponto do fluxo e aponta variáveis com valores diferentes entre elas (ex.: na primeira chamada de `LoadLevel`
+  `ball_counter` = 0, na segunda = 1). A regra não é "qualquer valor diferente": a análise estática decide quais
+  divergências podem causar erro (a variável é usada depois como índice/ponteiro/contador sem ser reescrita no
+  caminho, um caminho a inicializa e outro não etc.) e só essas viram relatório. Junta FX1 (valores gravados por
+  passagem) + FX2/análise (o que é lido depois) + FX3 (caminhos que diferem: vencer × perder).
 
 Casos reais de teste para FX (Brick Smash vivo, somente leitura; não corrigir nada no Brick Smash, só entender
 a causa e usar como validação):
@@ -522,6 +531,12 @@ a causa e usar como validação):
    fluxos até o lançamento e mostrar qual escrita da velocidade acontece na primeira e falta na segunda; na FX2,
    simular a partir do reinício e mostrar a velocidade lida no lançamento. Critério: o asmdbg leva o usuário à
    causa sem depurar à mão.
+   **Causa conhecida (o usuário achou e corrigiu em 2026-12-16)**: faltava `mov dword [ball_counter], 0` em
+   `src/game.asm` (hoje linha 107, antes do laço que usa `ball_counter`). Só no fluxo de derrota `ball_counter`
+   chegava ali valendo 1, e a velocidade era gravada na bola errada; vencendo a partida o erro não ocorria. Para
+   validar a FX use uma CÓPIA do Brick Smash numa pasta bem longe do original (nunca dentro de
+   `Documents/ASM/Brick Smash`) e retire a linha só na cópia; o critério vira: o TimeFlow mostra `ball_counter`
+   0 × 1 no mesmo ponto e liga isso à escrita da velocidade no lugar errado.
 2. **Erro aleatório ainda não entendido**: o Brick Smash às vezes falha sem padrão aparente. Investigar com
    FX1/FX3 (gravações de execuções com e sem o erro, comparação de fluxos) e avaliar uma regra ou cenário que
    preveja esse tipo de falha (ex.: depende de uma ação anterior, mas nem sempre).
@@ -3146,3 +3161,13 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   que barras normais não atrapalham.
 - Pendências: o usuário instala o 0.6.0 (fechar o asmdbg antes) e testa na UI; os `dist/` antigos podem
   ser apagados.
+
+### Sessão FX (planejamento) — 2026-12-16 (documento 1.88)
+
+- Sem código. O usuário deu o nome comercial **TimeFlow** à FX (linha do tempo do fluxo: voltar, avançar,
+  ver o que mudou) e a proposta do relatório de divergência (mesmo ponto do fluxo, valores diferentes entre
+  passagens, filtrado pela análise estática). Registrado em "FX — TimeFlow".
+- Caso real 1 resolvido pelo usuário: falta do `mov dword [ball_counter], 0` em `src/game.asm:107` (só no
+  fluxo de derrota). Vira caso de validação numa cópia do Brick Smash fora da pasta original, com a linha
+  removida só na cópia.
+- Próximo passo: FX1 (provavelmente na semana que vem, cota de tokens baixa).
