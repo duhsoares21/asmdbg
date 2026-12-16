@@ -2,6 +2,7 @@
 
 Conteudo instalado (por usuario, em %LOCALAPPDATA%\\Programs\\asmdbg):
   AsmdbgUI.exe + runtime .NET (dotnet publish self-contained)
+  asmdbg-core.exe, asmdbg-console-host.exe  o nucleo em C (servidor da UI desde a C6)
   python\\        Python embutido oficial (versao e SHA256 fixos) com o pacote asmdbg dentro
   uninstall.exe  o proprio instalador (desinstala com /uninstall)
 Nenhum pre-requisito alem do Windows: compilador, depurador, CMake, Ninja e NASM sao baixados pelo
@@ -69,6 +70,17 @@ def copy_package(dst: Path) -> None:
         shutil.copy2(p, t)
 
 
+def build_core(app: Path) -> None:
+    """C6: o servidor em C (asmdbg-core serve) e o console do programa, ao lado do AsmdbgUI.exe."""
+    cmake = Path(os.environ.get("LOCALAPPDATA", "")) / "asmdbg" / "toolchain" / "cmake-4.5.1" / "bin" / "cmake.exe"
+    if not cmake.is_file():
+        raise SystemExit("falta o CMake do toolchain do asmdbg (asmdbg tools install) para compilar o nucleo em C")
+    for args in (["--preset", "release"], ["--build", "--preset", "release"]):
+        subprocess.run([str(cmake), *args], cwd=REPO / "core", check=True)
+    for name in ("asmdbg-core.exe", "asmdbg-console-host.exe"):
+        shutil.copyfile(REPO / "build" / "core-release" / name, app / name)
+
+
 def build(out: Path) -> Path:
     if shutil.which("dotnet") is None:
         raise SystemExit("SDK .NET 10 nao encontrado (so e preciso para montar o instalador)")
@@ -82,6 +94,7 @@ def build(out: Path) -> Path:
     with zipfile.ZipFile(fetch_python(REPO / "build" / "dist-cache")) as z:
         z.extractall(py)
     copy_package(py / "asmdbg")
+    build_core(app)
     for name in ("LICENSE.md", "TRADEMARK.md"):    # licenca do asmdbg e politica do nome
         shutil.copyfile(REPO / name, app / name)
     (app / "THIRD-PARTY.txt").write_text(

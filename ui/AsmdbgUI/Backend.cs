@@ -5,7 +5,9 @@ using System.Text.Json.Nodes;
 
 namespace AsmdbgUI;
 
-/// <summary>Processo 'python -m asmdbg serve': pedidos JSON por linha, respostas e eventos.</summary>
+/// <summary>Processo do servidor: pedidos JSON por linha, respostas e eventos. Desde a C6 e o
+/// 'asmdbg-core serve' (nucleo em C), com o 'python -m asmdbg serve' como reserva (ASMDBG_SERVER=python
+/// ou executavel nao encontrado).</summary>
 public sealed class Backend : IDisposable
 {
     private readonly Process _proc;
@@ -19,12 +21,15 @@ public sealed class Backend : IDisposable
 
     public string PythonPath { get; }
     public string RepoRoot { get; }
+    /// <summary>O asmdbg-core.exe em uso, ou null quando o servidor e o Python.</summary>
+    public string? CorePath { get; }
 
     public Backend()
     {
         RepoRoot = FindRepoRoot();
         PythonPath = FindPython(RepoRoot);
-        var psi = new ProcessStartInfo(PythonPath, "-m asmdbg serve")
+        CorePath = FindCore(RepoRoot);
+        var psi = new ProcessStartInfo(CorePath ?? PythonPath, CorePath != null ? "serve" : "-m asmdbg serve")
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = RepoRoot,
@@ -36,7 +41,10 @@ public sealed class Backend : IDisposable
             File.Exists(Path.Combine(RepoRoot, "asmdbg", "__init__.py")))
             psi.Environment["PYTHONPATH"] = RepoRoot;
         psi.Environment["PYTHONIOENCODING"] = "utf-8";
-        _proc = Process.Start(psi) ?? throw new InvalidOperationException("nao consegui iniciar o Python");
+        // o servidor em C repassa documentacao, ferramentas e novo projeto a este mesmo Python (ate a C8)
+        psi.Environment["ASMDBG_PYTHON"] = PythonPath;
+        psi.Environment["ASMDBG_ROOT"] = RepoRoot;
+        _proc = Process.Start(psi) ?? throw new InvalidOperationException("nao consegui iniciar o servidor do asmdbg");
         _proc.OutputDataReceived += (_, e) => { if (e.Data != null) OnLine(e.Data); };
         _proc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrEmpty(e.Data)) Log?.Invoke(e.Data); };
         _proc.BeginOutputReadLine();
@@ -72,6 +80,24 @@ public sealed class Backend : IDisposable
             dir = dir.Parent;
         }
         return Environment.CurrentDirectory;
+    }
+
+    /// <summary>asmdbg-core.exe: ASMDBG_CORE, ao lado do AsmdbgUI.exe (instalado) ou o build do clone
+    /// (build/core-release, depois build/core-debug). ASMDBG_SERVER=python usa o servidor Python.</summary>
+    public static string? FindCore(string root)
+    {
+        if (string.Equals(Environment.GetEnvironmentVariable("ASMDBG_SERVER"), "python", StringComparison.OrdinalIgnoreCase))
+            return null;
+        var env = Environment.GetEnvironmentVariable("ASMDBG_CORE");
+        if (!string.IsNullOrEmpty(env) && File.Exists(env)) return env;
+        foreach (var candidate in new[]
+                 {
+                     Path.Combine(AppContext.BaseDirectory, "asmdbg-core.exe"),
+                     Path.Combine(root, "build", "core-release", "asmdbg-core.exe"),
+                     Path.Combine(root, "build", "core-debug", "asmdbg-core.exe"),
+                 })
+            if (File.Exists(candidate)) return candidate;
+        return null;
     }
 
     private static string FindPython(string root)
