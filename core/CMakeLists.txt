@@ -123,12 +123,15 @@ target_link_libraries(asmdbg_gdb PUBLIC asmdbg_analysis asmdbg_nasm asmdbg_base)
 # docs: the offline documentation: pinned sources, downloads, zip archives, the HTML reader,
 # the page model and the importers, the index and its search (phase C7).
 add_library(asmdbg_docs STATIC
+    docs/cppreference.c
     docs/fetch.c
     docs/fulltext.c
     docs/html.c
     docs/html_blocks.c
     docs/index.c
     docs/inflate.c
+    docs/mediawiki.c
+    docs/nasm_manual.c
     docs/source_page.c
     docs/sources.c
     docs/text.c

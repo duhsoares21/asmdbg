@@ -1,5 +1,7 @@
-"""C core, phases C7a-C7b: the documentation's pinned sources, downloads, zip archives, and
-the index with its search (core/docs/index, core/docs/fulltext) against DocsIndex on SQLite.
+"""C core, phases C7a-C7c: the documentation's pinned sources, downloads, zip archives, the
+index with its search (core/docs/index, core/docs/fulltext) against DocsIndex on SQLite, and
+the HTML reader and the NASM/cppreference importers (core/docs/html, html_blocks,
+nasm_manual, cppreference) against html.parser, html.unescape and asmdbg/docs/nasm.py, cppref.py.
 
 The C code (core/docs, base/http, base/sha256) is compared with what the Python version
 uses: asmdbg/docs/sources.py for the pinned table and the download rules, zlib for DEFLATE
@@ -369,3 +371,173 @@ def test_installed_index_matches_sqlite(tmp_path):
         requests += [("search", rng.choice([5, 50]), library, q), ("lookup", library, q)]
     requests += [("page", pid) for pid in rng.sample(ids, 20)] + [("libraries",)]
     compare_queries(path, requests)
+
+
+# ------------------------------------------------------------------ HTML reader and importers (C7c)
+
+def output_lines(text: str) -> list[str]:
+    """The lines of docs_tool's output. Not str.splitlines(): JSON keeps U+2028 as it is, and
+    splitlines() would cut there."""
+    return text.split("\n")[:-1]
+
+
+def unescape_cases() -> list[str]:
+    from html.entities import html5
+
+    cases = ["", "no reference", "a & b", "&", "&&", "&;", "&#", "&#;", "&#x", "&#x;", "&#X41;", "&#65",
+             "&#65x", "&#x41g", "&#0;", "&#13;", "&#128;", "&#129;", "&#159;", "&#127;", "&#1;", "&#11;",
+             "&#xD800;", "&#xDFFF;", "&#x10FFFF;", "&#x110000;", "&#65534;", "&#xFDD0;", "&#xFFFF;",
+             "&#99999999999999999999;", "&#x0000000041;", "&amp", "&amp;", "&ampx", "&ampx;", "&AMP",
+             "&notit;", "&notin;", "&noti", "&copy=1", "&lt;&gt;&quot;", "&ensp;", "&nbsp;x", "&ndash;",
+             "&é;", "&ampé;", "&a" + "b" * 40 + ";", "&" + "x" * 31 + ";", "&" + "x" * 33,
+             "&CounterClockwiseContourIntegral;", "&NotNestedGreaterGreater;", "&acE;", "&fjlig;",
+             "x&\tamp;", "&am\np;", "&#x26;amp;", "&amp;amp;", "café &eacute; &Eacute"]
+    cases += [f"&{name}" for name in sorted(html5)]
+    cases += [f"[&{name}x]" for name in sorted(html5)[::7]]
+    rng = random.Random(1216)
+    alphabet = ["&", "#", ";", "x", "X", "0", "1", "9", "a", "f", "amp", "lt", "not", "in", "é", " ", "\t", "<"]
+    cases += ["".join(rng.choice(alphabet) for _ in range(rng.randrange(1, 12))) for _ in range(2000)]
+    return cases
+
+
+def test_unescape_matches_html_unescape(tmp_path: Path):
+    import html
+    import json
+
+    cases = unescape_cases()
+    path = tmp_path / "cases.txt"
+    path.write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in cases), encoding="utf-8")
+    got = output_lines(docs_tool("unescape", str(path)))
+    assert len(got) == len(cases)
+    for case, line in zip(cases, got):
+        assert json.loads(line) == html.unescape(case), case
+
+
+def python_tokens(text: str) -> list[list]:
+    from html.parser import HTMLParser
+
+    class Recorder(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.tokens: list[list] = []
+
+        def handle_starttag(self, tag, attrs):
+            self.tokens.append(["start", tag, [[k, v or ""] for k, v in attrs]])
+
+        def handle_startendtag(self, tag, attrs):
+            self.tokens.append(["empty", tag, [[k, v or ""] for k, v in attrs]])
+
+        def handle_endtag(self, tag):
+            self.tokens.append(["end", tag, []])
+
+        def handle_data(self, data):
+            self.tokens.append(["text", data, []])
+
+    recorder = Recorder()
+    recorder.feed(text)
+    recorder.close()
+    return recorder.tokens
+
+
+HTML_CASES = {
+    "attributes": '<P Class="a  b" id=x data-v=\'1\' checked href="?a=1&copy=2&amp;b&lt;c&#38;d" ID="y">t</P>',
+    "unquoted": "<a href=x>y</a><a href = 'q' >z</a><b c=>d</b><img src=a.png alt='' />",
+    "self_closing": "<br/><br /><hr/>x<span/>y<p/>",
+    "comments": "a<!-- c -->b<!---->c<!-->d<!--->e<!-- x --!>f<!-- unterminated",
+    "declarations": "<!DOCTYPE html><!doctype x>a<![CDATA[ raw <b> ]]>b<?php x ?>c<!bogus>d",
+    "end_tags": "a</>b</ x>c</B >d</p\nclass=x>e</3>f",
+    "lone": "a < b <3 c <> d <",
+    "lone_end": "x</",
+    "script": "<script>if (a<b && c>d) { s = '</scripty>' }</SCRIPT >t&amp;<style>p{}&amp;</style>",
+    "title": "<title>A &amp; <b>B</b></title>x",
+    "unclosed_tag": "a<b c='unclosed>d",
+    "unfinished_tag": "a<div class=x",
+    "references_in_text": "x &amp y &notit; z &#x41;&#65 &ampx &copy=3 &",
+    "plaintext": "a<plaintext>b</plaintext><b>c",
+    "spaces": "<p>a\u00a0b\u2002c\u2028d\r\ne</p>",
+    "attribute_junk": '<a b="c"d e>x</a><a "q"=1>y</a><a =b>z</a>',
+}
+
+
+@pytest.mark.parametrize("name", list(HTML_CASES))
+def test_tokens_match_htmlparser(tmp_path: Path, name: str):
+    import json
+
+    path = tmp_path / "page.html"
+    path.write_bytes(HTML_CASES[name].encode("utf-8"))
+    got = [json.loads(line) for line in output_lines(docs_tool("tokens", str(path)))]
+    assert got == python_tokens(HTML_CASES[name])
+
+
+BLOCK_CASES = {
+    "paragraphs": "<p>One <b>bold</b> and <i>italic <code>code</code></i>.</p>  <p> </p>loose <em>text</em>",
+    "lists": "<ul><li>a</li>loose<li>b<ol><li>c<p>d</p></li></ol></li></ul><ul><li>never closed</ul>after",
+    "tables": "<table><tr><th>H1</th><th>H2</th></tr><tr><td>a<br>b</td><td><p>c</p></td></tr>"
+              "<tr></tr></table><table><tr><td>x<table><tr><td>inner</td></tr></table></td></tr></table>",
+    "pre": "<pre>  mov rax, 1   \r\n\r\n  ret\r\n</pre><pre>   </pre><pre><b>bold</b> &amp; x</pre>",
+    "skipped": "<nav>menu<nav>inner</nav>still</nav><script>x</script><style>y</style>kept",
+    "headings": '<h1 id="t">Title <code>x</code></h1><h3>Sub</h3><h6 id="z">deep</h6><p>p</p>',
+    "links": '<p><a href="other.html#x">link <b>bold</b></a> <a>none</a> <a href="">empty</a></p>',
+    "breaks": "<p>a <br> b<br/>c <br></p><p><br>only</p><br><p>x</p>",
+    "spaces": "<p>a\u00a0\u00a0b\u2002c\t\n d</p><p><span>s</span><span>t</span></p>",
+    "cells": "<table><tr><td>a<p>b</p><code>c</code></td><td></td></tr></table>",
+    "nested_formats": "<p><code>a<b>b</b><i>c</i></code><span>d</span>e</p>",
+}
+
+
+@pytest.mark.parametrize("name", list(BLOCK_CASES))
+def test_blocks_match_html_to_blocks(tmp_path: Path, name: str):
+    import json
+
+    from asmdbg.docs.model import html_to_blocks
+
+    path = tmp_path / "page.html"
+    path.write_bytes(BLOCK_CASES[name].encode("utf-8"))
+    got = docs_tool("blocks", str(path)).strip()
+    assert got == json.dumps(html_to_blocks(BLOCK_CASES[name]), ensure_ascii=False)
+
+
+def test_real_pages_tokens_match_htmlparser(tmp_path: Path):
+    """Every NASM manual page and a sample of cppreference pages, token for token."""
+    import json
+
+    pages = []
+    for key, wanted in (("nasm", lambda n: n.startswith("doc/html/") and n.endswith(".html")),
+                        ("c", lambda n: "reference/en/c/" in n and n.endswith(".html"))):
+        found = _real_archive(sources.SOURCES[key])
+        if found is None:
+            continue
+        with zipfile.ZipFile(found) as z:
+            names = [n for n in z.namelist() if wanted(n)]
+            for n in names if key == "nasm" else random.Random(5).sample(names, 40):
+                pages.append(z.read(n))
+    if not pages:
+        pytest.skip("NASM and cppreference not downloaded (asmdbg docs build)")
+    path = tmp_path / "page.html"
+    for data in pages:
+        path.write_bytes(data)
+        got = [json.loads(line) for line in output_lines(docs_tool("tokens", str(path)))]
+        assert got == python_tokens(data.decode("utf-8"))
+
+
+@pytest.mark.parametrize("key", ["nasm", "c"])
+def test_importer_matches_python(key: str):
+    """The C importer builds the same pages as asmdbg/docs/nasm.py or cppref.py: blocks (the JSON
+    the viewer receives), keywords, anchor titles and the body text the search indexes."""
+    import json
+
+    from asmdbg.docs import cppref, nasm
+    from asmdbg.docs.model import blocks_text
+
+    source = sources.SOURCES[key]
+    found = _real_archive(source)
+    if found is None:
+        pytest.skip(f"{key} not downloaded (asmdbg docs build)")
+    convert = nasm.convert_zip if key == "nasm" else cppref.convert_archive
+    expected = [json.dumps({"page": p.to_json(), "keywords": p.keywords, "anchors": p.anchors,
+                            "body": blocks_text(p.blocks)}, ensure_ascii=False)
+                for p in convert(found, source.version)]
+    got = output_lines(docs_tool("import", key, str(found), source.version))
+    assert len(got) == len(expected)
+    for want, line in zip(expected, got):
+        assert line == want, json.loads(want)["page"]["id"]

@@ -15,6 +15,14 @@
  *                                               page TAB ID
  *                                               libraries
  *                                             (as asmdbg/docs/index.py's DocsIndex returns them)
+ *     docs_tool unescape FILE                 FILE has one JSON string per line; prints each
+ *                                             through docs_html_unescape, as a JSON string
+ *     docs_tool tokens FILE                   the HTML tokens of FILE, one JSON array per line:
+ *                                             [KIND, TEXT, [[NAME, VALUE]...]], KIND one of
+ *                                             "start", "end", "empty", "text"
+ *     docs_tool blocks FILE                   the blocks of FILE (docs_html_blocks, no hooks), JSON
+ *     docs_tool import nasm|c ARCHIVE VERSION one JSON line per page: {"page", "keywords",
+ *                                             "anchors", "body"}
  *
  * Failures print "error: MESSAGE" on standard output, so the test can compare them too.
  */
@@ -26,9 +34,14 @@
 #include "base/file.h"
 #include "base/json.h"
 #include "base/sha256.h"
+#include "docs/cppreference.h"
 #include "docs/fetch.h"
+#include "docs/html.h"
+#include "docs/html_blocks.h"
 #include "docs/index.h"
 #include "docs/inflate.h"
+#include "docs/nasm_manual.h"
+#include "docs/source_page.h"
 #include "docs/sources.h"
 #include "docs/zip.h"
 
@@ -211,6 +224,104 @@ static int query(Arena *arena, Str path) {
     return 0;
 }
 
+static void print_value(Arena *arena, const Value *value) {
+    StrBuilder output;
+    str_builder_init(&output, arena);
+    json_write(&output, value, 0);
+    Str json = str_builder_result(&output);
+    printf("%.*s\n", STR_PRINT(json));
+}
+
+static int unescape_lines(Arena *arena, Str path) {
+    Str text;
+    Error error;
+    if (!file_read_all(arena, path, &text, &error)) {
+        return fail(&error);
+    }
+    size_t begin = 0;
+    for (size_t at = 0; at < text.length; at++) {
+        if (text.data[at] != '\n') {
+            continue;
+        }
+        Value *line;
+        if (!json_parse(arena, str_slice(text, begin, at), &line, &error)) {
+            return fail(&error);
+        }
+        print_value(arena, value_new_string(arena, docs_html_unescape(arena, line->string)));
+        begin = at + 1;
+    }
+    return 0;
+}
+
+static int print_tokens(Arena *arena, Str path) {
+    Str html;
+    Error error;
+    if (!file_read_all(arena, path, &html, &error)) {
+        return fail(&error);
+    }
+    static const char *const KINDS[] = { "start", "end", "empty", "text" };
+    Vec tokens = docs_html_tokens(arena, html);
+    for (size_t i = 0; i < tokens.count; i++) {
+        const DocsHtmlToken *token = vec_at(&tokens, i);
+        Value *item = value_new_array(arena);
+        value_array_push(item, value_new_string(arena, str_from_cstr(KINDS[token->kind])));
+        value_array_push(item, value_new_string(arena, token->text));
+        Value *attributes = value_new_array(arena);
+        for (size_t k = 0; token->kind != DOCS_HTML_TEXT && k < token->attributes.count; k++) {
+            const DocsHtmlAttribute *attribute = vec_at(&token->attributes, k);
+            Value *pair = value_new_array(arena);
+            value_array_push(pair, value_new_string(arena, attribute->name));
+            value_array_push(pair, value_new_string(arena, attribute->value));
+            value_array_push(attributes, pair);
+        }
+        value_array_push(item, attributes);
+        print_value(arena, item);
+    }
+    return 0;
+}
+
+static int print_blocks(Arena *arena, Str path) {
+    Str html;
+    Error error;
+    if (!file_read_all(arena, path, &html, &error)) {
+        return fail(&error);
+    }
+    Vec blocks = docs_html_blocks(arena, html, nullptr);
+    print_value(arena, docs_blocks_json(arena, &blocks));
+    return 0;
+}
+
+static int import_pages(Arena *arena, const char *source, Str path, Str version) {
+    Vec pages;
+    Error error;
+    bool ok = strcmp(source, "nasm") == 0
+                  ? docs_nasm_manual_import(arena, path, version, &pages, &error)
+                  : docs_cppreference_import(arena, path, version, &pages, &error);
+    if (!ok) {
+        return fail(&error);
+    }
+    for (size_t i = 0; i < pages.count; i++) {
+        const DocsSourcePage *page = *(DocsSourcePage **)vec_at(&pages, i);
+        Value *item = value_new_object(arena);
+        value_object_set(item, STR_LIT("page"), docs_source_page_json(arena, page));
+        Value *keywords = value_new_array(arena);
+        for (size_t k = 0; k < page->keywords.count; k++) {
+            value_array_push(keywords, value_new_string(arena, *(Str *)vec_at(&page->keywords, k)));
+        }
+        value_object_set(item, STR_LIT("keywords"), keywords);
+        Value *anchors = value_new_object(arena);
+        for (size_t k = 0; k < page->anchors.entries.count; k++) {
+            const MapEntry *entry = vec_at(&page->anchors.entries, k);
+            value_object_set(anchors, entry->key, value_new_string(arena, *(Str *)entry->value));
+        }
+        value_object_set(item, STR_LIT("anchors"), anchors);
+        Str body = docs_blocks_text(arena, &page->blocks);
+        value_object_set(item, STR_LIT("body"), value_new_string(arena, body));
+        print_value(arena, item);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     Arena arena;
     arena_init(&arena, 1 << 20);
@@ -233,6 +344,15 @@ int main(int argc, char **argv) {
         status = fetch(&arena, argv, argc == 7);
     } else if (argc == 3 && strcmp(argv[1], "query") == 0) {
         status = query(&arena, str_from_cstr(argv[2]));
+    } else if (argc == 3 && strcmp(argv[1], "unescape") == 0) {
+        status = unescape_lines(&arena, str_from_cstr(argv[2]));
+    } else if (argc == 3 && strcmp(argv[1], "tokens") == 0) {
+        status = print_tokens(&arena, str_from_cstr(argv[2]));
+    } else if (argc == 3 && strcmp(argv[1], "blocks") == 0) {
+        status = print_blocks(&arena, str_from_cstr(argv[2]));
+    } else if (argc == 5 && strcmp(argv[1], "import") == 0
+               && (strcmp(argv[2], "nasm") == 0 || strcmp(argv[2], "c") == 0)) {
+        status = import_pages(&arena, argv[2], str_from_cstr(argv[3]), str_from_cstr(argv[4]));
     } else {
         fprintf(stderr, "usage: see the comment at the top of docs_tool.c\n");
     }
