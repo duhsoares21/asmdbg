@@ -84,7 +84,7 @@ target_link_libraries(analysis_tool PRIVATE asmdbg_analysis)
 add_executable(gdb_tool gdb_tool.c)
 target_link_libraries(gdb_tool PRIVATE asmdbg_gdb)
 
-set(DOCS_MODULE_TESTS docs_inflate docs_zip docs_html)
+set(DOCS_MODULE_TESTS docs_inflate docs_zip docs_html docs_source_page)
 foreach(module IN LISTS DOCS_MODULE_TESTS)
     add_executable(test_${module} test_${module}.c)
     target_link_libraries(test_${module} PRIVATE asmdbg_docs)

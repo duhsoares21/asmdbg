@@ -126,8 +126,10 @@ add_library(asmdbg_docs STATIC
     docs/fetch.c
     docs/fulltext.c
     docs/html.c
+    docs/html_blocks.c
     docs/index.c
     docs/inflate.c
+    docs/source_page.c
     docs/sources.c
     docs/text.c
     docs/unicode61.c
