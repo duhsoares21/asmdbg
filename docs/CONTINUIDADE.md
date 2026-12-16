@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.79 (2026-12-16)
+Versão do documento: 1.80 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -444,8 +444,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C7c | Documentação offline, parte 3: modelo de página + conversor de HTML (entidades), importadores NASM e cppreference | Concluída e aprovada (2026-12-16) |
 | C7d | Documentação offline, parte 4: gerador de exemplos de chamada (`callgen`: protótipos, tipos, System V e x64) e importador do SDL wiki (markdown) | Concluída e aprovada (2026-12-16) |
 | C7e | Documentação offline, parte 5: importadores Win32 e DOS, `asmdbg-core docs build` gravando o `docs.index` (JSON compacto) | Concluída e aprovada (2026-12-16) |
-| C8a | Toolchain: pacotes fixos (download + zip), conjunto de ferramentas, configure/build CMake, `rcwrap` nativo, build DOS; `asmdbg-core tools` e `tools_status` no servidor C | Concluída (2026-12-16), aguardando leitura |
-| C8b | Novo projeto em C (`asmdbg-core new` e `new_project` no servidor), já preparado para o modo "só C" da C9 | Planejada |
+| C8a | Toolchain: pacotes fixos (download + zip), conjunto de ferramentas, configure/build CMake, `rcwrap` nativo, build DOS; `asmdbg-core tools` e `tools_status` no servidor C | Concluída e aprovada (2026-12-16) |
+| C8b | Novo projeto em C (`asmdbg-core new` e `new_project` no servidor), já preparado para o modo "só C" da C9 | Concluída (2026-12-16), aguardando leitura |
 | C8c | Retirar o Python: fim da ponte (`docs_convert` incluso), executável com o nome final, instalador sem Python embutido, decisão sobre o pytest | Planejada |
 | C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Planejada (após C8c) |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
@@ -465,6 +465,7 @@ Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a mi
   derivado do build (mapa, endereços, breakpoints resolvidos) é invalidado quando o executável muda.
   **Resolvido na C5** (diário 1.72): causa confirmada (a), por dois caminhos; corrigido no Python e no C.
 - **C8b**: o gerador de projetos em C já nasce preparado para o modo "só C" (a C9 só liga a opção).
+  **Feito na C8b** (diário 1.80): `NEW_PROJECT_ONLY_C` gera, compila e roda; falta só oferecer na UI/CLI/protocolo.
 
 ## Depois da migração
 
@@ -2779,3 +2780,49 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
      `gdb/runner.c`, `Backend.AsmdbgCommand` na UI;
   9. testes: `core/tests/toolchain_tool.c` e `tests/test_core_toolchain.py`.
 - Próximo passo: o usuário lê e aprova a C8a; depois a C8b (novo projeto em C).
+
+### Sessão C8b — 2026-12-16 (documento 1.80)
+
+- O usuário aprovou a C8a e pediu a C8b (novo projeto em C).
+- Núcleo C, três módulos novos em `core/toolchain/` (o ESTILO_C já punha o novo projeto aqui):
+  - `new_project` (as opções do assistente, o que cada uma implica: `new_project_uses_wrapper`,
+    `new_project_uses_platform_inc`, `new_project_has_asm`; a pasta como o `Path(location) / name` do
+    Python imprime; a validação com as mesmas mensagens juntadas por "; "; a lista de arquivos na ordem de
+    criação; `asmdbg.toml`; os projetos DOS .COM/.EXE; a criação e o `git init`);
+  - `project_cmake` (o CMakeLists.txt: blocos de cada plataforma escritos indentados e sem a indentação
+    quando o projeto é de um sistema só, como o `l[4:]` do Python; SDL3 com URL e SHA256 fixos);
+  - `project_sources` (platform.inc, o .asm do exemplo CLI e GUI, sdl.inc, main.c e os wrappers SysV;
+    a tabela das funções do SDL usadas, que o toml também lê).
+- `asmdbg-core new NOME [--dir ...]` (em `toolchain/cli.c`, mesmas opções, linhas e códigos de saída do
+  `asmdbg new`) e `new_project` nativo no servidor (`workspace_new_project`). A ponte para o Python agora
+  só serve ao `docs_convert` (C8c): `workspace_bridged` e a entrada `nullptr` da tabela de comandos saíram.
+- Preparado para a C9: `NewProjectLanguage` tem `NEW_PROJECT_ONLY_C`, já implementado: CMake com
+  `LANGUAGES C` (sem formato do NASM, sem opções de NASM por plataforma; projeto para os dois sistemas só
+  recusa os outros), `src/main.c` com o exemplo em C (CLI: `puts("Ola do C!")`; GUI: o mesmo laço do SDL
+  do exemplo em asm), em branco = main.c vazio, sem platform.inc/wrapper/sdl.inc, e um `asmdbg.toml` mínimo
+  (`sources = []`, `c_sources`, `entry_points`), que a C9 revisa quando abrir pasta sem `.asm`. Por ora só
+  o `toolchain_tool new-only-c` chega nele: a C9 aceita o texto no protocolo/CLI e põe a opção no assistente.
+- Verificado: `tests/test_core_new_project.py` (9): as 196 combinações (CLI/GUI × 3 plataformas × main ×
+  wrapper × exemplo × platform.inc × toml, mais .COM/.EXE com e sem exemplo) criadas pelo C e pelo Python
+  com **árvores idênticas byte a byte** e as mesmas linhas; erros de linha de comando (pasta ocupada, nome
+  inválido, opções erradas) com a mesma mensagem e código 2; `--git`; o `new_project` do servidor em 10
+  pedidos (incluindo erros, local com `/`, `.` e barra final) igual ao Python e o projeto criado abrindo sem
+  achados; só C: arquivos, CLI compilado pelo `asmdbg-core tools build` e rodando (exemplo e em branco),
+  GUI compilado (SDL3 baixado) abrindo a janela e saindo com 0 no WM_CLOSE, e o CLI compilado sem avisos e
+  rodando no WSL archlinux. `test_core_server`, `test_core_base` (ctest), `test_core_toolchain` verdes;
+  debug e release sem avisos.
+- Diferenças deliberadas: a mensagem de argumento faltando no servidor (como no resto do C6) e a de arquivo
+  que não pôde ser gravado (a do sistema). Pendências: `asmdbg new` (Python) continua existindo até a C8c;
+  instalador não regerado (nada muda para o usuário instalado até o próximo release).
+- Roteiro de leitura da C8b:
+  1. `toolchain/new_project.h` (as opções, o que cada uma implica, o resultado);
+  2. `toolchain/new_project.c`: `new_project_problems`, `python_path`, `new_project_files` → `add_sources`,
+     `settings` (o toml), `add_dos_files`, `new_project_create` → `write_files`, `git_init`;
+  3. `toolchain/project_cmake.h` → `.c` (`append_block`, `append_platforms`, `append_sdl`);
+  4. `toolchain/project_sources.h` → `.c` (`project_platform_inc`, `cli_sample_asm`, `gui_calls` +
+     `gui_sample_asm`, os exemplos em C, `project_sdl_inc`);
+  5. `toolchain_cli_new`/`read_new_options` em `toolchain/cli.c` e `workspace_new_project` em
+     `server/workspace.c` (e a tabela de `server/serve.c` sem a ponte);
+  6. testes: `new-only-c` em `core/tests/toolchain_tool.c` e `tests/test_core_new_project.py`.
+- Próximo passo: o usuário lê e aprova a C8b; depois a C8c (retirar o Python: `docs_convert`, nome final do
+  executável, instalador sem Python, decisão sobre o pytest).
