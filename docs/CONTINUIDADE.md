@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.71 (2026-12-15)
+Versão do documento: 1.72 (2026-12-15)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -437,7 +437,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C2 | Emulador DOS: CPU 8086/186/386, máquina (BIOS/DOS), disassembler, linker OMF, mapa de linhas, sessão; testes diferenciais + oráculo | Concluída e aprovada (2026-12-15); o que dependia do parser (linhas do mapa, tamanho dos símbolos) foi feito na C3 (`dos/program`) |
 | C3 | Leitura do NASM: unidades, varredura de diretivas, `nasm -E` + `%line`, expressões, parser, tabela de símbolos | Concluída e aprovada (2026-12-15) |
 | C4 | Análise estática: Program/CFG, pilha, valores/ABI, liveness, fluxo, memória, recursos, higiene, seções, DOS; catálogo e relatórios (texto/JSON/SARIF); corpus idêntico | Concluída e aprovada (2026-12-15) |
-| C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Planejada |
+| C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Concluída (2026-12-15), aguardando leitura |
 | C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Planejada |
 | C7 | Documentação offline: download (WinHTTP + BCrypt), zip (inflate próprio), importadores, índice de busca | Planejada |
 | C8 | Toolchain, novo projeto, `rcwrap` nativo nos CMakeLists gerados, instalador sem Python embutido; retirar o Python | Planejada |
@@ -457,6 +457,7 @@ Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a mi
   as DLLs; (c) ambiente (PATH/DLLs) do processo do servidor diferente do da outra IDE, com DLL errada
   carregada (o evento `library` mostra de onde veio cada DLL). Regra de projeto para a C5/C6: todo estado
   derivado do build (mapa, endereços, breakpoints resolvidos) é invalidado quando o executável muda.
+  **Resolvido na C5** (diário 1.72): causa confirmada (a), por dois caminhos; corrigido no Python e no C.
 - **C8**: o gerador de projetos em C já nasce preparado para o modo "só C" (a C9 só liga a opção).
 
 ## Depois da migração
@@ -2329,3 +2330,68 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   saíram de `test_core_nasm.py`/`test_core_analysis.py` (que vão para a cópia pública) para o
   `tests/test_bricksmash_core.py` (só local, 34 testes). Cópia pública de C0–C4 enviada ao `main`
   (4721d15). Próximo passo: C5 (gdb/MI).
+
+### Sessão C5 — 2026-12-15 (documento 1.72)
+
+- Primeiro o bug "estado de erro preso" (pedido do usuário para o início da C5), diagnosticado na versão
+  Python. Causa confirmada: hipótese (a). Breakpoint de linha `.asm` vira int3 no endereço que o mapa `.asm`
+  calcula do fonte; quando o mapa não corresponde ao executável o int3 cai no meio de uma instrução e o
+  programa cai. Dois caminhos reproduzidos por teste (`tests/test_session_staleness.py`, vermelhos antes):
+  1. sessão ociosa: Memória/Console/Watch criam a sessão gdb sem rodar; o Executar depois do build
+     reaproveitava essa sessão, com o gdb e o mapa do executável antigo (erro "Cannot access memory" ou
+     int3 errado). Só reabrir a UI limpava: é o sintoma relatado;
+  2. fonte salvo depois do build (build falhou, ou executável de outra versão): o mapa sai do fonte novo.
+  Correção (e9a3c5d): a sessão guarda (mtime, tamanho) do executável e o servidor troca a sessão quando ele
+  muda (`program_changed`); depois de resolver as bases, o mapa confere os bytes fixos de cada linha da
+  listagem com a memória do programa e tira do mapa as seções que não conferem; breakpoint nelas é
+  recusado com "o executavel nao corresponde ao fonte ... recompile". As hipóteses (b) e (c) não se
+  confirmaram nos testes (o `kill` encerra o gdb e o host; o ambiente vem do `resolve().env()`).
+  Dois testes antigos rodavam o executável do `build.py --fixed` com o fonte do exemplo (que tem o bug):
+  `test_gdb.py::test_session_asm_breakpoint_and_state` e `test_runtime.py::test_typed_watchpoint` passaram
+  a usar o fonte do próprio build, como a regra nova exige.
+- Núcleo C (core/):
+  - `nasm/listing` e `nasm/srcmap`: a listagem e o mapa endereço↔linha saíram de `dos/` (servem aos dois
+    depuradores); a listagem agora traz os bytes de cada linha (-1 nos campos relocados) e
+    `nasm_srcmap_verify` faz a conferência acima. `dos/srcmap` ficou com o mapa do `-f bin` e os layouts.
+  - `nasm/objfile`: símbolos e seções de objetos COFF e ELF64.
+  - `gdb/mi` (registros MI → árvore `Value` com a forma dos dicts do Python), `gdb/client` (processo do
+    gdb, thread de leitura, tokens por comando com várias threads esperando, fila de eventos),
+    `gdb/srcmap` (remonta cada unidade com listagem; bases pelos labels do objeto), `gdb/session`
+    (start até o main, run, passos por linha `.asm`, finish por profundidade de pilha, backtrace completo,
+    breakpoints `.asm` pendentes, watch, registradores, memória, disassembly, bibliotecas, console),
+    `gdb/explain` (crash: SSE desalinhado com o call provável, ponteiro nulo/inválido, origem do valor pela
+    análise de valores, achados na cadeia, DLLs), `gdb/aligncheck` (alinhamento em runtime, watch tipado),
+    `gdb/runner` + `asmdbg-core run` (equivale a `asmdbg run`).
+  - Análise: `stack_analyze` expõe a profundidade por instrução; `values_origin`, a origem de um
+    registrador.
+  - `asmdbg-console-host` (`core/console_host.c` + `base/console`): modos `run` e `attach` do
+    `console_host.py`; a sessão C segura o console do programa com ele.
+  - base: `file_folder_of`, `file_stamp`, `value_copy`, variável de ambiente, encerrar/observar processo por
+    id, processo no console próprio, cancelar leitura bloqueada de uma thread.
+- Bugs achados pelos diferenciais e corrigidos no Python: escape octal do MI é um byte cru (acentos UTF-8
+  chegavam como Latin-1); registro MI mal formado (`+download,{...}`) derrubava a thread de leitura (agora
+  vira texto). No C: a raiz do projeto tinha barra final (mensagens diferentes do Python, também no
+  `check` da C4); o registro MI apontava para o texto da mensagem já liberado (achado pelo roteiro de
+  sessão, corrigido copiando a linha para a arena de quem lê).
+- Verificado: ctest 31/31 (debug; release compila sem avisos); `tests/test_core_gdb.py` 16 testes
+  comparando com o Python (registros MI de uma sessão real do gdb + linhas feitas à mão, objetos e
+  listagens win64/elf64 de todo o corpus, sete roteiros de sessão — crash, passos, step into, alinhamento
+  com e sem bug, sem projeto, executável que não confere com o fonte — e `run` em seis casos com saída,
+  stderr e código de saída idênticos); `test_console_host.py` nos dois hosts; testes do núcleo
+  (2194) e a suíte Python verdes.
+- Diferenças deliberadas: `gdb_find` ainda não procura o gdb do toolchain do asmdbg nem o runner põe as
+  pastas do toolchain no PATH (`TODO(C8)`; nos testes o ambiente vem de `resolve().env()`); o host C
+  repete o `AttachConsole` por até ~1 s quando o console do programa ainda não existe.
+- Roteiro de leitura da C5 (cada módulo `.h` → `.c`):
+  1. a correção do bug: `asmdbg/gdb/srcmap.py` (`listing_bytes`, `verify`), `session.py`
+     (`program_changed`), `ui/server.py` (`_ensure_session`) e `tests/test_session_staleness.py`;
+  2. `nasm/listing` → `nasm/srcmap` (o mapa e a conferência) → `dos/srcmap` (o que ficou);
+  3. `nasm/objfile`;
+  4. `gdb/mi` → `gdb/client` (filas, tokens, o fechamento com `thread_cancel_io`);
+  5. `gdb/srcmap` → `gdb/session` (abrir, start, breakpoints, passos, backtrace completo);
+  6. `analysis/stack` (`stack_analyze`) e `analysis/values` (`values_origin`);
+  7. `gdb/explain` → `gdb/aligncheck` → `gdb/runner` e o `run` em `main.c`;
+  8. `base/console` → `console_host.c`;
+  9. testes: `test_nasm_srcmap.c`, `gdb_tool.c` e os diferenciais `tests/test_core_gdb.py` e
+     `tests/test_console_host.py`.
+- Próximo passo: o usuário lê e aprova a C5; depois a C6 (servidor JSON + CLI).

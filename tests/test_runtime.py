@@ -97,7 +97,11 @@ def test_typed_watchpoint(tmp_path):
     from asmdbg.gdb.session import Session
 
     exe = build.build(tmp_path / "ok", fixed=True)
-    s = Session(exe, config=ProjectConfig.load(DEMO / "asmdbg.toml"))
+    # o mapa .asm sai do fonte do build: com o fonte do exemplo (que tem o bug) o mapa nao confere
+    # com o executavel e e recusado
+    config = ProjectConfig.from_dict({"sources": ["game.asm"], "entry_points": ["main"], "default_abi": "win64",
+                                      "internal_abi": "win64", "c_sources": [str(DEMO / "main.c")]}, exe.parent)
+    s = Session(exe, config=config)
     try:
         s.start()
         num, expr = watch_symbol(s, "current")
