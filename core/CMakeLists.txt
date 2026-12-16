@@ -116,12 +116,21 @@ add_library(asmdbg_gdb STATIC
 # The crash explanation and the stack walk use the static analysis: gdb sits above it.
 target_link_libraries(asmdbg_gdb PUBLIC asmdbg_analysis asmdbg_nasm asmdbg_base)
 
+# server: the JSON server the UI talks to, navigation and completion (phase C6).
+add_library(asmdbg_server STATIC
+    server/autodetect.c
+    server/complete.c
+    server/navigate.c
+)
+target_link_libraries(asmdbg_server PUBLIC asmdbg_gdb asmdbg_dos asmdbg_analysis asmdbg_nasm
+    asmdbg_base)
+
 # The console that outlives the debugged program (phase C5); only base.
 add_executable(asmdbg-console-host console_host.c)
 target_link_libraries(asmdbg-console-host PRIVATE asmdbg_base)
 
 add_executable(asmdbg-core main.c)
-target_link_libraries(asmdbg-core PRIVATE asmdbg_gdb asmdbg_analysis)
+target_link_libraries(asmdbg-core PRIVATE asmdbg_server)
 target_compile_definitions(asmdbg-core PRIVATE
     ASMDBG_CORE_VERSION="${PROJECT_VERSION}"
 )
