@@ -16,6 +16,13 @@ HOST = Path(__file__).resolve().parents[1] / "asmdbg" / "console_host.py"
 # o python.exe do venv e um redirecionador que roda o Python de verdade como filho: o pid dele nao e o
 # do processo que fez o AttachConsole. O host so usa a biblioteca padrao, entao roda no Python base.
 PY = getattr(sys, "_base_executable", sys.executable)
+# a versao C (core/console_host.c), quando o nucleo foi compilado
+CORE_HOST = Path(__file__).resolve().parents[1] / "build" / "core-debug" / "asmdbg-console-host.exe"
+HOSTS = ["python", pytest.param("c", marks=pytest.mark.skipif(not CORE_HOST.exists(), reason="nucleo C nao compilado"))]
+
+
+def _host(kind: str, base: str = sys.executable) -> list[str]:
+    return [base, str(HOST)] if kind == "python" else [str(CORE_HOST)]
 
 # liga-se ao console de PID, imprime o texto da tela e, com "key", injeta uma tecla na entrada
 PROBE = r"""
@@ -69,9 +76,10 @@ def _wait(p: subprocess.Popen, t: float = 10.0):
         return None
 
 
-def test_run_mode_reports_exit_keeps_console_and_closes_on_key():
+@pytest.mark.parametrize("kind", HOSTS)
+def test_run_mode_reports_exit_keeps_console_and_closes_on_key(kind):
     prog = [sys.executable, "-c", "import sys; print('ola do programa'); sys.exit(3)"]
-    host = subprocess.Popen([sys.executable, str(HOST), "run", *prog], stdin=subprocess.DEVNULL,
+    host = subprocess.Popen([*_host(kind), "run", *prog], stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, **_hidden())
     try:
         assert host.stdout.readline().startswith("pid ")
@@ -85,10 +93,11 @@ def test_run_mode_reports_exit_keeps_console_and_closes_on_key():
         host.kill()
 
 
-def test_attach_mode_holds_console_of_program_after_exit():
+@pytest.mark.parametrize("kind", HOSTS)
+def test_attach_mode_holds_console_of_program_after_exit(kind):
     prog = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1.5); print('fim'); raise SystemExit(-1)"],
                             **_hidden())
-    host = subprocess.Popen([PY, str(HOST), "attach", str(prog.pid)], stdin=subprocess.DEVNULL,
+    host = subprocess.Popen([*_host(kind, PY), "attach", str(prog.pid)], stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                             creationflags=subprocess.DETACHED_PROCESS)
     try:
@@ -104,9 +113,10 @@ def test_attach_mode_holds_console_of_program_after_exit():
         host.kill()
 
 
-def test_attach_fails_cleanly_for_dead_pid():
+@pytest.mark.parametrize("kind", HOSTS)
+def test_attach_fails_cleanly_for_dead_pid(kind):
     p = subprocess.Popen([sys.executable, "-c", "pass"])
     p.wait()
-    host = subprocess.run([sys.executable, str(HOST), "attach", str(p.pid)], capture_output=True, text=True, timeout=20,
+    host = subprocess.run([*_host(kind), "attach", str(p.pid)], capture_output=True, text=True, timeout=20,
                           creationflags=subprocess.DETACHED_PROCESS)
     assert host.stdout.startswith("fail") and host.returncode == 1

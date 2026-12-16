@@ -75,6 +75,19 @@ typedef struct {
 [[nodiscard]] bool process_read(Process *process, char *buffer, size_t capacity,
                                 size_t *bytes_read, Error *error);
 
+/* Starts the program in asmdbg's own console, with the console as its standard input,
+   output and error (the console host runs the program there). Only process_wait,
+   process_kill, process_id and process_close apply to it. */
+[[nodiscard]] bool process_start_in_console(const ProcessCommand *command, Process *process,
+                                            Error *error);
+
+/* A process asmdbg did not start, to wait for it: only process_wait and process_close
+   apply. False when there is no such process. */
+bool process_watch_id(uint32_t process_id, Process *process);
+
+/* The system's id of the process. */
+uint32_t process_id(const Process *process);
+
 /* Waits for the program to exit and returns its exit code. */
 [[nodiscard]] bool process_wait(Process *process, int *exit_code, Error *error);
 

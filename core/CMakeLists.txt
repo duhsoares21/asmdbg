@@ -18,6 +18,7 @@ add_compile_options(
 add_library(asmdbg_base STATIC
     base/arena.c
     base/clock.c
+    base/console.c
     base/error.c
     base/file.c
     base/glob.c
@@ -113,6 +114,10 @@ add_library(asmdbg_gdb STATIC
 )
 # The crash explanation and the stack walk use the static analysis: gdb sits above it.
 target_link_libraries(asmdbg_gdb PUBLIC asmdbg_analysis asmdbg_nasm asmdbg_base)
+
+# The console that outlives the debugged program (phase C5); only base.
+add_executable(asmdbg-console-host console_host.c)
+target_link_libraries(asmdbg-console-host PRIVATE asmdbg_base)
 
 add_executable(asmdbg-core main.c)
 target_link_libraries(asmdbg-core PRIVATE asmdbg_gdb asmdbg_analysis)

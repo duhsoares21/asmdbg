@@ -7,6 +7,7 @@
  *     gdb_tool listing FILE     the lines of a NASM listing with their bytes
  *     gdb_tool session FILE     runs a script against a gdb session, one command a line:
  *         open PROGRAM [CONFIG]       start   run   cont   stepi   nexti   finish
+ *         console PROGRAM HOST        open with a console of its own held by HOST
  *         stepline 0|1   finishasm   break LOCATION   delete NUMBER   regs   bt   fullbt
  *         explain   align   output   libraries   close
  *     Addresses are not printed (they change from run to run); lines, functions, reasons
@@ -200,6 +201,14 @@ static void run_script_line(Script *script, Str line) {
         vec_init(&options.arguments, arena, sizeof(Str));
         ok = gdb_session_open(&script->session, &options, &error);
         script->is_open = ok;
+    } else if (str_equal(command, STR_LIT("console"))) {
+        GdbSessionOptions options = { .program = words[1], .new_console = true,
+                                      .console_host = words[2] };
+        vec_init(&options.arguments, arena, sizeof(Str));
+        ok = gdb_session_open(&script->session, &options, &error);
+        script->is_open = ok;
+    } else if (str_equal(command, STR_LIT("holder"))) {
+        printf("holder %d\n", script->session.has_console_holder);
     } else if (str_equal(command, STR_LIT("start"))) {
         ok = gdb_session_start(&script->session, arena, 60.0, &stop, &error);
         if (ok) {

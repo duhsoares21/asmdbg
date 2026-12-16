@@ -90,8 +90,9 @@ static wchar_t *build_environment(Arena *arena, const ProcessCommand *command) {
 
 /* Starts the child with the three given handles as its standard streams. The handles must
    be inheritable; the caller closes its copies of the child's ends afterwards. */
-static bool spawn(const ProcessCommand *command, HANDLE standard_input, HANDLE standard_output,
-                  HANDLE standard_error, PROCESS_INFORMATION *started, Error *error) {
+static bool spawn_with(const ProcessCommand *command, HANDLE standard_input,
+                       HANDLE standard_output, HANDLE standard_error, DWORD flags,
+                       PROCESS_INFORMATION *started, Error *error) {
     Arena scratch;
     arena_init(&scratch, 16 * 1024);
 
@@ -106,7 +107,7 @@ static bool spawn(const ProcessCommand *command, HANDLE standard_input, HANDLE s
                                      ? win32_wide_from_str(&scratch, command->working_directory)
                                      : nullptr;
     bool created = CreateProcessW(nullptr, build_command_line(&scratch, command), nullptr,
-                                  nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                                  nullptr, TRUE, flags | CREATE_UNICODE_ENVIRONMENT,
                                   build_environment(&scratch, command), working_directory,
                                   &startup, started);
     if (!created) {
@@ -119,6 +120,12 @@ static bool spawn(const ProcessCommand *command, HANDLE standard_input, HANDLE s
 
     CloseHandle(started->hThread);
     return true;
+}
+
+static bool spawn(const ProcessCommand *command, HANDLE standard_input, HANDLE standard_output,
+                  HANDLE standard_error, PROCESS_INFORMATION *started, Error *error) {
+    return spawn_with(command, standard_input, standard_output, standard_error, CREATE_NO_WINDOW,
+                      started, error);
 }
 
 /* A pipe whose child end can be inherited and whose end kept by asmdbg cannot, so the
@@ -349,6 +356,37 @@ bool process_read(Process *process, char *buffer, size_t capacity, size_t *bytes
     }
     *bytes_read = count;
     return true;
+}
+
+static HANDLE open_console_device(const wchar_t *name) {
+    SECURITY_ATTRIBUTES inheritable = { .nLength = sizeof inheritable, .bInheritHandle = TRUE };
+    return CreateFileW(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       &inheritable, OPEN_EXISTING, 0, nullptr);
+}
+
+bool process_start_in_console(const ProcessCommand *command, Process *process, Error *error) {
+    HANDLE input = open_console_device(L"CONIN$");
+    HANDLE output = open_console_device(L"CONOUT$");
+    PROCESS_INFORMATION started = {};
+    bool ok = input != INVALID_HANDLE_VALUE && output != INVALID_HANDLE_VALUE;
+    if (!ok) {
+        win32_error_from_last(error, "opening the console");
+    }
+    ok = ok && spawn_with(command, input, output, output, 0, &started, error);
+    HANDLE ends[] = { input, output };
+    close_handles(ends, 2);
+    *process = (Process){ .process = ok ? started.hProcess : nullptr };
+    return ok;
+}
+
+bool process_watch_id(uint32_t process_id, Process *process) {
+    HANDLE handle = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id);
+    *process = (Process){ .process = handle };
+    return handle != nullptr;
+}
+
+uint32_t process_id(const Process *process) {
+    return GetProcessId(process->process);
 }
 
 bool process_wait(Process *process, int *exit_code, Error *error) {
