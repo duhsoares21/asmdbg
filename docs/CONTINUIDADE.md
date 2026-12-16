@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.78 (2026-12-16)
+Versão do documento: 1.79 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -443,9 +443,11 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C7b | Documentação offline, parte 2: índice de busca próprio (`docs.index`, tokenizador unicode61, bm25 e trecho do FTS5) e comandos `docs_*` no servidor C | Concluída e aprovada (2026-12-16) |
 | C7c | Documentação offline, parte 3: modelo de página + conversor de HTML (entidades), importadores NASM e cppreference | Concluída e aprovada (2026-12-16) |
 | C7d | Documentação offline, parte 4: gerador de exemplos de chamada (`callgen`: protótipos, tipos, System V e x64) e importador do SDL wiki (markdown) | Concluída e aprovada (2026-12-16) |
-| C7e | Documentação offline, parte 5: importadores Win32 e DOS, `asmdbg-core docs build` gravando o `docs.index` (JSON compacto) | Concluída (2026-12-16), aguardando leitura |
-| C8 | Toolchain, novo projeto, `rcwrap` nativo nos CMakeLists gerados, instalador sem Python embutido; retirar o Python | Planejada |
-| C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Planejada (após C8) |
+| C7e | Documentação offline, parte 5: importadores Win32 e DOS, `asmdbg-core docs build` gravando o `docs.index` (JSON compacto) | Concluída e aprovada (2026-12-16) |
+| C8a | Toolchain: pacotes fixos (download + zip), conjunto de ferramentas, configure/build CMake, `rcwrap` nativo, build DOS; `asmdbg-core tools` e `tools_status` no servidor C | Concluída (2026-12-16), aguardando leitura |
+| C8b | Novo projeto em C (`asmdbg-core new` e `new_project` no servidor), já preparado para o modo "só C" da C9 | Planejada |
+| C8c | Retirar o Python: fim da ponte (`docs_convert` incluso), executável com o nome final, instalador sem Python embutido, decisão sobre o pytest | Planejada |
+| C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Planejada (após C8c) |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
@@ -462,7 +464,7 @@ Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a mi
   carregada (o evento `library` mostra de onde veio cada DLL). Regra de projeto para a C5/C6: todo estado
   derivado do build (mapa, endereços, breakpoints resolvidos) é invalidado quando o executável muda.
   **Resolvido na C5** (diário 1.72): causa confirmada (a), por dois caminhos; corrigido no Python e no C.
-- **C8**: o gerador de projetos em C já nasce preparado para o modo "só C" (a C9 só liga a opção).
+- **C8b**: o gerador de projetos em C já nasce preparado para o modo "só C" (a C9 só liga a opção).
 
 ## Depois da migração
 
@@ -2714,3 +2716,66 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   9. testes: `docs_tool` (`import` de qualquer fonte, `win32-html`, `win32-inline`) e a parte C7e de
      `tests/test_core_docs.py`.
 - Próximo passo: o usuário lê e aprova a C7e; depois a C8 (toolchain, novo projeto, instalador sem Python).
+
+### Sessão C8a — 2026-12-16 (documento 1.79)
+
+- O usuário aprovou a C7e e pediu a C8. Ela inteira (toolchain ~800 linhas de Python, novo projeto 608,
+  instalador e retirada do Python) não cabia numa sessão; seguindo o pedido de fases menores, virou **C8a**
+  (toolchain, esta), **C8b** (novo projeto) e **C8c** (retirar o Python: ponte, nome final, instalador).
+- `base/`: o leitor de zip e o inflate saíram de `docs/` para `base/zip` e `base/inflate` (`zip_open`,
+  `zip_read`, `inflate_raw`): agora a documentação e o toolchain usam os dois. `file_remove_tree` (o
+  `shutil.rmtree`), `file_short_path` (nome 8.3), `process_own_path` e progresso no `http_download`
+  (`HttpProgress`: bytes recebidos e o Content-Length).
+- Núcleo C, `core/toolchain/` (biblioteca `asmdbg_toolchain`, acima de analysis e dos):
+  - `packages` (os quatro pacotes fixados, pasta do toolchain, marcador `.asmdbg-package.json`, download
+    com SHA256 conferido, extração pela pasta `.part` com a recusa de caminho fora da pasta, a lista de
+    exclusões, `licenses\README.txt`; o arquivo inteiro vai para a memória numa arena por pacote);
+  - `toolset` (onde está cada ferramenta, o que falta, o status do `tools status --json`, o PATH);
+  - `cmake_build` (pasta de build e a escolha `cmake-build-debug`/`cmake-build-asmdbg` pelo CMakeCache,
+    configure e build com a saída linha a linha, o `asmdbg-rules.cmake`);
+  - `rc_wrap` (o `rcwrap.py`: windres com caminho com espaço, pré-processando com o gcc e nomes 8.3);
+  - `dos_build` (o `combuild.py`: .COM com `-f bin`, .EXE com `-f obj` e o linker OMF do C2);
+  - `cli` (`asmdbg-core tools status|install|configure|build` e `asmdbg-core rcwrap`, mesmas linhas e
+    códigos de saída do `asmdbg tools`).
+- Quem passou a usar o toolchain em C: o servidor (`tools_status` nativo, sem a ponte; o nasm e o PATH do
+  toolchain), `gdb_find` (o gdb do asmdbg antes do PATH), `asmdbg-core run` (PATH do toolchain) e
+  `asmdbg-core check` (o nasm do asmdbg). A UI roda `tools ...` no `asmdbg-core` quando o servidor é o C
+  (`Backend.AsmdbgCommand`; `DocsBuildCommand` passou a usar o mesmo caminho).
+- Bug do C6 achado pelo teste novo: abrir um projeto DOS cujo `asmdbg.toml` não tem `output` deixava o
+  servidor C sem programa (`output: null`); o Python usa `build\<primeiro fonte>.com/.exe`. Corrigido com
+  `toolchain_dos_output`.
+- Verificado: `tests/test_core_toolchain.py` (13): pacotes e tamanhos iguais aos do Python; instalação de
+  pacotes falsos por um servidor HTTP local com **a árvore instalada idêntica byte a byte** (marcadores e
+  README em CRLF como o `write_text`), falhas (SHA256, caminho fora da pasta, ferramenta faltando, 404) com
+  as mesmas mensagens e sem `.part` sobrando; `tools status` (texto e JSON) e o `tools_status` do servidor
+  em 18 pedidos (CMakeCache de outra IDE, Release, `CMAKE_RC_COMPILER` com e sem o override, toolchain
+  incompleto) iguais; um
+  projeto CMake real (C + asm + .rc, pastas com espaço) compilado pelos dois com a mesma saída e o exe
+  rodando; `rcwrap` gerando o mesmo .obj do `rcwrap.py`; build DOS (.COM, .EXE de dois fontes, erro de
+  montagem, `--clean`, `configure`) com as mesmas linhas e os mesmos .com/.exe/.map. Fora do pytest: **a
+  instalação real dos quatro pacotes fixados** (baixados da internet, 334 MB, 54 s) numa pasta de rascunho
+  ficou idêntica, arquivo por arquivo (SHA256 de 11.894 arquivos), à instalada pelo Python. ctest 36/36
+  (debug), release sem avisos, `test_core_base`/`test_core_docs`/`test_toolchain`/`test_core_server`/
+  `test_core_gdb`/`test_core_analysis` verdes, UI compila.
+- Diferenças deliberadas: a regra de .rc chama `"<asmdbg-core.exe>" rcwrap` em vez de `python rcwrap.py`;
+  uma pasta de build cuja regra aponta para outro executável (instalação antiga, versão Python) é
+  configurada de novo na mesma pasta (senão ela continuaria chamando um Python que a C8c retira); uma
+  extração que falha apaga a pasta `.part`; o arquivo baixado é lido inteiro para a memória (o do MinGW tem
+  264 MB). Pendências: `new_project` e `docs_convert` continuam pela ponte (C8b/C8c); instalador não
+  regerado (nada muda para o usuário instalado até o próximo release); as mensagens dizem `asmdbg tools`,
+  o nome que o executável ganha na C8c.
+- Roteiro de leitura da C8a:
+  1. `base/zip.h`, `base/inflate.h` (só mudaram de pasta e de nome), `base/http.h` (`HttpProgress`) e
+     `base/file.h` (`file_remove_tree`, `file_short_path`);
+  2. `toolchain/packages.h` → `.c`: a tabela, `toolchain_package_is_installed`, `download`, `extract` e
+     `extract_entry` (a recusa de caminho fora da pasta), `write_licenses`, `toolchain_install`;
+  3. `toolchain/toolset.h` → `.c` (`toolset_resolve`, `toolset_status`, `toolset_put_on_path`);
+  4. `toolchain/cmake_build.h` → `.c` (`read_cache`, `matches`, `cmake_build_folder`, `extra_defines`,
+     `rules_are_stale`, `run`, `cmake_configure`, `cmake_build`);
+  5. `toolchain/rc_wrap.h` → `.c` (`parse`, `compile_preprocessed`);
+  6. `toolchain/dos_build.h` → `.c` (`toolchain_dos_output`, `assemble`, `build_com`, `build_exe`);
+  7. `toolchain/cli.h` → `.c` e o despacho em `main.c`;
+  8. os usuários: `workspace_tools_status`/`workspace_toolchain_nasm` em `server/workspace.c`, `gdb_find`,
+     `gdb/runner.c`, `Backend.AsmdbgCommand` na UI;
+  9. testes: `core/tests/toolchain_tool.c` e `tests/test_core_toolchain.py`.
+- Próximo passo: o usuário lê e aprova a C8a; depois a C8b (novo projeto em C).
