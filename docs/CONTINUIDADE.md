@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.81 (2026-12-16)
+Versão do documento: 1.82 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -446,8 +446,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C7e | Documentação offline, parte 5: importadores Win32 e DOS, `asmdbg-core docs build` gravando o `docs.index` (JSON compacto) | Concluída e aprovada (2026-12-16) |
 | C8a | Toolchain: pacotes fixos (download + zip), conjunto de ferramentas, configure/build CMake, `rcwrap` nativo, build DOS; `asmdbg-core tools` e `tools_status` no servidor C | Concluída e aprovada (2026-12-16) |
 | C8b | Novo projeto em C (`asmdbg-core new` e `new_project` no servidor), já preparado para o modo "só C" da C9 | Concluída e aprovada (2026-12-16) |
-| C8c | Retirar o Python: fim da ponte (`docs_convert` incluso), executável com o nome final, instalador sem Python embutido, decisão sobre o pytest; desinstalador novo (pedido do usuário) | Concluída (2026-12-16), aguardando leitura |
-| C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Planejada (após C8c) |
+| C8c | Retirar o Python: fim da ponte (`docs_convert` incluso), executável com o nome final, instalador sem Python embutido, decisão sobre o pytest; desinstalador novo (pedido do usuário) | Concluída e aprovada (2026-12-16) |
+| C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Concluída (2026-12-16), aguardando leitura |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
@@ -477,7 +477,7 @@ quando aberto pelo executável (breakpoint em `.c`, pilha, passos, avaliar vari�
 `LANGUAGES C ASM_NASM`. A fazer: projeto sem `.asm` é válido (lista vazia de unidades); opção "só C" no
 gerador e no assistente (asm / C + asm / só C; CLI e GUI SDL3); conferir os pontos que supõem `.asm`;
 testes (gerar, compilar, parar em breakpoint `.c`, abrir pasta só C). Limite: sem análise estática para C
-(as regras analisam o assembly). Esforço estimado: ~1 sessão.
+(as regras analisam o assembly). Esforço estimado: ~1 sessão. **Feito na C9** (diário 1.82).
 
 ### FX — Visão de fluxo (pedido do usuário em 2026-12-15)
 
@@ -2889,3 +2889,50 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   5. testes: `tests/test_core_uninstall.py`, `tests/test_dist.py`, `test_docs_commands` em
      `tests/test_core_server.py`.
 - Próximo passo: o usuário lê e aprova a C8c; depois a C9 (projetos só em C).
+
+### Sessão C9 — 2026-12-16 (documento 1.82)
+
+- O usuário aprovou a C8c (pediu a C9) e a C9 foi feita: projetos só em C, sem NASM.
+- Sondagem antes de mexer: um projeto só C (gerado pelo `new-only-c` da C8b e compilado) **abria** (com a nota
+  de erro "nenhum fonte .asm encontrado"), mas `check`, `run`, `definition` e `completions` falhavam com esse
+  erro, porque todos passam por `nasm_load_units`, que recusava lista vazia de unidades.
+- Núcleo C:
+  - `NasmProjectSources.allows_no_units` (`nasm/unit`): lista vazia deixa de ser erro quando o projeto permite;
+    `project_allows_no_asm` (`analysis/project`) = não é DOS, nenhum fonte NASM listado em `sources` e há
+    `c_sources` (as unidades, se houver, vêm só do `compile_commands.json`). Uma pasta sem `.asm` e sem `.c`
+    continua com o erro antigo (a análise vazia de um projeto mal configurado pareceria limpa).
+  - `open` sem nenhuma unidade (fora do DOS) acrescenta a nota "projeto so em C (sem .asm): compila e depura;
+    a analise estatica nao se aplica (as regras leem o assembly)"; `check` responde sem achados.
+  - Novo projeto: `main_lang`/`--main` aceitam `only-c` (`new_project_main_from_text`), no protocolo
+    (`new_project`) e na CLI (`asmdbg new ... --main only-c`, usage atualizado). Com só C o wrapper e o
+    platform.inc são ignorados (já era assim desde a C8b); DOS ignora a linguagem. O `new-only-c` do
+    `toolchain_tool` saiu (a CLI chega lá agora). A mensagem de validação ("main deve ser em asm ou em C")
+    ficou igual à do Python, para o teste diferencial do servidor continuar valendo.
+- UI: no assistente, a linha "main" virou "Código" com três botões (main em asm / main em C / só C) e um ⓘ
+  (`NewProjectDialog.OnlyCInfo`, mesmo mecanismo dos outros ⓘ). Com só C, wrapper e platform.inc ficam
+  desligados e travados (voltar ao asm devolve o que o usuário tinha escolhido) e a prévia diz "só C, sem NASM".
+  Dica do botão Novo: "Novo projeto (asm, C + asm ou só C)". `docs/GUIA.md` com `--main only-c`.
+- Conferido o que supunha `.asm`: autodetect (pasta só com `.c` vira `c_sources` + `build_dir`, e funciona),
+  sessão gdb (mapa `.asm` vazio, breakpoint no `.c` pelo gdb), navegação/autocompletar de C (já usavam
+  `c_sources`), `asmdbg check` (sai 0). A lista de funções fica vazia num projeto só C: ela sempre veio do
+  asm (as funções C nunca foram listadas). DOS fica como estava.
+- Verificado: `tests/test_core_new_project.py` (11): as 196 combinações iguais ao Python; só C pela CLI
+  (arquivos, wrapper/platform.inc ignorados, DOS ignora a linguagem), CLI compilado e rodando (exemplo e em
+  branco), GUI compilado abrindo a janela, CLI no WSL archlinux; **novo** `test_only_c_server_open_check_and_debug`
+  (pelo servidor: `new_project` só C → build → `open` com asmdbg.toml e de novo sem ele → nota, `check` sem
+  achados, breakpoint em `main.c` parando na linha certa, `next` na linha seguinte, `evaluate 1+2`, e
+  `asmdbg check --root` saindo 0) e `test_folder_without_any_source_still_fails`. ctest (36, incluindo o caso
+  `allows_no_units` em `test_nasm_unit`), `test_core_server` (9), `test_core_toolchain`/`base`, os 2060 de
+  `test_core_analysis/nasm/gdb`, `ui/AsmdbgUI.Tests` (81, com o novo `TestNewProjectOnlyC`: opções, travas,
+  prévia, ⓘ, linha cabendo na janela, voltar ao asm) verdes; debug e release sem avisos.
+- Pendências: instalador não regerado (nada muda para quem tem o 0.5.0 até o próximo release); olhar o
+  assistente na tela (a linha Código com 4 botões foi conferida só pelo teste de layout).
+- Roteiro de leitura da C9:
+  1. `nasm/unit.h` (`allows_no_units`) e o fim de `nasm_load_units` em `nasm/unit.c`;
+  2. `project_allows_no_asm` e `project_sources` em `analysis/project.h`/`.c`;
+  3. `project_info` em `server/workspace.c` (a nota `ONLY_C_NOTE`);
+  4. `new_project_main_from_text` em `toolchain/new_project.c` e o comentário de `new_project.h`;
+  5. `ui/AsmdbgUI/NewProject.cs` (`_onlyC`, `OnlyCInfo`, `Current`, `Changed`);
+  6. testes: o fim de `tests/test_core_new_project.py` e `TestNewProjectOnlyC` em
+     `ui/AsmdbgUI.Tests/NewProjectTests.cs`.
+- Próximo passo: o usuário lê e aprova a C9; depois a FX1 (fluxo gravado).

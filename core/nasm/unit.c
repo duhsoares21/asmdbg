@@ -355,7 +355,7 @@ bool nasm_load_units(Arena *arena, const NasmProjectSources *project, Vec *units
         }
         *(NasmUnit *)vec_push(units) = unit;
     }
-    if (units->count == 0) {
+    if (units->count == 0 && !project->allows_no_units) {
         error_set(error, "nenhum fonte .asm encontrado (sources/build_dir) a partir de %.*s",
                   STR_PRINT(project->root));
         return false;

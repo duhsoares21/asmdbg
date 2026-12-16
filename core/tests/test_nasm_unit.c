@@ -117,6 +117,9 @@ static void test_compile_commands_and_project(void) {
     project.build_dir = (Str){ 0 };
     project.sources.count = 0;
     CHECK(!nasm_load_units(&arena, &project, &units, &error));
+    project.allows_no_units = true;                         /* a project only in C */
+    CHECK(nasm_load_units(&arena, &project, &units, &error));
+    CHECK(units.count == 0);
     arena_free(&arena);
 }
 

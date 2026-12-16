@@ -85,12 +85,13 @@ typedef struct {
     Str nasm;                   /* the configured nasm; empty: none */
     Str toolchain_nasm;         /* asmdbg's own nasm, used when nothing else is found */
     const NasmOverlay *overlay; /* given to every unit; nullptr: none */
+    bool allows_no_units;       /* a project only in C: no .asm at all is not a mistake */
 } NasmProjectSources;
 
 /* The units of a project: those of compile_commands.json, with the settings' defines,
    include folders and flags added, then each listed source not already there. The nasm of
    a unit is the configured one, else the build's, if it exists or is on PATH; else the
-   toolchain's. Fails when no nasm is found or when there is no source at all (an empty
-   check would look like a clean program). */
+   toolchain's. Fails when no nasm is found, or when there is no source at all and the project
+   does not allow it (an empty check would look like a clean program). */
 [[nodiscard]] bool nasm_load_units(Arena *arena, const NasmProjectSources *project, Vec *units,
                                    Error *error);                     /* NasmUnit */

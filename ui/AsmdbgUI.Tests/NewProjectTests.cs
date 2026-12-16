@@ -100,6 +100,40 @@ internal static partial class Program
         finally { Directory.Delete(dir, true); }
     }
 
+    private static void TestNewProjectOnlyC()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"asmdbg-new4-{Environment.ProcessId}");
+        NewProjectOptions? sent = null;
+        using var dlg = new NewProjectDialog(o => { sent = o; return Task.FromResult<string?>(null); }, dir);
+        _ = dlg.Handle;
+        Click(dlg.WrapperButton);                        // escolhas do asm feitas antes
+        Click(dlg.SampleButton);
+        Click(dlg.PlatformIncButton);
+        Click(dlg.OnlyCButton);
+        var o = dlg.Current();
+        if (o.MainLang != "only-c" || o.Wrapper || o.PlatformInc || o.Sample || o.Kind != "cli" || o.Platforms.Length != 2)
+            throw new Exception("so C: " + o);
+        if (dlg.WrapperButton.Enabled || dlg.PlatformIncButton.Enabled || dlg.PlatformIncButton.Active
+            || dlg.MainAsmButton.Active || dlg.MainCButton.Active || !dlg.OnlyCButton.Active)
+            throw new Exception("wrapper e platform.inc nao valem sem asm");
+        if (!dlg.PreviewText.Contains("só C, sem NASM") || dlg.PreviewText.Contains("win64") || !dlg.CreateButton.Enabled)
+            throw new Exception("previa: " + dlg.PreviewText + " / " + dlg.ErrorText);
+        if (!NewProjectDialog.OnlyCInfo.Contains("LANGUAGES C") || !NewProjectDialog.OnlyCInfo.Contains("análise estática não se aplica"))
+            throw new Exception("texto do ⓘ do so C");
+        Click(dlg.OnlyCInfoButton);
+        if (dlg.OpenInfoButton != dlg.OnlyCInfoButton) throw new Exception("ⓘ do so C devia abrir");
+        dlg.HideInfo();
+        dlg.PerformLayout();
+        var row = dlg.OnlyCInfoButton.Parent!;
+        if (row.Right > dlg.ClientSize.Width - 10) throw new Exception($"linha Codigo estoura: {row.Right} > {dlg.ClientSize.Width}");
+        Click(dlg.GuiButton);
+        dlg.Submit().GetAwaiter().GetResult();
+        if (sent?.MainLang != "only-c" || sent.Kind != "gui" || sent.Wrapper || dlg.Result == null) throw new Exception("submit so C: " + sent);
+        Click(dlg.MainCButton);                          // voltar ao asm: wrapper e platform.inc como o usuario deixou
+        o = dlg.Current();
+        if (o.MainLang != "c" || !o.Wrapper || !o.PlatformInc || !dlg.WrapperButton.Enabled) throw new Exception("voltar do so C: " + o);
+    }
+
     private static void TestNewProjectDosCom()
     {
         string dir = Path.Combine(Path.GetTempPath(), $"asmdbg-new3-{Environment.ProcessId}");

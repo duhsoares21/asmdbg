@@ -18,7 +18,7 @@ public sealed class NewProjectDialog : Form
 
     private readonly TextBox _name = new(), _dir = new();
     private readonly NeonButton _browse = new("…", ""), _win = new("", "Windows"), _linux = new("", "Linux"),
-        _mainAsm = new("", "main em asm"), _mainC = new("", "main em C"), _wrapper = new("", "Wrapper C SysV"),
+        _mainAsm = new("", "main em asm"), _mainC = new("", "main em C"), _onlyC = new("", "só C"), _onlyCInfo = new("ⓘ", ""), _wrapper = new("", "Wrapper C SysV"),
         _wrapperInfo = new("ⓘ", ""), _platform = new("", "platform.inc"), _platformInfo = new("ⓘ", ""),
         _cli = new("", "CLI (console)"), _gui = new("", "GUI (SDL3)"), _com = new("", "DOS .COM"), _exe = new("", "DOS .EXE"), _comInfo = new("ⓘ", ""),
         _sample = new("", "Exemplo"), _git = new("", "git init"), _toml = new("", "asmdbg.toml"),
@@ -70,6 +70,16 @@ public sealed class NewProjectDialog : Form
         "É opcional: sem ele, isso fica por sua conta no seu código. O exemplo usa essas macros, então com Exemplo " +
         "marcado ele vem junto.";
 
+    /// <summary>Texto do botao de info ao lado de "só C".</summary>
+    public const string OnlyCInfo =
+        "O que é o projeto só em C\n\n" +
+        "Um projeto CMake só com C, sem NASM: src/main.c e o CMakeLists.txt (LANGUAGES C), para Windows, Linux ou os dois. " +
+        "Com Exemplo, o CLI imprime uma linha com puts e o GUI abre uma janela em branco com o laço de eventos do SDL3; " +
+        "sem, main.c vem vazio.\n\n" +
+        "Compila, executa e depura como os outros: breakpoints no .c, passos, registradores, pilha e avaliar expressões. " +
+        "A análise estática não se aplica, porque as regras do asmdbg leem o assembly; a aba Achados fica vazia. " +
+        "Wrapper e platform.inc são do asm e não se aplicam.";
+
     private bool _platformChosen;
     private bool? _tomlBeforeCom;
 
@@ -95,8 +105,8 @@ public sealed class NewProjectDialog : Form
         Row("Pasta", Flow(dirField, _browse));
         Row("Tipo", Flow(_cli, _gui, _com, _exe, _comInfo));
         Row("Plataformas", Flow(_win, _linux));
-        Row("main", Flow(_mainAsm, _mainC));
-        _wrapperInfo.Width = _platformInfo.Width = _comInfo.Width = Theme.S(28);
+        Row("Código", Flow(_mainAsm, _mainC, _onlyC, _onlyCInfo));
+        _wrapperInfo.Width = _platformInfo.Width = _comInfo.Width = _onlyCInfo.Width = Theme.S(28);
         Row("Opções", Flow(_wrapper, _wrapperInfo, _platform, _platformInfo, _sample));
         Row("", Flow(_git, _toml));
         _preview.Font = Theme.UiSmall;
@@ -108,8 +118,8 @@ public sealed class NewProjectDialog : Form
         _linux.Click += (_, _) => Toggle(_linux);
         foreach (var kind in new[] { _cli, _gui, _com, _exe })
             kind.Click += (_, _) => { _cli.Active = kind == _cli; _gui.Active = kind == _gui; _com.Active = kind == _com; _exe.Active = kind == _exe; Changed(); };
-        _mainAsm.Click += (_, _) => { _mainAsm.Active = true; _mainC.Active = false; Changed(); };
-        _mainC.Click += (_, _) => { _mainC.Active = true; _mainAsm.Active = false; Changed(); };
+        foreach (var lang in new[] { _mainAsm, _mainC, _onlyC })
+            lang.Click += (_, _) => { _mainAsm.Active = lang == _mainAsm; _mainC.Active = lang == _mainC; _onlyC.Active = lang == _onlyC; Changed(); };
         foreach (var b in new[] { _wrapper, _sample, _git, _toml }) b.Click += (_, _) => Toggle(b);
         _platform.Click += (_, _) => { _platformChosen = !_platformChosen; Changed(); };
         _browse.Click += (_, _) =>
@@ -139,6 +149,9 @@ public sealed class NewProjectDialog : Form
         tip.SetToolTip(_exe, ComInfo);
         tip.SetToolTip(_comInfo, ComInfo);
         _comInfo.Click += (_, _) => ToggleInfo(_comInfo, ComInfo);
+        tip.SetToolTip(_onlyC, OnlyCInfo);
+        tip.SetToolTip(_onlyCInfo, OnlyCInfo);
+        _onlyCInfo.Click += (_, _) => ToggleInfo(_onlyCInfo, OnlyCInfo);
         Deactivate += (_, _) => HideInfo();
         Move += (_, _) => HideInfo();
         FormClosed += (_, _) => HideInfo();
@@ -158,6 +171,8 @@ public sealed class NewProjectDialog : Form
     public NeonButton WindowsButton => _win;
     public NeonButton LinuxButton => _linux;
     public NeonButton MainCButton => _mainC;
+    public NeonButton OnlyCButton => _onlyC;
+    public NeonButton OnlyCInfoButton => _onlyCInfo;
     public NeonButton WrapperButton => _wrapper;
     public NeonButton WrapperInfoButton => _wrapperInfo;
     public NeonButton PlatformIncButton => _platform;
@@ -249,9 +264,10 @@ public sealed class NewProjectDialog : Form
         if (_com.Active || _exe.Active)   // DOS: sem plataforma, main em C, wrapper nem platform.inc; asmdbg.toml sempre
             return new NewProjectOptions(_name.Text.Trim(), _dir.Text.Trim(), [], "asm", false, _sample.Active, _git.Active, true,
                 _exe.Active ? "exe" : "com", false);
-        return new NewProjectOptions(_name.Text.Trim(), _dir.Text.Trim(), [.. plats], _mainC.Active ? "c" : "asm",
-            _wrapper.Active && _win.Active, _sample.Active, _git.Active, _toml.Active, _gui.Active ? "gui" : "cli",
-            _platformChosen || _sample.Active);
+        bool onlyC = _onlyC.Active;      // so C: sem wrapper nem platform.inc (sao do asm)
+        return new NewProjectOptions(_name.Text.Trim(), _dir.Text.Trim(), [.. plats], onlyC ? "only-c" : _mainC.Active ? "c" : "asm",
+            _wrapper.Active && _win.Active && !onlyC, _sample.Active, _git.Active, _toml.Active, _gui.Active ? "gui" : "cli",
+            (_platformChosen || _sample.Active) && !onlyC);
     }
 
     /// <summary>Erro de preenchimento (o que o servidor tambem recusaria), ou null.</summary>
@@ -269,10 +285,11 @@ public sealed class NewProjectDialog : Form
         bool com = _com.Active || _exe.Active;
         if (com && _tomlBeforeCom == null) { _tomlBeforeCom = _toml.Active; _toml.Active = true; }   // obrigatorio no .COM
         else if (!com && _tomlBeforeCom is bool was) { _toml.Active = was; _tomlBeforeCom = null; }
-        foreach (var b in new[] { _win, _linux, _mainAsm, _mainC, _toml }) b.Enabled = !com;
-        _wrapper.Enabled = _win.Active && !com;
-        _platform.Enabled = !_sample.Active && !com;        // o exemplo usa as macros: vem junto
-        _platform.Active = !com && (_platformChosen || _sample.Active);
+        bool onlyC = _onlyC.Active && !com;
+        foreach (var b in new[] { _win, _linux, _mainAsm, _mainC, _onlyC, _toml }) b.Enabled = !com;
+        _wrapper.Enabled = _win.Active && !com && !onlyC;
+        _platform.Enabled = !_sample.Active && !com && !onlyC;        // o exemplo usa as macros: vem junto
+        _platform.Active = !com && !onlyC && (_platformChosen || _sample.Active);
         var o = Current();
         if (com)
         {
@@ -284,8 +301,8 @@ public sealed class NewProjectDialog : Form
             _create.Enabled = _error.Text.Length == 0;
             return;
         }
-        string abi = !o.Platforms.Contains("windows") ? "asm em SysV" : o.Wrapper ? "asm em SysV, wrappers C no Windows" : "asm na ABI da plataforma";
-        _preview.Text = $"{o.Root}\n{(o.Kind == "gui" ? "GUI SDL3 · " : "")}{string.Join(" + ", o.Platforms.Select(p => p == "windows" ? "Windows (win64)" : "Linux (elf64, PIE)"))} · {abi} · {(o.Sample ? "com exemplo" : o.PlatformInc ? "em branco + platform.inc" : "em branco (sem código)")}";
+        string abi = onlyC ? "só C, sem NASM" : !o.Platforms.Contains("windows") ? "asm em SysV" : o.Wrapper ? "asm em SysV, wrappers C no Windows" : "asm na ABI da plataforma";
+        _preview.Text = $"{o.Root}\n{(o.Kind == "gui" ? "GUI SDL3 · " : "")}{string.Join(" + ", o.Platforms.Select(p => p == "windows" ? (onlyC ? "Windows" : "Windows (win64)") : (onlyC ? "Linux" : "Linux (elf64, PIE)")))} · {abi} · {(o.Sample ? "com exemplo" : o.PlatformInc ? "em branco + platform.inc" : "em branco (sem código)")}";
         _error.Text = Validate(o) ?? "";
         _create.Enabled = _error.Text.Length == 0;
     }

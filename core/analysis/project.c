@@ -448,6 +448,11 @@ const Abi *project_abi_of(const Project *project, Str name, bool is_internal) {
     return is_internal ? project->internal_abi : project->default_abi;
 }
 
+bool project_allows_no_asm(const Project *project) {
+    return !project_is_dos(project) && project->sources.count == 0
+           && project->c_sources.count > 0;
+}
+
 NasmProjectSources project_sources(const Project *project, Str toolchain_nasm) {
     return (NasmProjectSources){
         .root = project->root,
@@ -461,5 +466,6 @@ NasmProjectSources project_sources(const Project *project, Str toolchain_nasm) {
         .nasm = project->nasm,
         .toolchain_nasm = toolchain_nasm,
         .overlay = project->overlay,
+        .allows_no_units = project_allows_no_asm(project),
     };
 }

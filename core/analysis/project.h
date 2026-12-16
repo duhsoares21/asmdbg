@@ -104,6 +104,11 @@ Str project_nasm_format(const Project *project);
    else, a matching rule or the default. `name` may be empty (an indirect call). */
 const Abi *project_abi_of(const Project *project, Str name, bool is_internal);
 
+/* Whether the project may be only C (phase C9): C sources and no NASM source listed. Its
+   units then come only from the build's compile_commands.json, and none at all is fine: the
+   project builds and debugs, and its check finds nothing, since the rules read assembly. */
+bool project_allows_no_asm(const Project *project);
+
 /* The part of the settings that decides the NASM units, for nasm_load_units. `toolchain_nasm`
    is asmdbg's own nasm, the last resort when none is configured or found. */
 NasmProjectSources project_sources(const Project *project, Str toolchain_nasm);

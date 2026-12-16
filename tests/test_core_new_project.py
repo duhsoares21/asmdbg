@@ -3,8 +3,9 @@ against `asmdbg new` and asmdbg/newproject.py.
 
 Every option combination is created by both and the trees must be identical byte for byte, with
 the same lines printed; validation errors, git and the server answers too. Projects without asm
-(NEW_PROJECT_ONLY_C, offered by the wizard in phase C9) have no Python counterpart: they are
-created through toolchain_tool, built with the asmdbg toolchain and run.
+(`--main only-c`, phase C9) have no Python counterpart: they are created by `asmdbg.exe new` and
+the server, built with the asmdbg toolchain, run, opened (with and without asmdbg.toml) and
+debugged at a breakpoint in main.c.
 
 Deliberate differences: the message of a missing argument (as in test_core_server) and of a file
 that cannot be written (the OS message, not Python's).
@@ -24,10 +25,9 @@ import pytest
 
 from asmdbg.newproject import NewProjectOptions, create
 from tests.test_core_base import BUILD, CMAKE_BIN, REPO, built_core  # noqa: F401 - builds core/
-from tests.test_core_server import compare
+from tests.test_core_server import compare, exchange
 
 CORE = BUILD / "asmdbg.exe"
-TOOL = BUILD / "tests" / "toolchain_tool.exe"
 PYTHON = Path(sys.executable)
 
 pytestmark = pytest.mark.skipif(not (CMAKE_BIN / "cmake.exe").exists(),
@@ -152,9 +152,10 @@ def test_server_new_project(tmp_path):
 # ------------------------------------------------------------------ projects without asm
 
 def only_c(location: Path, name: str, kind: str, platform: str, sample: bool) -> Path:
-    result = run([TOOL, "new-only-c", location, name, kind, platform,
-                  "sample" if sample else "blank"])
+    result = run([CORE, "new", name, "--dir", location, "--platform", platform, "--main", "only-c",
+                  *([f"--{kind}"] if kind != "cli" else []), *([] if sample else ["--no-sample"])])
     assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[0] == f"projeto criado em {location / name}"
     return location / name
 
 
@@ -173,6 +174,13 @@ def test_only_c_files(tmp_path):
     assert b'"este projeto foi criado so para Windows"' in blank["CMakeLists.txt"]
     linux = tree(only_c(tmp_path, "lin", "gui", "linux", True))["CMakeLists.txt"].decode()
     assert "mingw" not in linux and "find_package(SDL3 CONFIG QUIET)" in linux
+    # the asm options do not apply without asm; a DOS project ignores the language
+    sysv = run([CORE, "new", "w", "--dir", tmp_path, "--main", "only-c", "--wrapper",
+                "--platform-inc"])
+    assert sysv.returncode == 0 and tree(tmp_path / "w") == tree(root) | {
+        "CMakeLists.txt": files["CMakeLists.txt"].replace(b"puro", b"w")}
+    assert run([CORE, "new", "d", "--dir", tmp_path, "--com", "--main", "only-c"]).returncode == 0
+    assert (tmp_path / "d" / "src" / "main.asm").is_file()
 
 
 def build(root: Path) -> subprocess.CompletedProcess:
@@ -203,6 +211,55 @@ def test_only_c_gui_builds_and_opens_window(tmp_path):
     assert (folder / "SDL3.dll").is_file()
     probe = run([PYTHON, "-c", WINDOW_PROBE, folder / "janela.exe", "asmdbg + SDL3"])
     assert probe.stdout.strip() == "window=True exit=0", probe.stdout + probe.stderr
+
+
+def test_only_c_server_open_check_and_debug(tmp_path):
+    """The wizard's path: new_project, build, open (asmdbg.toml, then autodetect), check, and a
+    breakpoint in main.c with a step and an expression."""
+    created, _ = exchange("c", [{"id": 1, "cmd": "new_project", "args": {
+        "name": "puro", "location": str(tmp_path), "platforms": ["windows"],
+        "main_lang": "only-c"}}])
+    root = tmp_path / "puro"
+    main = root / "src" / "main.c"
+    assert created[1]["ok"], created[1]
+    assert created[1]["result"]["main"] == str(main)
+    assert created[1]["result"]["files"] == [".gitignore", "CMakeLists.txt", "asmdbg.toml",
+                                             "src/main.c"]
+    assert build(root).returncode == 0
+    line = main.read_text().splitlines().index('    puts("Ola do C!");') + 1
+    for has_toml in (True, False):
+        if not has_toml:
+            (root / "asmdbg.toml").unlink()
+        answers, _ = exchange("c", [
+            {"id": 1, "cmd": "open", "args": {"folder": str(root)}},
+            {"id": 2, "cmd": "check"},
+            {"id": 3, "cmd": "break_set", "args": {"file": str(main), "line": line}},
+            {"id": 4, "cmd": "run"},
+            {"id": 5, "cmd": "next"},
+            {"id": 6, "cmd": "evaluate", "args": {"expr": "1+2"}},
+            {"id": 7, "cmd": "kill"},
+        ])
+        opened = answers[1]["result"]
+        assert opened["files"] == [str(main)] and opened["functions"] == []
+        assert opened["program"] == str(root / "cmake-build-debug" / "puro.exe")
+        assert any(n.startswith("projeto so em C (sem .asm)") for n in opened["notes"]), opened
+        assert answers[2]["ok"] and answers[2]["result"]["findings"] == []
+        stop = answers[4]["result"]
+        assert stop["reason"] == "breakpoint-hit", stop
+        location = stop["state"]["location"]
+        assert Path(location["file"]).name == "main.c" and location["line"] == line, location
+        assert answers[5]["result"]["state"]["location"]["line"] == line + 1
+        assert answers[6]["result"] == {"value": "3"}
+    checked = run([CORE, "check", "--root", root])
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+
+
+def test_folder_without_any_source_still_fails(tmp_path):
+    """Only C needs C sources: a folder with neither .asm nor .c keeps the old error."""
+    (tmp_path / "notes.txt").write_text("x")
+    answers, _ = exchange("c", [{"id": 1, "cmd": "open", "args": {"folder": str(tmp_path)}},
+                                {"id": 2, "cmd": "check"}])
+    assert not answers[2]["ok"] and "nenhum fonte .asm encontrado" in answers[2]["error"]
 
 
 def wsl_ready() -> bool:

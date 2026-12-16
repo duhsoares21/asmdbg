@@ -45,7 +45,10 @@ NewProjectLanguage new_project_main_from_text(Str text) {
     if (str_equal(text, STR_LIT("asm"))) {
         return NEW_PROJECT_MAIN_IN_ASM;
     }
-    return str_equal(text, STR_LIT("c")) ? NEW_PROJECT_MAIN_IN_C : NEW_PROJECT_UNKNOWN_LANGUAGE;
+    if (str_equal(text, STR_LIT("c"))) {
+        return NEW_PROJECT_MAIN_IN_C;
+    }
+    return str_equal(text, STR_LIT("only-c")) ? NEW_PROJECT_ONLY_C : NEW_PROJECT_UNKNOWN_LANGUAGE;
 }
 
 void new_project_add_platform(NewProjectOptions *options, Str platform) {

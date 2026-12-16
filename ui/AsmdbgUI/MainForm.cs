@@ -102,7 +102,7 @@ public sealed partial class MainForm : Form
         BarButton B(string icon, string label, string tip, Func<Task> act, string kbd = "", int pri = 1, bool prime = false) =>
             new(icon, label, tip, act, kbd, pri, prime);
         var home = B("☰", "Início", "Tela inicial: projetos recentes", ShowStart, "", 0);
-        var newProj = B("✚", "Novo", "Novo projeto NASM + C com CMake pronto para Windows e/ou Linux (Ctrl+N)", NewProject, "", 4);
+        var newProj = B("✚", "Novo", "Novo projeto (asm, C + asm ou só C) com CMake pronto para Windows e/ou Linux (Ctrl+N)", NewProject, "", 4);
         var open = B("⌂", "Projeto", "Abrir projeto: pasta (CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog, "", 5);
         var openExe = B("▣", "Executável", "Escolher o executável a depurar", OpenExeDialog, "", 0);
         var check = B("◎", "Analisar", "Rodar o analisador estático (asmdbg check)", RunCheck, "", 5);

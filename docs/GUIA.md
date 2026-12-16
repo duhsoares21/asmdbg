@@ -14,7 +14,7 @@ Três peças:
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
 - `asmdbg ui` — interface desktop (Windows): abre a pasta do projeto (CMake) ou
   só o executável, compila, executa e depura.
-- `asmdbg new` — novo projeto NASM + C com CMake pronto para Windows e/ou Linux (também pelo botão
+- `asmdbg new` — novo projeto NASM + C (ou só C) com CMake pronto para Windows e/ou Linux (também pelo botão
   `Novo` da UI).
 - `asmdbg tools` — ferramentas de build e depuração próprias (MinGW-w64 GCC + binutils + GDB, CMake,
   Ninja, NASM), baixadas uma vez com versão e SHA256 fixos.
@@ -71,7 +71,7 @@ asmdbg tools build [pasta] [--clean]
 ### Novo projeto
 
 ```
-asmdbg new NOME [--dir PASTA] [--platform windows|linux|both] [--main asm|c] [--wrapper]
+asmdbg new NOME [--dir PASTA] [--platform windows|linux|both] [--main asm|c|only-c] [--wrapper]
                 [--gui | --com] [--no-sample] [--platform-inc] [--git] [--no-toml]
 ```
 
@@ -92,6 +92,12 @@ CMake: `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`) e, conforme as opções, `inc
   `src/main.c` + `src/NOME.asm`, e `wrapper/wrapper_sysv.c` com wrapper). O primeiro build só linka
   depois que você escrever o `main`. Com `--platform-inc` o `.asm` vem só com o `%include`. Com
   exemplo, imprime uma linha com `puts`.
+- `--main only-c` (botão Novo: Código "só C", com ⓘ): projeto só em C, sem NASM: `CMakeLists.txt`
+  com `LANGUAGES C`, `src/main.c` (exemplo: `puts` no CLI, a janela do SDL3 no GUI; em branco: vazio)
+  e um `asmdbg.toml` com `sources = []`. Wrapper e platform.inc não se aplicam. Abrir a pasta (com ou
+  sem `asmdbg.toml`), compilar, executar e depurar (breakpoint no `.c`, passos, registradores,
+  avaliar) funcionam como nos outros; a análise estática não se aplica (as regras leem o assembly) e
+  a Saída diz isso ao abrir. Qualquer pasta CMake só com `.c` abre do mesmo jeito.
 - `--gui` (botão Novo: Tipo "GUI (SDL3)"): projeto com SDL3 3.4.22. No Windows o CMake baixa o pacote
   oficial de desenvolvimento para MinGW (FetchContent, SHA256 fixo, uma vez por pasta de build) e
   copia a `SDL3.dll` para o lado do exe; no Linux usa o SDL3 do sistema e, se não houver, compila o

@@ -75,7 +75,7 @@ static void print_usage(void) {
                     "       asmdbg tools build [ROOT] [--clean] [--release]\n"
                     "       asmdbg rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT\n"
                     "       asmdbg new NAME [--dir DIR] [--platform windows|linux|both]"
-                    " [--main asm|c] [--wrapper] [--gui|--com|--exe] [--no-sample]"
+                    " [--main asm|c|only-c] [--wrapper] [--gui|--com|--exe] [--no-sample]"
                     " [--platform-inc] [--git] [--no-toml]\n");
 }
 

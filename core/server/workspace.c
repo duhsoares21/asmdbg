@@ -26,6 +26,9 @@
 
 static const char SUPPRESS_FILE[] = ".asmdbg\\suppress.toml";
 static const char RUN_FILE[] = ".asmdbg/run.toml";
+static const char ONLY_C_NOTE[] =
+    "projeto so em C (sem .asm): compila e depura; a analise estatica nao se aplica (as regras "
+    "leem o assembly)";
 
 static int compare_str(Str a, Str b) {
     int order = memcmp(a.data, b.data, a.length < b.length ? a.length : b.length);
@@ -232,6 +235,11 @@ static Value *project_info(Server *server, Arena *arena, const Vec *notes) {
             protocol_set(info, "files", files);
             protocol_set(info, "functions", functions);
             return info;
+        }
+        if (units.count == 0) {
+            /* Only C (phase C9): it builds and debugs; the rules read assembly. */
+            value_array_push(value_object_get(info, STR_LIT("notes")),
+                             value_new_string(arena, STR_LIT(ONLY_C_NOTE)));
         }
         Vec tables;
         vec_init(&tables, arena, sizeof(NasmSymbolTable));

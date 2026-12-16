@@ -14,8 +14,8 @@
  *     copied next to the program), on Linux the system's, else the official source.
  *   - DOS .COM or .EXE (16 bits): no CMake and no C; asmdbg.toml marks the project and asmdbg
  *     assembles it (toolchain/dos_build).
- *   - Only C (NEW_PROJECT_ONLY_C): the CLI or GUI project without NASM. Phase C9 offers it in
- *     the wizard; until then the server and the command line accept only "asm" and "c" mains.
+ *   - Only C (NEW_PROJECT_ONLY_C, "only-c"): the CLI or GUI project without NASM: no wrapper,
+ *     no platform.inc, src/main.c alone (phase C9). It has no Python counterpart.
  *
  * The files are byte for byte those of the Python version (asmdbg/newproject.py), and so are
  * the messages.
@@ -65,7 +65,7 @@ NewProjectOptions new_project_defaults(Str name, Str location);
 /* "cli", "gui", "com", "exe"; anything else is NEW_PROJECT_UNKNOWN_KIND. */
 NewProjectKind new_project_kind_from_text(Str text);
 
-/* "asm" and "c"; anything else is NEW_PROJECT_UNKNOWN_LANGUAGE. */
+/* "asm", "c" and "only-c"; anything else is NEW_PROJECT_UNKNOWN_LANGUAGE. */
 NewProjectLanguage new_project_main_from_text(Str text);
 
 /* Adds "windows" or "linux"; any other text marks has_unknown_platform. */
