@@ -83,3 +83,14 @@ target_link_libraries(analysis_tool PRIVATE asmdbg_analysis)
 # Used by tests/test_core_gdb.py to compare the C gdb side with the Python one.
 add_executable(gdb_tool gdb_tool.c)
 target_link_libraries(gdb_tool PRIVATE asmdbg_gdb)
+
+set(DOCS_MODULE_TESTS docs_inflate docs_zip)
+foreach(module IN LISTS DOCS_MODULE_TESTS)
+    add_executable(test_${module} test_${module}.c)
+    target_link_libraries(test_${module} PRIVATE asmdbg_docs)
+    add_test(NAME ${module} COMMAND test_${module})
+endforeach()
+
+# Used by tests/test_core_docs.py to compare the C documentation side with the Python one.
+add_executable(docs_tool docs_tool.c)
+target_link_libraries(docs_tool PRIVATE asmdbg_docs)

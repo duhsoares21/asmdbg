@@ -7,6 +7,7 @@
  *                     [ARGS...]
  *     asmdbg-core serve
  *     asmdbg-core link [-o OUT] [--map FILE] [--no-map] [--info] OBJECTS...
+ *     asmdbg-core docs fetch [--offline] [--folder DIR] [SOURCES...]
  *
  * `check` runs the static analysis, like `asmdbg check`: the report goes to standard output,
  * or to FILE with -o (then only the summary line is printed). The exit code is 0 with no
@@ -21,6 +22,10 @@
  * `nasm -f obj` become an MZ program (and a .map), like `asmdbg link`. With --info it only
  * describes the objects and programs given. The exit code is 1 when linking fails.
  *
+ * `docs fetch` downloads the pinned documentation sources (all, or the keys given) into the
+ * documentation folder's downloads/, or into DIR, skipping files already there with the
+ * pinned SHA-256; it prints where each source is. The exit code is 1 when a source fails.
+ *
  * This file stays a thin dispatcher: each command hands the work to its module. It is the
  * only place allowed to call exit() or print usage.
  */
@@ -31,6 +36,8 @@
 #include "analysis/report.h"
 #include "base/arena.h"
 #include "base/file.h"
+#include "docs/fetch.h"
+#include "docs/sources.h"
 #include "dos/mz.h"
 #include "dos/omf.h"
 #include "gdb/runner.h"
@@ -46,7 +53,8 @@ static void print_usage(void) {
                     " [--check-alignment] PROGRAM [ARGS...]\n"
                     "       asmdbg-core serve\n"
                     "       asmdbg-core link [-o OUT] [--map FILE] [--no-map] [--info]"
-                    " OBJECTS...\n");
+                    " OBJECTS...\n"
+                    "       asmdbg-core docs fetch [--offline] [--folder DIR] [SOURCES...]\n");
 }
 
 typedef struct {
@@ -287,6 +295,66 @@ static int link_objects(Arena *arena, const LinkOptions *options) {
     return 0;
 }
 
+typedef struct {
+    Vec sources;                /* const DocsSource * */
+    Str folder;                 /* empty: the documentation folder's downloads */
+    bool is_offline;
+} FetchOptions;
+
+static bool read_fetch_options(Arena *arena, int argc, char **argv, FetchOptions *options) {
+    *options = (FetchOptions){ 0 };
+    vec_init(&options->sources, arena, sizeof(const DocsSource *));
+    for (int i = 3; i < argc; i++) {
+        const char *option = argv[i];
+        if (strcmp(option, "--offline") == 0) {
+            options->is_offline = true;
+        } else if (strcmp(option, "--folder") == 0) {
+            if (i + 1 == argc) {
+                return false;
+            }
+            options->folder = str_from_cstr(argv[++i]);
+        } else if (option[0] == '-') {
+            return false;
+        } else {
+            const DocsSource *source = docs_source_find(str_from_cstr(option));
+            if (source == nullptr) {
+                fprintf(stderr, "fonte desconhecida: %s\n", option);
+                return false;
+            }
+            *(const DocsSource **)vec_push(&options->sources) = source;
+        }
+    }
+    if (options->sources.count == 0) {
+        for (size_t i = 0; i < DOCS_SOURCE_COUNT; i++) {
+            *(const DocsSource **)vec_push(&options->sources) = &DOCS_SOURCES[i];
+        }
+    }
+    return true;
+}
+
+static void print_progress([[maybe_unused]] void *context, Str message) {
+    printf("%.*s\n", STR_PRINT(message));
+    fflush(stdout);
+}
+
+static int fetch_docs(Arena *arena, const FetchOptions *options) {
+    Str folder = options->folder.length > 0
+                 ? options->folder
+                 : file_join(arena, docs_fetch_folder(arena), STR_LIT("downloads"));
+    for (size_t i = 0; i < options->sources.count; i++) {
+        const DocsSource *source = *(const DocsSource **)vec_at(&options->sources, i);
+        Str path;
+        Error error;
+        if (!docs_fetch(arena, source, folder, options->is_offline, print_progress, nullptr, &path,
+                        &error)) {
+            fprintf(stderr, "%s\n", error.message);
+            return 1;
+        }
+        printf("%s: %.*s\n", source->key, STR_PRINT(path));
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
         printf("asmdbg-core %s\n", ASMDBG_CORE_VERSION);
@@ -327,6 +395,19 @@ int main(int argc, char **argv) {
         int status = 2;
         if (read_link_options(&arena, argc, argv, &options)) {
             status = link_objects(&arena, &options);
+        } else {
+            print_usage();
+        }
+        arena_free(&arena);
+        return status;
+    }
+    if (argc >= 3 && strcmp(argv[1], "docs") == 0 && strcmp(argv[2], "fetch") == 0) {
+        Arena arena;
+        arena_init(&arena, ARENA_BLOCK);
+        FetchOptions options;
+        int status = 2;
+        if (read_fetch_options(&arena, argc, argv, &options)) {
+            status = fetch_docs(&arena, &options);
         } else {
             print_usage();
         }

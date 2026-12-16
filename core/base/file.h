@@ -69,6 +69,13 @@ bool file_is_folder(Str path);
 /* Creates the folder `path`; its parent must exist. A folder that already exists is fine. */
 [[nodiscard]] bool file_make_folder(Str path, Error *error);
 
+/* Creates the folder `path` and every missing folder above it (Python's mkdir(parents=True)). */
+[[nodiscard]] bool file_make_folders(Str path, Error *error);
+
+/* Renames `from` to `to`, replacing `to` if it exists: how a finished download takes the
+   place of the old file in one step. */
+[[nodiscard]] bool file_replace(Str from, Str to, Error *error);
+
 typedef struct {
     Str name;                   /* the name alone, without the folder */
     bool is_folder;

@@ -239,6 +239,29 @@ bool file_make_folder(Str path, Error *error) {
     return ok;
 }
 
+bool file_make_folders(Str path, Error *error) {
+    if (file_is_folder(path)) {
+        return true;
+    }
+    Str parent = file_folder_of(path);
+    if (parent.length > 0 && parent.length < path.length && !file_make_folders(parent, error)) {
+        return false;
+    }
+    return file_make_folder(path, error);
+}
+
+bool file_replace(Str from, Str to, Error *error) {
+    Arena scratch;
+    arena_init(&scratch, 4096);
+    bool ok = MoveFileExW(win32_wide_from_str(&scratch, from), win32_wide_from_str(&scratch, to),
+                          MOVEFILE_REPLACE_EXISTING);
+    if (!ok) {
+        win32_error_from_last(error, "replacing %.*s", STR_PRINT(to));
+    }
+    arena_free(&scratch);
+    return ok;
+}
+
 Vec file_list_folder(Arena *arena, Str folder) {
     Vec entries;
     vec_init(&entries, arena, sizeof(FileEntry));

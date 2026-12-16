@@ -22,9 +22,11 @@ add_library(asmdbg_base STATIC
     base/error.c
     base/file.c
     base/glob.c
+    base/http.c
     base/json.c
     base/map.c
     base/process.c
+    base/sha256.c
     base/str.c
     base/thread.c
     base/toml.c
@@ -33,6 +35,8 @@ add_library(asmdbg_base STATIC
     base/win32.c
 )
 target_include_directories(asmdbg_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# WinHTTP for downloads, CNG (bcrypt) for SHA-256: both ship with Windows.
+target_link_libraries(asmdbg_base PUBLIC winhttp bcrypt)
 
 # nasm: reading NASM sources as the assembler sees them (phase C3).
 add_library(asmdbg_nasm STATIC
@@ -135,12 +139,21 @@ target_compile_definitions(asmdbg_server PRIVATE ASMDBG_VERSION="0.4.1")
 target_link_libraries(asmdbg_server PUBLIC asmdbg_gdb asmdbg_dos asmdbg_analysis asmdbg_nasm
     asmdbg_base)
 
+# docs: the offline documentation: pinned sources, downloads, zip archives (phase C7).
+add_library(asmdbg_docs STATIC
+    docs/fetch.c
+    docs/inflate.c
+    docs/sources.c
+    docs/zip.c
+)
+target_link_libraries(asmdbg_docs PUBLIC asmdbg_base)
+
 # The console that outlives the debugged program (phase C5); only base.
 add_executable(asmdbg-console-host console_host.c)
 target_link_libraries(asmdbg-console-host PRIVATE asmdbg_base)
 
 add_executable(asmdbg-core main.c)
-target_link_libraries(asmdbg-core PRIVATE asmdbg_server)
+target_link_libraries(asmdbg-core PRIVATE asmdbg_server asmdbg_docs)
 target_compile_definitions(asmdbg-core PRIVATE
     ASMDBG_CORE_VERSION="${PROJECT_VERSION}"
 )
