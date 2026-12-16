@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.88 (2026-12-16)
+Versão do documento: 1.89 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -522,6 +522,11 @@ Objetivo: uma tela no nível da de registradores para **acompanhar o fluxo da ap
   divergências podem causar erro (a variável é usada depois como índice/ponteiro/contador sem ser reescrita no
   caminho, um caminho a inicializa e outro não etc.) e só essas viram relatório. Junta FX1 (valores gravados por
   passagem) + FX2/análise (o que é lido depois) + FX3 (caminhos que diferem: vencer × perder).
+- **Decisão do usuário (2026-12-16)**: contador/variável em memória (local ao arquivo ou global) NÃO é
+  erro nem aviso por si só, e o asmdbg não sugere trocar por registrador/pilha/`extern`. Só vira relatório quando
+  há de fato valores divergentes no mesmo ponto do fluxo que levam a um problema (ex.: índice usado com valor
+  herdado de outra passagem). Sem divergência, sem achado. Vale para o TimeFlow e para qualquer regra estática
+  futura derivada dele (FX3).
 
 Casos reais de teste para FX (Brick Smash vivo, somente leitura; não corrigir nada no Brick Smash, só entender
 a causa e usar como validação):
@@ -3171,3 +3176,5 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   fluxo de derrota). Vira caso de validação numa cópia do Brick Smash fora da pasta original, com a linha
   removida só na cópia.
 - Próximo passo: FX1 (provavelmente na semana que vem, cota de tokens baixa).
+- Decisão adicional: variável/contador em memória não é achado por si só; só divergência real no mesmo ponto do
+  fluxo que cause problema gera relatório (registrado em "FX — TimeFlow"). Documento 1.89.
