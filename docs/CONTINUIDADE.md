@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.75 (2026-12-16)
+Versão do documento: 1.76 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -440,8 +440,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Concluída e aprovada (2026-12-15) |
 | C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Concluída e aprovada (2026-12-15) |
 | C7a | Documentação offline, parte 1: fontes fixas, download (WinHTTP + BCrypt), zip (inflate próprio), decisão do índice | Concluída e aprovada (2026-12-16) |
-| C7b | Documentação offline, parte 2: índice de busca próprio (`docs.index`, tokenizador unicode61, bm25 e trecho do FTS5) e comandos `docs_*` no servidor C | Concluída (2026-12-16), aguardando leitura |
-| C7c | Documentação offline, parte 3: modelo de página + conversor de HTML (entidades), importadores NASM e cppreference | Planejada |
+| C7b | Documentação offline, parte 2: índice de busca próprio (`docs.index`, tokenizador unicode61, bm25 e trecho do FTS5) e comandos `docs_*` no servidor C | Concluída e aprovada (2026-12-16) |
+| C7c | Documentação offline, parte 3: modelo de página + conversor de HTML (entidades), importadores NASM e cppreference | Concluída (2026-12-16), aguardando leitura |
 | C7d | Documentação offline, parte 4: importadores SDL wiki, Win32 e DOS, gerador de exemplos NASM (`callgen`), `asmdbg-core docs build` gravando o `docs.index` | Planejada |
 | C8 | Toolchain, novo projeto, `rcwrap` nativo nos CMakeLists gerados, instalador sem Python embutido; retirar o Python | Planejada |
 | C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Planejada (após C8) |
@@ -2546,3 +2546,55 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   5. Python: `export_plain` em `asmdbg/docs/index.py`, `cmd_docs_convert`; `tools/gen_unicode61.py`;
   6. testes: `docs_tool query`, `tests/test_core_docs.py` (parte C7b), `test_docs_commands`.
 - Próximo passo: o usuário lê e aprova a C7b; depois a C7c.
+
+### Sessão C7c — 2026-12-16 (documento 1.76)
+
+- O usuário aprovou a C7b e pediu a C7c.
+- Núcleo C, `core/docs/`:
+  - `text` (as regras de espaço do `str` do Python em UTF-8: `strip`, `\s+`, tirar tags; o en space U+2002
+    do manual do NASM e o espaço sem quebra contam como espaço, como no Python).
+  - `html` (o `HTMLParser` do Python 3.14 com `convert_charrefs=True`, lendo a página inteira: tags,
+    atributos com a regra própria de referências em valor de atributo, comentários/declarações/CDATA
+    descartados, `<script>`/`<style>` como texto cru, `<title>` cru mas com referências; o `html.unescape`
+    completo, com numéricas windows-1252 e o prefixo mais longo de nome sem `;`; e a árvore do `cppref.py`
+    com elementos vazios). As 2.231 referências com nome do HTML5 são dado: `entities.txt`, gerado por
+    `tools/gen_entities.py` a partir do `html.entities.html5`, com registros de largura fixa buscados por
+    bissecção direto no texto embutido (`#embed`), sem montar estrutura.
+  - `source_page` (o modelo de página do `model.py`: spans, blocos, `_norm_spans`, `blocks_text`, o JSON que
+    o visualizador recebe, `split_keyword`). O nome não é `DocsPage` porque esse já é a linha do índice.
+  - `html_blocks` (o `HtmlBlocks`, com os ganchos de link, título e linguagem do código).
+  - `nasm_manual` (o `nasm.py`): cada expressão regular virou uma função de varredura com o nome do que
+    achava; onde o retrocesso da expressão muda o resultado (`_LEAD`, títulos "<code>A</code> and
+    <code>B</code>:"), a função tenta as mesmas alternativas na mesma ordem.
+  - `mediawiki` (o `_Conv` do `cppref.py`: spans, blocos, tabelas t-dcl/t-par/t-dsc/t-rev/t-sdsc, itens
+    t-li) e `cppreference` (quais páginas, links relativos dentro do arquivo, título, tipo, pai, termos
+    de busca e a correção das âncoras). Cada página é lida numa arena própria, liberada depois; o que a
+    página guarda é construído ou copiado na arena do chamador.
+- Verificado: `tests/test_core_docs.py` (+31): `html.unescape` em ~4.600 casos (todos os nomes, com e sem
+  `;`, numéricas nas bordas, 2.000 aleatórios), tokens iguais aos do `HTMLParser` em 16 casos feitos para as
+  bordas (atributos, comentários abruptos, CDATA, `</>`, `<` solto, tag sem fim, script com `</scripty>`,
+  plaintext) e em todas as páginas do NASM + 40 do cppreference, `html_to_blocks` em 11 casos (lista nunca
+  fechada, texto solto em lista, tabela dentro de célula, `<pre>` com `\r\n`), e os dois importadores
+  contra o Python nas fontes reais: **251 páginas do NASM e 618 do cppreference idênticas** (JSON da página,
+  palavras-chave, títulos das âncoras e o texto do corpo). C novos: `test_docs_html`, `test_docs_source_page`.
+  ctest 35/35 (debug), release sem avisos, `test_core_base.py`/`test_docs.py`/`test_core_server.py` verdes.
+  Tempo (Release): cppreference 0,98 s contra 7,7 s do Python; NASM 0,08 s contra 0,23 s.
+- Diferenças deliberadas: nenhuma na saída. Limites conhecidos (não ocorrem nas fontes): byte NUL no HTML
+  conta como separador; o texto é suposto UTF-8 válido (o Python trocava bytes inválidos por U+FFFD; as 640
+  páginas usadas são todas UTF-8 válido, conferido).
+- Pendências: o `json_write` escreve com `", "`/`": "`; o `docs.index` grava o JSON da página compacto
+  (`separators=(",", ":")`), o que entra na C7d junto com o `docs build`. `nasm_manual.c` tem ~900 linhas
+  (um conceito só, em seções). Instalador não regerado (nada muda para o usuário até a C7d).
+- Roteiro de leitura da C7c:
+  1. `docs/text.h` → `.c`;
+  2. `docs/entities.txt` (cabeçalho) e `tools/gen_entities.py` → `docs/html.h` → `.c`: referências
+     (`find_entity`, `replace_reference`, `unescape_attribute`), tokens (`docs_html_tokens`, `read_start_tag`,
+     `tag_end`, `read_end_tag`, comentários), árvore e buscas;
+  3. `docs/source_page.h` → `.c` (`docs_spans_normalize`, `docs_blocks_text`, JSON);
+  4. `docs/html_blocks.h` → `.c`;
+  5. `docs/nasm_manual.h` → `.c` (varredura, `find_chapters`, `manual_link`, `convert_segment`, índice);
+  6. `docs/mediawiki.h` → `.c` (`add_inline`, `blocks_of`, `convert_block`, `convert_table` e as tabelas);
+  7. `docs/cppreference.h` → `.c` (`site_link`, termos de busca, `fix_anchors`, `docs_cppreference_import`);
+  8. testes: `test_docs_html.c`, `test_docs_source_page.c`, `docs_tool` (unescape/tokens/blocks/import) e a
+     parte C7c de `tests/test_core_docs.py`.
+- Próximo passo: o usuário lê e aprova a C7c; depois a C7d (SDL wiki, Win32, DOS, `callgen`, `docs build` em C).
