@@ -24,6 +24,7 @@ from asmdbg.gdb.mi import find_gdb, parse_line
 from asmdbg.gdb.srcmap import listing_bytes, parse_listing
 from asmdbg.toolchain import resolve
 from tests.test_core_base import BUILD, CMAKE_BIN, REPO, built_core  # noqa: F401 (fixture)
+from tests.test_core_server import C_EXPLANATION_LINE
 
 NASM = resolve().get("nasm")
 pytestmark = pytest.mark.skipif(not (CMAKE_BIN / "cmake.exe").exists() or NASM is None,
@@ -40,6 +41,8 @@ def run_tool(mode: str, path: Path) -> list[str]:
 
 
 def compare(expected: list[str], actual: list[str]) -> None:
+    # the C lines of a crash explanation exist only in the C version (phase C10c)
+    actual = [line for line in actual if not C_EXPLANATION_LINE.match(line)]
     for n, (a, b) in enumerate(zip(expected, actual)):
         assert b == a, f"line {n}:\n  python: {a}\n  c:      {b}"
     assert len(actual) == len(expected), f"{len(expected)} python lines, {len(actual)} c lines"

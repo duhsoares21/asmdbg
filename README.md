@@ -88,10 +88,10 @@ baixados na primeira compilação, com versão e SHA256 fixos. Crie um projeto p
 
 ## Recursos
 
-- Editor com realce de NASM e C, ir para a definição (F12), usos (Shift+F12) e navegação entre `.asm` e `.c`
+- Editor com realce de NASM e C, ir para a definição (F12), usos (Shift+F12) com os escopos do C (locais, parâmetros, membros, `static`) e navegação entre `.asm` e `.c`
 - Análise estática com 59 regras (3 delas o gcc julgando o C), supressões por projeto e relatórios em texto, JSON e SARIF (CI, VS Code, CLion)
 - Depuração com gdb/MI: breakpoints em linhas `.asm`, passos por linha e por instrução, anexar a um processo já rodando
-- Explicação de crash com instrução, alinhamento, cadeia de chamadas, origem do ponteiro e DLLs carregadas
+- Explicação de crash com instrução, alinhamento, cadeia de chamadas, origem do ponteiro e DLLs carregadas; no C, a linha, os valores dela e o ponteiro NULL ou inválido
 - Verificação de alinhamento da pilha em tempo de execução
 - Emulador DOS (8086/80186 e 386 em modo real, INT 21h, INT 10h, INT 16h, timer, DAC do VGA) com depuração completa,
   voltar no tempo, watchpoints e breakpoints de interrupção

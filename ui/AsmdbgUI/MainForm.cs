@@ -772,7 +772,7 @@ public sealed partial class MainForm : Form
         if (_backend == null || CurrentView is not CodeView view) return;
         string? word = view.WordAtCaret();
         if (string.IsNullOrEmpty(word)) { SetState("F12: coloque o cursor num nome"); return; }
-        var res = await _backend.Call("definition", new { file = view.FilePath, line = view.CaretLine, word }) as JsonObject;
+        var res = await _backend.Call("definition", new { file = view.FilePath, line = view.CaretLine, col = view.CaretColumn, word }) as JsonObject;
         var defs = res?["defs"]?.AsArray().Select(d => d!.AsObject()).ToList() ?? [];
         string name = res?["word"]?.GetValue<string>() ?? word;
         if (defs.Count == 0)
@@ -799,7 +799,7 @@ public sealed partial class MainForm : Form
         if (_backend == null || CurrentView is not CodeView view) return;
         string? word = view.WordAtCaret();
         if (string.IsNullOrEmpty(word)) { SetState("Shift+F12: coloque o cursor num nome"); return; }
-        var res = await _backend.Call("references", new { file = view.FilePath, line = view.CaretLine, word }) as JsonObject;
+        var res = await _backend.Call("references", new { file = view.FilePath, line = view.CaretLine, col = view.CaretColumn, word }) as JsonObject;
         var hits = res?["hits"]?.AsArray().Select(h => h!.AsObject()).ToList() ?? [];
         string name = res?["word"]?.GetValue<string>() ?? word;
         ShowNavResults($"usos de {name}", hits.Select(h => (h["file"]!.GetValue<string>(), h["line"]!.GetValue<int>(), h["col"]!.GetValue<int>(), h["length"]!.GetValue<int>())).ToList(),

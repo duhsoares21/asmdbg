@@ -13,6 +13,7 @@
 #include "analysis/regset.h"
 #include "analysis/values.h"
 #include "base/file.h"
+#include "gdb/c_crash.h"
 #include "nasm/registers.h"
 
 /* SSE/AVX instructions that fault on an address not aligned to 16 (32) bytes. */
@@ -464,6 +465,7 @@ bool gdb_explain(GdbSession *session, Arena *arena, const GdbStop *stop,
         && pointer_origin(session, arena, line, instruction, &origin)) {
         *(Str *)vec_push(&explanation->lines) = origin;
     }
+    gdb_explain_c(session, arena, stop, explanation);
     add_findings(session, arena, explanation);
     add_line(arena, explanation, "pilha de chamadas:");
     for (size_t f = 0; f < explanation->frames.count; f++) {

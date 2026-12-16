@@ -11,7 +11,11 @@ Três peças:
 
 - `asmdbg check` — análise estática (59 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções, montagem real, DOS .COM e o C julgado pelo gcc com `-Wall -Wextra -fanalyzer`).
 - `asmdbg run` — executa sob o gdb e explica o crash (instrução, alinhamento, cadeia de chamadas
-  atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram).
+  atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram). Crash no C (ou numa
+  função de DLL chamada pelo C): a linha do C, os valores das variáveis dela e o ponteiro que está
+  NULL ou aponta para memória ilegível (`p->next->next`, `*p`, `a[i]`, ou o NULL passado para a
+  função da DLL); `abort()` de um assert que falhou (com a condição), divisão inteira por zero e
+  recursão sem fim são reconhecidos.
 - `asmdbg ui` — interface desktop (Windows): abre a pasta do projeto (CMake) ou
   só o executável, compila, executa e depura.
 - `asmdbg new` — novo projeto NASM + C (ou só C) com CMake pronto para Windows e/ou Linux (também pelo botão
@@ -373,7 +377,15 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   `%assign`, função/`#define`/tipo em C); com mais de uma definição a lista vai para a aba Busca.
   Nome só declarado com `extern` (biblioteca): a barra de status avisa e F1 abre a documentação.
   Shift+F12 lista os usos na aba Busca (sem comentários; label local só dentro da função).
-  Alt+← / Alt+→ voltam e avançam entre os pulos. No C valem só as definições em C.
+  Alt+← / Alt+→ voltam e avançam entre os pulos.
+- Navegação no C: o nome é resolvido como o C resolve. Variável local e parâmetro vão para a
+  declaração que vale ali (a do bloco mais interno) e os usos ficam no escopo dela; depois de `.`
+  ou `->` é um membro de struct/union (casado só pelo nome, o asmdbg não conhece os tipos); uma
+  função vai primeiro para o corpo e depois para os protótipos, uma variável global para a
+  definição e depois para as declarações `extern`; `static` fica no próprio arquivo. Comentários
+  e strings não contam. Função declarada no C e escrita no asm vai para o label do asm, e os usos
+  de uma função ou variável global do C incluem as linhas do asm que a citam (e o F12 no `extern`
+  do asm vai para a variável do C). Macros não são expandidas e `#if` não é avaliado.
 - Erros do build: as mensagens do nasm, do gcc e do ld vão para a aba `Erros` (tipo, arquivo:linha,
   mensagem; notas do gcc juntas do erro). Enter ou duplo clique abre o arquivo na linha; o editor
   marca a margem e sublinha a linha (vermelho = erro, amarelo = aviso; o texto aparece ao passar o

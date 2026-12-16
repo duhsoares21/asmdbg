@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.85 (2026-12-16)
+Versão do documento: 1.86 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -450,7 +450,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Concluída e aprovada (2026-12-16) |
 | C10a | C com o mesmo valor do asm, parte 1: achados do gcc (`-Wall -Wextra -fanalyzer`) e lista de funções do C | Concluída e aprovada (2026-12-16) |
 | C10b | C, parte 2: painel de variáveis locais e argumentos no depurador e memória com os tipos do C (ambos pelas variáveis do gdb) | Concluída e aprovada (2026-12-16) |
-| C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Planejada |
+| C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Concluída (2026-12-16) |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
@@ -491,7 +491,7 @@ C10c = explicação de crash em C e ir para definição/usos de funções do pro
 dividida em b/c pelo usuário no início da sessão C10b). Nível 2 (regras próprias sobre
 um leitor leve de C: RES para SDL, extern sem definição, fronteira C↔asm) só quando o usuário sentir
 falta de uma regra. Nível 3 (análise própria completa de C) não recomendado; só importaria para a FX2
-em projetos só C. **C10a feita** (diário 1.83). **C10b feita** (diário 1.84).
+em projetos só C. **C10a feita** (diário 1.83). **C10b feita** (diário 1.84). **C10c feita** (diário 1.86).
 
 ### FX — Visão de fluxo (pedido do usuário em 2026-12-15)
 
@@ -3055,3 +3055,74 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   5. testes: `tests/test_core_variables.py` e `ui/AsmdbgUI.Tests/VariablesTests.cs`.
 - Próximo passo: o usuário lê e aprova a C10b; depois a C10c (explicação de crash em C, definição/usos em C).
 - Aprovação (documento 1.85): o usuário aprovou a C10b; a C10c começa numa sessão nova.
+
+### Sessão C10c — 2026-12-16 (documento 1.86)
+
+- Núcleo C, leitor leve de C (novo, em `analysis/` para servir ao servidor e ao gdb):
+  `analysis/c_lexer` (tokens com linha/coluna; comentários fora; string e char como um token; linhas
+  de pré-processador marcadas, com continuação por `\`; `<arquivo>` do `#include` como string;
+  pontuação de um caractere, menos `->`, `...` e `##`) e `analysis/c_declarations` (sobre os tokens
+  de código, com o par de cada `(`/`[`/`{` achado antes: definição de função x protótipo, variável
+  global/`static`/`extern`, parâmetro, local com o trecho onde é visível (da declaração ao fim do
+  bloco; parâmetro na função inteira; variável do `for` no laço), membro de struct/union com o dono,
+  enumerador, typedef/tag, `#define`). Sem tipos: num bloco, é declaração o que começa com palavra de
+  tipo ou tem a forma `Nome nome`/`Nome *nome` seguida de `; = , [ )`; no nível do arquivo tudo é
+  declaração e nomes antes do declarador (`DECLSPEC int SDLCALL f(...)`) são decoração. Ponteiro de
+  função (`(*cb)(int x)`) não é função, mas os parâmetros entram.
+- Servidor, `server/c_navigate` (novo): resolve o nome como o C (membro depois de `.`/`->`, senão o
+  local/parâmetro mais interno visível ali, senão os nomes do arquivo e dos outros arquivos; `static`
+  e `#define` de `.c` só no próprio arquivo; macro definida mais abaixo não vale). Definições
+  ordenadas: corpo/definição antes de protótipo/`extern`, o arquivo atual antes dos outros. Usos =
+  tokens que resolvem para a mesma coisa (local só no escopo dela; global onde nenhum local a
+  esconde); membros casados só pelo nome. `server/navigate` usa isso a partir de `.c/.h` e soma o que
+  só ele sabe: função declarada no C e sem corpo no C (protótipo) → o label do asm primeiro; usos de
+  função/variável global do C incluem as linhas do asm; F12 num `extern` do asm que o C define vai
+  para a variável do C. Se o leitor novo não acha nada, fica o caminho antigo (que agora aceita
+  labels do asm a partir do C). O laço de busca em texto virou `search_text` (sem mudar o resultado
+  do asm). Protocolo: `definition`/`references` aceitam `col` opcional (coluna em caracteres).
+- UI: `WordAtCaret` no C não junta `.`/`@`/`$`/`?` (`b.pos` são dois nomes; o asm segue com `.loop`)
+  e F12/Shift+F12 mandam `col`.
+- Núcleo C, `gdb/c_crash` (novo), chamado por `gdb_explain` antes dos achados: quando o primeiro
+  frame do programa (pulando os de DLL e o `_assert` do runtime) é uma linha de `.c/.h` do projeto
+  (sem projeto: arquivo que existe), acrescenta "linha do C: arquivo:linha: texto" ou "o crash foi
+  dentro de strlen (ucrtbase.dll), chamada de ...", os valores das variáveis citadas na linha
+  (`gdb_frame_variables`) e os ponteiros da linha avaliados no frame dela: cada prefixo seguido de
+  `->` ou `[` e o que vem depois de `*` unário ("'p->next->next' vale NULL (0x0) e e acessado com
+  '->'", "'bad' = 0x... aponta para memoria que nao pode ser lida"); dentro de DLL, o NULL passado na
+  linha. Causas próprias, que trocam a linha "causa:" da instrução: `abort` (SIGABRT ou frame
+  abort/_assert...; mostra a condição do `assert(...)` da linha e a mensagem "Assertion failed" da
+  saída), `division-by-zero` (SIGFPE), `stack-overflow` (a função aparece 16+ vezes na pilha). Com a
+  causa `misaligned-sse` (o asm já explicou) entra só a linha do C. Frame 0 em asm: nada muda.
+- Testes: novos `tests/test_core_c_navigate.py` (6: locais/parâmetros/escopos e sombra, corpo antes
+  do protótipo, comentário de duas linhas e string fora, `static` por arquivo, membros e inicializador
+  designado, tipos/macros/enumeradores/typedef de ponteiro de função, fronteira C↔asm, fallback, e
+  todos os nomes do `wrapper_sysv.c` real resolvidos sem erro) e `tests/test_core_c_crash.py` (7:
+  NULL numa cadeia, NULL passado ao strlen, assert, divisão por zero, recursão, ponteiro ilegível e o
+  crashdemo ganhando só a linha do C); `DocsTests.TestWordAtCaretC` com `b.pos`/`p->x`/`.loop`.
+  Diferenciais: `without_c_only` tira as linhas C da explicação (`C_EXPLANATION_LINE`, também usado
+  por `test_core_gdb.compare`); `test_navigation_on_a_real_project` sorteia só `.asm/.inc` (do C
+  quem responde agora é o leitor novo). Verdes: test_core_server (9), test_core_gdb +
+  test_core_variables + test_core_c_compiler + test_docs_sync (41), os 13 novos, test_ui_editor, ctest
+  (36); debug (-Werror) e release sem avisos. Sondado: projeto com winuser.h/winnt.h/wingdi.h do MinGW
+  copiados abre e navega em 0,2 s.
+- Limites: o leitor não expande macros nem avalia `#if` (os dois ramos são lidos); membros sem tipo
+  (todo `x` membro é uso de todo membro `x`); declaração num bloco com tipo de macro estranho pode
+  passar por expressão; `navigate.c` passou de 1000 linhas (o leitor antigo de C por texto, ~250,
+  poderia ir para um arquivo próprio). Não conferido na UI de verdade (só servidor e testes C#).
+- Pendências: instalador (fim da C10, como combinado) — fica para depois da aprovação da C10c;
+  olhar na UI de verdade a navegação no C e a explicação de um crash em C.
+- Roteiro de leitura da C10c:
+  1. `core/analysis/c_lexer.h`/`.c` (`c_lex`, `lex_one`, `advance` com a continuação de linha);
+  2. `core/analysis/c_declarations.h` (o contrato) e `.c`: `c_declarations_read` (tokens de código e
+     pares), `read_sequence` → `read_statement`/`starts_declaration` → `read_declaration` →
+     `read_declarator`, `read_tagged`, `read_parameters`, `read_defines`;
+  3. `core/server/c_navigate.h`/`.c`: `resolve_token` (membro, local, `add_file_level`),
+     `c_navigation_resolve`, `c_navigation_usages` (`is_same`, `only_file`);
+  4. em `core/server/navigate.c`: `c_definition`, `c_references`, `search_text` e o começo de
+     `navigate_definition`/`navigate_references`; `navigation_place` em `server/workspace.c`;
+  5. `core/gdb/c_crash.h`/`.c`: `gdb_explain_c` → `explain_signal`, `line_values`, `line_pointers`,
+     `check_pointers`; a chamada em `gdb/explain.c`;
+  6. UI: `WordAtCaret` em `ui/AsmdbgUI/CodeView.cs` e as duas chamadas em `MainForm.cs`;
+  7. testes: `tests/test_core_c_navigate.py`, `tests/test_core_c_crash.py`, `C_EXPLANATION_LINE` em
+     `tests/test_core_server.py`.
+- Próximo passo: o usuário lê e aprova a C10c; depois o instalador do fim da C10 e as FX.

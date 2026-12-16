@@ -995,24 +995,33 @@ static bool navigation_index(Server *server, Arena *arena, const NavIndex **inde
     return true;
 }
 
-static bool navigation_place(const Value *args, Str *file, int64_t *line, Str *word, Error *error) {
-    return protocol_string(args, "file", file, error) && protocol_integer(args, "line", line, error)
-           && protocol_string(args, "word", word, error);
+/* file, line and word; `col` (characters on the line) is optional: -1 when not given. */
+static bool navigation_place(const Value *args, Str *file, int64_t *line, int64_t *column,
+                             Str *word, Error *error) {
+    bool has_column;
+    if (!protocol_string(args, "file", file, error) || !protocol_integer(args, "line", line, error)
+        || !protocol_string(args, "word", word, error)
+        || !protocol_optional_integer(args, "col", &has_column, column, error)) {
+        return false;
+    }
+    *column = has_column ? *column : -1;
+    return true;
 }
 
 bool workspace_definition(Server *server, Arena *arena, const Value *args, Value **result,
                           Error *error) {
     Str file;
     int64_t line;
+    int64_t column;
     Str word;
-    if (!navigation_place(args, &file, &line, &word, error)) {
+    if (!navigation_place(args, &file, &line, &column, &word, error)) {
         return false;
     }
     mutex_lock(&server->state_lock);
     const NavIndex *index;
     bool is_done = navigation_index(server, arena, &index, error);
     if (is_done) {
-        *result = navigate_definition(index, arena, file, (int)line, word);
+        *result = navigate_definition(index, arena, file, (int)line, (int)column, word);
     }
     mutex_unlock(&server->state_lock);
     return is_done;
@@ -1022,15 +1031,16 @@ bool workspace_references(Server *server, Arena *arena, const Value *args, Value
                           Error *error) {
     Str file;
     int64_t line;
+    int64_t column;
     Str word;
-    if (!navigation_place(args, &file, &line, &word, error)) {
+    if (!navigation_place(args, &file, &line, &column, &word, error)) {
         return false;
     }
     mutex_lock(&server->state_lock);
     const NavIndex *index;
     bool is_done = navigation_index(server, arena, &index, error);
     if (is_done) {
-        *result = navigate_references(index, arena, file, (int)line, word);
+        *result = navigate_references(index, arena, file, (int)line, (int)column, word);
     }
     mutex_unlock(&server->state_lock);
     return is_done;

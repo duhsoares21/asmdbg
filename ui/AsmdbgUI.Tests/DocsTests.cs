@@ -182,6 +182,14 @@ internal static partial class Program
         K(a, Keys.End);
         K(a, Keys.Left, 2);
         Eq("nada", a.WordAtCaret() ?? "", "em asm o # nao entra");
+        var m = View("b.pos = p->x;\n", "t.c");
+        K(m, Keys.Right, 3);
+        Eq("pos", m.WordAtCaret() ?? "", "membro depois de '.' em C (C10c)");
+        K(m, Keys.Home);
+        Eq("b", m.WordAtCaret() ?? "", "variavel antes de '.' em C");
+        var l = View("  jmp .loop\n");
+        K(l, Keys.End);
+        Eq(".loop", l.WordAtCaret() ?? "", "label local do asm continua com o ponto");
     }
 
     private static JsonObject ExamplePage(string id, bool withNasm = true)

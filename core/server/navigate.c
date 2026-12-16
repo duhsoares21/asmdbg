@@ -647,13 +647,17 @@ void navigate_build(NavIndex *index, Arena *arena, const Project *project,
         }
         add_headers(index, project->root);
     }
+    Vec c_files;                /* Str */
+    vec_init(&c_files, arena, sizeof(Str));
     for (size_t i = 0; i < index->files.count; i++) {
         Str file = *(Str *)vec_at(&index->files, i);
         if (navigate_is_c_file(file)) {
             read_c_file(index, file);
+            *(Str *)vec_push(&c_files) = file;
         }
     }
     place_columns(index);
+    c_navigation_build(&index->c_navigation, arena, &c_files);
 }
 
 bool navigate_is_stale(const NavIndex *index) {
@@ -828,9 +832,57 @@ static Value *definition_value(Arena *arena, const NavDefinition *definition) {
     return object;
 }
 
-Value *navigate_definition(const NavIndex *index, Arena *arena, Str file, int line, Str word) {
+/* An asm label or data that a C file may name: the C declares it, the asm defines it. */
+static bool is_asm_object(const NavDefinition *definition) {
+    return !navigate_is_c_file(definition->file)
+           && (str_equal(definition->kind, STR_LIT("label"))
+               || str_equal(definition->kind, STR_LIT("data"))
+               || str_equal(definition->kind, STR_LIT("common")));
+}
+
+static Value *c_declaration_value(Arena *arena, const CNavDeclaration *item) {
+    int line;
+    int column;
+    c_navigation_place(item->file, item->declaration, &line, &column);
+    const CDeclaration *declaration = item->declaration;
+    NavDefinition definition = {
+        .name = declaration->name, .kind = str_from_cstr(c_decl_kind_name(declaration->kind)),
+        .file = item->file->file.path, .line = line, .column = column,
+        .scope = str_from_cstr(c_navigation_scope_name(declaration)) };
+    return definition_value(arena, &definition);
+}
+
+/* The definitions of a name the C reader resolved. A function or variable the C only
+   declares (a prototype, extern) is usually the asm's: its labels come first. */
+static Value *c_definition(const NavIndex *index, Arena *arena, const CNavResult *result) {
+    Value *defs = value_new_array(arena);
+    const Vec *list = map_get(&index->definitions, result->name);
+    for (size_t i = 0; list != nullptr && result->is_shared && !result->has_body && i < list->count;
+         i++) {
+        const NavDefinition *definition = vec_at(list, i);
+        if (is_asm_object(definition)) {
+            value_array_push(defs, definition_value(arena, definition));
+        }
+    }
+    for (size_t i = 0; i < result->declarations.count; i++) {
+        value_array_push(defs, c_declaration_value(arena, vec_at(&result->declarations, i)));
+    }
+    Value *answer = value_new_object(arena);
+    value_object_set(answer, STR_LIT("word"), value_new_string(arena, result->name));
+    value_object_set(answer, STR_LIT("defs"), defs);
+    value_object_set(answer, STR_LIT("external"), value_new_bool(arena, false));
+    return answer;
+}
+
+Value *navigate_definition(const NavIndex *index, Arena *arena, Str file, int line, int column,
+                           Str word) {
     Str full = file_full_path(arena, file);
     bool in_c = navigate_is_c_file(file);
+    CNavResult resolved;
+    if (in_c && c_navigation_resolve(&index->c_navigation, arena, full, line, column, word,
+                                     &resolved)) {
+        return c_definition(index, arena, &resolved);
+    }
     Vec candidates = candidates_of(index, arena, file, line, word);
     for (size_t c = 0; c < candidates.count; c++) {
         Str name = *(Str *)vec_at(&candidates, c);
@@ -839,8 +891,9 @@ Value *navigate_definition(const NavIndex *index, Arena *arena, Str file, int li
         vec_init(&ranked, arena, sizeof(RankedDefinition));
         for (size_t i = 0; list != nullptr && i < list->count; i++) {
             const NavDefinition *definition = vec_at(list, i);
-            /* In C only C definitions count: NASM macros do not exist for the C compiler. */
-            if (in_c && !navigate_is_c_file(definition->file)) {
+            /* In C only C definitions and asm labels count: NASM macros do not exist for the
+               C compiler. */
+            if (in_c && !navigate_is_c_file(definition->file) && !is_asm_object(definition)) {
                 continue;
             }
             int place = file_same_path(definition->file, full)            ? 0
@@ -871,6 +924,9 @@ Value *navigate_definition(const NavIndex *index, Arena *arena, Str file, int li
         return result;
     }
     Str base = without_percent(word);
+    if (!in_c && c_navigation_shared(&index->c_navigation, arena, base, &resolved)) {
+        return c_definition(index, arena, &resolved);   /* an asm extern defined in the C */
+    }
     const Vec *externs = map_get(&index->externs, base);
     Value *result = value_new_object(arena);
     value_object_set(result, STR_LIT("word"), value_new_string(arena, base));
@@ -893,10 +949,109 @@ typedef struct {
     bool ignore_case;
 } UsagePattern;
 
-Value *navigate_references(const NavIndex *index, Arena *arena, Str file, int line, Str word) {
+typedef struct {
+    const UsagePattern *patterns;
+    size_t pattern_count;
+    int start;                  /* lines [start, end) */
+    int end;
+    const Value *defs;          /* hits on a definition's line are marked */
+} TextSearch;
+
+static Value *hit_value(Arena *arena, Str file, int line, int column, int length, Str text,
+                        bool is_definition) {
+    Value *hit = value_new_object(arena);
+    value_object_set(hit, STR_LIT("file"), value_new_string(arena, file));
+    value_object_set(hit, STR_LIT("line"), value_new_integer(arena, line));
+    value_object_set(hit, STR_LIT("col"), value_new_integer(arena, column));
+    value_object_set(hit, STR_LIT("length"), value_new_integer(arena, length));
+    value_object_set(hit, STR_LIT("text"), value_new_string(arena, text));
+    value_object_set(hit, STR_LIT("definition"), value_new_bool(arena, is_definition));
+    return hit;
+}
+
+/* The first match of a pattern on each line of `target`, outside comments; false when the
+   limit was reached. */
+static bool search_text(Arena *arena, Str target, const TextSearch *search, Value *hits) {
+    Vec lines = navigate_lines(arena, target);
+    bool is_asm = is_asm_file(arena, target);
+    for (size_t n = 0; n < lines.count; n++) {
+        int number = (int)n + 1;
+        if (number < search->start || number >= search->end) {
+            continue;
+        }
+        Str raw = *(Str *)vec_at(&lines, n);
+        Str code = strip_comment(raw, is_asm);
+        for (size_t p = 0; p < search->pattern_count; p++) {
+            const UsagePattern *pattern = &search->patterns[p];
+            long at = find_word(code, pattern->word, pattern->no_hash, pattern->ignore_case);
+            if (at < 0) {
+                continue;
+            }
+            bool is_definition = false;
+            for (size_t d = 0; d < search->defs->items.count && !is_definition; d++) {
+                const Value *def = value_array_at(search->defs, d);
+                is_definition
+                    = value_object_get(def, STR_LIT("line"))->integer == number
+                      && file_same_path(value_object_get(def, STR_LIT("file"))->string, target);
+            }
+            int column = character_count(code, (size_t)at);
+            int length = character_count(code, (size_t)at + pattern->word.length) - column;
+            value_array_push(hits, hit_value(arena, target, number, column, length, strip(raw),
+                                             is_definition));
+            break;
+        }
+        if (hits->items.count >= REFERENCE_LIMIT) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static Value *references_value(Arena *arena, Str word, Value *hits, bool is_truncated) {
+    Value *result = value_new_object(arena);
+    value_object_set(result, STR_LIT("word"), value_new_string(arena, word));
+    value_object_set(result, STR_LIT("hits"), hits);
+    value_object_set(result, STR_LIT("truncated"), value_new_bool(arena, is_truncated));
+    return result;
+}
+
+/* Usages of a name the C reader resolved: the C tokens that name it and, for a function or
+   variable the asm may use, the asm lines that name it. */
+static Value *c_references(const NavIndex *index, Arena *arena, const CNavResult *result) {
+    bool is_truncated;
+    Vec usages = c_navigation_usages(&index->c_navigation, arena, result, REFERENCE_LIMIT,
+                                     &is_truncated);
+    Value *hits = value_new_array(arena);
+    for (size_t i = 0; i < usages.count; i++) {
+        const CNavUsage *usage = vec_at(&usages, i);
+        value_array_push(hits, hit_value(arena, usage->file, usage->line, usage->column,
+                                         usage->length, usage->text, usage->is_definition));
+    }
+    if (result->is_shared && !is_truncated) {
+        Value *defs = value_object_get(c_definition(index, arena, result), STR_LIT("defs"));
+        UsagePattern pattern = { result->name, true, false };
+        TextSearch search = { &pattern, 1, 1, 1000000000, defs };
+        for (size_t i = 0; i < index->files.count && !is_truncated; i++) {
+            Str target = *(Str *)vec_at(&index->files, i);
+            if (is_asm_file(arena, target)) {
+                is_truncated = !search_text(arena, target, &search, hits);
+            }
+        }
+    }
+    return references_value(arena, result->name, hits, is_truncated);
+}
+
+Value *navigate_references(const NavIndex *index, Arena *arena, Str file, int line, int column,
+                           Str word) {
+    CNavResult resolved;
+    if (navigate_is_c_file(file)
+        && c_navigation_resolve(&index->c_navigation, arena, file_full_path(arena, file), line,
+                                column, word, &resolved)) {
+        return c_references(index, arena, &resolved);
+    }
     Str w = without_percent(word);
     bool is_local = is_local_word(w);
-    Value *found = navigate_definition(index, arena, file, line, word);
+    Value *found = navigate_definition(index, arena, file, line, column, word);
     Str full = value_object_get(found, STR_LIT("word"))->string;
     const Value *defs = value_object_get(found, STR_LIT("defs"));
 
@@ -904,14 +1059,13 @@ Value *navigate_references(const NavIndex *index, Arena *arena, Str file, int li
     size_t pattern_count = 0;
     Vec targets;                /* Str */
     vec_init(&targets, arena, sizeof(Str));
-    int start = 1;
-    int end = 1000000000;
+    TextSearch search = { patterns, 0, 1, 1000000000, defs };
     if (is_local) {
         patterns[pattern_count++] = (UsagePattern){ w, false, false };
         if (str_ends_with(full, w) && !str_equal(full, w)) {
             patterns[pattern_count++] = (UsagePattern){ full, false, false };
         }
-        function_range(index, arena, file, line, &start, &end);
+        function_range(index, arena, file, line, &search.start, &search.end);
         *(Str *)vec_push(&targets) = file_full_path(arena, file);
     } else {
         bool ignore_case = ignore_case_name(index, arena, w).length > 0;
@@ -920,54 +1074,12 @@ Value *navigate_references(const NavIndex *index, Arena *arena, Str file, int li
             *(Str *)vec_push(&targets) = *(Str *)vec_at(&index->files, i);
         }
     }
+    search.pattern_count = pattern_count;
 
     Value *hits = value_new_array(arena);
     bool is_truncated = false;
     for (size_t t = 0; t < targets.count && !is_truncated; t++) {
-        Str target = *(Str *)vec_at(&targets, t);
-        Vec lines = navigate_lines(arena, target);
-        bool is_asm = is_asm_file(arena, target);
-        for (size_t n = 0; n < lines.count; n++) {
-            int number = (int)n + 1;
-            if (number < start || number >= end) {
-                continue;
-            }
-            Str raw = *(Str *)vec_at(&lines, n);
-            Str code = strip_comment(raw, is_asm);
-            for (size_t p = 0; p < pattern_count; p++) {
-                long at = find_word(code, patterns[p].word, patterns[p].no_hash,
-                                    patterns[p].ignore_case);
-                if (at < 0) {
-                    continue;
-                }
-                bool is_definition = false;
-                for (size_t d = 0; d < defs->items.count && !is_definition; d++) {
-                    const Value *def = value_array_at(defs, d);
-                    is_definition
-                        = value_object_get(def, STR_LIT("line"))->integer == number
-                          && file_same_path(value_object_get(def, STR_LIT("file"))->string, target);
-                }
-                int column = character_count(code, (size_t)at);
-                int length = character_count(code, (size_t)at + patterns[p].word.length) - column;
-                Value *hit = value_new_object(arena);
-                value_object_set(hit, STR_LIT("file"), value_new_string(arena, target));
-                value_object_set(hit, STR_LIT("line"), value_new_integer(arena, number));
-                value_object_set(hit, STR_LIT("col"), value_new_integer(arena, column));
-                value_object_set(hit, STR_LIT("length"), value_new_integer(arena, length));
-                value_object_set(hit, STR_LIT("text"), value_new_string(arena, strip(raw)));
-                value_object_set(hit, STR_LIT("definition"), value_new_bool(arena, is_definition));
-                value_array_push(hits, hit);
-                break;
-            }
-            if (hits->items.count >= REFERENCE_LIMIT) {
-                is_truncated = true;
-                break;
-            }
-        }
+        is_truncated = !search_text(arena, *(Str *)vec_at(&targets, t), &search, hits);
     }
-    Value *result = value_new_object(arena);
-    value_object_set(result, STR_LIT("word"), value_new_string(arena, full));
-    value_object_set(result, STR_LIT("hits"), hits);
-    value_object_set(result, STR_LIT("truncated"), value_new_bool(arena, is_truncated));
-    return result;
+    return references_value(arena, full, hits, is_truncated);
 }

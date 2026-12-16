@@ -8,6 +8,9 @@
  * #define, struct/union/enum/typedef). Usages are a text search on word boundaries, outside
  * comments; a local label is only searched inside its function.
  *
+ * From a C file, server/c_navigate answers instead (phase C10c): C scopes, locals, members,
+ * definitions before prototypes; the text reader stays as the fallback and for asm files.
+ *
  * Columns are counted in characters, not bytes, as the UI's editor counts them.
  *
  * The index is built once and kept by the server until a file changes; it lives in the arena
@@ -24,6 +27,7 @@
 #include "base/value.h"
 #include "base/vec.h"
 #include "nasm/symbols.h"
+#include "server/c_navigate.h"
 
 typedef struct {
     Str name;
@@ -48,6 +52,7 @@ typedef struct {
     Vec files;                  /* Str: the project's files, where usages are searched */
     Vec stamps;                 /* FileStamp, one per file, to know when to rebuild */
     Map ignore_case_names;      /* lower-case name -> name, for %idefine and %imacro */
+    CNavigation c_navigation;   /* the C files, read for definitions and usages in C */
 } NavIndex;
 
 /* Builds the index from the units' tables and the project's C sources and headers. */
@@ -57,11 +62,14 @@ void navigate_build(NavIndex *index, Arena *arena, const Project *project,
 /* Whether a file of the index changed or disappeared since it was built. */
 bool navigate_is_stale(const NavIndex *index);
 
-/* The definitions of `word` at `file`:`line`: {word, defs, external[, externs]}. */
-Value *navigate_definition(const NavIndex *index, Arena *arena, Str file, int line, Str word);
+/* The definitions of `word` at `file`:`line`: {word, defs, external[, externs]}. `column` (in
+   characters, -1 when unknown) tells which `word` of a C line is meant. */
+Value *navigate_definition(const NavIndex *index, Arena *arena, Str file, int line, int column,
+                           Str word);
 
 /* Its usages, the definition included and marked: {word, hits, truncated}. */
-Value *navigate_references(const NavIndex *index, Arena *arena, Str file, int line, Str word);
+Value *navigate_references(const NavIndex *index, Arena *arena, Str file, int line, int column,
+                           Str word);
 
 /* The non-local label whose code holds `line` of `file`; empty when none. */
 Str navigate_enclosing_label(const NavIndex *index, Str file, int line);

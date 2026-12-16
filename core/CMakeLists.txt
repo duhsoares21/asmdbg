@@ -91,6 +91,8 @@ add_library(asmdbg_analysis STATIC
     analysis/catalog.c
     analysis/cfg.c
     analysis/c_compiler.c
+    analysis/c_declarations.c
+    analysis/c_lexer.c
     analysis/check.c
     analysis/dos.c
     analysis/effects.c
@@ -132,6 +134,7 @@ target_link_libraries(asmdbg_toolchain PUBLIC asmdbg_analysis asmdbg_dos asmdbg_
 # gdb: debugging x86-64 programs through gdb's machine interface (phase C5).
 add_library(asmdbg_gdb STATIC
     gdb/aligncheck.c
+    gdb/c_crash.c
     gdb/client.c
     gdb/explain.c
     gdb/mi.c
@@ -178,6 +181,7 @@ target_link_libraries(asmdbg_docs PUBLIC asmdbg_dos asmdbg_nasm asmdbg_base)
 # server: the JSON server the UI talks to, navigation and completion (phase C6).
 add_library(asmdbg_server STATIC
     server/autodetect.c
+    server/c_navigate.c
     server/complete.c
     server/debugging.c
     server/documentation.c

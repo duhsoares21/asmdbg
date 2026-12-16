@@ -100,12 +100,24 @@ def normalized(answer):
     return without_c_only(answer)
 
 
+# The lines the C side of a crash explanation adds (phase C10c, core/gdb/c_crash).
+C_EXPLANATION_LINE = re.compile(r"^  (linha do C: |o crash foi dentro de |valores nesta linha: "
+                                r"|assert que falhou: |mensagem do programa: |'.*' (vale NULL|= 0x))")
+
+
+def without_c_explanation(text: str) -> str:
+    return "\n".join(line for line in text.split("\n") if not C_EXPLANATION_LINE.match(line))
+
+
 def without_c_only(value):
-    """What only the C server has (phase C10a): the functions of the C sources in `open` and
-    gcc's findings (CC*) in `check`. The frozen Python oracle has neither; they are tested by
-    behaviour in tests/test_core_c_compiler.py."""
+    """What only the C server has: the functions of the C sources in `open` and gcc's findings
+    (CC*) in `check` (phase C10a), the C lines of a crash explanation (C10c). The frozen Python
+    oracle has none of them; they are tested by behaviour in tests/test_core_c_compiler.py and
+    tests/test_core_c_crash.py."""
     if isinstance(value, dict):
         result = {k: without_c_only(v) for k, v in value.items()}
+        if isinstance(result.get("text"), str) and "O programa parou" in result["text"]:
+            result["text"] = without_c_explanation(result["text"])
         if isinstance(result.get("functions"), list):
             result["functions"] = [f for f in result["functions"]
                                    if not str(f.get("file", "")).lower().endswith(".c")]
@@ -213,7 +225,8 @@ def test_project_changes_from_the_ui(tmp_path):
 
 def test_navigation_on_a_real_project():
     rng = random.Random(6)
-    files = sorted(p for p in FIXTURE.rglob("*") if p.suffix.lower() in (".asm", ".inc", ".c", ".h")
+    # from C files the C server resolves names as C does (phase C10c, tests/test_core_c_navigate.py)
+    files = sorted(p for p in FIXTURE.rglob("*") if p.suffix.lower() in (".asm", ".inc")
                    and "cmake-build" not in str(p))
     requests = [{"id": 1, "cmd": "open", "args": {"folder": str(FIXTURE)}}]
     for path in rng.sample(files, 8):

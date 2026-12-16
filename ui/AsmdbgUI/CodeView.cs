@@ -436,8 +436,10 @@ public sealed partial class CodeView : Control
         string text = _lines[_caretLine];
         int col = Math.Clamp(_caretColumn, 0, text.Length);
         int a = col, b = col;
-        while (a > 0 && IsWordChar(text[a - 1])) a--;
-        while (b < text.Length && IsWordChar(text[b])) b++;
+        // in C a name has no '.', '@', '$' or '?': "ball.x" is two names (the asm keeps local labels whole)
+        Func<char, bool> isWord = _isAsm ? IsWordChar : c => char.IsLetterOrDigit(c) || c == '_';
+        while (a > 0 && isWord(text[a - 1])) a--;
+        while (b < text.Length && isWord(text[b])) b++;
         if (a == b) return null;
         if (a > 0 && text[a - 1] == '%') a--;
         else if (!_isAsm)
