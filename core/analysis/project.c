@@ -460,5 +460,6 @@ NasmProjectSources project_sources(const Project *project, Str toolchain_nasm) {
         .format = project_nasm_format(project),
         .nasm = project->nasm,
         .toolchain_nasm = toolchain_nasm,
+        .overlay = project->overlay,
     };
 }

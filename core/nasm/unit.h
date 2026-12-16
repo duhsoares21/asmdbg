@@ -15,6 +15,7 @@
 #include "base/error.h"
 #include "base/str.h"
 #include "base/vec.h"
+#include "nasm/overlay.h"
 
 typedef enum : uint8_t {
     NASM_UNIT_FROM_CONFIG,              /* listed in the project's settings */
@@ -32,6 +33,9 @@ typedef struct {
     /* Flags that change only the assembly (debug -g/-F, optimization -O), not what the
        preprocessor sees. */
     Vec build_flags;            /* Str */
+    /* Editor text that every reader of the unit's files sees instead of the file; nullptr:
+       none. */
+    const NasmOverlay *overlay;
 } NasmUnit;
 
 /* An empty unit whose lists take memory from `arena`; the caller fills in the fields. */
@@ -80,6 +84,7 @@ typedef struct {
     Str format;                 /* for listed sources */
     Str nasm;                   /* the configured nasm; empty: none */
     Str toolchain_nasm;         /* asmdbg's own nasm, used when nothing else is found */
+    const NasmOverlay *overlay; /* given to every unit; nullptr: none */
 } NasmProjectSources;
 
 /* The units of a project: those of compile_commands.json, with the settings' defines,

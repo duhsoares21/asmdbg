@@ -42,6 +42,7 @@ add_library(asmdbg_nasm STATIC
     nasm/keywords.c
     nasm/listing.c
     nasm/objfile.c
+    nasm/overlay.c
     nasm/parser.c
     nasm/preprocess.c
     nasm/registers.c

@@ -325,6 +325,7 @@ bool nasm_load_units(Arena *arena, const NasmProjectSources *project, Vec *units
         add_missing(&unit->defines, &project->defines);
         add_missing(&unit->include_dirs, &project->include_dirs);
         add_missing(&unit->build_flags, &project->nasm_flags);
+        unit->overlay = project->overlay;
         Str candidate = project->nasm.length > 0 ? project->nasm : unit->nasm;
         if (!pick_nasm(arena, candidate, project->toolchain_nasm, &unit->nasm, error)) {
             return false;
@@ -348,6 +349,7 @@ bool nasm_load_units(Arena *arena, const NasmProjectSources *project, Vec *units
         unit.defines = copy_strings(arena, &project->defines);
         unit.include_dirs = copy_strings(arena, &project->include_dirs);
         unit.build_flags = copy_strings(arena, &project->nasm_flags);
+        unit.overlay = project->overlay;
         if (!pick_nasm(arena, project->nasm, project->toolchain_nasm, &unit.nasm, error)) {
             return false;
         }

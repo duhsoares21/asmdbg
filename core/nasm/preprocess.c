@@ -19,6 +19,7 @@
 #include "base/file.h"
 #include "base/map.h"
 #include "base/process.h"
+#include "nasm/overlay.h"
 #include "nasm/text.h"
 
 /* ------------------------------------------------------------------ markers */
@@ -293,6 +294,10 @@ void nasm_reconcile(Arena *arena, NasmPreprocessed *result) {
 /* ------------------------------------------------------------------ running nasm -E */
 
 static bool run_nasm_e(Arena *arena, const NasmUnit *unit, ProcessOutput *output, Error *error) {
+    NasmMaterialized source;
+    if (!nasm_overlay_materialize(arena, unit->overlay, unit->source, &source, error)) {
+        return false;
+    }
     Vec arguments;
     vec_init(&arguments, arena, sizeof(Str));
     *(Str *)vec_push(&arguments) = STR_LIT("-E");
@@ -300,16 +305,23 @@ static bool run_nasm_e(Arena *arena, const NasmUnit *unit, ProcessOutput *output
     for (size_t i = 0; i < flags.count; i++) {
         *(Str *)vec_push(&arguments) = *(Str *)vec_at(&flags, i);
     }
-    *(Str *)vec_push(&arguments) = unit->source;
+    for (size_t i = 0; i < source.extra_arguments.count; i++) {
+        *(Str *)vec_push(&arguments) = *(Str *)vec_at(&source.extra_arguments, i);
+    }
+    *(Str *)vec_push(&arguments) = source.source;
     ProcessCommand command = {
         .program = unit->nasm,
         .arguments = arguments.items,
         .argument_count = arguments.count,
         .working_directory = unit->cwd,
     };
-    if (!process_run(arena, &command, output, error)) {
+    bool has_run = process_run(arena, &command, output, error);
+    nasm_overlay_release(&source);
+    if (!has_run) {
         return false;
     }
+    output->standard_output = nasm_overlay_restore_paths(arena, &source, output->standard_output);
+    output->standard_error = nasm_overlay_restore_paths(arena, &source, output->standard_error);
     if (output->exit_code != 0) {
         error_set(error, "nasm -E falhou em %.*s:\n%.*s", STR_PRINT(unit->source),
                   STR_PRINT(nasm_trim(output->standard_error)));

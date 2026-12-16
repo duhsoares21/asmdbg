@@ -16,6 +16,7 @@
 #include "base/file.h"
 #include "nasm/eval.h"
 #include "nasm/expr.h"
+#include "nasm/overlay.h"
 #include "nasm/text.h"
 
 /* ------------------------------------------------------------------ paths */
@@ -618,7 +619,8 @@ static bool scan_file(Scanner *scanner, Str path, NasmMaybe parent_active, int d
     }
     remember_file(scanner, path);
     Str text;
-    if (!file_read_all(scanner->arena, path, &text, scanner->error)) {
+    if (!nasm_overlay_read(scanner->arena, scanner->unit->overlay, path, &text,
+                           scanner->error)) {
         return false;
     }
 

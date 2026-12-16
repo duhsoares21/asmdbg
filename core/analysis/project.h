@@ -78,6 +78,9 @@ typedef struct {
     Str build_type;             /* "Debug" or "Release" */
     ProjectTarget target;
     Str output;                 /* DOS: the program the build writes; empty: none */
+    /* Unsaved editor text to analyse instead of the files (set by the server for one
+       check); nullptr: none. */
+    const NasmOverlay *overlay;
 } Project;
 
 /* Reads the settings from a parsed asmdbg.toml (or the same tree from JSON), with relative

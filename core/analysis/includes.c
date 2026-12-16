@@ -7,14 +7,15 @@
 #include <stdlib.h>
 
 #include "base/file.h"
+#include "nasm/overlay.h"
 
 /* The lines of a file without comments and blanks. */
-static Vec logical_lines(Arena *arena, Str path) {
+static Vec logical_lines(Arena *arena, const NasmOverlay *overlay, Str path) {
     Vec lines;
     vec_init(&lines, arena, sizeof(Str));
     Str text;
     Error error;
-    if (!file_read_all(arena, path, &text, &error)) {
+    if (!nasm_overlay_read(arena, overlay, path, &text, &error)) {
         return lines;
     }
     size_t start = 0;
@@ -48,8 +49,8 @@ static bool starts_with_word(Arena *arena, Str line, const char *word) {
 }
 
 /* %ifndef X / %define X at the top and %endif at the bottom. */
-static bool is_guarded(Arena *arena, Str path) {
-    Vec lines = logical_lines(arena, path);
+static bool is_guarded(Arena *arena, const NasmOverlay *overlay, Str path) {
+    Vec lines = logical_lines(arena, overlay, path);
     if (lines.count < 3) {
         return false;
     }
@@ -188,7 +189,7 @@ void includes_check(const Program *program, FindingList *findings) {
                 vec_init(&include->contributions, arena, sizeof(Contribution));
             }
             *(NasmPosition *)vec_push(&include->sites) = directive->position;
-            if (before == 1 && !is_guarded(arena, target)) {
+            if (before == 1 && !is_guarded(arena, program->project->overlay, target)) {
                 Str guard = guard_name(arena, target);
                 Str name = file_name_of(target);
                 FindingLocation previous = program_location(program, first);

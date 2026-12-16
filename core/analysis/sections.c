@@ -9,6 +9,7 @@
 
 #include "base/file.h"
 #include "base/process.h"
+#include "nasm/overlay.h"
 
 constexpr uint32_t ASSEMBLY_TIMEOUT_MS = 120'000;
 
@@ -323,9 +324,17 @@ static Assembly assemble(Arena *arena, const NasmUnit *unit, const Vec *argument
     for (size_t a = 0; a < arguments->count; a++) {
         *(Str *)vec_push(&command) = *(Str *)vec_at(arguments, a);
     }
+    NasmMaterialized source;
+    Error error;
+    if (!nasm_overlay_materialize(arena, unit->overlay, unit->source, &source, &error)) {
+        return (Assembly){ TIMED_OUT, str_copy(arena, str_from_cstr(error.message)) };
+    }
+    for (size_t a = 0; a < source.extra_arguments.count; a++) {
+        *(Str *)vec_push(&command) = *(Str *)vec_at(&source.extra_arguments, a);
+    }
     *(Str *)vec_push(&command) = STR_LIT("-o");
     *(Str *)vec_push(&command) = object;
-    *(Str *)vec_push(&command) = unit->source;
+    *(Str *)vec_push(&command) = source.source;
     ProcessCommand run = {
         .program = unit->nasm,
         .arguments = command.items,
@@ -334,11 +343,13 @@ static Assembly assemble(Arena *arena, const NasmUnit *unit, const Vec *argument
         .timeout_ms = ASSEMBLY_TIMEOUT_MS,
     };
     ProcessOutput output;
-    Error error;
-    if (!process_run(arena, &run, &output, &error)) {
+    bool has_run = process_run(arena, &run, &output, &error);
+    nasm_overlay_release(&source);
+    if (!has_run) {
         return (Assembly){ TIMED_OUT, STR_LIT("tempo esgotado (120 s)") };
     }
-    return (Assembly){ (int64_t)(uint32_t)output.exit_code, output.standard_error };
+    return (Assembly){ (int64_t)(uint32_t)output.exit_code,
+                       nasm_overlay_restore_paths(arena, &source, output.standard_error) };
 }
 
 /* An abnormal exit: an exception code, not NASM's 1 for an error. */
