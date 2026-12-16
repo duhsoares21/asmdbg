@@ -520,20 +520,21 @@ def test_real_pages_tokens_match_htmlparser(tmp_path: Path):
         assert got == python_tokens(data.decode("utf-8"))
 
 
-@pytest.mark.parametrize("key", ["nasm", "c"])
+@pytest.mark.parametrize("key", ["nasm", "c", "sdl"])
 def test_importer_matches_python(key: str):
-    """The C importer builds the same pages as asmdbg/docs/nasm.py or cppref.py: blocks (the JSON
-    the viewer receives), keywords, anchor titles and the body text the search indexes."""
+    """The C importer builds the same pages as asmdbg/docs/nasm.py, cppref.py or sdlwiki.py:
+    blocks (the JSON the viewer receives), keywords, anchor titles and the body text the search
+    indexes."""
     import json
 
-    from asmdbg.docs import cppref, nasm
+    from asmdbg.docs import cppref, nasm, sdlwiki
     from asmdbg.docs.model import blocks_text
 
     source = sources.SOURCES[key]
     found = _real_archive(source)
     if found is None:
         pytest.skip(f"{key} not downloaded (asmdbg docs build)")
-    convert = nasm.convert_zip if key == "nasm" else cppref.convert_archive
+    convert = {"nasm": nasm.convert_zip, "c": cppref.convert_archive, "sdl": sdlwiki.convert_archive}[key]
     expected = [json.dumps({"page": p.to_json(), "keywords": p.keywords, "anchors": p.anchors,
                             "body": blocks_text(p.blocks)}, ensure_ascii=False)
                 for p in convert(found, source.version)]
@@ -541,3 +542,176 @@ def test_importer_matches_python(key: str):
     assert len(got) == len(expected)
     for want, line in zip(expected, got):
         assert line == want, json.loads(want)["page"]["id"]
+
+
+# ------------------------------------------------------------------ C7d: call examples, SDL wiki
+
+
+def python_calls(prototype, db) -> dict:
+    from asmdbg.docs import callgen
+
+    def call(generate):
+        try:
+            return generate(prototype, db)
+        except callgen.GenError as error:
+            return {"error": str(error)}
+
+    item = {"name": prototype.name, "return": prototype.ret,
+            "parameters": [[p.text, p.name] for p in prototype.params],
+            "variadic": prototype.variadic, "inline": prototype.inline, "c": callgen.c_call(prototype)}
+    item["sysv"] = call(callgen.nasm_sysv)
+    item["win64"] = call(callgen.nasm_win64)
+    return item
+
+
+def test_sdl_calls_match_python():
+    """Prototype, C call and both NASM calls (System V and Microsoft x64) of every SDL function
+    page, generated from the same types as callgen.py (the importer only uses System V; the
+    Win32 pages of C7e use x64)."""
+    import json
+    import re
+
+    from asmdbg.docs import callgen, sdlwiki
+
+    found = _real_archive(sources.SOURCES["sdl"])
+    if found is None:
+        pytest.skip("sdl not downloaded (asmdbg docs build)")
+    files = sdlwiki.read_archive(found)
+    db = callgen.TypeDB(sdlwiki.EXTERNAL_TYPES)
+    meta = {}
+    for key, text in files.items():
+        foot = re.search(r"\n----+\n(.*)\s*$", text, re.S)
+        kind = sdlwiki._kind(re.findall(r"\[(Category\w+)\]", foot.group(1)) if foot else [])
+        meta[key] = (kind, sdlwiki._syntax(text))
+        if meta[key][1] and kind != "function":
+            db.add_code(meta[key][1])
+    expected = []
+    for (_folder, name), _text in sorted(files.items()):
+        kind, syntax = meta[(_folder, name)]
+        prototype = callgen.parse_proto(syntax) if kind == "function" and syntax else None
+        if prototype is not None:
+            expected.append(json.dumps({**python_calls(prototype, db), "page": name}, ensure_ascii=False))
+    got = output_lines(docs_tool("calls", str(found)))
+    assert len(got) == len(expected)
+    for want, line in zip(expected, got):
+        assert line == want, json.loads(want)["name"]
+
+
+CALL_TYPES = [
+    """typedef struct Point { int x, y; } Point;
+    typedef struct { float x; float y; } FPoint;
+    typedef struct { double a; int b; } Mixed;
+    typedef struct { char tag; double value; } Tagged;
+    typedef struct { int a[5]; } Big;
+    typedef struct { Uint8 r, g, b, a; } Color;
+    typedef struct { short s; } Small2;
+    typedef struct { char c[3]; } Odd3;
+    typedef union { int i; float f; } IntOrFloat;""",
+    """/* nested records, bit-fields, enums */
+    typedef struct Outer {
+        struct { int a; int b; } inner;   // anonymous struct
+        union { float f; int i; } u;
+        unsigned flags : 3, more : 0x2;
+        char name[0x10];
+    } Outer, *OuterPtr;
+    typedef enum { A_ONE = 1, A_TWO } Choice;
+    typedef enum Other { O_X } Other;
+    typedef void (SDLCALL *Callback)(void *userdata, int value);
+    typedef Uint32 WindowID;
+    typedef int Matrix[4];
+    typedef struct Opaque Opaque;
+    struct Named { long long q; float f; };
+    #define FOO 1
+    #define LONG_MACRO(x) \\
+        typedef int NotRead;
+    typedef unsigned long int ULI;
+    typedef signed short SS;
+    typedef WindowID AliasOfAlias;
+    typedef struct Point Point;""",
+]
+
+CALL_PROTOTYPES = [
+    "extern SDL_DECLSPEC Point SDLCALL make_point(int x, int y);",
+    "FPoint fpoint(FPoint a, FPoint b);",
+    "Mixed mixed(Mixed m, Tagged t);",
+    "Big big(Big b, int n);",
+    "void many(int a, int b, int c, int d, int e, int f, int g, short h, double i, float j);",
+    "void floats(float a, double b, float c, double d, float e, double f, float g, double h, float i, double j);",
+    "int printf_like(const char *fmt, ...);",
+    "double vfloat(double a, int b, ...);",
+    "Color color(Color c, Small2 s, Odd3 o, IntOrFloat u);",
+    "Outer outer(Outer o, struct Named n, OuterPtr p);",
+    "Choice pick(Choice c, enum Other e, WindowID id, ULI big, SS small, AliasOfAlias again);",
+    "void callback(Callback cb, void (*inline_cb)(int), const char names[], int grid[2][3]);",
+    "Opaque *opaque(Opaque *o, Opaque value);",
+    "SDL_FORCE_INLINE int inline_fn(int a) { return a; }",
+    "int reserved_names(int mov, int result, int rax, int section, int Result_);",
+    "unsigned char uc(unsigned short us, signed char sc, bool b, long long ll, unsigned u, long int li);",
+    "void SDL_ACQUIRE(lock) locked(SDL_Mutex *mutex, Matrix m) SDL_ALLOC_SIZE(1);",
+    "int noname(int, const char *, unsigned);",
+    "#define X 1\nint after_define(int a); /* comment */ // trailing",
+    "not a prototype",
+    "int five_structs(Mixed a, Mixed b, Mixed c, Mixed d);",
+    "Tagged tagged(int a, int b, int c, int d, int e, Tagged t);",
+    "void six_then_struct(int a, int b, int c, int d, int e, int f, Point p, Color c2);",
+    "Big hidden_and_many(int a, int b, int c, int d, Big e, float f, Color g, Odd3 h);",
+    "static inline void *SDL_memcpy4(void *dst, const void *src, size_t dwords)",
+    "const char * SDLCALL SDL_GetError(void);",
+    "int SDL_vsnprintf(char *text, size_t maxlen, const char *fmt, va_list ap) SDL_PRINTF_VARARG_FUNCV(3);",
+]
+
+
+def test_calls_match_python_on_edge_cases(tmp_path: Path):
+    """Declaration shapes the real pages barely use: nested and anonymous records, bit-fields,
+    arrays, function pointers, integer spellings, struct classes for both ABIs, stack arguments,
+    variadic calls, names NASM reserves, attribute macros and text that is not a prototype."""
+    import json
+
+    from asmdbg.docs import callgen
+
+    db = callgen.TypeDB()
+    for code in CALL_TYPES:
+        db.add_code(code)
+    expected = []
+    for code in CALL_PROTOTYPES:
+        prototype = callgen.parse_proto(code)
+        expected.append(json.dumps(python_calls(prototype, db) if prototype else {"parsed": False},
+                                   ensure_ascii=False))
+    path = tmp_path / "calls.json"
+    path.write_text(json.dumps({"types": CALL_TYPES, "prototypes": CALL_PROTOTYPES}), encoding="utf-8")
+    got = output_lines(docs_tool("calls-from", str(path)))
+    assert got == expected
+
+
+MARKDOWN_CASES = {
+    "inline": "a `code` b ``x ` y`` c `unclosed and ``` run\n"
+              "[link `]` text](http://x) and [a](b \"title\") [x] (y) [](z) [no close\n"
+              "**bold *it* x** __b__ _i_ snake_case_name *a*b* <https://x.y> <http://> \n"
+              "x <br> y <br/> z<br />w line\\*esc\\x a*b*c *not *x* end * lone\n"
+              "[nested **bold [in](inner)**](outer) [`a`b`c`](d) [a`b](c)`]",
+    "headings": "# Title\n## C#\n### Three ###\n#### Four ####x\n###### Six *note* [l](t)\n"
+                "####### seven\n#nospace\n# \u00e9t\u00e9 *x* (y) [z]\n## \u0628\u0627\u0644\u0644\u063a\u0629 SDL3",
+    "code": "```c\nint x;   \n\n```\ntext\n~~~\nplain\n~~~\n```\n   \n```\n``` cpp\nfoo\n```\n"
+            "```sh\n$ ls\n```\n````\n```\nnested\n````\n```\nnever closed",
+    "tables": "| a | b |\n|---|:--:|\n| `x|y` | z \\| w |\n|  |  |\n\n| no | header |\n| row | two |\n\n"
+              "|  |  |\n|--|--|\n| only | body |\n\n|x|\n|-|\n|y|",
+    "lists": "- one\n- two\n  continued\n  - nested\n  - nested two\n\n  after blank\n- three\n1. num\n"
+             "2) paren\n\n10. ten\n\ntext after\n\n* star\n+ plus\n\n- a\n\n- b\n\n   - deep\nend",
+    "quotes": "> quoted\n> more\n>\n> # head\n\n>   \n\n> - item\nnot quote\n---\n***\n___\n--\npara\nline two",
+    "mixed": "para *one*\n- list right after\n| table | right |\n> quote right\n# heading right\n```\ncode\n```",
+}
+
+
+@pytest.mark.parametrize("name", list(MARKDOWN_CASES))
+def test_markdown_matches_python(tmp_path: Path, name: str):
+    """The Markdown reader against sdlwiki._Md on inputs made for the edges of its regular
+    expressions and line rules (links kept as written)."""
+    import json
+
+    from asmdbg.docs import sdlwiki
+
+    text = MARKDOWN_CASES[name]
+    path = tmp_path / "page.md"
+    path.write_bytes(text.encode("utf-8"))
+    expected = sdlwiki._Md(lambda href: href).blocks(text.split("\n"))
+    assert json.loads(docs_tool("markdown", str(path))) == expected

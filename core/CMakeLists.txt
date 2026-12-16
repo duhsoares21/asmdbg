@@ -135,8 +135,10 @@ add_library(asmdbg_docs STATIC
     docs/html_blocks.c
     docs/index.c
     docs/inflate.c
+    docs/markdown.c
     docs/mediawiki.c
     docs/nasm_manual.c
+    docs/sdl_wiki.c
     docs/source_page.c
     docs/sources.c
     docs/text.c

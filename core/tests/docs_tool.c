@@ -21,8 +21,17 @@
  *                                             [KIND, TEXT, [[NAME, VALUE]...]], KIND one of
  *                                             "start", "end", "empty", "text"
  *     docs_tool blocks FILE                   the blocks of FILE (docs_html_blocks, no hooks), JSON
- *     docs_tool import nasm|c ARCHIVE VERSION one JSON line per page: {"page", "keywords",
+ *     docs_tool import nasm|c|sdl ARCHIVE VERSION
+ *                                             one JSON line per page: {"page", "keywords",
  *                                             "anchors", "body"}
+ *     docs_tool calls ARCHIVE                 for every function page of the SDL wiki, one JSON
+ *                                             line: {"page", "name", "return", "parameters",
+ *                                             "variadic", "inline", "c", "sysv", "win64"}; a
+ *                                             call that cannot be generated is {"error"}
+ *     docs_tool calls-from FILE               the same for {"types": [CODE...], "prototypes":
+ *                                             [CODE...]} (no page; {"parsed": false} when a
+ *                                             prototype is not one)
+ *     docs_tool markdown FILE                 the blocks of a Markdown FILE, JSON
  *
  * Failures print "error: MESSAGE" on standard output, so the test can compare them too.
  */
@@ -34,13 +43,16 @@
 #include "base/file.h"
 #include "base/json.h"
 #include "base/sha256.h"
+#include "docs/call_example.h"
 #include "docs/cppreference.h"
 #include "docs/fetch.h"
 #include "docs/html.h"
 #include "docs/html_blocks.h"
 #include "docs/index.h"
 #include "docs/inflate.h"
+#include "docs/markdown.h"
 #include "docs/nasm_manual.h"
+#include "docs/sdl_wiki.h"
 #include "docs/source_page.h"
 #include "docs/sources.h"
 #include "docs/zip.h"
@@ -294,9 +306,14 @@ static int print_blocks(Arena *arena, Str path) {
 static int import_pages(Arena *arena, const char *source, Str path, Str version) {
     Vec pages;
     Error error;
-    bool ok = strcmp(source, "nasm") == 0
-                  ? docs_nasm_manual_import(arena, path, version, &pages, &error)
-                  : docs_cppreference_import(arena, path, version, &pages, &error);
+    bool ok;
+    if (strcmp(source, "nasm") == 0) {
+        ok = docs_nasm_manual_import(arena, path, version, &pages, &error);
+    } else if (strcmp(source, "c") == 0) {
+        ok = docs_cppreference_import(arena, path, version, &pages, &error);
+    } else {
+        ok = docs_sdl_wiki_import(arena, path, version, &pages, &error);
+    }
     if (!ok) {
         return fail(&error);
     }
@@ -319,6 +336,135 @@ static int import_pages(Arena *arena, const char *source, Str path, Str version)
         value_object_set(item, STR_LIT("body"), value_new_string(arena, body));
         print_value(arena, item);
     }
+    return 0;
+}
+
+static int compare_strs(Str x, Str y) {
+    size_t common = x.length < y.length ? x.length : y.length;
+    int order = common > 0 ? memcmp(x.data, y.data, common) : 0;
+    return order != 0 ? order : (x.length > y.length) - (x.length < y.length);
+}
+
+/* Folder, then name: the importer's page order. */
+static int compare_files(const void *a, const void *b) {
+    const DocsSdlWikiFile *x = *(const DocsSdlWikiFile *const *)a;
+    const DocsSdlWikiFile *y = *(const DocsSdlWikiFile *const *)b;
+    int order = compare_strs(x->folder, y->folder);
+    return order != 0 ? order : compare_strs(x->name, y->name);
+}
+
+static Value *call_value(Arena *arena, bool generated, Str text, Str reason) {
+    if (generated) {
+        return value_new_string(arena, text);
+    }
+    Value *failure = value_new_object(arena);
+    value_object_set(failure, STR_LIT("error"), value_new_string(arena, reason));
+    return failure;
+}
+
+/* The prototype and its generated calls as one JSON value. */
+static Value *calls_value(Arena *arena, const DocsPrototype *prototype, DocsTypes *types) {
+    Value *item = value_new_object(arena);
+    value_object_set(item, STR_LIT("name"), value_new_string(arena, prototype->name));
+    value_object_set(item, STR_LIT("return"), value_new_string(arena, prototype->return_type));
+    Value *parameters = value_new_array(arena);
+    for (size_t k = 0; k < prototype->parameters.count; k++) {
+        const DocsParameter *parameter = vec_at(&prototype->parameters, k);
+        Value *pair = value_new_array(arena);
+        value_array_push(pair, value_new_string(arena, parameter->type));
+        value_array_push(pair, value_new_string(arena, parameter->name));
+        value_array_push(parameters, pair);
+    }
+    value_object_set(item, STR_LIT("parameters"), parameters);
+    value_object_set(item, STR_LIT("variadic"), value_new_bool(arena, prototype->is_variadic));
+    value_object_set(item, STR_LIT("inline"), value_new_bool(arena, prototype->is_inline));
+    Str c_call = docs_call_example_c(arena, prototype);
+    value_object_set(item, STR_LIT("c"), value_new_string(arena, c_call));
+    Str text;
+    Str reason;
+    bool generated = docs_call_example_sysv(arena, prototype, types, &text, &reason);
+    value_object_set(item, STR_LIT("sysv"), call_value(arena, generated, text, reason));
+    generated = docs_call_example_win64(arena, prototype, types, &text, &reason);
+    value_object_set(item, STR_LIT("win64"), call_value(arena, generated, text, reason));
+    return item;
+}
+
+/* Every SDL function page's prototype and generated calls, in page order. */
+static int sdl_calls(Arena *arena, Str path) {
+    Vec files;
+    Error error;
+    if (!docs_sdl_wiki_read(arena, path, &files, &error)) {
+        return fail(&error);
+    }
+    DocsTypes types;
+    docs_sdl_wiki_types(&types, arena, &files);
+    Vec order;
+    vec_init(&order, arena, sizeof(DocsSdlWikiFile *));
+    for (size_t i = 0; i < files.count; i++) {
+        *(DocsSdlWikiFile **)vec_push(&order) = vec_at(&files, i);
+    }
+    qsort(order.items, order.count, sizeof(DocsSdlWikiFile *), compare_files);
+    for (size_t i = 0; i < order.count; i++) {
+        const DocsSdlWikiFile *file = *(DocsSdlWikiFile **)vec_at(&order, i);
+        DocsPrototype prototype;
+        if (!file->has_syntax || !str_equal(file->kind, STR_LIT("function"))
+            || !docs_prototype_parse(arena, file->syntax, &prototype)) {
+            continue;
+        }
+        Value *item = calls_value(arena, &prototype, &types);
+        value_object_set(item, STR_LIT("page"), value_new_string(arena, file->name));
+        print_value(arena, item);
+    }
+    return 0;
+}
+
+/* FILE is JSON {"types": [CODE...], "prototypes": [CODE...]}: the declarations are read in
+   order, then each prototype is printed as by sdl_calls, or {"parsed": false}. */
+static int calls_from(Arena *arena, Str path) {
+    Str json;
+    Value *input;
+    Error error;
+    if (!file_read_all(arena, path, &json, &error) || !json_parse(arena, json, &input, &error)) {
+        return fail(&error);
+    }
+    DocsTypes types;
+    docs_types_init(&types, arena, nullptr, 0);
+    const Value *declarations = value_object_get(input, STR_LIT("types"));
+    for (size_t i = 0; i < declarations->items.count; i++) {
+        docs_types_add_code(&types, value_array_at(declarations, i)->string);
+    }
+    const Value *prototypes = value_object_get(input, STR_LIT("prototypes"));
+    for (size_t i = 0; i < prototypes->items.count; i++) {
+        DocsPrototype prototype;
+        if (!docs_prototype_parse(arena, value_array_at(prototypes, i)->string, &prototype)) {
+            Value *item = value_new_object(arena);
+            value_object_set(item, STR_LIT("parsed"), value_new_bool(arena, false));
+            print_value(arena, item);
+            continue;
+        }
+        print_value(arena, calls_value(arena, &prototype, &types));
+    }
+    return 0;
+}
+
+/* The Markdown blocks of FILE, links kept as written. */
+static int markdown_blocks(Arena *arena, Str path) {
+    Str text;
+    Error error;
+    if (!file_read_all(arena, path, &text, &error)) {
+        return fail(&error);
+    }
+    Vec lines;
+    vec_init(&lines, arena, sizeof(Str));
+    size_t start = 0;
+    for (size_t i = 0; i <= text.length; i++) {
+        if (i == text.length || text.data[i] == '\n') {
+            *(Str *)vec_push(&lines) = str_slice(text, start, i);
+            start = i + 1;
+        }
+    }
+    Vec blocks = docs_markdown_blocks(arena, &lines, nullptr);
+    print_value(arena, docs_blocks_json(arena, &blocks));
     return 0;
 }
 
@@ -351,8 +497,15 @@ int main(int argc, char **argv) {
     } else if (argc == 3 && strcmp(argv[1], "blocks") == 0) {
         status = print_blocks(&arena, str_from_cstr(argv[2]));
     } else if (argc == 5 && strcmp(argv[1], "import") == 0
-               && (strcmp(argv[2], "nasm") == 0 || strcmp(argv[2], "c") == 0)) {
+               && (strcmp(argv[2], "nasm") == 0 || strcmp(argv[2], "c") == 0
+                   || strcmp(argv[2], "sdl") == 0)) {
         status = import_pages(&arena, argv[2], str_from_cstr(argv[3]), str_from_cstr(argv[4]));
+    } else if (argc == 3 && strcmp(argv[1], "calls") == 0) {
+        status = sdl_calls(&arena, str_from_cstr(argv[2]));
+    } else if (argc == 3 && strcmp(argv[1], "calls-from") == 0) {
+        status = calls_from(&arena, str_from_cstr(argv[2]));
+    } else if (argc == 3 && strcmp(argv[1], "markdown") == 0) {
+        status = markdown_blocks(&arena, str_from_cstr(argv[2]));
     } else {
         fprintf(stderr, "usage: see the comment at the top of docs_tool.c\n");
     }
