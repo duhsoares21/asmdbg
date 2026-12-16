@@ -128,6 +128,19 @@ def test_unreadable_pointer(programs):
             "liberado ou fora do bloco)") in lines(result)
 
 
+def test_project_compiled_with_forward_slashes(programs, tmp_path):
+    """CMake passes C:/x/main.c to gcc, so gdb names the file with '/': still the project's C."""
+    root = tmp_path / "proj"
+    root.mkdir()
+    (root / "c.c").write_text(PROGRAM)
+    (root / "asmdbg.toml").write_text('sources = []\nc_sources = ["c.c"]\n')
+    env = dict(os.environ, PATH=str(GCC.parent) + os.pathsep + os.environ.get("PATH", ""))
+    subprocess.run([str(GCC), "-g", "-O0", "-DMODE=0", "-o", (root / "c.exe").as_posix(),
+                    (root / "c.c").as_posix()], check=True, env=env)
+    text = lines(explain(root / "c.exe", root / "asmdbg.toml"))
+    assert any(line.startswith("linha do C: c.c:15: ") for line in text), text
+
+
 _spec = importlib.util.spec_from_file_location("crashdemo_build", DEMO / "build.py")
 crashdemo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(crashdemo)  # type: ignore[union-attr]

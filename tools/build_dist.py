@@ -23,7 +23,7 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 # o que o build do nucleo em C poe no pacote: nome no build -> nome instalado
 CORE_FILES = {"asmdbg.exe": "asmdbg.exe", "asmdbg-console-host.exe": "asmdbg-console-host.exe",
               "asmdbg-uninstall.exe": "uninstall.exe"}

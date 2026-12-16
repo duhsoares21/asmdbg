@@ -3,7 +3,7 @@
 # The executable is asmdbg.exe (asmdbg-core.exe until phase C8c retired the Python version).
 # The version is the asmdbg release: the server says hello with it and the UI shows it.
 cmake_minimum_required(VERSION 3.28)
-project(asmdbg_core VERSION 0.5.0 LANGUAGES C)
+project(asmdbg_core VERSION 0.6.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_STANDARD_REQUIRED ON)

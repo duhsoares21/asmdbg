@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.86 (2026-12-16)
+Versão do documento: 1.87 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -450,7 +450,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Concluída e aprovada (2026-12-16) |
 | C10a | C com o mesmo valor do asm, parte 1: achados do gcc (`-Wall -Wextra -fanalyzer`) e lista de funções do C | Concluída e aprovada (2026-12-16) |
 | C10b | C, parte 2: painel de variáveis locais e argumentos no depurador e memória com os tipos do C (ambos pelas variáveis do gdb) | Concluída e aprovada (2026-12-16) |
-| C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Concluída (2026-12-16) |
+| C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Concluída e aprovada (2026-12-16) |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
@@ -560,7 +560,7 @@ oráculo dos testes diferenciais.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.5.0.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.6.0.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -3126,3 +3126,23 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   7. testes: `tests/test_core_c_navigate.py`, `tests/test_core_c_crash.py`, `C_EXPLANATION_LINE` em
      `tests/test_core_server.py`.
 - Próximo passo: o usuário lê e aprova a C10c; depois o instalador do fim da C10 e as FX.
+
+### Sessão C10c (cont.) — 2026-12-16 (documento 1.87) — release 0.6.0
+
+- O usuário aprovou a C10c e pediu o instalador do fim da C10 e um projeto para testar.
+- Release 0.6.0 (C10a–C10c): versão em pyproject, `asmdbg/__init__`, `core/CMakeLists.txt`,
+  `test_core_base` (hello), GUIA, `tools/build_dist.py`, csproj da UI e do instalador, `Installer.cs`,
+  Dúvida 0. `dist/asmdbg-setup-0.6.0.exe` (100 MB) gerado; conferido no pacote: `asmdbg --version` =
+  0.6.0, textos novos da explicação no `asmdbg.exe`, `AsmdbgUI.dll` com `CaretColumn`.
+- Projeto de teste gerado com `asmdbg new teste-c10 --main c` em `C:/Users/edusc/Documents/ASM/teste-c10`
+  e preenchido à mão: `src/jogo.h` (struct, `#define`, enum, `extern int pontos`, protótipos de C e de
+  asm), `src/lista.c` (outro `static dobro`, laço com local), `src/main.c` (navegação + seis crashes
+  escolhidos pelo argumento 1–6), `src/teste-c10.asm` (`asm_pontos` lê a global do C). Compila e roda
+  (`pontos = 28`); o `check` dá os dois avisos esperados do gcc (CC001 recursão infinita, CC002 NULL no
+  strlen). Num rascunho copiado e recompilado, os seis crashes dão a explicação certa pelo servidor.
+- Achado no caminho: um executável copiado com a pasta continua com os caminhos de depuração da pasta
+  original; aí o frame não é "do projeto" e as linhas do C não aparecem (correto). Novo teste
+  `test_project_compiled_with_forward_slashes` (gcc com caminhos `C:/...`, como o CMake passa) prova
+  que barras normais não atrapalham.
+- Pendências: o usuário instala o 0.6.0 (fechar o asmdbg antes) e testa na UI; os `dist/` antigos podem
+  ser apagados.
