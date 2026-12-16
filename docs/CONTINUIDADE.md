@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.74 (2026-12-15)
+Versão do documento: 1.75 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -439,8 +439,10 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C4 | Análise estática: Program/CFG, pilha, valores/ABI, liveness, fluxo, memória, recursos, higiene, seções, DOS; catálogo e relatórios (texto/JSON/SARIF); corpus idêntico | Concluída e aprovada (2026-12-15) |
 | C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Concluída e aprovada (2026-12-15) |
 | C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Concluída e aprovada (2026-12-15) |
-| C7a | Documentação offline, parte 1: fontes fixas, download (WinHTTP + BCrypt), zip (inflate próprio), decisão do índice | Concluída (2026-12-15), aguardando leitura |
-| C7b | Documentação offline, parte 2: importadores, gerador de exemplos, índice de busca próprio, comandos `docs_*` no servidor C | Planejada |
+| C7a | Documentação offline, parte 1: fontes fixas, download (WinHTTP + BCrypt), zip (inflate próprio), decisão do índice | Concluída e aprovada (2026-12-16) |
+| C7b | Documentação offline, parte 2: índice de busca próprio (`docs.index`, tokenizador unicode61, bm25 e trecho do FTS5) e comandos `docs_*` no servidor C | Concluída (2026-12-16), aguardando leitura |
+| C7c | Documentação offline, parte 3: modelo de página + conversor de HTML (entidades), importadores NASM e cppreference | Planejada |
+| C7d | Documentação offline, parte 4: importadores SDL wiki, Win32 e DOS, gerador de exemplos NASM (`callgen`), `asmdbg-core docs build` gravando o `docs.index` | Planejada |
 | C8 | Toolchain, novo projeto, `rcwrap` nativo nos CMakeLists gerados, instalador sem Python embutido; retirar o Python | Planejada |
 | C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Planejada (após C8) |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
@@ -2505,3 +2507,42 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   5. `main.c` (`docs fetch`);
   6. testes: `test_docs_inflate.c`, `test_docs_zip.c`, `docs_tool.c` e `tests/test_core_docs.py`.
 - Próximo passo: o usuário lê e aprova a C7a; depois a C7b.
+
+### Sessão C7b — 2026-12-16 (documento 1.75)
+
+- O usuário aprovou a C7a e pediu a C7b. Com a C7b inteira grande demais para uma sessão (o Python dela tem
+  ~3.700 linhas) e o contexto crescendo, ela foi dividida (pergunta sem resposta, depois pedido do usuário de
+  fases menores): **C7b = índice + busca + comandos**, C7c = modelo/HTML + importadores NASM e cppreference,
+  C7d = importadores SDL/Win32/DOS + gerador de exemplos + build em C.
+- Núcleo C, `core/docs/`:
+  - `unicode61` (o tokenizador do FTS5 com `remove_diacritics 2`: separadores, minúsculas, acentos; acento
+    combinante continua a palavra mas não começa uma). As tabelas são dado, não código: `unicode61.txt`, gerado
+    por `tools/gen_unicode61.py` perguntando ao próprio SQLite caractere por caractere (`#embed`).
+  - `fulltext` (índice invertido em memória: por palavra, as posições por linha/coluna; frase = palavras em
+    posições seguidas; a última palavra da busca também casa como prefixo; bm25 e `snippet` portados passo a
+    passo do `fts5_aux.c`). Detalhe reproduzido: o `bm25(fts, 10.0, 8.0, 1.0)` do Python dava o 10.0 à coluna
+    `id` (não indexada), então título pesa 8, palavras-chave 1 e corpo 1.
+  - `index` (lê o `docs.index` inteiro; termos exatos, depois prefixo como o LIKE do SQLite, depois texto
+    livre; filtro de biblioteca `c,sdl3*`; página, bibliotecas). O formato está no topo de `index.h`.
+- Servidor: `server/documentation` (`docs_status/search/page/lookup` e as linhas do catálogo do autocompletar,
+  sem ponte). O índice carrega no primeiro pedido e recarrega quando o `docs.index` muda (botão Instalar).
+  Quem só tem o `docs.sqlite` antigo: o servidor pede à ponte `docs_convert` uma vez.
+- Python: `index.write` grava também o `docs.index` (`export_plain`, a partir do próprio SQLite); comando
+  `docs_convert` no servidor Python. O `asmdbg docs build` da UI continua Python até a C7d.
+- Verificado: `tests/test_core_docs.py` (+2: índice de amostra com acentos, frases, prefixos, filtros e
+  limites, ~350 pedidos; e o índice instalado real, ~300 pedidos) e `test_core_server.py::test_docs_commands`
+  (conversão pela ponte + respostas iguais às do Python, menos o `path`). À mão: 7 rodadas de ~670 pedidos
+  aleatórios no índice real (6.966 páginas), 0 diferenças. Carga do índice real + 669 pedidos: ~1,1 s no
+  Release. ctest 33/33, release sem avisos, `test_core_server.py`/`test_core_base.py`/`test_docs.py` verdes.
+- Diferenças deliberadas: `docs_status.path` aponta o `docs.index`; consulta é minúscula só em ASCII (os
+  termos são todos ASCII); caracteres de uso privado e acentos soltos na busca seguem a tabela do SQLite, não
+  o `\w` do Python (não ocorrem na documentação).
+- Roteiro de leitura da C7b:
+  1. `docs/unicode61.txt` (cabeçalho) → `docs/unicode61.h` → `.c` (`take_char`, `docs_tokenizer_next`);
+  2. `docs/fulltext.h` (o que o FTS5 fazia) → `.c`: construção (`docs_fulltext_build`), consulta
+     (`query_words`, `find_phrase`, `collect_hits`, `bm25`), trecho (`best_start`, `highlight_word`);
+  3. `docs/index.h` (formato do arquivo) → `.c` (`docs_index_load`, `term_groups`, `docs_index_search`);
+  4. `server/documentation.c` e as trocas em `serve.c`/`workspace.c` (`completion_environment`);
+  5. Python: `export_plain` em `asmdbg/docs/index.py`, `cmd_docs_convert`; `tools/gen_unicode61.py`;
+  6. testes: `docs_tool query`, `tests/test_core_docs.py` (parte C7b), `test_docs_commands`.
+- Próximo passo: o usuário lê e aprova a C7b; depois a C7c.
