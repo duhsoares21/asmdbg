@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.84 (2026-12-16)
+Versão do documento: 1.85 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -449,7 +449,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C8c | Retirar o Python: fim da ponte (`docs_convert` incluso), executável com o nome final, instalador sem Python embutido, decisão sobre o pytest; desinstalador novo (pedido do usuário) | Concluída e aprovada (2026-12-16) |
 | C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Concluída e aprovada (2026-12-16) |
 | C10a | C com o mesmo valor do asm, parte 1: achados do gcc (`-Wall -Wextra -fanalyzer`) e lista de funções do C | Concluída e aprovada (2026-12-16) |
-| C10b | C, parte 2: painel de variáveis locais e argumentos no depurador e memória com os tipos do C (ambos pelas variáveis do gdb) | Concluída (2026-12-16), aguardando leitura |
+| C10b | C, parte 2: painel de variáveis locais e argumentos no depurador e memória com os tipos do C (ambos pelas variáveis do gdb) | Concluída e aprovada (2026-12-16) |
 | C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Planejada |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
 
@@ -3054,3 +3054,4 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
      `ReadMemory`;
   5. testes: `tests/test_core_variables.py` e `ui/AsmdbgUI.Tests/VariablesTests.cs`.
 - Próximo passo: o usuário lê e aprova a C10b; depois a C10c (explicação de crash em C, definição/usos em C).
+- Aprovação (documento 1.85): o usuário aprovou a C10b; a C10c começa numa sessão nova.
