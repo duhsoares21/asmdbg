@@ -11,13 +11,7 @@
 
 #include "base/file.h"
 #include "base/glob.h"
-
-/* The NASM 3.02 reserved words (appendix F of its manual), one a line; the instructions and
-   directives offered at the start of a line come from it. TODO(C8): the same list lives in
-   asmdbg/docs for the Python version until it is retired. */
-static const char NASM_RESERVED[] = {
-#embed "nasm_reserved.txt"
-};
+#include "nasm/reserved.h"
 
 static const char *const SIZE_WORDS[] = { "byte",  "word",  "dword", "qword", "tword",
                                           "oword", "yword", "zword", "rel",   "abs" };
@@ -166,12 +160,12 @@ static int compare_strs(const void *a, const void *b) {
     return order != 0 ? order : (x.length > y.length) - (x.length < y.length);
 }
 
-/* The instructions of the reserved word list: lower-case words that are not registers,
+/* The instructions of NASM's reserved word list (nasm/reserved.h): lower-case words that are not registers,
    sizes, directives or prefixes; sorted, each once. */
 static Vec instruction_words(Arena *arena, const Vec *registers) {
     Vec words;
     vec_init(&words, arena, sizeof(Str));
-    Str list = { NASM_RESERVED, sizeof NASM_RESERVED };
+    Str list = nasm_reserved_list();
     size_t start = 0;
     while (start < list.length) {
         size_t end = start;

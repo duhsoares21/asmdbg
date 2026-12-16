@@ -135,7 +135,7 @@ def compare(requests: list[dict], mask: bool = False, timeout: float = 120, prep
 
 
 def test_nasm_word_list_is_the_python_one():
-    assert (REPO / "core" / "server" / "nasm_reserved.txt").read_bytes() == \
+    assert (REPO / "core" / "nasm" / "reserved.txt").read_bytes() == \
         (REPO / "asmdbg" / "docs" / "nasm_reserved.txt").read_bytes()
 
 

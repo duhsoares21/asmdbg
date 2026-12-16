@@ -50,6 +50,7 @@ add_library(asmdbg_nasm STATIC
     nasm/parser.c
     nasm/preprocess.c
     nasm/registers.c
+    nasm/reserved.c
     nasm/srcmap.c
     nasm/symbols.c
     nasm/text.c
