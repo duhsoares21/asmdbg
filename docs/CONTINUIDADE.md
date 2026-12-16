@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.80 (2026-12-16)
+Versão do documento: 1.81 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -445,8 +445,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C7d | Documentação offline, parte 4: gerador de exemplos de chamada (`callgen`: protótipos, tipos, System V e x64) e importador do SDL wiki (markdown) | Concluída e aprovada (2026-12-16) |
 | C7e | Documentação offline, parte 5: importadores Win32 e DOS, `asmdbg-core docs build` gravando o `docs.index` (JSON compacto) | Concluída e aprovada (2026-12-16) |
 | C8a | Toolchain: pacotes fixos (download + zip), conjunto de ferramentas, configure/build CMake, `rcwrap` nativo, build DOS; `asmdbg-core tools` e `tools_status` no servidor C | Concluída e aprovada (2026-12-16) |
-| C8b | Novo projeto em C (`asmdbg-core new` e `new_project` no servidor), já preparado para o modo "só C" da C9 | Concluída (2026-12-16), aguardando leitura |
-| C8c | Retirar o Python: fim da ponte (`docs_convert` incluso), executável com o nome final, instalador sem Python embutido, decisão sobre o pytest | Planejada |
+| C8b | Novo projeto em C (`asmdbg-core new` e `new_project` no servidor), já preparado para o modo "só C" da C9 | Concluída e aprovada (2026-12-16) |
+| C8c | Retirar o Python: fim da ponte (`docs_convert` incluso), executável com o nome final, instalador sem Python embutido, decisão sobre o pytest; desinstalador novo (pedido do usuário) | Concluída (2026-12-16), aguardando leitura |
 | C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Planejada (após C8c) |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
 
@@ -512,8 +512,9 @@ a causa e usar como validação):
    FX1/FX3 (gravações de execuções com e sem o erro, comparação de fluxos) e avaliar uma regra ou cenário que
    preveja esse tipo de falha (ex.: depende de uma ação anterior, mas nem sempre).
 
-Decisões ainda abertas: ordem C2/C3 pode trocar se o usuário preferir começar pela análise; formato do
-manter ou não o pytest depois da C8 (testes em C ou harness Python só de dev).
+Decisões ainda abertas: ordem C2/C3 pode trocar se o usuário preferir começar pela análise. O pytest foi
+decidido na C8c (diário 1.81): fica como harness só de desenvolvimento, com a versão Python congelada como
+oráculo dos testes diferenciais.
 
 ## Riscos e limites conhecidos
 
@@ -545,7 +546,7 @@ manter ou não o pytest depois da C8 (testes em C ou harness Python só de dev).
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.4.0.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.5.0.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -2826,3 +2827,65 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   6. testes: `new-only-c` em `core/tests/toolchain_tool.c` e `tests/test_core_new_project.py`.
 - Próximo passo: o usuário lê e aprova a C8b; depois a C8c (retirar o Python: `docs_convert`, nome final do
   executável, instalador sem Python, decisão sobre o pytest).
+
+### Sessão C8c — 2026-12-16 (documento 1.81)
+
+- O usuário aprovou a C8b e pediu a C8c, com um pedido junto: o desinstalador era uma cópia do instalador
+  (100 MB, com botão "Instalar"), removia só parte dos arquivos e deixava pastas para trás; ele deve ser só um
+  programa que remove tudo o que o asmdbg instalou.
+- Por que sobravam pastas: (1) `%LOCALAPPDATA%\asmdbg` (ferramentas, documentação, configurações) só saía com
+  `/purge`, uma caixa desmarcada; (2) o instalador .NET de arquivo único extrai as DLLs nativas em
+  `%TEMP%\.net\AsmdbgSetup\...` e o "desinstalador" (o mesmo exe) criava essa pasta de novo a cada uso; (3) o
+  `python\` e os `__pycache__` da versão Python.
+- **Desinstalador novo em C** (`core/uninstall.c`, alvo `asmdbg-uninstall`, subsistema Windows, 108 KB,
+  instalado como `uninstall.exe`): pergunta uma vez (lista o que vai apagar) e apaga a pasta do programa,
+  `%LOCALAPPDATA%\asmdbg`, o atalho do Menu Iniciar, a entrada em Aplicativos (só se ela aponta para esta
+  pasta) e `%TEMP%\.net\AsmdbgSetup`; os projetos do usuário nunca. `/S` = sem perguntar. Recusa rodar fora de
+  uma instalação (sem `AsmdbgUI.exe` + `asmdbg.exe` ao lado: protege, por exemplo, `build\core-release`) e
+  com o asmdbg aberto. Como um exe não apaga a si mesmo, a última etapa é um .cmd em `%TEMP%` que espera o
+  processo sair, remove a pasta e se apaga. Base nova para isso: `base/registry` (HKCU), `base/dialog`
+  (MessageBox), `file_is_in_use`, `process_start_detached`; `file_remove_tree` agora apaga arquivo
+  somente-leitura.
+- Instalador: sem o modo desinstalar (`/uninstall`, `/purge`, a cópia de si mesmo), registra o `uninstall.exe`
+  do pacote; recusa instalar por cima de uma pasta não vazia que não seja uma instalação do asmdbg (antes
+  apagava os arquivos dela); por padrão reinstala na pasta da instalação existente.
+- **Sem Python no produto**: a ponte (`server/bridge`) saiu, e com ela o `docs_convert`: uma documentação só
+  com o `docs.sqlite` da 0.4 aparece como não instalada e o botão Instalar refaz o `docs.index` a partir dos
+  downloads que já estão lá. A UI só conhece o `asmdbg.exe` (`Backend`: ao lado do AsmdbgUI.exe, senão
+  `build/core-release|core-debug` subindo pastas; `ASMDBG_SERVER=python`, `ASMDBG_PYTHON` e o PYTHONPATH
+  saíram); a tela de abertura diz "núcleo" em vez de "backend python". `tools/build_dist.py` não baixa mais o
+  Python embutido: o pacote é a UI + `asmdbg.exe`, `asmdbg-console-host.exe` e `uninstall.exe` (50 MB
+  compactado, instalador de 100 MB contra 111 MB).
+- **Nome final**: `asmdbg-core.exe` → `asmdbg.exe`; uma versão só (`project(... VERSION 0.5.0)` no CMake,
+  usada no hello do servidor e no `--version`). Release **0.5.0** (pyproject, `__init__`, csproj da UI e do
+  instalador, `Installer.Version`, build_dist, GUIA). Projetos configurados por versões antigas têm a regra de
+  .rc apontando para outro executável e são configurados de novo sozinhos (C8a).
+- **Decisão sobre o pytest** (tomada por mim, reversível; o usuário pode mudar): a versão Python (`asmdbg/`)
+  fica no repositório congelada, só como oráculo dos testes diferenciais (nenhum recurso novo nela) e o pytest
+  continua como harness de desenvolvimento (também monta o instalador). Recursos novos a partir da C9 são
+  testados por comportamento (ctest e pytest sem contraparte Python). Trocar por arquivos de saída esperada
+  e apagar o Python fica para quando o oráculo atrapalhar.
+- Verificado: `tests/test_core_uninstall.py` (3: instalação falsa com espaço no nome, arquivo somente-leitura,
+  atalho, pasta do .NET e o resto que não é do asmdbg preservado, registro do usuário intocado; recusa fora de
+  uma instalação; recusa com o asmdbg aberto); `test_dist.py` atualizado (o teste de instalar/desinstalar
+  continua opcional e não foi rodado: a máquina tem o asmdbg instalado). O `uninstall.exe` **do pacote real**
+  (`build\dist\app` copiado para uma pasta de rascunho, com LOCALAPPDATA/APPDATA/TEMP de rascunho) removeu
+  tudo em silêncio e também pelo caminho com as caixas (confirmação e "O asmdbg foi removido.", acentos
+  conferidos por captura de tela). A UI do repositório abre e inicia `build\core-release\asmdbg.exe`. Pacote
+  conferido: sem `python\`, `AsmdbgUI.dll` com os textos novos e sem os do Python. Testes: os 2207 de
+  `test_core_docs/analysis/gdb/nasm/dos_*`, `test_core_server`, `test_core_toolchain`, `test_core_base`
+  (ctest), `test_core_new_project`, `test_ui_editor` verdes; debug e release sem avisos.
+- Pendências: o usuário instala o `dist\asmdbg-setup-0.5.0.exe` (fechar o asmdbg antes; o instalador remove o
+  `python\` antigo) e testa o desinstalador quando quiser (ele apaga também as ferramentas baixadas: ~330 MB
+  para baixar de novo). A desinstalação da 0.4.1 que estiver registrada é substituída pela nova ao instalar.
+- Roteiro de leitura da C8c:
+  1. `core/uninstall.c` (o programa inteiro: `locate`, `run`, `remove_registration`, `empty_install_folder`,
+     `hand_over_folder`) e o que ele usa de novo em `base/registry.h`, `base/dialog.h`, `file_is_in_use` e
+     `process_start_detached`;
+  2. `ui/AsmdbgSetup/Installer.cs` e `Program.cs`/`SetupForm.cs` (o que saiu) e `tools/build_dist.py`;
+  3. `ui/AsmdbgUI/Backend.cs` (só o `asmdbg.exe`);
+  4. o que saiu do núcleo: `server/bridge.*`, o `docs_convert` em `server/documentation.c`; `core/CMakeLists.txt`
+     (nome e versão);
+  5. testes: `tests/test_core_uninstall.py`, `tests/test_dist.py`, `test_docs_commands` em
+     `tests/test_core_server.py`.
+- Próximo passo: o usuário lê e aprova a C8c; depois a C9 (projetos só em C).
