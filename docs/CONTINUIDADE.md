@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.76 (2026-12-16)
+Versão do documento: 1.77 (2026-12-16)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -441,8 +441,9 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Concluída e aprovada (2026-12-15) |
 | C7a | Documentação offline, parte 1: fontes fixas, download (WinHTTP + BCrypt), zip (inflate próprio), decisão do índice | Concluída e aprovada (2026-12-16) |
 | C7b | Documentação offline, parte 2: índice de busca próprio (`docs.index`, tokenizador unicode61, bm25 e trecho do FTS5) e comandos `docs_*` no servidor C | Concluída e aprovada (2026-12-16) |
-| C7c | Documentação offline, parte 3: modelo de página + conversor de HTML (entidades), importadores NASM e cppreference | Concluída (2026-12-16), aguardando leitura |
-| C7d | Documentação offline, parte 4: importadores SDL wiki, Win32 e DOS, gerador de exemplos NASM (`callgen`), `asmdbg-core docs build` gravando o `docs.index` | Planejada |
+| C7c | Documentação offline, parte 3: modelo de página + conversor de HTML (entidades), importadores NASM e cppreference | Concluída e aprovada (2026-12-16) |
+| C7d | Documentação offline, parte 4: gerador de exemplos de chamada (`callgen`: protótipos, tipos, System V e x64) e importador do SDL wiki (markdown) | Concluída (2026-12-16), aguardando leitura |
+| C7e | Documentação offline, parte 5: importadores Win32 e DOS, `asmdbg-core docs build` gravando o `docs.index` (JSON compacto) | Planejada |
 | C8 | Toolchain, novo projeto, `rcwrap` nativo nos CMakeLists gerados, instalador sem Python embutido; retirar o Python | Planejada |
 | C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Planejada (após C8) |
 | FX1–FX3 | Visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
@@ -2598,3 +2599,56 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   8. testes: `test_docs_html.c`, `test_docs_source_page.c`, `docs_tool` (unescape/tokens/blocks/import) e a
      parte C7c de `tests/test_core_docs.py`.
 - Próximo passo: o usuário lê e aprova a C7c; depois a C7d (SDL wiki, Win32, DOS, `callgen`, `docs build` em C).
+
+### Sessão C7d — 2026-12-16 (documento 1.77)
+
+- O usuário aprovou a C7c e pediu a C7d. O Python dela (sdlwiki 377 + callgen 679 + win32docs 556 + dosdocs
+  343 + build/escrita do índice) daria outra fase grande demais; seguindo o pedido de fases menores, a C7d ficou
+  com o gerador de exemplos e o SDL wiki, e o resto virou a **C7e** (Win32, DOS, `docs build` em C).
+- Núcleo C, `core/docs/`:
+  - `c_text` (o texto das declarações C: comentários, linhas de pré-processador, espaços, listas no nível de
+    cima, palavras, declarador de ponteiro para função), `c_prototype` (o `parse_proto`) e `c_types` (o
+    `TypeDB`: typedefs, structs, unions e enums dos blocos Syntax, layout campo a campo, cache por texto).
+    Cada expressão regular do `callgen.py` virou uma função de varredura que tenta as posições na mesma
+    ordem (o `.*` guloso antes de um parêntese pega o último, o preguiçoso o primeiro).
+  - `call_example` (as chamadas NASM System V e Microsoft x64, a chamada em C e as notas do exemplo SysV). A x64
+    só será usada pelas páginas Win32 da C7e, mas já está portada e testada.
+  - `markdown` (o `_Md` do `sdlwiki.py`: código, links com o retrocesso do `[...]` em volta de crases,
+    ênfase, `<br>`, escapes; títulos, cercas de código, tabelas, listas por recuo, citações) e `sdl_wiki` (o
+    importador: leitura dos arquivos e rodapé de categorias, tipos lidos na ordem do arquivo, páginas em ordem,
+    links para páginas do arquivo, exemplo C/NASM no lugar do primeiro código de "Code Examples" ou depois da
+    sintaxe, palavras-chave de `#define` e enumeradores).
+  - `source_page` ganhou o bloco `example` (variantes, `official`, `notes`, `missing`); só a variante C entra no
+    texto de busca, como no Python.
+  - A lista de palavras reservadas do NASM saiu de `server/complete.c` para `nasm/reserved` (o autocompletar e
+    os exemplos usam a mesma); `core/server/nasm_reserved.txt` virou `core/nasm/reserved.txt`.
+- Verificado: `tests/test_core_docs.py` (+10): **as 5.023 páginas do SDL wiki idênticas** às do Python (JSON,
+  palavras-chave, âncoras, corpo); as 1.670 funções com protótipo, chamada C e as duas chamadas NASM (SysV e x64)
+  idênticas; 27 protótipos de borda (structs aninhadas e anônimas, bit-fields, arrays, ponteiros para função,
+  grafias de inteiro, classes de eightbyte, argumentos na pilha, variádicas, nomes reservados, macros de
+  atributo, texto que não é protótipo) e 7 textos markdown feitos para as bordas das expressões. C novo:
+  `test_docs_call_example`. ctest 36/36 (debug), release sem avisos, `test_core_server.py`/`test_core_base.py`/
+  `test_docs.py`/`test_core_docs.py` verdes (179). Tempo (Release): SDL wiki 0,86 s contra 11,4 s do Python.
+- Diferenças deliberadas: nenhuma na saída. Limites conhecidos (não ocorrem nas fontes): na âncora de título só
+  letras ASCII viram minúsculas (o único título não ASCII do wiki é em árabe, sem caixa); caractere de palavra =
+  letra, dígito, `_` ou byte não ASCII (como em `base/str`); um parágrafo que o Python não conseguia consumir
+  (laço infinito dele) avança uma linha.
+- Pendências para a C7e: importadores Win32 (`win32docs.py`, notas x64, `struc`/`equ`) e DOS (`dosdocs.py`), as
+  páginas `about/index` e `about/licenses`, o `docs build` em C com o JSON compacto do `docs.index`. O bloco
+  `example` das páginas Win32 grava `official` antes de `variants` (ordem diferente da do SDL): o modelo vai
+  precisar dizer essa ordem. Instalador não regerado (nada muda para o usuário até a C7e).
+- Roteiro de leitura da C7d:
+  1. `docs/c_text.h` → `.c` (as operações comuns);
+  2. `docs/c_prototype.h` → `.c` (`docs_prototype_parse`, `read_parameter`, as macros de atributo);
+  3. `docs/c_types.h` → `.c`: leitura (`docs_types_add_code`, `read_typedef` e as três formas), declaradores
+     (`read_declarators`), layout (`record_type`, `name_anonymous_record`) e resolução (`resolve_text`,
+     `integer_spelling`);
+  4. `docs/call_example.h` → `.c` (`make_labels`, `docs_call_example_sysv` com `eightbyte_classes`,
+     `docs_call_example_win64`, `listing_text`, as notas);
+  5. `docs/markdown.h` → `.c`: em linha (`form_at` e as formas, `link_text_from`), linhas e blocos (`list_end`,
+     `read_list`, `read_table`, `blocks_of`);
+  6. `docs/sdl_wiki.h` → `.c` (`docs_sdl_wiki_read`, `wiki_link`, `add_example`, `convert_file`);
+  7. `nasm/reserved` e a troca em `server/complete.c`;
+  8. testes: `test_docs_call_example.c`, `docs_tool` (`import sdl`, `calls`, `calls-from`, `markdown`) e a parte
+     C7d de `tests/test_core_docs.py`.
+- Próximo passo: o usuário lê e aprova a C7d; depois a C7e (Win32, DOS, `docs build` em C).
