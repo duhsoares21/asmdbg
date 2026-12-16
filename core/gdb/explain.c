@@ -488,3 +488,16 @@ Str gdb_explanation_text(Arena *arena, const GdbExplanation *explanation) {
     str_builder_append_char(&text, '\n');
     return str_builder_result(&text);
 }
+
+bool gdb_needs_alignment16(Arena *arena, Str instruction) {
+    size_t start = 0;
+    while (start < instruction.length && str_is_space(instruction.data[start])) {
+        start += 1;
+    }
+    size_t end = start;
+    while (end < instruction.length && !str_is_space(instruction.data[end])) {
+        end += 1;
+    }
+    Str mnemonic = str_lower(arena, str_slice(instruction, start, end));
+    return is_listed(mnemonic, ALIGNED_16, sizeof ALIGNED_16 / sizeof ALIGNED_16[0]);
+}

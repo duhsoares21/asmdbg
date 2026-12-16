@@ -89,29 +89,58 @@ static wchar_t *build_environment(Arena *arena, const ProcessCommand *command) {
 }
 
 /* Starts the child with the three given handles as its standard streams. The handles must
-   be inheritable; the caller closes its copies of the child's ends afterwards. */
+   be inheritable; the caller closes its copies of the child's ends afterwards.
+   Only those three are inherited (a handle list): without it the child would also inherit
+   every other inheritable handle of asmdbg, such as the server's own standard output, and
+   keep the UI's pipe open after the server exits. */
 static bool spawn_with(const ProcessCommand *command, HANDLE standard_input,
                        HANDLE standard_output, HANDLE standard_error, DWORD flags,
                        PROCESS_INFORMATION *started, Error *error) {
     Arena scratch;
     arena_init(&scratch, 16 * 1024);
 
-    STARTUPINFOW startup = {
-        .cb = sizeof startup,
-        .dwFlags = STARTF_USESTDHANDLES,
-        .hStdInput = standard_input,
-        .hStdOutput = standard_output,
-        .hStdError = standard_error,
+    HANDLE inherited[3];
+    DWORD inherited_count = 0;
+    HANDLE streams[] = { standard_input, standard_output, standard_error };
+    for (size_t i = 0; i < 3; i++) {
+        bool is_listed = false;
+        for (DWORD j = 0; j < inherited_count; j++) {
+            is_listed = is_listed || inherited[j] == streams[i];
+        }
+        if (!is_listed) {
+            inherited[inherited_count++] = streams[i];
+        }
+    }
+    SIZE_T list_size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &list_size);
+    LPPROC_THREAD_ATTRIBUTE_LIST attributes = arena_alloc(&scratch, list_size);
+    bool has_list = InitializeProcThreadAttributeList(attributes, 1, 0, &list_size)
+                    && UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                                 inherited, inherited_count * sizeof(HANDLE),
+                                                 nullptr, nullptr);
+    STARTUPINFOEXW startup = {
+        .StartupInfo = {
+            .cb = sizeof startup,
+            .dwFlags = STARTF_USESTDHANDLES,
+            .hStdInput = standard_input,
+            .hStdOutput = standard_output,
+            .hStdError = standard_error,
+        },
+        .lpAttributeList = has_list ? attributes : nullptr,
     };
     wchar_t *working_directory = command->working_directory.length > 0
                                      ? win32_wide_from_str(&scratch, command->working_directory)
                                      : nullptr;
+    DWORD extended = has_list ? EXTENDED_STARTUPINFO_PRESENT : 0;
     bool created = CreateProcessW(nullptr, build_command_line(&scratch, command), nullptr,
-                                  nullptr, TRUE, flags | CREATE_UNICODE_ENVIRONMENT,
+                                  nullptr, TRUE, flags | CREATE_UNICODE_ENVIRONMENT | extended,
                                   build_environment(&scratch, command), working_directory,
-                                  &startup, started);
+                                  &startup.StartupInfo, started);
     if (!created) {
         win32_error_from_last(error, "starting %.*s", STR_PRINT(command->program));
+    }
+    if (has_list) {
+        DeleteProcThreadAttributeList(attributes);
     }
     arena_free(&scratch);
     if (!created) {
@@ -124,8 +153,9 @@ static bool spawn_with(const ProcessCommand *command, HANDLE standard_input,
 
 static bool spawn(const ProcessCommand *command, HANDLE standard_input, HANDLE standard_output,
                   HANDLE standard_error, PROCESS_INFORMATION *started, Error *error) {
-    return spawn_with(command, standard_input, standard_output, standard_error, CREATE_NO_WINDOW,
-                      started, error);
+    DWORD flags = command->new_console ? CREATE_NEW_CONSOLE : CREATE_NO_WINDOW;
+    return spawn_with(command, standard_input, standard_output, standard_error, flags, started,
+                      error);
 }
 
 /* A pipe whose child end can be inherited and whose end kept by asmdbg cannot, so the
@@ -232,6 +262,18 @@ bool process_find_program(Arena *arena, Str name, Str *path) {
     return true;
 }
 
+Str process_own_folder(Arena *arena) {
+    wchar_t path[32768];
+    DWORD length = GetModuleFileNameW(nullptr, path, sizeof path / sizeof path[0]);
+    path[length < sizeof path / sizeof path[0] ? length : 0] = L'\0';
+    Str full = win32_str_from_wide(arena, path);
+    size_t end = full.length;
+    while (end > 0 && full.data[end - 1] != '\\' && full.data[end - 1] != '/') {
+        end -= 1;
+    }
+    return str_slice(full, 0, end > 0 ? end - 1 : 0);
+}
+
 bool process_environment_variable(Arena *arena, Str name, Str *value) {
     wchar_t *wide = win32_wide_from_str(arena, name);
     DWORD needed = GetEnvironmentVariableW(wide, nullptr, 0);
@@ -244,6 +286,13 @@ bool process_environment_variable(Arena *arena, Str name, Str *value) {
     }
     *value = win32_str_from_wide(arena, buffer);
     return true;
+}
+
+void process_set_environment_variable(Str name, Str value) {
+    Arena scratch;
+    arena_init(&scratch, 4096);
+    SetEnvironmentVariableW(win32_wide_from_str(&scratch, name), win32_wide_from_str(&scratch, value));
+    arena_free(&scratch);
 }
 
 bool process_terminate_id(uint32_t process_id) {

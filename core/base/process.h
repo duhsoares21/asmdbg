@@ -30,6 +30,7 @@ typedef struct {
     const Str *environment;         /* "NAME=value" entries replacing the whole environment; */
     size_t environment_count;       /*   nullptr: the child inherits asmdbg's environment */
     uint32_t timeout_ms;            /* process_run only; 0: wait as long as it takes */
+    bool new_console;               /* process_start only: in a console window of its own */
 } ProcessCommand;
 
 typedef struct {
@@ -42,9 +43,16 @@ typedef struct {
    through PATH (".exe" is tried when it has no extension). The full path goes to `path`. */
 bool process_find_program(Arena *arena, Str name, Str *path);
 
+/* The folder of asmdbg's own executable, where its companion programs live. */
+Str process_own_folder(Arena *arena);
+
 /* The value of the environment variable `name` of asmdbg's own process, copied into
    `arena`; false when it is not set. */
 bool process_environment_variable(Arena *arena, Str name, Str *value);
+
+/* Sets an environment variable of asmdbg's own process; programs started afterwards
+   inherit it. */
+void process_set_environment_variable(Str name, Str value);
 
 /* Ends the process with this id (one asmdbg did not start, such as the program gdb runs),
    without waiting. False when there is no such process or it cannot be ended. */

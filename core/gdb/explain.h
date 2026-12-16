@@ -46,6 +46,10 @@ typedef struct {
 /* The title and the lines, each line indented by two spaces, one per line. */
 Str gdb_explanation_text(Arena *arena, const GdbExplanation *explanation);
 
+/* Whether the instruction (gdb's text) is one that faults on an address not aligned to 16
+   bytes (movaps, movdqa, fxsave...). */
+bool gdb_needs_alignment16(Arena *arena, Str instruction);
+
 /* The address [base + index*scale + displacement] of the first memory operand of an
    instruction in gdb's Intel syntax, from the registers (GdbRegister); false when there is
    no memory operand, it is rip-relative or uses an unknown register. */
