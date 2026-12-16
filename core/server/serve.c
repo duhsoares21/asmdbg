@@ -12,6 +12,7 @@
 
 #include "base/json.h"
 #include "server/debugging.h"
+#include "server/documentation.h"
 #include "server/dos_debugging.h"
 #include "server/protocol.h"
 #include "server/server.h"
@@ -38,10 +39,10 @@ static const CommandEntry COMMANDS[] = {
     { "signature", workspace_signature, true },
     { "run_settings", workspace_run_settings, true },
     { "tools_status", workspace_tools_status, true },
-    { "docs_status", nullptr, true },
-    { "docs_search", nullptr, true },
-    { "docs_page", nullptr, true },
-    { "docs_lookup", nullptr, true },
+    { "docs_status", documentation_status, true },
+    { "docs_search", documentation_search, true },
+    { "docs_page", documentation_page, true },
+    { "docs_lookup", documentation_lookup, true },
 
     { "break_set", debugging_break_set, false },
     { "break_del", debugging_break_delete, false },

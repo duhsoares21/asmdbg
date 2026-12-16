@@ -17,6 +17,7 @@
 #include "base/toml.h"
 #include "nasm/overlay.h"
 #include "server/autodetect.h"
+#include "server/documentation.h"
 #include "server/protocol.h"
 
 static const char SUPPRESS_FILE[] = ".asmdbg\\suppress.toml";
@@ -1017,16 +1018,8 @@ static bool completion_environment(Server *server, Arena *arena, const NavIndex 
     }
     if (!server->has_catalog) {
         arena_init(&server->catalog_arena, 4 * 1024 * 1024);
-        Value *answer;
-        Error ignored;
-        const Value *rows = nullptr;
-        if (bridge_call(&server->bridge, &server->catalog_arena, STR_LIT("docs_catalog"), nullptr,
-                        &answer, &ignored)
-            && answer->kind == VALUE_OBJECT) {
-            rows = value_object_get(answer, STR_LIT("rows"));
-            rows = rows != nullptr && rows->kind == VALUE_ARRAY ? rows : nullptr;
-        }
-        complete_catalog_init(&server->catalog, &server->catalog_arena, rows);
+        complete_catalog_init(&server->catalog, &server->catalog_arena,
+                              documentation_catalog_rows(server, &server->catalog_arena));
         server->has_catalog = true;
     }
     if (!server->has_libraries) {

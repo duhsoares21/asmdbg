@@ -16,14 +16,15 @@
  * "kill" also asks the running program to stop before it joins the queue, so the command
  * waiting for it returns.
  *
- * Three locks keep the threads apart: one for writing lines, one for the project and what
+ * Four locks keep the threads apart: one for writing lines, one for the project and what
  * is derived from it (navigation index, catalog), taken by the commands that read or change
- * them, and one for the session pointers: only the worker opens and closes sessions, and the
- * reading thread holds that lock while it touches a session.
+ * them, one for the session pointers: only the worker opens and closes sessions, and the
+ * reading thread holds that lock while it touches a session, and one for the documentation
+ * index.
  *
  * The reading thread and the worker are in server/serve; the commands themselves in
- * server/workspace (project, analysis, navigation), server/debugging (gdb sessions and what
- * both debuggers share) and server/dos_debugging.
+ * server/workspace (project, analysis, navigation), server/documentation, server/debugging
+ * (gdb sessions and what both debuggers share) and server/dos_debugging.
  */
 #pragma once
 
@@ -33,11 +34,13 @@
 #include "analysis/project.h"
 #include "base/arena.h"
 #include "base/error.h"
+#include "base/file.h"
 #include "base/process.h"
 #include "base/str.h"
 #include "base/thread.h"
 #include "base/value.h"
 #include "base/vec.h"
+#include "docs/index.h"
 #include "dos/program.h"
 #include "dos/session.h"
 #include "gdb/session.h"
@@ -109,6 +112,13 @@ typedef struct Server {
     bool has_catalog;
     Arena catalog_arena;
     LibraryCatalog catalog;
+
+    /* The documentation, loaded on the first request (server/documentation). */
+    Mutex docs_lock;
+    bool has_docs;
+    Arena docs_arena;
+    DocsIndex docs;
+    FileStamp docs_stamp;
 
     /* The debugging session: gdb or DOS, at most one. */
     bool has_gdb;

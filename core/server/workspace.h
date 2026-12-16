@@ -1,7 +1,7 @@
 /*
  * server/workspace.h — the commands about the project itself: opening it, analysing it,
  * its run settings, navigation and completion, and the ones still answered by the Python
- * version through the bridge (documentation, toolchain, new project).
+ * version through the bridge (toolchain, new project).
  *
  * The project lives in its own arena, replaced when another project is opened. A reload
  * while a debugging session runs keeps the old one alive until the session closes, since
@@ -43,7 +43,7 @@ bool workspace_completions(Server *server, Arena *arena, const Value *args, Valu
 bool workspace_signature(Server *server, Arena *arena, const Value *args, Value **result,
                          Error *error);
 
-/* The commands passed as they are to the Python version: new_project and docs_*. */
+/* The commands passed as they are to the Python version: new_project. */
 bool workspace_bridged(Server *server, Arena *arena, Str command, const Value *args,
                        Value **result, Error *error);
 

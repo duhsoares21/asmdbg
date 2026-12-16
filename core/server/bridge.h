@@ -1,8 +1,8 @@
 /*
  * server/bridge.h — the Python version of the server, for what is not in C yet.
  *
- * The offline documentation (phase C7) and the toolchain and new projects (phase C8) are
- * still Python. Until then the C server keeps one `python -m asmdbg serve` running in the
+ * The toolchain and new projects (phase C8) are still Python, and so is the conversion of a
+ * documentation index installed before the C server (docs_convert, until C7c builds it in C). Until then the C server keeps one `python -m asmdbg serve` running in the
  * background and passes it those requests as they came, getting the answer back. The UI
  * never sees it: it talks to the C server only.
  *
@@ -10,7 +10,7 @@
  * when set; otherwise the installed layout (python\ next to the executable) or a clone of
  * the repository above it (with its .venv).
  *
- * TODO(C7, C8): each command moves to C in its phase; the bridge goes away in C8.
+ * TODO(C8): each command moves to C in its phase; the bridge goes away in C8.
  */
 #pragma once
 

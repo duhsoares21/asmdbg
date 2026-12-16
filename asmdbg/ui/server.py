@@ -1123,6 +1123,17 @@ class Server:
                                 "('function', 'macro', 'datatype', 'struct', 'enum', 'enumerator', 'symbol')").fetchall()
         return {"rows": [list(r) for r in rows]}
 
+    def cmd_docs_convert(self) -> dict:
+        """Ponte do servidor em C (C7b): grava o docs.index de um docs.sqlite instalado antes dele."""
+        from asmdbg.docs.build import index_path
+        from asmdbg.docs.index import export_plain, plain_path
+
+        path = index_path()
+        if not path.exists():
+            return {"converted": False}
+        export_plain(path, plain_path(path))
+        return {"converted": True}
+
     def cmd_docs_lookup(self, word: str, library: str | None = None) -> dict:
         """F1 no editor: melhor pagina para a palavra (None se nao houver termo exato)."""
         return {"hit": self._docs_index().lookup(word, library=library)}

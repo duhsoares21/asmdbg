@@ -365,3 +365,36 @@ def test_link_command_matches(tmp_path):
                         if f.suffix in (".exe", ".map")}
             results.append((run.returncode, run.stdout.replace(b"\r\n", b"\n"), run.stderr, produced))
         assert results[1] == results[0]
+
+
+def test_docs_commands(tmp_path, monkeypatch):
+    """Only a docs.sqlite (installed before the C server): the C server converts it once
+    through the bridge and then answers like the Python one. "path" names each one's file."""
+    from tests.test_core_docs import write_sample
+
+    write_sample(tmp_path)
+    (tmp_path / "docs.index").unlink()
+    monkeypatch.setenv("ASMDBG_DOCS_DIR", str(tmp_path))
+    requests = [
+        {"id": 1, "cmd": "docs_status"},
+        {"id": 2, "cmd": "docs_search", "args": {"query": "initialize sdl"}},
+        {"id": 3, "cmd": "docs_search", "args": {"query": "db", "limit": 1, "library": "nasm"}},
+        {"id": 4, "cmd": "docs_page", "args": {"id": "sdl3/SDL_Init"}},
+        {"id": 5, "cmd": "docs_page", "args": {"id": "nao/existe"}},
+        {"id": 6, "cmd": "docs_lookup", "args": {"word": "SDL_Init"}},
+        {"id": 7, "cmd": "docs_lookup", "args": {"word": "nada"}},
+    ]
+    expected, _ = exchange("py", requests)
+    actual, _ = exchange("c", requests)
+    assert (tmp_path / "docs.index").exists()
+    assert expected[1]["result"].pop("path").endswith("docs.sqlite")
+    assert actual[1]["result"].pop("path").endswith("docs.index")
+    for request in requests:
+        assert normalized(actual[request["id"]]) == normalized(expected[request["id"]]), request
+    assert actual[1]["result"]["installed"] and actual[1]["result"]["missing_sources"]
+
+    monkeypatch.setenv("ASMDBG_DOCS_DIR", str(tmp_path / "vazia"))
+    answers, _ = exchange("c", [{"id": 1, "cmd": "docs_status"}, {"id": 2, "cmd": "docs_search",
+                                                                  "args": {"query": "x"}}])
+    assert answers[1]["result"]["installed"] is False
+    assert "nao existe: rode 'asmdbg docs build'" in answers[2]["error"]

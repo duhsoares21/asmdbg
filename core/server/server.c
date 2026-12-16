@@ -17,6 +17,7 @@ void server_init(Server *server, FILE *output) {
     mutex_init(&server->write_lock);
     mutex_init(&server->state_lock);
     mutex_init(&server->session_lock);
+    mutex_init(&server->docs_lock);
     mutex_init(&server->queue_lock);
     condition_init(&server->queue_changed);
     bridge_init(&server->bridge);
@@ -110,6 +111,9 @@ void server_free(Server *server) {
     }
     if (server->has_catalog) {
         arena_free(&server->catalog_arena);
+    }
+    if (server->has_docs) {
+        arena_free(&server->docs_arena);
     }
     arena_free(&server->registers_arena);
     arena_free(&server->arena);
