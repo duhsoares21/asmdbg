@@ -1,4 +1,5 @@
-"""C core, phase C7a: the documentation's pinned sources, downloads and zip archives.
+"""C core, phases C7a-C7b: the documentation's pinned sources, downloads, zip archives, and
+the index with its search (core/docs/index, core/docs/fulltext) against DocsIndex on SQLite.
 
 The C code (core/docs, base/http, base/sha256) is compared with what the Python version
 uses: asmdbg/docs/sources.py for the pinned table and the download rules, zlib for DEFLATE
@@ -251,3 +252,120 @@ def test_sha256_file(tmp_path: Path):
     data = random.Random(4).randbytes(1_000_003)
     path.write_bytes(data)
     assert docs_tool("sha256", str(path)).strip() == hashlib.sha256(data).hexdigest()
+
+
+# ------------------------------------------------------------------ index and search (C7b)
+
+def sample_pages():
+    from asmdbg.docs.model import Page, span
+
+    def para(text):
+        return {"t": "p", "spans": [span(text)]}
+
+    return [
+        Page(id="nasm/3.2", library="nasm", title="3.2 Pseudo-Instructions", kind="section",
+             blocks=[{"t": "h", "level": 1, "id": "", "spans": [span("Pseudo-Instructions")]},
+                     {"t": "h", "level": 2, "id": "section-3.2.1", "spans": [span("DB and Friends")]},
+                     para("DB, DW, DD declare initialized data. Then RESB reserves space: it is "
+                          "uninitialized. Café naïve résumé words with accents."),
+                     {"t": "code", "lang": "nasm", "text": "db 0x55\nresb 64"}],
+             keywords=["!db#section-3.2.1", "dw#section-3.2.1", "@resb", "~pseudo instruction"]),
+        Page(id="sdl3/SDL_Init", library="sdl3", title="SDL_Init", kind="function",
+             signature="bool SDL_Init(SDL_InitFlags flags);",
+             blocks=[para("Initialize the SDL library. SDL_Init() simply forwards to SDL_InitSubSystem(). "
+                          "Call it once before the window is created."),
+                     {"t": "example", "variants": [{"lang": "c", "text": "SDL_Init(SDL_INIT_VIDEO);"}],
+                      "official": True}],
+             keywords=["sdl_init"]),
+        Page(id="sdl3/SDL_InitSubSystem", library="sdl3", title="SDL_InitSubSystem", kind="function",
+             blocks=[para("Compatibility function to initialize the SDL library.")],
+             keywords=["sdl_initsubsystem"]),
+        Page(id="c/io/printf", library="c", title="printf, fprintf", kind="function",
+             blocks=[para("Loads the data from the given locations, converts them to character "
+                          "string equivalents and writes the results to stdout. " * 6)],
+             keywords=["printf", "fprintf", "@printf#format"]),
+        Page(id="sdl3_ttf/TTF_Init", library="sdl3_ttf", title="TTF_Init", kind="function",
+             blocks=[para("Initialize SDL_ttf.")], keywords=["ttf_init"]),
+    ]
+
+
+def write_sample(folder: Path) -> Path:
+    from asmdbg.docs import index
+
+    path = folder / "docs.sqlite"
+    index.write(path, sample_pages(), {"sources": {"nasm": {"version": "x"}}})
+    return path
+
+
+def compare_queries(sqlite_path: Path, requests: list[tuple]) -> None:
+    import json
+
+    from asmdbg.docs.index import DocsIndex, plain_path
+
+    expected_index = DocsIndex(sqlite_path)
+    lines = "".join("\t".join(str(x) for x in r) + "\n" for r in requests)
+    result = subprocess.run([str(DOCS_TOOL), "query", str(plain_path(sqlite_path))],
+                            input=lines.encode("utf-8"), capture_output=True)
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    got = result.stdout.decode("utf-8").replace("\r\n", "\n").splitlines()
+    assert len(got) == len(requests)
+    for request, line in zip(requests, got):
+        kind = request[0]
+        if kind == "search":
+            expected = expected_index.search(request[3], limit=request[1], library=request[2] or None)
+        elif kind == "lookup":
+            expected = expected_index.lookup(request[2], library=request[1] or None)
+        elif kind == "page":
+            expected = expected_index.page(request[1])
+        else:
+            expected = expected_index.libraries()
+        assert line == json.dumps(expected, ensure_ascii=False), request
+    expected_index.close()
+
+
+def test_index_search_matches_sqlite(tmp_path):
+    path = write_sample(tmp_path)
+    queries = ["db", "DB", "d", "sdl_init", "sdl_ini", "SDL_Init()", "initialize", "initialize sdl",
+               "init", "library window", "cafe", "café", "naive resume", "RESB", "resb space",
+               "printf", "print", "fprintf stdout", "string equivalents", "_", "", "  ", "pseudo",
+               "pseudo instruction", "Initialize SDL_ttf", "é", "zzz", "writes the results"]
+    requests = []
+    for q in queries:
+        for library in ("", "sdl3*", "nasm,c", "SDL3"):
+            requests.append(("search", 50, library, q))
+            requests.append(("search", 2, library, q))
+            requests.append(("lookup", library, q))
+    requests += [("page", p.id) for p in sample_pages()] + [("page", "missing"), ("libraries",)]
+    compare_queries(path, requests)
+
+
+def test_installed_index_matches_sqlite(tmp_path):
+    import os
+    import shutil
+    import sqlite3
+
+    installed = Path(os.environ.get("ASMDBG_DOCS_DIR") or
+                     Path(os.environ.get("LOCALAPPDATA", "")) / "asmdbg" / "docs") / "docs.sqlite"
+    if not installed.exists():
+        pytest.skip("documentation not installed (asmdbg docs build)")
+    from asmdbg.docs.index import export_plain, plain_path
+
+    path = tmp_path / "docs.sqlite"
+    shutil.copyfile(installed, path)
+    export_plain(path, plain_path(path))
+    con = sqlite3.connect(path)
+    titles = [r[0] for r in con.execute("SELECT title FROM pages")]
+    ids = [r[0] for r in con.execute("SELECT id FROM pages")]
+    con.close()
+    rng = random.Random(77)
+    words = sorted({w for t in titles for w in t.replace("(", " ").replace(")", " ").split()})
+    queries = ["mov", "sdl_init", "printf", "create window", "int 21h", "%define", "#include", "SDL_",
+               "video mode", "a", "the", "é"] + rng.sample(words, 80) + [w[:3] for w in rng.sample(words, 30)]
+    queries += [" ".join(rng.sample(words, 2)) for _ in range(30)]
+    requests = []
+    for q in queries:
+        q = q.replace("\t", " ")
+        library = rng.choice(["", "nasm", "c,sdl3*", "dos*", "win32"])
+        requests += [("search", rng.choice([5, 50]), library, q), ("lookup", library, q)]
+    requests += [("page", pid) for pid in rng.sample(ids, 20)] + [("libraries",)]
+    compare_queries(path, requests)

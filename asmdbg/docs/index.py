@@ -9,6 +9,9 @@ Palavras-chave de Page: "termo" (titulo da pagina), "termo#ancora" (subtitulo), 
 "@termo[#ancora]" (o '#' inicial do termo, como em "#include", faz parte dele: split_keyword)
 (indice remissivo), "~texto" (texto livre, so no FTS).
     fts(id, title, keywords, body)            FTS5, unicode61
+
+O nucleo em C (C7b) nao le SQLite: ``export_plain`` grava ao lado o ``docs.index``, com as mesmas
+tabelas num formato simples que o core/docs/index.h descreve. ``write`` grava os dois.
 """
 
 from __future__ import annotations
@@ -84,6 +87,51 @@ def write(path: Path, pages: list[Page], meta: dict) -> None:
                 raise PermissionError(f"{path} esta aberto por outro programa (uma UI do asmdbg antiga?): "
                                       "feche-o e rode o build de novo") from None
             time.sleep(0.3)
+    export_plain(path, plain_path(path))
+
+
+PLAIN_HEADER = b"asmdbg docs index 1\n"
+
+
+def plain_path(sqlite_path: Path) -> Path:
+    return sqlite_path.with_name("docs.index")
+
+
+def export_plain(sqlite_path: Path, out: Path) -> None:
+    """docs.sqlite -> docs.index, o arquivo que o servidor em C le (formato em core/docs/index.h):
+    cabecalho, campo meta e, por pagina na ordem do indice, os campos id, library, title, kind,
+    signature, parent, keywords, body, json, a quantidade de termos e cada termo (term, anchor,
+    weight). Campo = tamanho em bytes, ':', os bytes, '\\n'."""
+    con = sqlite3.connect(sqlite_path)
+    try:
+        meta = {k: json.loads(v) for k, v in con.execute("SELECT key, value FROM meta ORDER BY rowid")}
+        terms: dict[str, list[tuple[str, str, float]]] = {}
+        for term, page, anchor, weight in con.execute("SELECT term, page, anchor, weight FROM terms ORDER BY rowid"):
+            terms.setdefault(page, []).append((term, anchor, weight))
+        fts = {pid: (kw, body) for pid, kw, body in con.execute("SELECT id, keywords, body FROM fts")}
+        rows = con.execute("SELECT id, library, title, kind, signature, parent, json FROM pages ORDER BY rowid")
+        parts: list[bytes] = [PLAIN_HEADER]
+
+        def field(text: str) -> None:
+            data = text.encode("utf-8")
+            parts.append(b"%d:" % len(data) + data + b"\n")
+
+        field(json.dumps(meta, ensure_ascii=False, separators=(",", ":")))
+        for pid, library, title, kind, signature, parent, page_json in rows:
+            keywords, body = fts[pid]
+            for text in (pid, library, title, kind, signature, parent, keywords, body, page_json):
+                field(text)
+            mine = terms.get(pid, [])
+            field(str(len(mine)))
+            for term, anchor, weight in mine:
+                field(term)
+                field(anchor)
+                field(repr(float(weight)))
+    finally:
+        con.close()
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_bytes(b"".join(parts))
+    tmp.replace(out)
 
 
 class DocsIndex:

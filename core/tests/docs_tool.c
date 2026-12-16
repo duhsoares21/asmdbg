@@ -8,6 +8,13 @@
  *     docs_tool sha256 FILE
  *     docs_tool fetch FOLDER NAME URL SHA256 [--offline]
  *                                             docs_fetch of a one-archive source
+ *     docs_tool query INDEX                   loads docs.index, then answers one request per
+ *                                             line of standard input with one JSON line:
+ *                                               search TAB LIMIT TAB LIBRARY TAB QUERY
+ *                                               lookup TAB LIBRARY TAB WORD
+ *                                               page TAB ID
+ *                                               libraries
+ *                                             (as asmdbg/docs/index.py's DocsIndex returns them)
  *
  * Failures print "error: MESSAGE" on standard output, so the test can compare them too.
  */
@@ -17,8 +24,10 @@
 
 #include "base/arena.h"
 #include "base/file.h"
+#include "base/json.h"
 #include "base/sha256.h"
 #include "docs/fetch.h"
+#include "docs/index.h"
 #include "docs/inflate.h"
 #include "docs/sources.h"
 #include "docs/zip.h"
@@ -108,6 +117,100 @@ static int fetch(Arena *arena, char **argv, bool offline) {
     return 0;
 }
 
+static Value *string_value(Arena *arena, Str text) {
+    return value_new_string(arena, text);
+}
+
+static Value *result_value(Arena *arena, const DocsResult *hit, bool is_lookup) {
+    Value *item = value_new_object(arena);
+    value_object_set(item, STR_LIT("id"), string_value(arena, hit->id));
+    value_object_set(item, STR_LIT("anchor"), string_value(arena, hit->anchor));
+    value_object_set(item, STR_LIT("title"), string_value(arena, hit->title));
+    if (!is_lookup) {
+        value_object_set(item, STR_LIT("section"), string_value(arena, hit->section));
+        value_object_set(item, STR_LIT("library"), string_value(arena, hit->library));
+        value_object_set(item, STR_LIT("kind"), string_value(arena, hit->kind));
+        value_object_set(item, STR_LIT("snippet"), string_value(arena, hit->snippet));
+    }
+    return item;
+}
+
+/* The tab-separated fields of a request line. */
+static Vec split_tabs(Arena *arena, Str line) {
+    Vec fields;
+    vec_init(&fields, arena, sizeof(Str));
+    size_t begin = 0;
+    for (size_t at = 0; at <= line.length; at++) {
+        if (at == line.length || line.data[at] == '\t') {
+            *(Str *)vec_push(&fields) = str_slice(line, begin, at);
+            begin = at + 1;
+        }
+    }
+    return fields;
+}
+
+static Value *answer(const DocsIndex *index, Arena *arena, Str line) {
+    Vec fields = split_tabs(arena, line);
+    Str *field = fields.items;
+    if (fields.count == 4 && str_equal(field[0], STR_LIT("search"))) {
+        Vec found = docs_index_search(index, arena, field[3],
+                                      strtoull(str_to_cstr(arena, field[1]), nullptr, 10), field[2]);
+        Value *results = value_new_array(arena);
+        for (size_t i = 0; i < found.count; i++) {
+            value_array_push(results, result_value(arena, vec_at(&found, i), false));
+        }
+        return results;
+    }
+    if (fields.count == 3 && str_equal(field[0], STR_LIT("lookup"))) {
+        DocsResult hit;
+        return docs_index_lookup(index, arena, field[2], field[1], &hit)
+                   ? result_value(arena, &hit, true)
+                   : value_new_null(arena);
+    }
+    if (fields.count == 2 && str_equal(field[0], STR_LIT("page"))) {
+        const DocsPage *page = docs_index_page(index, field[1]);
+        Value *json;
+        Error error;
+        return page != nullptr && json_parse(arena, page->json, &json, &error) ? json
+                                                                               : value_new_null(arena);
+    }
+    Value *libraries = value_new_array(arena);
+    Vec counts = docs_index_libraries(index, arena);
+    for (size_t i = 0; i < counts.count; i++) {
+        const DocsLibrary *library = vec_at(&counts, i);
+        Value *item = value_new_object(arena);
+        value_object_set(item, STR_LIT("library"), string_value(arena, library->library));
+        value_object_set(item, STR_LIT("pages"), value_new_integer(arena, (int64_t)library->pages));
+        value_array_push(libraries, item);
+    }
+    return libraries;
+}
+
+static int query(Arena *arena, Str path) {
+    DocsIndex index;
+    Error error;
+    if (!docs_index_load(&index, arena, path, &error)) {
+        return fail(&error);
+    }
+    char line[4096];
+    while (fgets(line, sizeof line, stdin) != nullptr) {
+        Str text = str_from_cstr(line);
+        while (text.length > 0 && (text.data[text.length - 1] == '\n' || text.data[text.length - 1] == '\r')) {
+            text.length -= 1;
+        }
+        Arena request;
+        arena_init(&request, 1 << 20);
+        StrBuilder output;
+        str_builder_init(&output, &request);
+        json_write(&output, answer(&index, &request, text), 0);
+        Str json = str_builder_result(&output);
+        printf("%.*s\n", STR_PRINT(json));
+        fflush(stdout);
+        arena_free(&request);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     Arena arena;
     arena_init(&arena, 1 << 20);
@@ -128,6 +231,8 @@ int main(int argc, char **argv) {
     } else if ((argc == 6 || (argc == 7 && strcmp(argv[6], "--offline") == 0))
                && strcmp(argv[1], "fetch") == 0) {
         status = fetch(&arena, argv, argc == 7);
+    } else if (argc == 3 && strcmp(argv[1], "query") == 0) {
+        status = query(&arena, str_from_cstr(argv[2]));
     } else {
         fprintf(stderr, "usage: see the comment at the top of docs_tool.c\n");
     }

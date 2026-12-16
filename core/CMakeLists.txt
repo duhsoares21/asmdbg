@@ -120,12 +120,26 @@ add_library(asmdbg_gdb STATIC
 # The crash explanation and the stack walk use the static analysis: gdb sits above it.
 target_link_libraries(asmdbg_gdb PUBLIC asmdbg_analysis asmdbg_nasm asmdbg_base)
 
+# docs: the offline documentation: pinned sources, downloads, zip archives, the index and
+# its search (phase C7).
+add_library(asmdbg_docs STATIC
+    docs/fetch.c
+    docs/fulltext.c
+    docs/index.c
+    docs/inflate.c
+    docs/sources.c
+    docs/unicode61.c
+    docs/zip.c
+)
+target_link_libraries(asmdbg_docs PUBLIC asmdbg_base)
+
 # server: the JSON server the UI talks to, navigation and completion (phase C6).
 add_library(asmdbg_server STATIC
     server/autodetect.c
     server/bridge.c
     server/complete.c
     server/debugging.c
+    server/documentation.c
     server/dos_debugging.c
     server/navigate.c
     server/protocol.c
@@ -137,16 +151,7 @@ add_library(asmdbg_server STATIC
 # shows; asmdbg-core keeps its own until the Python version is retired (phase C8).
 target_compile_definitions(asmdbg_server PRIVATE ASMDBG_VERSION="0.4.1")
 target_link_libraries(asmdbg_server PUBLIC asmdbg_gdb asmdbg_dos asmdbg_analysis asmdbg_nasm
-    asmdbg_base)
-
-# docs: the offline documentation: pinned sources, downloads, zip archives (phase C7).
-add_library(asmdbg_docs STATIC
-    docs/fetch.c
-    docs/inflate.c
-    docs/sources.c
-    docs/zip.c
-)
-target_link_libraries(asmdbg_docs PUBLIC asmdbg_base)
+    asmdbg_docs asmdbg_base)
 
 # The console that outlives the debugged program (phase C5); only base.
 add_executable(asmdbg-console-host console_host.c)
