@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.72 (2026-12-15)
+Versão do documento: 1.73 (2026-12-15)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -437,8 +437,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C2 | Emulador DOS: CPU 8086/186/386, máquina (BIOS/DOS), disassembler, linker OMF, mapa de linhas, sessão; testes diferenciais + oráculo | Concluída e aprovada (2026-12-15); o que dependia do parser (linhas do mapa, tamanho dos símbolos) foi feito na C3 (`dos/program`) |
 | C3 | Leitura do NASM: unidades, varredura de diretivas, `nasm -E` + `%line`, expressões, parser, tabela de símbolos | Concluída e aprovada (2026-12-15) |
 | C4 | Análise estática: Program/CFG, pilha, valores/ABI, liveness, fluxo, memória, recursos, higiene, seções, DOS; catálogo e relatórios (texto/JSON/SARIF); corpus idêntico | Concluída e aprovada (2026-12-15) |
-| C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Concluída (2026-12-15), aguardando leitura |
-| C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Planejada |
+| C5 | gdb/MI: protocolo, sessão, mapa `.asm`, explicação de crash, alinhamento em runtime; `console_host` nativo | Concluída e aprovada (2026-12-15) |
+| C6 | Servidor JSON + CLI + navegação + autocompletar (a UI passa a usar o executável C) | Concluída (2026-12-15), aguardando leitura |
 | C7 | Documentação offline: download (WinHTTP + BCrypt), zip (inflate próprio), importadores, índice de busca | Planejada |
 | C8 | Toolchain, novo projeto, `rcwrap` nativo nos CMakeLists gerados, instalador sem Python embutido; retirar o Python | Planejada |
 | C9 | Projetos só em C (sem NASM): ver "Depois da migração" | Planejada (após C8) |
@@ -2395,3 +2395,62 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   9. testes: `test_nasm_srcmap.c`, `gdb_tool.c` e os diferenciais `tests/test_core_gdb.py` e
      `tests/test_console_host.py`.
 - Próximo passo: o usuário lê e aprova a C5; depois a C6 (servidor JSON + CLI).
+
+### Sessão C6 — 2026-12-15 (documento 1.73)
+
+- O usuário aprovou a C5 e pediu a C6.
+- Núcleo C, pasta nova `core/server/` (biblioteca `asmdbg_server`):
+  - `nasm/overlay` (c560ff7): o texto não salvo dos editores (análise ao digitar, E6). O `overlay.py` era
+    estado global; no C ele viaja no `Project` e em cada `NasmUnit` e todo leitor de fonte o usa
+    (diretivas, guarda de include, `nasm -E`, montagem do BLD001, com cópia temporária e `-I` da pasta).
+  - base (2638dd4): processo em console novo com saída num pipe, pasta do próprio executável, variável de
+    ambiente do processo e **lista de handles herdados** no `CreateProcess` (sem ela o console host herdava
+    a saída padrão do servidor e segurava o pipe da UI); `gdb_needs_alignment16` no explain.
+  - `server/autodetect` (o `ui/project.py`), `server/navigate` (o `navigate.py`; cada regex virou uma função
+    com o nome do que casava), `server/complete` (o `complete.py`; lista de palavras do NASM embutida com
+    `#embed`, cópia em `core/server/nasm_reserved.txt` até a C8) (bcf2189).
+  - O servidor (9e704fb): `server/server` (estado e saída das mensagens), `server/serve` (thread de leitura,
+    thread de trabalho, tabela de comandos), `server/protocol` (argumentos e respostas),
+    `server/workspace` (open/reload/set_program/check/suppress/source/run_settings/build_type/navegação/
+    autocompletar), `server/debugging` (sessão gdb e o que os dois depuradores dividem: breakpoints,
+    run/step/finish/back, estado, memória, símbolo tipado, watch, alinhamento, attach, executar sem
+    depurar), `server/dos_debugging` (sessão DOS, tela, teclado, velocidade, fonte, histórico).
+  - `server/bridge`: documentação (C7), ferramentas e novo projeto (C8) continuam em Python; o servidor C
+    mantém um `python -m asmdbg serve` em segundo plano e repassa esses pedidos. Comando novo no Python:
+    `docs_catalog` (as páginas que o autocompletar lê). O PATH do servidor recebe as pastas do toolchain
+    (como o `resolve().env()`), então nasm, gdb e as DLLs dos programas são achados como no Python.
+  - `asmdbg-core serve` e `asmdbg-core link` (o linker OMF, igual ao `asmdbg link`).
+- UI: `Backend.cs` inicia o `asmdbg-core serve` (ao lado do `AsmdbgUI.exe` instalado, ou
+  `build/core-release`/`core-debug` no clone), com o Python como reserva (`ASMDBG_SERVER=python` ou
+  executável ausente) e `ASMDBG_PYTHON`/`ASMDBG_ROOT` para a ponte. `tools/build_dist.py` compila o núcleo
+  em Release e põe `asmdbg-core.exe` e `asmdbg-console-host.exe` no pacote (só DLLs do sistema).
+- Verificado: `tests/test_core_server.py` (8 testes) manda os mesmos pedidos aos dois servidores e exige as
+  mesmas respostas e eventos: projeto, check com texto não salvo, supressões (arquivo gravado idêntico),
+  argumentos, Debug/Release, reload, ~170 pedidos de navegação/autocompletar/assinatura no projeto de
+  referência, detecção em 8 projetos gerados (CLI/GUI, wrapper, DOS) + referência + crashdemo, sessão gdb
+  (21 pedidos, endereços mascarados), sessão DOS (26 pedidos: watch, INT break, voltar, histórico, tela) e
+  `asmdbg link`. Também à mão: modo console próprio do "executar sem depurar" (host mostra o código e o
+  servidor sai limpo) e a UI Release aberta no crashdemo usando o `asmdbg-core` (achados na tela). ctest
+  31/31 (debug), release sem avisos; testes do núcleo e do servidor Python verdes.
+- Diferenças deliberadas: erro sem `trace`; argumento obrigatório ausente diz "falta o argumento 'x'"; no
+  "executar sem depurar" sem console próprio (testes) a saída do programa não entra no fluxo do protocolo;
+  suprimir grava os IDs na ordem em que entraram (o Python usava um `set`, ordem variável); `run_settings`
+  com save não fecha a sessão na hora: a próxima execução abre uma nova (o Python fechava da thread de
+  leitura, o que no C seria fechar uma sessão em uso); colunas da navegação em caracteres (como o Python);
+  o `.map` do `link` com `\n`.
+- Pendências/limites: a ponte Python cai junto se o servidor for morto à força (a UI usa `Kill(true)`, que
+  mata a árvore); instalador não regerado nesta fase (a versão instalada continua no servidor Python até o
+  próximo release); a versão do `hello` vem de `ASMDBG_VERSION` em `core/CMakeLists.txt`, que agora entra
+  na lista de lugares do bump de versão.
+- Roteiro de leitura da C6 (cada módulo `.h` → `.c`):
+  1. `nasm/overlay` e onde é usado (`nasm/unit`, `nasm/directives`, `nasm/preprocess`,
+     `analysis/sections`, `analysis/includes`);
+  2. base: `spawn_with` em `base/process.c` (lista de handles), `process_own_folder`;
+  3. `server/autodetect` → `server/navigate` → `server/complete`;
+  4. `server/server.h` (o estado e as três travas) → `server/serve.c` (leitura, fila, tabela) →
+     `server/protocol`;
+  5. `server/workspace` (projeto, análise, supressões, navegação) e `server/bridge`;
+  6. `server/debugging` (sessão, `execute`, `after_stop`, estado do gdb) → `server/dos_debugging`;
+  7. `main.c` (`serve`, `link`), `ui/AsmdbgUI/Backend.cs` (`FindCore`), `tools/build_dist.py` (`build_core`);
+  8. testes: `tests/test_core_server.py`.
+- Próximo passo: o usuário lê e aprova a C6; depois a C7 (documentação offline em C).
