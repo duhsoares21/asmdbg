@@ -99,6 +99,9 @@ static void test_path_parts(void) {
     CHECK(!file_is_absolute(STR_LIT("C:main.asm")));
     CHECK_STR(file_name_of(STR_LIT("C:\\prog/src\\main.asm")), STR_LIT("main.asm"));
     CHECK_STR(file_name_of(STR_LIT("main.asm")), STR_LIT("main.asm"));
+    CHECK_STR(file_folder_of(STR_LIT("C:\\prog/src\\main.asm")), STR_LIT("C:\\prog/src"));
+    CHECK_STR(file_folder_of(STR_LIT("C:\\main.asm")), STR_LIT("C:\\"));
+    CHECK_STR(file_folder_of(STR_LIT("main.asm")), STR_LIT(""));
     CHECK_STR(file_join(&arena, STR_LIT("C:\\prog"), STR_LIT("inc/a.inc")),
               STR_LIT("C:\\prog\\inc/a.inc"));
     CHECK_STR(file_join(&arena, STR_LIT("C:\\prog\\"), STR_LIT("a.inc")),

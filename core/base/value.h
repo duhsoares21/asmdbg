@@ -69,3 +69,7 @@ void value_object_set(Value *object, Str key, Value *value);
 
 /* The member `key` of an object, or nullptr if it has none. */
 Value *value_object_get(const Value *object, Str key);
+
+/* A deep copy of `value` (strings included) in `arena`, to keep a tree after the arena it
+   was built in goes away. */
+Value *value_copy(Arena *arena, const Value *value);

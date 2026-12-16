@@ -12,7 +12,9 @@ Skipped without the toolchain (asmdbg tools install).
 from __future__ import annotations
 
 import json
+import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -148,3 +150,165 @@ def test_objects_and_listings_match(tmp_path, fmt):
         compare(python_listing(lst.read_text(encoding="utf-8", errors="replace")), run_tool("listing", lst))
         checked += 1
     assert checked > 50
+
+
+# ------------------------------------------------------------------ sessions and `run`
+
+def _mask(text: str) -> str:
+    return re.sub(r"0x[0-9a-f]+", "0xADDR", text)
+
+
+class PySession:
+    """The commands of `gdb_tool session` on the Python Session, printed the same way."""
+
+    def __init__(self):
+        self.s = None
+        self.out: list[str] = []
+
+    def line_of(self, code_line) -> str:
+        return f" {code_line.site.file.name}:{code_line.site.line}" if code_line is not None else " -"
+
+    def stop(self, st) -> None:
+        text = f"stop {st.reason}"
+        if st.signal:
+            text += f" {st.signal}"
+        if st.exit_code is not None:
+            text += f" code={st.exit_code}"
+        if st.bkpt:
+            text += f" bkpt={st.bkpt}"
+        if st.addr is not None:
+            text += self.line_of(self.s.asm_line(st.addr))
+        self.out.append(text + f" crashed={int(st.crashed)} exited={int(st.exited)}")
+
+    def frames(self, frames) -> None:
+        for f in frames:
+            name = Path(f.file).name if f.file else ""
+            self.out.append(f"frame {f.level} {f.func or ''}{self.line_of(f.asm)} {name}:{f.line or 0}")
+
+    def run(self, lines: list[str]) -> list[str]:
+        from asmdbg.config import ProjectConfig
+        from asmdbg.gdb.aligncheck import AlignmentChecker
+        from asmdbg.gdb.explain import explain
+        from asmdbg.gdb.session import Session
+
+        for line in lines:
+            words = line.split(" ", 3)
+            cmd = words[0]
+            self.out.append(f"> {line}")
+            try:
+                if cmd == "open":
+                    cfg = ProjectConfig.load(Path(words[2])) if len(words) > 2 else None
+                    self.s = Session(Path(words[1]), config=cfg)
+                elif cmd in ("start", "run", "cont", "stepi", "nexti", "finish"):
+                    self.stop(getattr(self.s, cmd)())
+                elif cmd == "stepline":
+                    self.stop(self.s.step_line(into=words[1] == "1"))
+                elif cmd == "finishasm":
+                    self.stop(self.s.finish_asm())
+                elif cmd == "break":
+                    self.out.append(f"breakpoint {self.s.break_insert(words[1])}")
+                elif cmd == "delete":
+                    self.s.break_delete(words[1])
+                elif cmd == "regs":
+                    regs = self.s.registers()
+                    self.out.append(f"rsp mod 16 = {regs['rsp'] % 16}, {len(regs)} registers")
+                elif cmd == "bt":
+                    self.frames(self.s.backtrace())
+                elif cmd == "fullbt":
+                    self.frames(self.s.full_backtrace())
+                elif cmd == "explain":
+                    ex = explain(self.s, self.s.last_stop)
+                    self.out += _mask(ex.text()).splitlines()
+                    self.out.append(f"cause {ex.cause}")
+                elif cmd == "align":
+                    checker = AlignmentChecker(self.s, max_good_hits=3)
+                    self.stop(checker.run())
+                    self.out += _mask(checker.report()).splitlines()
+                elif cmd == "output":
+                    self.out += _mask("".join(self.s.stdout)).splitlines()
+                elif cmd == "close":
+                    self.s.close()
+                    self.s = None
+            except Exception as e:  # noqa: BLE001 - the C side prints the same "error" line
+                self.out.append("error " + _mask(str(e)))
+        if self.s is not None:
+            self.s.close()
+        return self.out
+
+
+@pytest.fixture(scope="module")
+def demo(tmp_path_factory):
+    """The crashdemo built with and without the bug, and a project for each build's source."""
+    import importlib.util
+
+    if find_gdb() is None:
+        pytest.skip("gdb nao encontrado")
+    spec = importlib.util.spec_from_file_location("crashdemo_build", DEMO / "build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)  # type: ignore[union-attr]
+    root = tmp_path_factory.mktemp("demo")
+    out = {}
+    for name, fixed in (("bad", False), ("ok", True)):
+        exe = build.build(root / name, fixed)
+        (root / name / "main.c").write_text((DEMO / "main.c").read_text(encoding="utf-8"), encoding="utf-8")
+        (root / name / "asmdbg.toml").write_text(
+            'sources = ["game.asm"]\nentry_points = ["main"]\ndefault_abi = "win64"\ninternal_abi = "win64"\n'
+            'c_sources = ["main.c"]\n')
+        out[name] = (exe, root / name / "asmdbg.toml")
+    return out
+
+
+SCRIPTS = {
+    "crash": ("bad", ["start", "regs", "cont", "bt", "fullbt", "explain", "output"]),
+    "steps": ("ok", ["break game.asm:22", "run", "stepline 0", "stepline 0", "stepline 1", "fullbt",
+                     "finishasm", "break game.asm:999", "regs", "cont", "delete 2", "cont", "output"]),
+    "step_into": ("ok", ["break game.asm:23", "run", "stepline 1", "stepi", "nexti", "bt", "finishasm"]),
+    "align_bad": ("bad", ["align", "output"]),
+    "align_ok": ("ok", ["align"]),
+    "no_project": ("bad", ["run", "bt", "explain"]),
+    # the executable of the fixed source with the project of the buggy one: the map does not match the
+    # program, so the .asm breakpoint is refused and the program runs to the end (no int3 inside an instruction)
+    "mismatch": ("ok", ["break game.asm:22", "run", "break game.asm:23"]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SCRIPTS))
+def test_session_scripts_match(demo, tmp_path, name):
+    which, commands = SCRIPTS[name]
+    exe, config = demo[which]
+    if name == "mismatch":
+        config = demo["bad"][1]
+    opening = f"open {exe}" if name == "no_project" else f"open {exe} {config}"
+    lines = [opening, *commands, "close"]
+    path = tmp_path / "script.txt"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    result = subprocess.run([str(GDB_TOOL), "session", str(path)], capture_output=True, env=resolve().env(),
+                            timeout=180)
+    actual = result.stdout.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")[:-1]
+    compare(PySession().run(lines), actual)
+
+
+CORE = BUILD / "asmdbg-core.exe"
+
+
+@pytest.mark.parametrize("case", ["crash", "exit", "align_crash", "align_exit", "no_config", "missing"])
+def test_run_matches(demo, tmp_path, case):
+    """`asmdbg-core run` and `asmdbg run`: same output, same messages, same exit code."""
+    exe_bad, cfg_bad = demo["bad"]
+    exe_ok, cfg_ok = demo["ok"]
+    args = {
+        "crash": ["--config", str(cfg_bad), str(exe_bad)],
+        "exit": ["--config", str(cfg_ok), str(exe_ok)],
+        "align_crash": ["--config", str(cfg_bad), "--check-alignment", str(exe_bad)],
+        "align_exit": ["--config", str(cfg_ok), "--check-alignment", str(exe_ok)],
+        "no_config": [str(exe_bad)],
+        "missing": ["--config", str(cfg_ok), str(tmp_path / "nao_existe.exe")],
+    }[case]
+    env = resolve().env()
+    py = subprocess.run([sys.executable, "-m", "asmdbg", "run", *args], capture_output=True, env={**env, "PYTHONPATH": str(REPO)},
+                        cwd=tmp_path, timeout=180)
+    c = subprocess.run([str(CORE), "run", *args], capture_output=True, env=env, cwd=tmp_path, timeout=180)
+    decode = lambda b: _mask(b.decode("utf-8", "replace").replace("\r\n", "\n"))  # noqa: E731
+    assert c.returncode == py.returncode
+    compare(decode(py.stdout).split("\n"), decode(c.stdout).split("\n"))
+    assert decode(c.stderr) == decode(py.stderr)

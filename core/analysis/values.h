@@ -30,3 +30,20 @@
 void values_load_prototypes(const Program *program, Prototypes *prototypes);
 
 FindingList values_check(const Program *program, const Prototypes *prototypes);
+
+/* What a register held before an instruction: how the value was made ("entry", "imm",
+   "addr", "load", "ret", "out", "clob", "unk"; empty when the register was never set) and
+   the instruction that made it, when there is one. The crash explanation uses it to say
+   where a bad pointer came from. */
+typedef struct {
+    Str kind;
+    bool has_site;
+    size_t site_unit;
+    size_t site_statement;
+} ValueOrigin;
+
+/* The value of the register `family` before `statement` of `unit`, in the first function
+   (by unit and label) whose walk reached the statement. False when none did. A register the
+   analysis does not track (REG_NONE) comes back with an empty kind. */
+bool values_origin(const Program *program, const Prototypes *prototypes, size_t unit,
+                   size_t statement, int family, ValueOrigin *origin);

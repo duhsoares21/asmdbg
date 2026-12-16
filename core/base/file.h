@@ -34,6 +34,11 @@ bool file_is_absolute(Str path);
 /* The last part of `path`, after its last slash: "main.asm" of "C:\src\main.asm". */
 Str file_name_of(Str path);
 
+/* The folder of `path`, without a final slash (Python's Path.parent): "C:\src" of
+   "C:\src\main.asm"; a drive's root keeps its slash, "C:\". Empty when `path` has no
+   folder part. */
+Str file_folder_of(Str path);
+
 /* `name` inside `folder`: `name` itself when it is absolute, otherwise the two joined with
    a backslash. Nothing is resolved; file_full_path does that. */
 Str file_join(Arena *arena, Str folder, Str name);

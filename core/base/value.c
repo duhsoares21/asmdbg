@@ -96,3 +96,30 @@ Value *value_object_get(const Value *object, Str key) {
     }
     return nullptr;
 }
+
+Value *value_copy(Arena *arena, const Value *value) {
+    switch (value->kind) {
+    case VALUE_STRING:
+        return value_new_string(arena, str_copy(arena, value->string));
+    case VALUE_ARRAY: {
+        Value *copy = value_new_array(arena);
+        for (size_t i = 0; i < value->items.count; i++) {
+            value_array_push(copy, value_copy(arena, value_array_at(value, i)));
+        }
+        return copy;
+    }
+    case VALUE_OBJECT: {
+        Value *copy = value_new_object(arena);
+        for (size_t i = 0; i < value->members.count; i++) {
+            const ValueMember *member = vec_at(&value->members, i);
+            value_object_set(copy, str_copy(arena, member->key), value_copy(arena, member->value));
+        }
+        return copy;
+    }
+    default: {
+        Value *copy = new_value(arena, value->kind);
+        *copy = *value;
+        return copy;
+    }
+    }
+}

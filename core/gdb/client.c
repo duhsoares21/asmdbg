@@ -313,7 +313,8 @@ bool gdb_client_command(GdbClient *client, Arena *arena, Str command, double tim
         }
         return false;
     }
-    bool parsed = mi_parse_line(arena, message->line, answer);
+    /* The record points into the text it was parsed from, so the text moves to `arena`. */
+    bool parsed = mi_parse_line(arena, str_copy(arena, message->line), answer);
     message_free(message);
     if (!parsed || answer->kind != MI_RESULT) {
         error_set(error, "resposta invalida do gdb a %.*s", STR_PRINT(command));
@@ -365,7 +366,7 @@ bool gdb_client_wait_event(GdbClient *client, Arena *arena, GdbEventTest test, v
             queue_remove(&client->events, nullptr, message);
             mutex_unlock(&client->lock);
             bool is_exit = message->line.length == 0;
-            bool parsed = !is_exit && mi_parse_line(arena, message->line, event);
+            bool parsed = !is_exit && mi_parse_line(arena, str_copy(arena, message->line), event);
             message_free(message);
             if (is_exit) {
                 *event = (MiRecord){ .kind = MI_EXIT, .class_name = STR_LIT("gdb-exited"),

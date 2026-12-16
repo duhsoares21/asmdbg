@@ -98,6 +98,17 @@ Str file_name_of(Str path) {
     return str_slice(path, start, path.length);
 }
 
+Str file_folder_of(Str path) {
+    size_t end = path.length - file_name_of(path).length;
+    while (end > 0 && (path.data[end - 1] == '\\' || path.data[end - 1] == '/')) {
+        end -= 1;
+    }
+    if (end == 2 && path.data[1] == ':' && path.length > 2) {
+        end = 3;                        /* "C:\" */
+    }
+    return str_slice(path, 0, end);
+}
+
 Str file_join(Arena *arena, Str folder, Str name) {
     if (file_is_absolute(name) || folder.length == 0) {
         return name;

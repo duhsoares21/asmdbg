@@ -48,8 +48,8 @@ typedef struct {
 
 /* Parses one line of gdb's output (with or without its line end). False for lines that
    carry nothing: empty, "(gdb)", or a bare token. A record whose results are malformed is
-   kept as program text, so a strange line never stops the reading. Everything is taken from
-   `arena`. */
+   kept as program text, so a strange line never stops the reading. Names and some texts
+   point into `line`, which must live as long as the record; the rest is taken from `arena`. */
 bool mi_parse_line(Arena *arena, Str line, MiRecord *record);
 
 /* The name of a kind as the Python version writes it: "result", "exec"... "exit". */

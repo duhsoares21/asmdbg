@@ -1450,31 +1450,33 @@ void values_load_prototypes(const Program *program, Prototypes *prototypes) {
     prototypes_load(prototypes, &project->c_sources, &project->c_include_dirs, &wanted);
 }
 
-FindingList values_check(const Program *program, const Prototypes *prototypes) {
+/* Sets up the analysis and runs it to its fixed point: every function's states, the effects
+   of project functions and the evidence of types. */
+static void run_values(Values *values, const Program *program, const Prototypes *prototypes) {
     Arena *arena = program->arena;
     size_t count = program->functions.count;
-    Values values = { .program = program, .prototypes = prototypes, .arena = arena };
-    values.function_count = count;
-    values.functions = arena_alloc(arena, count * sizeof(Function *) + 1);
+    *values = (Values){ .program = program, .prototypes = prototypes, .arena = arena };
+    values->function_count = count;
+    values->functions = arena_alloc(arena, count * sizeof(Function *) + 1);
     for (size_t f = 0; f < count; f++) {
-        values.functions[f] = *(Function **)vec_at(&program->functions, f);
+        values->functions[f] = *(Function **)vec_at(&program->functions, f);
     }
-    qsort(values.functions, count, sizeof(Function *), compare_functions);
-    values.results = arena_alloc(arena, count * sizeof(FunctionResult) + 1);
-    values.has_effect = arena_alloc(arena, count + 1);
-    values.effects = arena_alloc(arena, count * sizeof(CalleeEffect) + 1);
-    values.is_unconverged = arena_alloc(arena, count + 1);
-    values.inherited = arena_alloc(arena, count * sizeof(*values.inherited) + 1);
-    values.has_result_use = arena_alloc(arena, count + 1);
-    values.result_use = arena_alloc(arena, count * sizeof(Site) + 1);
-    vec_init(&values.result_use_order, arena, sizeof(const Function *));
-    map_init(&values.content, arena);
+    qsort(values->functions, count, sizeof(Function *), compare_functions);
+    values->results = arena_alloc(arena, count * sizeof(FunctionResult) + 1);
+    values->has_effect = arena_alloc(arena, count + 1);
+    values->effects = arena_alloc(arena, count * sizeof(CalleeEffect) + 1);
+    values->is_unconverged = arena_alloc(arena, count + 1);
+    values->inherited = arena_alloc(arena, count * sizeof(*values->inherited) + 1);
+    values->has_result_use = arena_alloc(arena, count + 1);
+    values->result_use = arena_alloc(arena, count * sizeof(Site) + 1);
+    vec_init(&values->result_use_order, arena, sizeof(const Function *));
+    map_init(&values->content, arena);
     const Project *project = program->project;
     for (size_t t = 0; t < project->types.count; t++) {
         const ProjectType *declared = vec_at(&project->types, t);
         CType type = prototypes_type(prototypes, declared->type);
         for (size_t u = 0; u < program->units.count; u++) {
-            set_content(&values, program_defined_in(program, u, declared->symbol),
+            set_content(values, program_defined_in(program, u, declared->symbol),
                         declared->symbol, type);
         }
     }
@@ -1483,14 +1485,14 @@ FindingList values_check(const Program *program, const Prototypes *prototypes) {
     for (int round = 0; round < MAX_ROUNDS && changed; round++) {
         changed = false;
         for (size_t f = 0; f < count; f++) {
-            const Function *function = values.functions[f];
-            FunctionResult *result = &values.results[function->index];
-            analyze(&values, function, result);
-            CalleeEffect effect = summarize(&values, function, result);
-            CalleeEffect *known = &values.effects[function->index];
-            if (!values.has_effect[function->index] || known->destroyed != effect.destroyed
+            const Function *function = values->functions[f];
+            FunctionResult *result = &values->results[function->index];
+            analyze(values, function, result);
+            CalleeEffect effect = summarize(values, function, result);
+            CalleeEffect *known = &values->effects[function->index];
+            if (!values->has_effect[function->index] || known->destroyed != effect.destroyed
                 || known->outputs != effect.outputs) {
-                values.has_effect[function->index] = true;
+                values->has_effect[function->index] = true;
                 *known = effect;
                 changed = true;
             }
@@ -1499,15 +1501,27 @@ FindingList values_check(const Program *program, const Prototypes *prototypes) {
     if (changed) {
         /* The effects across functions did not settle: nothing can be trusted. */
         for (size_t f = 0; f < count; f++) {
-            values.is_unconverged[f] = true;
+            values->is_unconverged[f] = true;
         }
     }
-    for (int round = 0; round < MAX_ROUNDS && collect_evidence(&values); round++) {
+    for (int round = 0; round < MAX_ROUNDS && collect_evidence(values); round++) {
     }
+}
 
+static void free_results(Values *values) {
+    for (size_t f = 0; f < values->function_count; f++) {
+        if (values->results[f].is_analyzed) {
+            arena_free(&values->results[f].arena);
+        }
+    }
+}
+
+FindingList values_check(const Program *program, const Prototypes *prototypes) {
+    Values values;
+    run_values(&values, program, prototypes);
     FindingList findings;
-    finding_list_init(&findings, arena);
-    for (size_t f = 0; f < count; f++) {
+    finding_list_init(&findings, program->arena);
+    for (size_t f = 0; f < values.function_count; f++) {
         const Function *function = values.functions[f];
         if (!values.results[function->index].converged) {
             values.is_unconverged[function->index] = true;
@@ -1517,10 +1531,46 @@ FindingList values_check(const Program *program, const Prototypes *prototypes) {
         }
     }
     check_returns(&values, &findings);
-    for (size_t f = 0; f < count; f++) {
-        if (values.results[f].is_analyzed) {
-            arena_free(&values.results[f].arena);
-        }
-    }
+    free_results(&values);
     return findings;
+}
+
+static Val unknown_absent(void) {
+    return (Val){ .kind = VAL_ABSENT, .site = NO_SITE };
+}
+
+static Str kind_name(ValKind kind) {
+    switch (kind) {
+    case VAL_ABSENT: return STR_LIT("");
+    case VAL_ENTRY: return STR_LIT("entry");
+    case VAL_IMM: return STR_LIT("imm");
+    case VAL_ADDR: return STR_LIT("addr");
+    case VAL_LOAD: return STR_LIT("load");
+    case VAL_RET: return STR_LIT("ret");
+    case VAL_OUT: return STR_LIT("out");
+    case VAL_CLOB: return STR_LIT("clob");
+    case VAL_UNK: return STR_LIT("unk");
+    }
+    return STR_LIT("unk");
+}
+
+bool values_origin(const Program *program, const Prototypes *prototypes, size_t unit,
+                   size_t statement, int family, ValueOrigin *origin) {
+    Values values;
+    run_values(&values, program, prototypes);
+    bool found = false;
+    for (size_t f = 0; f < values.function_count && !found; f++) {
+        const Function *function = values.functions[f];
+        const FunctionResult *result = &values.results[function->index];
+        if (function->unit != unit || !result->is_analyzed || result->states[statement] == nullptr) {
+            continue;
+        }
+        Val value = family >= 0 ? result->states[statement]->regs[family] : unknown_absent();
+        *origin = (ValueOrigin){ .kind = kind_name(value.kind), .has_site = has_site(value.site),
+                                 .site_unit = value.site.unit,
+                                 .site_statement = value.site.statement };
+        found = true;
+    }
+    free_results(&values);
+    return found;
 }

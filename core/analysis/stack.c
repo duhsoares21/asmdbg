@@ -84,6 +84,7 @@ typedef struct {
     Vec queue;                  /* Context *: contexts to analyze, from `next` on */
     size_t next;
     Str **causes;               /* [unit][statement]: why it made the stack unknown */
+    StackDepth **depths;        /* [unit][statement] */
     bool *is_leaf;              /* [function index]: has no call */
     Vec lucky;                  /* Lucky */
     Vec misaligned;             /* MisalignedCall */
@@ -777,6 +778,16 @@ typedef struct {
     State state;
 } WorkItem;
 
+/* Contexts that reach an instruction with different depths leave it unknown. */
+static void record_depth(StackDepth *recorded, Depth depth) {
+    if (!recorded->is_reached) {
+        *recorded = (StackDepth){ true, depth.is_known, depth.bytes };
+    } else if (recorded->is_known != depth.is_known
+               || (depth.is_known && recorded->bytes != depth.bytes)) {
+        recorded->is_known = false;
+    }
+}
+
 static void analyze(StackAnalysis *analysis, Context *context) {
     const Program *program = analysis->program;
     const Function *function = context->function;
@@ -812,6 +823,7 @@ static void analyze(StackAnalysis *analysis, Context *context) {
         }
         is_seen[i] = true;
         seen[i] = state;
+        record_depth(&analysis->depths[unit][i], state.depth);
 
         const NasmOperation *instruction = program_instruction(program, unit, i);
         check_simd_alignment(analysis, context, unit, i, instruction, &state);
@@ -969,7 +981,7 @@ static void find_leaves(StackAnalysis *analysis) {
     }
 }
 
-FindingList stack_check(const Program *program) {
+StackModel stack_analyze(const Program *program) {
     Arena *arena = program->arena;
     size_t function_count = program->functions.count;
     StackAnalysis analysis = { .program = program, .arena = arena };
@@ -981,9 +993,11 @@ FindingList stack_check(const Program *program) {
     analysis.by_function = arena_alloc(arena, function_count * 16 * sizeof(Context *) + 1);
     analysis.is_leaf = arena_alloc(arena, function_count + 1);
     analysis.causes = arena_alloc(arena, program->units.count * sizeof(Str *) + 1);
+    analysis.depths = arena_alloc(arena, program->units.count * sizeof(StackDepth *) + 1);
     for (size_t u = 0; u < program->units.count; u++) {
         size_t count = program_unit(program, u)->table->statements.count;
         analysis.causes[u] = arena_alloc(arena, count * sizeof(Str) + 1);
+        analysis.depths[u] = arena_alloc(arena, count * sizeof(StackDepth) + 1);
     }
     find_leaves(&analysis);
 
@@ -1007,5 +1021,9 @@ FindingList stack_check(const Program *program) {
     }
     report_lucky(&analysis);
     count_misaligned_chains(&analysis);
-    return analysis.findings;
+    return (StackModel){ analysis.findings, analysis.depths };
+}
+
+FindingList stack_check(const Program *program) {
+    return stack_analyze(program).findings;
 }

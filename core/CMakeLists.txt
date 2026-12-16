@@ -103,8 +103,13 @@ target_link_libraries(asmdbg_analysis PUBLIC asmdbg_nasm asmdbg_base)
 
 # gdb: debugging x86-64 programs through gdb's machine interface (phase C5).
 add_library(asmdbg_gdb STATIC
+    gdb/aligncheck.c
     gdb/client.c
+    gdb/explain.c
     gdb/mi.c
+    gdb/runner.c
+    gdb/session.c
+    gdb/srcmap.c
 )
 # The crash explanation and the stack walk use the static analysis: gdb sits above it.
 target_link_libraries(asmdbg_gdb PUBLIC asmdbg_analysis asmdbg_nasm asmdbg_base)

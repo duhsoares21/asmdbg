@@ -20,5 +20,22 @@
 #include "analysis/finding.h"
 #include "analysis/program.h"
 
-/* The findings of the stack rules, in the order the analysis found them. */
+/* The depth of the stack before an instruction (bytes pushed since its function's entry),
+   as every context that reached it agreed. The debugger uses it to find return addresses
+   in functions that have no unwind information. */
+typedef struct {
+    bool is_reached;            /* some context reached the instruction */
+    bool is_known;              /* all of them knew the depth, and it was the same */
+    int64_t bytes;
+} StackDepth;
+
+typedef struct {
+    FindingList findings;       /* in the order the analysis found them */
+    StackDepth **depths;        /* [unit][statement] */
+} StackModel;
+
+/* Runs the stack analysis: its findings and the depth before each instruction. */
+StackModel stack_analyze(const Program *program);
+
+/* The findings of the stack rules (stack_analyze without the depths). */
 FindingList stack_check(const Program *program);

@@ -347,7 +347,11 @@ static void apply_local_run(const Value *run, Project *project, Str root, Arena 
 bool project_from_value(Arena *arena, const Value *settings, Str root, Project *project,
                         Error *error) {
     *project = (Project){ 0 };
+    /* Without a final slash, as Python's Path.resolve() gives it (messages show the root). */
     root = file_full_path(arena, root);
+    if (root.length > 3 && (root.data[root.length - 1] == '\\' || root.data[root.length - 1] == '/')) {
+        root = str_slice(root, 0, root.length - 1);
+    }
     project->root = root;
     Value *local_suppress;
     Value *local_run;
@@ -406,8 +410,7 @@ bool project_load(Arena *arena, Str path, Str root, Project *project, Error *err
         return false;
     }
     if (root.length == 0) {
-        Str full = file_full_path(arena, path);
-        root = str_slice(full, 0, full.length - file_name_of(full).length);
+        root = file_folder_of(file_full_path(arena, path));
     }
     return project_from_value(arena, settings, root, project, error);
 }
