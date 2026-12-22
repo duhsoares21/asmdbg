@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.92 (2026-12-22)
+Versão do documento: 1.93 (2026-12-22)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -451,7 +451,15 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C10a | C com o mesmo valor do asm, parte 1: achados do gcc (`-Wall -Wextra -fanalyzer`) e lista de funções do C | Concluída e aprovada (2026-12-16) |
 | C10b | C, parte 2: painel de variáveis locais e argumentos no depurador e memória com os tipos do C (ambos pelas variáveis do gdb) | Concluída e aprovada (2026-12-16) |
 | C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Concluída e aprovada (2026-12-16) |
-| FX1–FX3 | TimeFlow: visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Técnica de gravação decidida (2026-12-22: blocos + diário de escritas + tela a 30/60 por s); design aprovado (2026-12-22: `docs/design/asmdbg TimeFlow v3.html` + `... antes.html`); falta a divisão em fases |
+| FX1a | TimeFlow no DOS, parte 1: modelo de gravação no núcleo (blocos, frames, diário de escritas com valor novo, reconstrução de valores, última escrita) e comandos do serve | Planejada (design aprovado em 2026-12-22) |
+| FX1b | TimeFlow no DOS, parte 2: formato `.tflow` autossuficiente (anel, telas, fatos estáticos, cópia das fontes, versão) — salvar e abrir | Planejada |
+| FX1c | TimeFlow no DOS, parte 3: `TimeFlow.exe` (janela da v3, uma gravação), "◉ Gravar" (F6) no asmdbg e abrir arquivo sozinho | Planejada |
+| FX2 | TimeFlow no DOS: comparar A × B (alinhamento, trechos, marcas, "só um executou") e relatório de divergência filtrado pelos fatos estáticos | Planejada |
+| FX3a | TimeFlow x86-64, parte 1: instrumentador (`build-timeflow/`, blocos + diário + marcador de frame, sem registrador reservado), anel em memória compartilhada e pausa cooperativa | Planejada |
+| FX3b | TimeFlow x86-64, parte 2: tela por PrintWindow a 30/60 por s, painel de dados para console, Gravar com opções, janela ao vivo e salvar | Planejada |
+| FX3c | TimeFlow x86-64, parte 3: validação nos casos reais do Brick Smash (caso 1 critério; caso 2 investigação) | Planejada |
+| FX4 | TimeFlow: projetos C (gcc -S + mesmo instrumentador), escritas externas (possível escritor), instalador/associação `.tflow` e release | Planejada |
+| FX5 | TimeFlow: fluxo simulado (sem executar) e regra preditiva de cenários — manter; conversar depois da FX4 | A decidir após a FX4 |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
 
@@ -577,6 +585,42 @@ Objetivo: uma tela no nível da de registradores para **acompanhar o fluxo da ap
   há de fato valores divergentes no mesmo ponto do fluxo que levam a um problema (ex.: índice usado com valor
   herdado de outra passagem). Sem divergência, sem achado. Vale para o TimeFlow e para qualquer regra estática
   futura derivada dele (FX3).
+
+**Divisão das FX (aprovada pelo usuário em 2026-12-22; substitui a FX1–FX3 original)**. Arquitetura: o
+`TimeFlow.exe` é uma UI WinForms com o tema do asmdbg que usa o mesmo `asmdbg.exe` (núcleo, `serve`) ao lado
+dele; "sozinho" = sem a IDE, não sem o núcleo. O motor (ler arquivo, reconstruir valores, alinhar A × B,
+divergências) fica no núcleo e serve aos dois executáveis. **Arquivo autossuficiente com fatos estáticos**
+(decidido): ao gravar, o núcleo guarda no `.tflow` o que a análise sabe do programa gravado (símbolos lidos e
+escritos por instrução, uso como índice/ponteiro/condição de laço, mapa bloco → linhas, símbolos e structs) e
+o motor combina com a diferença dinâmica ao abrir. Não se guarda relatório pronto (A e B são escolhidos
+depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O formato tem versão.
+- FX1a — modelo de gravação no núcleo sobre o histórico do emulador DOS: blocos executados, frames, diário de
+  escritas com valor novo, reconstrução de qualquer símbolo em qualquer ponto, última escrita exata; comandos no
+  `serve`; testes. Critério: num exemplo DOS, última escrita e valores reconstruídos batem com a execução real.
+- FX1b — formato `.tflow` (salvar/abrir): anel, telas, fatos estáticos, cópia das fontes, versão. Critério:
+  salvar, fechar, abrir noutra pasta sem o projeto e obter os mesmos valores.
+- FX1c — `TimeFlow.exe` com uma gravação (janela da v3: tela, fluxo, código com passagens, estado, última
+  escrita, linha do tempo); "◉ Gravar" (F6) para DOS no asmdbg; "Abrir gravação…" sozinho. Critério:
+  percorrer uma gravação DOS por passo, frame e reprodução, pelo asmdbg e sozinho.
+- FX2 — comparar e divergência (DOS): alinhamento A × B por função, trechos automáticos, marcas, "só um
+  executou", passagens A/B por linha, relatório de divergência filtrado pelos fatos estáticos (sem divergência
+  real, sem achado). Validação: exemplo `.COM` novo em `examples/` com o padrão do `ball_counter` (contador só
+  zerado na primeira entrada). Critério: o TimeFlow aponta a variável, os dois valores e a última escrita.
+- FX3a — instrumentador x86-64 (`build-timeflow/`; blocos, diário, marcador de frame) **sem reservar
+  registradores**: a fase começa com uma medição curta da solução (ex.: ponteiro do anel num slot de TLS) e para
+  com alternativas se falhar. Anel em memória compartilhada: o asmdbg lê sem depurador e "Pausar e revisar" é
+  uma flag conferida no marcador de frame (sem gdb nem Debug API). Critério: Brick Smash (cópia) a 144 fps e
+  reconstrução validada como no spike 2.
+- FX3b — tela (PrintWindow 30/60 por s, sincronizada por frame) e painel de dados para console; Gravar F6 com
+  opções, janela ao vivo e salvar `.tflow`. Critério: programa mais rápido e mais lento que a taxa sem erro e um
+  programa de console mostrando dados.
+- FX3c — validação nos casos reais: caso 1 com o critério abaixo; caso 2 como investigação (relatório do que se
+  viu, não critério de aprovação).
+- FX4 — projetos C (gcc -S → mesmo instrumentador; medição curta antes, alternativa registrada se não der),
+  escritas de DLLs ("possível escritor" pelas chamadas que recebem o endereço; leitura exata na pausa),
+  instalador com `TimeFlow.exe`, associação `.tflow` e release.
+- FX5 — fluxo simulado sem executar e regra preditiva de cenários (a antiga FX2/FX3): mantida; o usuário
+  conversa sobre ela depois da FX4.
 
 Casos reais de teste para FX (Brick Smash vivo, somente leitura; não corrigir nada no Brick Smash, só entender
 a causa e usar como validação):
@@ -3255,3 +3299,7 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   o TimeFlow como executável separado (asmdbg chama ou abre sozinho). Registrado em "FX — TimeFlow".
   Documento 1.92.
 - Próximo passo: propor a divisão das FX (o design pode ter gerado recursos novos).
+- Divisão proposta e aprovada: FX1a–c, FX2, FX3a–c, FX4 e FX5 (mantida, a conversar depois da FX4); arquivo
+  `.tflow` autossuficiente com fatos estáticos; `TimeFlow.exe` usando o mesmo `asmdbg.exe`. Tabela de status e
+  "FX — TimeFlow" atualizadas; skill de fases `asmdbg-timeflow-phases` criada. Documento 1.93.
+- Próximo passo: FX1a (sessão nova).
