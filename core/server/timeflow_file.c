@@ -338,8 +338,9 @@ static int compare_symbol_addresses(const void *left, const void *right) {
     return a->address < b->address ? -1 : a->address > b->address;
 }
 
-/* How many kept writes of the program fall in each symbol (in info order). x86-64 has no
-   static facts yet: the window picks the variables the project's code wrote this way. */
+/* How many kept writes of the program fall in each symbol (in info order). An x86-64
+   program has many named variables outside the project (CRT, runtime): the window shows
+   first the ones the project's code wrote. */
 static uint64_t *count_writes(Arena *arena, const TimeflowView *view) {
     const Vec *symbols = &view->info->symbols;
     uint64_t *counts = arena_alloc(arena, (symbols->count + 1) * sizeof *counts);

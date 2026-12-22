@@ -267,7 +267,8 @@ public sealed partial class TimeFlowForm
     // ───────────── a tela de uma gravacao x86-64 ─────────────
 
     /// <summary>Painel da esquerda numa gravacao x86-64: a captura da janela do frame do cursor (com a defasagem) ou,
-    /// sem capturas (console), o painel de dados com as escritas em volta do cursor.</summary>
+    /// sem capturas (console), o painel de dados com as escritas em volta do cursor. Comparando A × B: as capturas de A
+    /// e de B lado a lado; o painel de dados mostra o lado ativo.</summary>
     private async Task ShowX64Screen(long tick)
     {
         if (_rec == null) return;
@@ -277,15 +278,17 @@ public sealed partial class TimeFlowForm
         {
             _data.Visible = false;
             _capture.Visible = true;
-            var area = _capture.ClientSize;
-            var res = await _rec.Capture(tick, Math.Max(64, area.Width), Math.Max(64, area.Height));
-            long frame = res?["frame"]?.GetValue<long>() ?? 0;
-            if (res?["kind"]?.GetValue<string>() == "capture" && res["bgra"]?.GetValue<string>() is { } b64)
+            var (frame, of, lag, has) = await ApplyCapture(_capture, _cmp != null ? TickA : tick);
+            if (_cmp != null)
             {
-                _capture.SetImage(Convert.FromBase64String(b64), res["shown_width"]!.GetValue<int>(), res["shown_height"]!.GetValue<int>());
-                long lag = res["lag"]?.GetValue<long>() ?? 0;
-                long of = res["capture_frame"]!.GetValue<long>();
-                _capture.Badge = lag > 0 ? $"(−{lag})" : "";
+                var (frameB, ofB, lagB, hasB) = await ApplyCapture(_captureB, TickB);
+                _paneScreen.Chip = "A e B · janela";
+                _screenCaption.Text = $"A (esquerda) no frame {frame.ToString("N0", pt)} e B (direita) no frame {frameB.ToString("N0", pt)}, no mesmo ponto do fluxo" +
+                    (has && hasB ? $" · capturas dos frames {of.ToString("N0", pt)} e {ofB.ToString("N0", pt)}" : " · um dos lados ainda não tem captura");
+                return;
+            }
+            if (has)
+            {
                 _paneScreen.Chip = $"janela · frame {of.ToString("N0", pt)}";
                 _screenCaption.Text = lag > 0
                     ? $"frame {frame.ToString("N0", pt)}: a captura mais próxima é do frame {of.ToString("N0", pt)} (−{lag}); o programa roda mais rápido que a taxa de captura"
@@ -293,18 +296,36 @@ public sealed partial class TimeFlowForm
             }
             else
             {
-                _capture.Clear(_rec.Captures > 0 ? "sem imagem: nenhuma captura até este frame" : "sem imagem");
                 _paneScreen.Chip = "janela";
                 _screenCaption.Text = $"frame {frame.ToString("N0", pt)}: nenhuma captura até aqui (a primeira veio depois)";
             }
             return;
         }
-        _capture.Visible = false;
+        _capture.Visible = _captureB.Visible = false;
         _data.Visible = true;
         var (before, after) = await _rec.WritesAround(tick, 9);
         var rows = before.Select(w => (w, _rec.NameOf(w.Addr), false)).Concat(after.Select(w => (w, _rec.NameOf(w.Addr), true))).ToList();
         _data.SetRows(rows, "nenhuma escrita do código do projeto perto deste ponto");
-        _paneScreen.Chip = "dados · diário de escritas";
-        _screenCaption.Text = "programa de console (sem janela): as escritas do código do projeto logo antes e logo depois deste ponto · clique leva à escrita";
+        _paneScreen.Chip = _cmp != null ? $"dados de {char.ToUpperInvariant(_side)} · diário de escritas" : "dados · diário de escritas";
+        _screenCaption.Text = _cmp != null
+            ? $"console (sem janela): escritas do projeto em volta deste ponto de {char.ToUpperInvariant(_side)}"
+            : "programa de console (sem janela): as escritas do código do projeto logo antes e logo depois deste ponto · clique leva à escrita";
+    }
+
+    /// <summary>Mostra em `view` a captura do frame de `tick`: (frame do tick, frame da captura, defasagem, achou).</summary>
+    private async Task<(long Frame, long Of, long Lag, bool Has)> ApplyCapture(CaptureView view, long tick)
+    {
+        var area = view.ClientSize;
+        var res = await _rec!.Capture(tick, Math.Max(64, area.Width), Math.Max(64, area.Height));
+        long frame = res?["frame"]?.GetValue<long>() ?? 0;
+        if (res?["kind"]?.GetValue<string>() == "capture" && res["bgra"]?.GetValue<string>() is { } b64)
+        {
+            view.SetImage(Convert.FromBase64String(b64), res["shown_width"]!.GetValue<int>(), res["shown_height"]!.GetValue<int>());
+            long lag = res["lag"]?.GetValue<long>() ?? 0;
+            view.Badge = lag > 0 ? $"(−{lag})" : "";
+            return (frame, res["capture_frame"]!.GetValue<long>(), lag, true);
+        }
+        view.Clear("sem imagem: nenhuma captura até este frame");
+        return (frame, 0, 0, false);
     }
 }

@@ -360,7 +360,7 @@ public sealed partial class FlowRecording
     /// estaticos), em ordem de endereco.</summary>
     public List<SymbolInfo> DefaultVariables(int max)
     {
-        // x86-64 ainda sem fatos estaticos: as variaveis que o codigo do projeto escreveu na gravacao
+        // sem fatos estaticos (x86-64 gravado sem achar o projeto): as variaveis que o codigo do projeto escreveu
         var pick = Facts.Count > 0 ? Symbols.Where(s => Facts.ContainsKey(s.Name)) : Symbols.Where(s => s.Writes > 0);
         return pick.OrderBy(s => s.Addr).ThenBy(s => s.Name, StringComparer.Ordinal).Take(max)
             .Select(s => s with { Size = Math.Clamp(s.Size, 1, 64) }).ToList();

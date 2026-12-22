@@ -42,10 +42,14 @@ typedef struct {
     uint32_t count;
 } TfxBlock;
 
+/* A named address of the executable. Static names of different objects may repeat (two
+   units with their own `counter`): tfx_map_load gives each of them the name `name@unit`,
+   with the unit's source file name without extension (tfx_unit_name). */
 typedef struct {
     Str name;
     uint32_t rva;
     uint32_t size;              /* up to the next symbol of its section */
+    uint32_t object;            /* which object file of the link it comes from */
 } TfxSymbol;
 
 typedef struct {
@@ -64,6 +68,10 @@ typedef struct {
 
 /* The block whose first instruction is at `rva`, or nullptr. */
 const TfxBlock *tfx_map_block(const TfxMap *map, uint32_t rva);
+
+/* The name a symbol repeated in several units gets in the unit whose source is `source`:
+   "counter@game" for counter of src/game.asm. */
+Str tfx_unit_name(Arena *arena, Str name, Str source);
 
 typedef struct {
     SharedMemory memory;

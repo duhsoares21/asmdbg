@@ -12,7 +12,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "dos/flow.h"
 #include "server/protocol.h"
 #include "timeflow/compare.h"
 #include "timeflow/replay.h"
@@ -22,11 +21,6 @@ constexpr int64_t MAX_AROUND = 500;
 constexpr size_t MAX_ONLY_SHOWN = 200;
 constexpr size_t MAX_HIDDEN_SHOWN = 200;
 constexpr size_t MAX_ONLY_WRITES = 20;
-
-static TfMachine dos_machine_of(const TfRecording *recording) {
-    return (TfMachine){ .index_in_run = dos_flow_index_in_run, .decode = dos_flow_run_instructions,
-                        .context = (void *)recording };
-}
 
 static void set_function(const TimeflowView *view, Value *object, Arena *arena,
                          uint64_t address) {
@@ -134,7 +128,7 @@ bool timeflow_segments(Server *server, Arena *arena, const Value *args, Value **
     TimeflowView view;
     bool has_limit;
     int64_t limit = DEFAULT_CANDIDATES;
-    if (!timeflow_view_decoded(server, &view, error)
+    if (!timeflow_view(server, &view, error)
         || !protocol_optional_integer(args, "limit", &has_limit, &limit, error)) {
         return false;
     }
@@ -147,8 +141,7 @@ bool timeflow_segments(Server *server, Arena *arena, const Value *args, Value **
         return true;
     }
     uint64_t address;
-    size_t size;
-    if (!timeflow_memory_range(&view, args, &address, &size, error)) {
+    if (!timeflow_code_address(&view, args, &address, error)) {
         return false;
     }
     Value *list = value_new_array(arena);
@@ -353,7 +346,7 @@ bool timeflow_compare(Server *server, Arena *arena, const Value *args, Value **r
                       Error *error) {
     TimeflowView view;
     TfSpan spans[2];
-    if (!timeflow_view_decoded(server, &view, error)
+    if (!timeflow_view(server, &view, error)
         || !span_of(view.recording, args, "a", &spans[TF_SIDE_A], error)
         || !span_of(view.recording, args, "b", &spans[TF_SIDE_B], error)) {
         return false;
@@ -362,7 +355,7 @@ bool timeflow_compare(Server *server, Arena *arena, const Value *args, Value **r
         error_set(error, "pare a gravacao antes de comparar (flow_stop)");
         return false;
     }
-    TfMachine machine = dos_machine_of(view.recording);
+    TfMachine machine = timeflow_machine(&view);
     TfCompare *compare = &server->flow_compare;
     tf_compare_build(compare, view.recording, view.info, &machine, spans[TF_SIDE_A],
                      spans[TF_SIDE_B]);
@@ -438,7 +431,7 @@ bool timeflow_compare_at(Server *server, Arena *arena, const Value *args, Value 
     int64_t tick;
     bool has_around;
     int64_t around = 20;
-    if (!timeflow_view_decoded(server, &view, error) || !protocol_string(args, "side", &side_text, error)
+    if (!timeflow_view(server, &view, error) || !protocol_string(args, "side", &side_text, error)
         || !protocol_integer(args, "tick", &tick, error)
         || !protocol_optional_integer(args, "around", &has_around, &around, error)) {
         return false;

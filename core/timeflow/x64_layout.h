@@ -110,7 +110,11 @@ typedef struct {
     volatile uint64_t sequence;         /* sequence of the current chunk */
     volatile uint64_t current;          /* index of the current chunk */
     volatile uint64_t lost;             /* records of other threads (not kept) */
-    uint64_t reserved[8];
+    volatile uint32_t attached;         /* asmdbg opened this memory: with ASMDBG_TF_HOLD set,
+                                           the program does not end before that (a short
+                                           program would take its recording with it) */
+    uint32_t unused;
+    uint64_t reserved[7];
     TfxChunk chunks[TFX_MAX_CHUNKS];
 } TfxHeader;
 

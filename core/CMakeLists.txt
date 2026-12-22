@@ -225,6 +225,7 @@ add_library(asmdbg_server STATIC
     server/timeflow_compare.c
     server/timeflow_file.c
     server/timeflow_x64.c
+    server/timeflow_x64_facts.c
     server/variables.c
     server/workspace.c
 )

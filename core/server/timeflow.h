@@ -54,7 +54,8 @@
  *     flow_x64_start  {program, args?, ring_mb?, screen?}
  *                                                      -> {pid, ring, chunks, chunk_size,
  *                                                          instructions, blocks, unseen,
- *                                                          has_frame, screen, screen_budget}
+ *                                                          facts, has_frame, screen,
+ *                                                          screen_budget}
  *     flow_x64_status                                  -> {running, paused, exited, frames, ...}
  *     flow_x64_pause  {timeout_ms?}                    -> status + {frames, read}
  *     flow_x64_resume                                  -> {resumed}
@@ -79,6 +80,7 @@
 #include "base/error.h"
 #include "base/value.h"
 #include "server/server.h"
+#include "timeflow/compare.h"
 #include "timeflow/index.h"
 #include "timeflow/recording.h"
 #include "timeflow/tflow.h"
@@ -96,20 +98,19 @@ typedef struct {
 
 [[nodiscard]] bool timeflow_view(Server *server, TimeflowView *view, Error *error);
 
-/* timeflow_view for the questions that compare A x B (they decode each instruction): only
-   DOS recordings so far; x86-64 ones are refused with a message (phase FX3c). */
-[[nodiscard]] bool timeflow_view_decoded(Server *server, TimeflowView *view, Error *error);
-
 bool timeflow_is_dos(const TimeflowView *view);
 
 /* The machine's code as the questions need it: the address of each instruction of a run
    (uint64_t, in order), where an address falls in a run (TfIndexInRun, `context` = the
    view; -1 when it is not there) and whether a run ends in a jump. DOS decodes the recorded
-   memory; x86-64 walks the recorded lines and the JUMP list of the info. */
+   memory; x86-64 walks the recorded lines and the JUMP list of the info.
+   timeflow_machine gives A x B (timeflow/compare.h) the same, for the view `view` (which
+   must outlive its use). */
 void timeflow_run_addresses(const TimeflowView *view, const TfRun *run, Arena *arena,
                             Vec *addresses);
 int64_t timeflow_index_in_run(void *context, const TfRun *run, uint64_t address);
 bool timeflow_run_ends_in_jump(const TimeflowView *view, const TfRun *run);
+TfMachine timeflow_machine(const TimeflowView *view);
 
 /* "file", "line", "src" and "text" of the source line at `address` (null/empty if none). */
 void timeflow_set_place(const TimeflowView *view, Value *object, Arena *arena, uint64_t address);
@@ -120,6 +121,11 @@ void timeflow_set_place(const TimeflowView *view, Value *object, Arena *arena, u
 
 /* The index of the view's recording, built again if the recording changed. */
 const TfIndex *timeflow_index(Server *server, const TimeflowView *view);
+
+/* The code a question is about: "symbol" (a label) or "addr". Not checked against the
+   recorded memory: x86-64 code is outside it (only writable memory is recorded). */
+[[nodiscard]] bool timeflow_code_address(const TimeflowView *view, const Value *args,
+                                         uint64_t *address, Error *error);
 
 /* The memory a question is about: "symbol" (its recorded size unless "size" says otherwise)
    or "addr" ("size" or 1 byte), inside the program's memory. */
@@ -245,6 +251,24 @@ bool timeflow_x64_mark(Server *server, Arena *arena, const Value *args, Value **
                        Error *error);
 bool timeflow_x64_suggest(Server *server, Arena *arena, const Value *args, Value **result,
                           Error *error);
+
+/* server/timeflow_x64_facts.c: the static facts of the project an instrumented program was
+   built from (ROOT of ROOT/build-timeflow), at the RVA of their instruction; none when the
+   program was not built there or the project cannot be read. `symbol` is the name as the
+   unit writes it and `in_unit` the name it has in the executable when several units define
+   it (tfx_unit_name). */
+typedef struct {
+    uint32_t rva;
+    Str symbol;
+    Str in_unit;
+    uint8_t flags;              /* TfFactFlag bits */
+} TimeflowX64Fact;
+
+Vec timeflow_x64_facts(Server *server, Arena *arena, const TfxMap *map);   /* TimeflowX64Fact */
+
+/* Adds `facts` (TimeflowX64Fact) to an info of the same program loaded at `image_base`, and
+   finishes it again. */
+void timeflow_x64_add_facts(TfInfo *info, const Vec *facts, uint64_t image_base);
 
 /* server/timeflow_file.c */
 bool timeflow_save(Server *server, Arena *arena, const Value *args, Value **result,

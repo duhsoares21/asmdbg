@@ -52,6 +52,7 @@ public sealed partial class TimeFlowForm : Form
     private readonly FlowPane _paneTime = new("Linha do tempo") { Crumb = "DOS · histórico do emulador · cada instrução · memória e tela" };
     private readonly DosScreenView _screen = new() { Dock = DockStyle.Fill };
     private readonly CaptureView _capture = new() { Dock = DockStyle.Fill, Visible = false };
+    private readonly CaptureView _captureB = new() { Dock = DockStyle.Right, Visible = false };
     private readonly DataView _data = new() { Dock = DockStyle.Fill, Visible = false };
     private readonly Label _screenCaption = new()
     {
@@ -71,6 +72,7 @@ public sealed partial class TimeFlowForm : Form
     public bool Playing => _playTimer.Enabled;
     public DosScreenView ScreenView => _screen;
     public CaptureView CaptureScreen => _capture;
+    public CaptureView CaptureScreenB => _captureB;
     public DataView DataPanel => _data;
     public StateView StateView => _state;
     public FlowLanes LanesView => _lanes;
@@ -114,8 +116,9 @@ public sealed partial class TimeFlowForm : Form
         _paneScreen.Controls.Add(_data);
         _paneScreen.Controls.Add(_screenGap);
         _paneScreen.Controls.Add(_screenB);
+        _paneScreen.Controls.Add(_captureB);
         _paneScreen.Controls.Add(_screenCaption);
-        _paneScreen.Resize += (_, _) => _screenB.Width = (_paneScreen.ClientSize.Width - _screenGap.Width) / 2;
+        _paneScreen.Resize += (_, _) => _screenB.Width = _captureB.Width = (_paneScreen.ClientSize.Width - _screenGap.Width) / 2;
         _paneFlow.Controls.Add(_lanes);
         _paneFlow.Controls.Add(_cmpLanes);
         _paneCode.Controls.Add(_code);
@@ -223,7 +226,6 @@ public sealed partial class TimeFlowForm : Form
         bool has = _rec != null && !_live.Visible;
         foreach (var b in new[] { _save, _prevB, _nextB, _play, _compareBtn, _markBtn }) b.Enabled = has;
         _prevF.Enabled = _nextF.Enabled = has && _rec!.Frames.Count > 0;
-        _compareBtn.Enabled = has && !_rec!.IsX64;     // A x B de x86-64: fase FX3c
         _markBtn.Enabled = has || _live.Visible;
         _open.Enabled = !_live.Visible;
     }
@@ -562,9 +564,13 @@ public sealed partial class TimeFlowForm : Form
         _side = 'a';
         _codeKey = "";
         _state.SetCompare(_cmp);
-        _screenB.Visible = _screenGap.Visible = _cmpLanes.Visible = true;
+        // DOS: as duas telas do emulador; x86-64: as duas capturas da janela (console: so o painel de dados)
+        _screenB.Visible = !_rec.IsX64;
+        _captureB.Visible = _rec.IsX64 && _rec.Captures > 0;
+        _screenGap.Visible = _screenB.Visible || _captureB.Visible;
+        _cmpLanes.Visible = true;
         _lanes.Visible = false;
-        _screenB.Width = (_paneScreen.ClientSize.Width - _screenGap.Width) / 2;
+        _screenB.Width = _captureB.Width = (_paneScreen.ClientSize.Width - _screenGap.Width) / 2;
         _top.CardTitle = "A · " + a.Name;
         _top.CardSub = $"{FlowRecording.Count(a.To - a.From)} instr. · desde {FlowRecording.Count(a.From - _rec.BaseTick)}";
         _top.CardBTitle = "B · " + b.Name;
@@ -588,7 +594,7 @@ public sealed partial class TimeFlowForm : Form
         _side = 'a';
         _codeKey = "";
         _state.SetCompare(null);
-        _screenB.Visible = _screenGap.Visible = _cmpLanes.Visible = false;
+        _screenB.Visible = _captureB.Visible = _screenGap.Visible = _cmpLanes.Visible = false;
         _lanes.Visible = true;
         _time.SetCompare(null, null, 0, []);
         _top.CardBTitle = null;

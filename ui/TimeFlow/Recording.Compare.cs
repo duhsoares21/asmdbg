@@ -65,7 +65,6 @@ public sealed partial class FlowRecording
     private async Task LoadCompareInfo()
     {
         if (await _backend.Call("flow_marks") is JsonObject m) ReadMarks(m);
-        if (IsX64) return;      // A x B decodifica codigo DOS; x86-64 vem na fase FX3c
         if (await _backend.Call("flow_segments") is JsonObject s)
         {
             foreach (var c in s["candidates"]?.AsArray() ?? [])

@@ -28,6 +28,7 @@
 
 #define DISCARD_BYTES 65536u
 #define DEFAULT_RING_MB 256u
+#define HOLD_MS 10000u          /* longest wait at the end for asmdbg to open the memory */
 #define MIN_CHUNK (64u * 1024u)
 
 extern uint8_t __ImageBase[];   /* the start of the program's image (the linker's) */
@@ -485,6 +486,21 @@ static void start_recording(void) {
     header->magic = TFX_MAGIC;
 }
 
+/* With ASMDBG_TF_HOLD set (asmdbg started the program), the end waits until asmdbg has
+   opened the shared memory, which then outlives the process: a program that ends at once
+   would otherwise take its recording with it. */
+static void wait_for_reader(void) {
+    char value[8];
+    DWORD length = GetEnvironmentVariableA("ASMDBG_TF_HOLD", value, sizeof value);
+    if (length == 0 || length >= sizeof value) {
+        return;
+    }
+    ULONGLONG until = GetTickCount64() + HOLD_MS;
+    while (!runtime.header->attached && GetTickCount64() < until) {
+        Sleep(1);
+    }
+}
+
 static void NTAPI on_tls(PVOID module, DWORD reason, PVOID reserved) {
     (void)module;
     (void)reserved;
@@ -497,6 +513,7 @@ static void NTAPI on_tls(PVOID module, DWORD reason, PVOID reserved) {
         runtime.header->position = slot_value(TFX_SLOT_POINTER);
         MemoryBarrier();
         runtime.header->exited = 1;
+        wait_for_reader();
     }
 }
 

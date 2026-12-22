@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "base/file.h"
+#include "base/map.h"
 
 /* ------------------------------------------------------------------ little-endian */
 
@@ -101,6 +102,10 @@ static Str pe_section_bytes(const PeFile *pe, const PeSection *section) {
     return str_slice(pe->bytes, section->raw_offset, section->raw_offset + size);
 }
 
+constexpr uint8_t STORAGE_FILE = 103;     /* IMAGE_SYM_CLASS_FILE */
+constexpr uint32_t MAX_ADDED_BEFORE = 256; /* bytes the instrumentation puts before an
+                                              instruction, at most */
+
 static int compare_symbols(const void *a, const void *b) {
     const TfxSymbol *x = a;
     const TfxSymbol *y = b;
@@ -118,12 +123,15 @@ static void read_symbols(Arena *arena, const PeFile *pe, uint32_t want, Vec *sym
         return;
     }
     uint64_t strings_size = get_u32(data + strings);
+    uint32_t object = 0;
     for (uint32_t i = 0; i < pe->symbol_count; i++) {
         const uint8_t *entry = data + start + 18 * (uint64_t)i;
         int16_t section_number = (int16_t)get_u16(entry + 12);
         uint8_t storage = entry[16];
         uint8_t aux = entry[17];
         i += aux;
+        /* ld keeps each object's symbols after a .file record of their own */
+        object += storage == STORAGE_FILE;
         if (section_number <= 0 || (size_t)section_number > pe->section_count
             || (storage != 2 && storage != 3)) {
             continue;
@@ -154,6 +162,7 @@ static void read_symbols(Arena *arena, const PeFile *pe, uint32_t want, Vec *sym
             .name = str_copy(arena, name),
             .rva = section->rva + get_u32(entry + 8),
             .size = section->rva + section->virtual_size,      /* the end, for now */
+            .object = object,
         };
     }
     qsort(symbols->items, symbols->count, sizeof(TfxSymbol), compare_symbols);
@@ -242,6 +251,96 @@ static bool read_map(Arena *arena, Str bytes, TfxMap *map, Error *error) {
     return true;
 }
 
+Str tfx_unit_name(Arena *arena, Str name, Str source) {
+    Str stem = file_name_of(source);
+    for (size_t i = stem.length; i > 0; i--) {
+        if (stem.data[i - 1] == '.') {
+            stem.length = i - 1;
+            break;
+        }
+    }
+    return str_format(arena, "%.*s@%.*s", STR_PRINT(name), STR_PRINT(stem));
+}
+
+static int compare_rvas(const void *a, const void *b) {
+    uint32_t x = *(const uint32_t *)a;
+    uint32_t y = *(const uint32_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+/* A code label stands before the instrumentation added in front of its instruction (the
+   block record, the frame call): moves it to that instruction, where runs start. */
+static void move_labels_to_instructions(Arena *arena, const TfxMap *map, Vec *code) {
+    size_t count = map->instructions.count;
+    uint32_t *rvas = arena_alloc(arena, (count + 1) * sizeof *rvas);
+    for (size_t i = 0; i < count; i++) {
+        rvas[i] = ((const TfxInstruction *)vec_at(&map->instructions, i))->rva;
+    }
+    qsort(rvas, count, sizeof *rvas, compare_rvas);
+    for (size_t i = 0; i < code->count; i++) {
+        TfxSymbol *symbol = vec_at(code, i);
+        size_t low = 0;
+        size_t high = count;
+        while (low < high) {
+            size_t middle = (low + high) / 2;
+            if (rvas[middle] < symbol->rva) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        if (low < count && rvas[low] - symbol->rva < MAX_ADDED_BEFORE) {
+            uint32_t moved = rvas[low] - symbol->rva;
+            symbol->rva += moved;
+            symbol->size = symbol->size > moved ? symbol->size - moved : 1;
+        }
+    }
+}
+
+/* The source of each object: the file of the instructions its code labels start (none for
+   an object without instrumented code). */
+static Str object_source(const TfxMap *map, const Vec *code, uint32_t object) {
+    for (size_t i = 0; i < code->count; i++) {
+        const TfxSymbol *symbol = vec_at(code, i);
+        const TfxBlock *block = symbol->object == object ? tfx_map_block(map, symbol->rva)
+                                                         : nullptr;
+        if (block != nullptr) {
+            const TfxInstruction *first = vec_at(&map->instructions, block->first);
+            if (first->file < map->files.count) {
+                return *(Str *)vec_at(&map->files, first->file);
+            }
+        }
+    }
+    return (Str){ 0 };
+}
+
+/* A name defined by more than one object gets, in each, the name of its unit appended
+   (`counter@game`), or its object number when the object has no project code. */
+static void name_repeated_symbols(Arena *arena, const TfxMap *map, Vec *data, Vec *code) {
+    Map count;                  /* name -> number of objects that define it (as uintptr_t) */
+    map_init(&count, arena);
+    Vec *lists[] = { data, code };
+    for (size_t l = 0; l < 2; l++) {
+        for (size_t i = 0; i < lists[l]->count; i++) {
+            Str name = ((TfxSymbol *)vec_at(lists[l], i))->name;
+            map_put(&count, name, (void *)((uintptr_t)map_get(&count, name) + 1));
+        }
+    }
+    for (size_t l = 0; l < 2; l++) {
+        for (size_t i = 0; i < lists[l]->count; i++) {
+            TfxSymbol *symbol = vec_at(lists[l], i);
+            if ((uintptr_t)map_get(&count, symbol->name) < 2) {
+                continue;
+            }
+            Str source = object_source(map, code, symbol->object);
+            symbol->name = source.length > 0
+                               ? tfx_unit_name(arena, symbol->name, source)
+                               : str_format(arena, "%.*s@%u", STR_PRINT(symbol->name),
+                                            symbol->object);
+        }
+    }
+}
+
 bool tfx_map_load(Arena *arena, Str program, TfxMap *map, Error *error) {
     memset(map, 0, sizeof *map);
     map->program = file_full_path(arena, program);
@@ -281,6 +380,8 @@ bool tfx_map_load(Arena *arena, Str program, TfxMap *map, Error *error) {
             *(TfxSymbol *)vec_push(&map->code_symbols) = *symbol;
         }
     }
+    move_labels_to_instructions(arena, map, &map->code_symbols);
+    name_repeated_symbols(arena, map, &map->symbols, &map->code_symbols);
     return true;
 }
 

@@ -197,14 +197,23 @@ internal static partial class Program
     /// <summary>FX2: A × B na janela sozinha, sobre uma gravacao do exemplo restartdemo (ASMDBG_TFLOW_COMPARE e
     /// ASMDBG_TFLOW_COMPARE_EXPECT, de tests/test_timeflow_ui.py): alinhamento sugerido, a divergencia com os dois
     /// valores e a ultima escrita, e os botoes do cartao levam aos pontos que o nucleo respondeu.</summary>
-    private static void TestTimeFlowCompareWindow()
+    private static void TestTimeFlowCompareWindow() => CompareWindow("ASMDBG_TFLOW_COMPARE", "ASMDBG_TFLOW_COMPARE_EXPECT");
+
+    /// <summary>FX3c: o mesmo A × B numa gravacao x86-64 do exemplo restartdemo64 (programa de console, dois
+    /// ball_counter em unidades diferentes), com o painel de dados no lugar da tela.</summary>
+    private static void TestTimeFlowAbX64Window() => CompareWindow("ASMDBG_TFLOW64_COMPARE", "ASMDBG_TFLOW64_COMPARE_EXPECT");
+
+    private static void CompareWindow(string fileVariable, string expectVariable)
     {
-        string? file = Environment.GetEnvironmentVariable("ASMDBG_TFLOW_COMPARE");
-        string? expectFile = Environment.GetEnvironmentVariable("ASMDBG_TFLOW_COMPARE_EXPECT");
-        if (file == null || expectFile == null || !File.Exists(file)) { Console.WriteLine("  (sem gravacao: ASMDBG_TFLOW_COMPARE)"); return; }
+        string? file = Environment.GetEnvironmentVariable(fileVariable);
+        string? expectFile = Environment.GetEnvironmentVariable(expectVariable);
+        if (file == null || expectFile == null || !File.Exists(file)) { Console.WriteLine($"  (sem gravacao: {fileVariable})"); return; }
         var expect = (JsonObject)JsonNode.Parse(File.ReadAllText(expectFile))!;
         long L(string k) => expect[k]!.GetValue<long>();
         string Str(string k) => expect[k]!.GetValue<string>();
+        string Opt(string k, string fallback) => expect[k]?.GetValue<string>() ?? fallback;
+        string symbol = Opt("symbol", "ball_counter");
+        bool isX64 = expect["x64"]?.GetValue<bool>() == true;
         using var form = new TimeFlowForm(null) { Size = new Size(1600, 960), StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000) };
         form.Show();
         Pump(form.OpenFile(file));
@@ -213,20 +222,22 @@ internal static partial class Program
         var cmp = form.Comparison ?? throw new Exception("nao entrou em A × B: " + form.Status);
         Eq("setup_round", cmp.Align, "alinhamento sugerido");
         Eq($"{L("a_from")}-{L("a_to")} {L("b_from")}-{L("b_to")}", $"{cmp.A.From}-{cmp.A.To} {cmp.B.From}-{cmp.B.To}", "trechos A e B");
-        Eq("ball_counter", string.Join(",", cmp.Divergences.Select(d => d.Symbol)), "divergencias");
+        Eq(symbol, string.Join(",", cmp.Divergences.Select(d => d.Symbol)), "divergencias");
         var div = cmp.Divergences[0];
         Eq($"{Str("a_hex")} {Str("b_hex")}", $"{div.A.Hex} {div.B.Hex}", "valores A e B");
         var lines = StateView.DivergenceLines(cmp, div);
         if (!lines[0].Contains("como índice") || !lines[0].Contains("condição de laço")) throw new Exception("uso: " + lines[0]);
-        if (!lines[1].Contains("só A o executou") || !lines[1].Contains("ball_speed = 3")) throw new Exception("so A: " + lines[1]);
-        string lastB = $"Em B o valor vem da última escrita, {Str("last_b_src")} (inc word [ball_counter])";
+        if (!lines[1].Contains("só A o executou") || !lines[1].Contains(Opt("only_write", "ball_speed = 3"))) throw new Exception("so A: " + lines[1]);
+        string lastB = $"Em B o valor vem da última escrita, {Str("last_b_src")} ({Opt("last_b_text", "inc word [ball_counter]")})";
         if (!lines.Any(l => l.StartsWith(lastB, StringComparison.Ordinal))) throw new Exception("ultima escrita em B: " + string.Join(" | ", lines));
         if (!form.TopView.AlignText.Contains("setup_round") || form.TopView.CardBTitle == null) throw new Exception("topo: " + form.TopView.AlignText);
 
         Pump(form.OnDivergence(div, "point"));
         Eq($"a {L("a_tick")} {L("b_tick")}", $"{form.Side} {form.TickA} {form.TickB}", "Ir ao ponto: A e B no mesmo ponto");
-        var row = form.StateView.Rows.FirstOrDefault(r => r.Variable.Name == "ball_counter") ?? throw new Exception("ball_counter fora do Estado");
+        var row = form.StateView.Rows.FirstOrDefault(r => r.Variable.Name == symbol) ?? throw new Exception(symbol + " fora do Estado");
         Eq($"{Str("a_hex")} {Str("b_hex")}", $"{row.HexA} {row.HexB}", "Estado: colunas A e B");
+        if (isX64 && (!form.DataPanel.Visible || form.DataPanel.Rows.Count == 0 || form.CaptureScreenB.Visible))
+            throw new Exception("console x86-64 em A × B: o painel de dados deveria mostrar as escritas do lado ativo");
         var at = form.CompareAtNow!;
         var col = at.Columns[at.Current!.Value];
         if (col.A == null || col.B == null || col.A.Start != col.B.Start) throw new Exception("coluna atual nao alinhada");

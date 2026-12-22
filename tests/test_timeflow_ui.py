@@ -124,7 +124,7 @@ def test_timeflow_walks_a_dos_recording(tmp_path):
                        timeout=600, env=env)
     out = r.stdout + r.stderr
     assert r.returncode == 0, out[-4000:]
-    assert "6 ok, 0 falharam" in out, out[-4000:]
+    assert "10 ok, 0 falharam" in out, out[-4000:]      # every test named TimeFlow (FX1c-FX3c)
 
 
 def record_compare(tmp_path: Path) -> tuple[Path, dict]:
@@ -176,6 +176,59 @@ def test_timeflow_compares_a_and_b(tmp_path):
     expect_file.write_text(json.dumps(expect), encoding="utf-8")
     env = dict(os.environ, ASMDBG_TFLOW_COMPARE=str(tflow), ASMDBG_TFLOW_COMPARE_EXPECT=str(expect_file))
     r = subprocess.run(["dotnet", "run", "--project", str(HARNESS), "-c", "Release", "--", "TimeFlowCompare"],
+                       cwd=REPO, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=600, env=env)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out[-4000:]
+    assert "1 ok, 0 falharam" in out, out[-4000:]
+
+
+def record_compare_x64(tmp_path: Path) -> tuple[Path, dict]:
+    """examples/restartdemo64 recorded through `serve`, saved, and what the core answers for A x B
+    (FX3c1); the project is deleted before the window opens the file."""
+    from tests.test_core_timeflow_x64 import ASMDBG, Serve
+    root = tmp_path / "restartdemo64"
+    shutil.copytree(REPO / "examples" / "restartdemo64", root)
+    built = subprocess.run([str(ASMDBG), "timeflow", "build", str(root)], capture_output=True,
+                           text=True, timeout=280)
+    assert built.returncode == 0, built.stdout + built.stderr
+    program = built.stdout.strip().splitlines()[-1].removeprefix("programa: ")
+    tflow = tmp_path / "restart64.tflow"
+    serve = Serve()
+    try:
+        serve.ok("flow_x64_start", program=program, ring_mb=8)
+        serve.ok("flow_x64_pause", timeout_ms=10000)
+        serve.ok("flow_save", path=str(tflow))
+        suggested = serve.ok("flow_segments")["suggested"]
+        a, b = serve.ok("flow_segments", addr=suggested)["segments"][:2]
+        compare = serve.ok("flow_compare", a=a, b=b)
+    finally:
+        serve.close()
+    shutil.rmtree(root)                 # the window must not need the project
+    div = compare["divergences"][0]
+    only = compare["only"][div["only"]]
+    return tflow, {
+        "x64": True, "symbol": div["symbol"], "last_b_text": div["b"]["last_write"]["text"],
+        "only_write": "ball_speed = 03 00 00 00",
+        "a_from": a["from"], "a_to": a["to"], "b_from": b["from"], "b_to": b["to"],
+        "a_hex": div["a"]["hex"], "b_hex": div["b"]["hex"], "a_tick": div["a"]["tick"],
+        "b_tick": div["b"]["tick"], "last_b_src": div["b"]["last_write"]["src"],
+        "last_b_tick": div["b"]["last_write"]["tick"], "only_from": only["from"],
+        "only_line": only["line"],
+    }
+
+
+@pytest.mark.skipif(shutil.which("dotnet") is None, reason="SDK .NET nao instalado")
+def test_timeflow_compares_a_and_b_x64(tmp_path):
+    """FX3c1: A x B of an x86-64 console recording in the window alone (data panel instead of
+    the screen; the variable named by its unit)."""
+    tflow, expect = record_compare_x64(tmp_path)
+    assert expect["symbol"] == "ball_counter@main" and expect["a_hex"] != expect["b_hex"]
+    expect_file = tmp_path / "expect.json"
+    expect_file.write_text(json.dumps(expect), encoding="utf-8")
+    env = dict(os.environ, ASMDBG_TFLOW64_COMPARE=str(tflow),
+               ASMDBG_TFLOW64_COMPARE_EXPECT=str(expect_file))
+    r = subprocess.run(["dotnet", "run", "--project", str(HARNESS), "-c", "Release", "--", "TimeFlowAbX64"],
                        cwd=REPO, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=600, env=env)
     out = r.stdout + r.stderr

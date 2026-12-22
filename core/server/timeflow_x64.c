@@ -128,10 +128,13 @@ bool timeflow_x64_start(Server *server, Arena *arena, const Value *args, Value *
         }
     }
     size_t screen_budget = (size_t)(megabytes - ring_part) << 20;
+    /* before the program starts: reading the project takes a moment (nasm -E per unit) */
+    Vec facts = timeflow_x64_facts(server, own, &server->flow_x64_map);
 
     process_set_environment_variable(STR_LIT("ASMDBG_TF_RING_MB"),
                                      str_format(arena, "%lld", (long long)ring_part));
     process_set_environment_variable(STR_LIT("ASMDBG_TF_NAME"), STR_LIT(""));
+    process_set_environment_variable(STR_LIT("ASMDBG_TF_HOLD"), STR_LIT("1"));
     Vec arguments = protocol_string_list(arena, args, "args");
     ProcessCommand command = {
         .program = program,
@@ -169,11 +172,13 @@ bool timeflow_x64_start(Server *server, Arena *arena, const Value *args, Value *
         clock_sleep(0.005);
     }
     server->has_flow_x64 = true;
+    server->flow_x64_ring.header->attached = 1;
     const TfxHeader *header = server->flow_x64_ring.header;
     server->flow_x64_ring_bytes = header->chunk_size * header->chunk_count;
     tf_info_init(&server->flow_x64_info, own);
     server->flow_x64_info.ring = server->flow_x64_ring_bytes;
     tfx_build_info(&server->flow_x64_map, header->image_base, &server->flow_x64_info);
+    timeflow_x64_add_facts(&server->flow_x64_info, &facts, header->image_base);
     vec_init(&server->flow_x64_pending_marks, own, sizeof(TimeflowLiveMark));
     server->flow_x64_started = clock_seconds();
     timeflow_capture_start(server, (int)rate, screen_budget);
@@ -187,6 +192,7 @@ bool timeflow_x64_start(Server *server, Arena *arena, const Value *args, Value *
     protocol_set_unsigned(*result, arena, "instructions", map->instructions.count);
     protocol_set_unsigned(*result, arena, "blocks", map->blocks.count);
     protocol_set_unsigned(*result, arena, "unseen", map->unseen);
+    protocol_set_unsigned(*result, arena, "facts", server->flow_x64_info.facts.count);
     protocol_set_bool(*result, arena, "has_frame", has_frame_marker(map));
     protocol_set_integer(*result, arena, "screen", rate);
     protocol_set_unsigned(*result, arena, "screen_budget", screen_budget);

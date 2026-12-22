@@ -63,17 +63,6 @@ bool timeflow_view(Server *server, TimeflowView *view, Error *error) {
     return true;
 }
 
-bool timeflow_view_decoded(Server *server, TimeflowView *view, Error *error) {
-    if (!timeflow_view(server, view, error)) {
-        return false;
-    }
-    if (!timeflow_is_dos(view)) {
-        error_set(error, "ainda nao disponivel para gravacoes x86-64");
-        return false;
-    }
-    return true;
-}
-
 bool timeflow_is_dos(const TimeflowView *view) {
     return str_equal(view->info->machine, STR_LIT("dos"));
 }
@@ -129,6 +118,31 @@ int64_t timeflow_index_in_run(void *context, const TfRun *run, uint64_t address)
 bool timeflow_run_ends_in_jump(const TimeflowView *view, const TfRun *run) {
     return timeflow_is_dos(view) ? dos_flow_run_ends_in_jump(view->recording, run)
                                  : tf_info_is_jump(view->info, run->last);
+}
+
+/* The instructions of a run for A x B. An x86-64 run is one block of the instrumentation,
+   which ends at every jump, so a jump inside a run is one that was not taken. */
+static void run_instructions(void *context, const TfRun *run, Arena *arena, Vec *instructions) {
+    const TimeflowView *view = context;
+    if (timeflow_is_dos(view)) {
+        dos_flow_run_instructions((void *)view->recording, run, arena, instructions);
+        return;
+    }
+    Vec addresses;
+    timeflow_run_addresses(view, run, arena, &addresses);
+    vec_init(instructions, arena, sizeof(TfInstruction));
+    for (size_t i = 0; i < addresses.count; i++) {
+        uint64_t address = *(uint64_t *)vec_at(&addresses, i);
+        *(TfInstruction *)vec_push(instructions) = (TfInstruction){
+            .address = address,
+            .ends_block = i + 1 < addresses.count && tf_info_is_jump(view->info, address),
+        };
+    }
+}
+
+TfMachine timeflow_machine(const TimeflowView *view) {
+    return (TfMachine){ .index_in_run = timeflow_index_in_run, .decode = run_instructions,
+                        .context = (void *)view };
 }
 
 Value *timeflow_status_of(Arena *arena, const TimeflowView *view) {
@@ -322,6 +336,26 @@ bool timeflow_memory_range(const TimeflowView *view, const Value *args, uint64_t
     return true;
 }
 
+bool timeflow_code_address(const TimeflowView *view, const Value *args, uint64_t *address,
+                           Error *error) {
+    Str name = protocol_optional_string(args, "symbol", (Str){ 0 });
+    if (name.length > 0) {
+        const TfSymbol *symbol = tf_info_symbol(view->info, name);
+        if (symbol == nullptr) {
+            error_set(error, "simbolo %.*s nao encontrado", STR_PRINT(name));
+            return false;
+        }
+        *address = symbol->address;
+        return true;
+    }
+    int64_t value;
+    if (!protocol_integer(args, "addr", &value, error)) {
+        return false;
+    }
+    *address = timeflow_is_dos(view) ? (uint32_t)value : (uint64_t)value;
+    return true;
+}
+
 /* ------------------------------------------------------------------ places in the code */
 
 void timeflow_set_place(const TimeflowView *view, Value *object, Arena *arena,
@@ -482,18 +516,8 @@ bool timeflow_frames(Server *server, Arena *arena, const Value *args, Value **re
             return false;
         }
         address = *(uint64_t *)vec_at(&found, 0);
-    } else if (protocol_value(args, "addr") != nullptr) {
-        /* Code: x86-64 code is outside the recorded (writable) memory. */
-        int64_t asked;
-        if (!protocol_integer(args, "addr", &asked, error)) {
-            return false;
-        }
-        address = (uint64_t)asked;
-    } else {
-        size_t size;
-        if (!timeflow_memory_range(&view, args, &address, &size, error)) {
-            return false;
-        }
+    } else if (!timeflow_code_address(&view, args, &address, error)) {
+        return false;
     }
     Vec ticks;
     tf_replay_passes(view.recording, arena, address, timeflow_index_in_run, &view, &ticks);

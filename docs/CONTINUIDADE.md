@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.98 (2026-12-22)
+Versão do documento: 2.00 (2026-12-22)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -455,9 +455,10 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX1b | TimeFlow no DOS, parte 2: formato `.tflow` autossuficiente (anel, telas, fatos estáticos, cópia das fontes, versão) — salvar e abrir | Concluída e aprovada (2026-12-22) |
 | FX1c | TimeFlow no DOS, parte 3: `TimeFlow.exe` (janela da v3, uma gravação), "◉ Gravar" (F6) no asmdbg e abrir arquivo sozinho | Concluída e aprovada (2026-12-22) |
 | FX2 | TimeFlow no DOS: comparar A × B (alinhamento, trechos, marcas, "só um executou") e relatório de divergência filtrado pelos fatos estáticos | Concluída e aprovada (2026-12-22) |
-| FX3a | TimeFlow x86-64, parte 1: instrumentador (`build-timeflow/`, blocos + diário + marcador de frame, sem registrador reservado), anel em memória compartilhada e pausa cooperativa | Concluída (aguardando aprovação) |
-| FX3b | TimeFlow x86-64, parte 2: tela por PrintWindow a 30/60 por s, painel de dados para console, Gravar com opções, janela ao vivo e salvar | Planejada |
-| FX3c | TimeFlow x86-64, parte 3: validação nos casos reais do Brick Smash (caso 1 critério; caso 2 investigação) | Planejada |
+| FX3a | TimeFlow x86-64, parte 1: instrumentador (`build-timeflow/`, blocos + diário + marcador de frame, sem registrador reservado), anel em memória compartilhada e pausa cooperativa | Concluída e aprovada (2026-12-22) |
+| FX3b | TimeFlow x86-64, parte 2: tela por PrintWindow a 30/60 por s, painel de dados para console, Gravar com opções, janela ao vivo e salvar | Concluída e aprovada (2026-12-22) |
+| FX3c1 | TimeFlow x86-64, parte 3a: A × B e divergência em gravações x86-64 (fatos estáticos no `.tflow`, trechos pelo mapa de instruções, modo A × B do TimeFlow), testado no exemplo `restartdemo64` | Concluída (aguardando aprovação) |
+| FX3c2 | TimeFlow x86-64, parte 3b: validação nos casos reais do Brick Smash (caso 1 critério; caso 2 investigação) | Planejada |
 | FX4 | TimeFlow: projetos C (gcc -S + mesmo instrumentador), escritas externas (possível escritor), instalador/associação `.tflow` e release | Planejada |
 | FX5 | TimeFlow: fluxo simulado (sem executar) e regra preditiva de cenários — manter; conversar depois da FX4 | A decidir após a FX4 |
 
@@ -633,8 +634,15 @@ depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O f
 - FX3b — tela (PrintWindow 30/60 por s, sincronizada por frame) e painel de dados para console; Gravar F6 com
   opções, janela ao vivo e salvar `.tflow`. Critério: programa mais rápido e mais lento que a taxa sem erro e um
   programa de console mostrando dados.
+  **Feito (diário 1.99)**: captura `base/window_capture` + `timeflow/screens` (pedaço SCRN), painel de dados,
+  `flow_x64_start {screen}`, `flow_x64_live/mark/suggest`, TimeFlow `--live`, opções do Gravar no asmdbg.
 - FX3c — validação nos casos reais: caso 1 com o critério abaixo; caso 2 como investigação (relatório do que se
-  viu, não critério de aprovação).
+  viu, não critério de aprovação). **Dividida pelo usuário em 2026-12-22** (o A × B ainda recusava x86-64):
+  FX3c1 = A × B e divergência em x86-64 testados num exemplo com o padrão do contador; FX3c2 = Brick Smash.
+  **FX3c1 feita (diário 2.00)**: fatos estáticos x86-64 (`server/timeflow_x64_facts`), nomes repetidos entre
+  unidades como `nome@unidade`, rótulos de código no endereço da instrução, `flow_segments/compare/compare_at`
+  para x86-64, A × B no TimeFlow (capturas A e B lado a lado; console: painel de dados do lado ativo),
+  exemplo `examples/restartdemo64`.
 - FX4 — projetos C (gcc -S → mesmo instrumentador; medição curta antes, alternativa registrada se não der),
   escritas de DLLs ("possível escritor" pelas chamadas que recebem o endereço; leitura exata na pausa),
   instalador com `TimeFlow.exe`, associação `.tflow` e release.
@@ -3638,3 +3646,88 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   `flow_last_write`, `flow_writes`, `flow_runs`, `flow_changes`, `flow_status` e `flow_symbols` já respondem. Tela, painel de dados, Gravar F6, janela ao vivo e salvar `.tflow` x86-64 = FX3b. Escritas de
   DLL/CRT e de outras threads ficam fora, como decidido.
 - Próximo passo: o usuário revisa e aprova a FX3a; depois a FX3b (sessão nova).
+
+### Sessão FX3b — 2026-12-22 (documento 1.99, registrado na sessão FX3c1)
+
+- A sessão da FX3b acabou antes de fechar este documento; o usuário aprovou e commitou o código (commit `FX3b`).
+  Este registro foi feito na sessão seguinte a partir do commit, sem rodar de novo os números daquela sessão.
+- Feito (pelo commit): compressão `base/compress` (XPRESS da Compression API), captura `base/window_capture`
+  (PrintWindow, thread com DPI próprio, pula janelas de console), `timeflow/screens` (capturas em blocos de 8 MB,
+  o mais antigo sai no limite), `TfInfo` com marcador de frame/saltos e pedaços FRAM/JUMP/SCRN, servidor
+  `server/timeflow_capture.c` (thread de captura, `flow_screen` x86-64 com defasagem), máquina genérica em
+  `server/timeflow.c` (`flow_hits/frames/at/loops` em x86-64 pelas linhas gravadas), `flow_x64_live/mark/suggest`,
+  `flow_x64_start {screen}` (anel dividido pelas taxas medidas), `analysis/frame_marker`; exemplos
+  `examples/timeflowgui` (cor da janela = número do frame) e `examples/timeflow64`; TimeFlow `--live`
+  (`TimeFlowForm.Live.cs`, `Views.Live.cs`, `Views.Capture.cs`) e opções do Gravar no asmdbg (`TimeFlowOptions.cs`).
+  Testes: `core/tests/test_timeflow_screens.c`, `tests/test_core_timeflow_screen.py`,
+  `tests/test_timeflow_ui.py::test_timeflow_x64_screen_data_and_live`.
+
+### Sessão FX3c1 — 2026-12-22 (documento 2.00)
+
+- Feito: **TimeFlow x86-64, A × B e divergência** (a FX3b foi aprovada e commitada pelo usuário). No início o
+  A × B recusava gravações x86-64 e elas não tinham fatos estáticos; o usuário dividiu a FX3c em FX3c1 (isto,
+  testado num exemplo) e FX3c2 (Brick Smash).
+  - Fatos estáticos x86-64 (`core/server/timeflow_x64_facts.c`): o programa foi compilado em
+    `ROOT/build-timeflow`, então o projeto é o de ROOT (asmdbg.toml ou detecção); `flow_x64_start` lê as unidades
+    antes de iniciar o programa, roda `facts_collect` e põe cada fato no endereço da sua instrução. Encontro pelo
+    lugar no fonte (arquivo:linha do `.tfmap` = linha de chamada da macro, igual ao `site` da análise); um lugar
+    com várias instruções pareia em ordem, só quando uma unidade tem o lugar e os dois lados contam o mesmo
+    número; o resto fica sem fato (não adivinha). `flow_x64_start` devolve `facts`.
+  - Nomes repetidos (`core/timeflow/x64_ring.c`): variáveis estáticas de mesmo nome em unidades diferentes (no
+    Brick Smash `ball_counter` está em game.asm, input.asm e powerup.asm) colapsavam num endereço só no `TfInfo`.
+    Agora o leitor separa os símbolos por objeto (registros `.file` do COFF que o ld mantém) e dá a cada nome
+    repetido o nome da sua unidade: `ball_counter@game` (`tfx_unit_name`; objeto sem código do projeto:
+    `nome@N`). Os fatos usam o mesmo nome.
+  - Rótulos de código no endereço da instrução: o rótulo fica antes do código que a instrumentação põe na frente
+    da instrução (registro do bloco, marcador de frame), então nenhum trecho começava no endereço de uma função e
+    `flow_segments` não achava candidatas. O leitor move cada rótulo do projeto para a instrução seguinte (até 256
+    bytes).
+  - `flow_segments`, `flow_compare`, `flow_compare_at` aceitam x86-64 (`timeflow_view_decoded` removida;
+    `timeflow_machine` dá ao A × B as instruções de um trecho: DOS decodifica, x86-64 anda pelas linhas gravadas;
+    cada trecho x86-64 é um bloco da instrumentação, que já termina em todo desvio). `flow_segments`/`flow_hits`
+    com `symbol`/`addr` de código não passam mais pela checagem de memória gravada (`timeflow_code_address`).
+  - Programa que termina na hora: a memória compartilhada sumia com o processo antes de o asmdbg abri-la
+    ("o programa terminou antes de gravar"). Com `ASMDBG_TF_HOLD` (o servidor põe), o runtime espera no fim até o
+    asmdbg marcar `attached` no cabeçalho (até 10 s; campo novo tirado de `reserved`, sem mudar o tamanho).
+    Rodado sozinho, sem o asmdbg, o programa não espera.
+  - TimeFlow: botão ⇄ A × B liberado para x86-64; com janela, as capturas de A e de B lado a lado (`_captureB`,
+    defasagem de cada uma); console, o painel de dados mostra as escritas do lado ativo.
+  - `examples/restartdemo64` (CMake, console, sem menção a projeto do usuário): o padrão do contador em x86-64,
+    com um segundo `ball_counter` estático em `hud.asm`; cada rodada imprime o valor que setup_balls vai ler.
+- Verificado:
+  - Critério (`tests/test_core_timeflow_compare_x64.py`, oráculo = saída do próprio programa): rodadas imprimem
+    `ball_counter = 0` (bola termina em x = 56) e `= 1` (x = 20). Gravado pelo `serve`, `flow_segments` sugere
+    `setup_round` (2 entradas); `flow_compare` aponta **só** `ball_counter@main` em `setup_balls` (main.asm:70,
+    `cmp [ball_counter], eax`), A = 0 e B = 1 (= o impresso), usos índice + condição, nenhum lado escreveu no
+    trecho, última escrita em A = `mov dword [ball_counter], 0` e em B = `inc dword [ball_counter]` de play_round
+    antes do início de B; trecho que só A executou em setup_balls com `ball_speed = 3`; `ball_counter@hud` não
+    aparece. Valores e última escrita iguais a `flow_value`/`flow_last_write`; no fim, `ball_counter@main` = 1 e
+    `ball_counter@hud` = 3 (as duas variáveis separadas). Salvo, movido, projeto e executável apagados: mesmos
+    trechos e mesmo `flow_compare`. Fatos de cada `ball_counter` só nas linhas da sua unidade.
+  - Janela (`tests/test_timeflow_ui.py::test_timeflow_compares_a_and_b_x64` → harness "TimeFlowAbX64", arquivo
+    sem o projeto): entra em A × B com `setup_round`, divergência `ball_counter@main`, valores, textos do cartão,
+    Ir ao ponto, trecho que só A executou, clique em B, última escrita em B, ⇄ e marca; painel de dados visível
+    no A × B. Capturas do TimeFlow.exe real (PrintWindow + vision_analyze): console em A × B (painel de dados,
+    cartão de divergência, raias A/B) e `timeflowgui` comparado por marcas (duas capturas lado a lado com
+    defasagens −3 e −1 coerentes com a legenda).
+  - ctest debug 43/43 (-Werror); release compila. pytest timeflow, tflow, timeflow_browse, timeflow_compare,
+    timeflow_x64, timeflow_screen, timeflow_compare_x64: 24 passed (num primeiro run `test_program_faster_than_the_rate`
+    teve 8 capturas com o frame anterior para 6 aceitas, com a máquina ocupada; passou no run seguinte);
+    test_core_server (sem `test_gdb_session`) 8 passed; timeflow_ui: walks + compares DOS + compares x64 = 3 passed.
+  - `test_timeflow_x64.py` esperava a recusa do A × B em x86-64: passou a conferir que responde.
+    `test_timeflow_walks_a_dos_recording` esperava "6 ok" para o filtro "TimeFlow", que já contava 9 testes desde a
+    FX3b: agora "10 ok".
+- Pendências:
+  - **Falha que já vinha da FX3b**: `test_timeflow_x64_screen_data_and_live` falha (TestTimeFlowX64Recording:
+    `MoveTo` de um tick com captura não termina em 60 s; TestTimeFlowX64Live: depois de continuar, os segundos ao
+    vivo não andam). Conferido num worktree limpo do commit `FX3b` (núcleo e harness daquele commit): mesma falha,
+    então não vem desta fase. As respostas do núcleo para esses pontos chegam em milissegundos (medido), então o
+    travamento está do lado C#; não investigado nesta sessão.
+  - Mudar o runtime não refaz o link de um `build-timeflow` existente (o objeto do runtime entra pelas opções do
+    linker, sem dependência no ninja): quem já tem `build-timeflow` precisa apagá-lo para o programa ganhar a
+    espera do fim. Corrigir na FX4 (instalador/release) ou antes.
+  - Os fatos x86-64 dependem de achar o projeto em ROOT e de as linhas baterem (macro chamada em duas unidades
+    pela mesma linha de um .inc fica sem fato). Vetores (`resd 4`) aparecem como bytes no Estado e no cartão.
+- Próximo passo: o usuário revisa e aprova a FX3c1; depois a FX3c2 (sessão nova): cópia do Brick Smash longe do
+  original sem `mov dword [ball_counter], 0` (game.asm:107), gravar, perder, reiniciar, lançar, comparar; caso 2
+  como investigação.
