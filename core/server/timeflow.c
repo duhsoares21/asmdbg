@@ -41,6 +41,11 @@ bool timeflow_view(Server *server, TimeflowView *view, Error *error) {
                                 .file = server->flow_file_path };
         return true;
     }
+    if (server->has_flow_x64_recording) {
+        *view = (TimeflowView){ .recording = &server->flow_x64_recording,
+                                .info = &server->flow_x64_info };
+        return true;
+    }
     DosMachine *machine = stopped_machine(server, error);
     if (machine == nullptr) {
         return false;
@@ -52,6 +57,17 @@ bool timeflow_view(Server *server, TimeflowView *view, Error *error) {
     }
     *view = (TimeflowView){ .recording = recording, .info = &server->flow_info,
                             .is_recording = dos_machine_is_recording_flow(machine) };
+    return true;
+}
+
+bool timeflow_view_decoded(Server *server, TimeflowView *view, Error *error) {
+    if (!timeflow_view(server, view, error)) {
+        return false;
+    }
+    if (!str_equal(view->info->machine, STR_LIT("dos"))) {
+        error_set(error, "ainda nao disponivel para gravacoes x86-64");
+        return false;
+    }
     return true;
 }
 
@@ -118,6 +134,7 @@ bool timeflow_start(Server *server, Arena *arena, const Value *args, Value **res
         return false;
     }
     timeflow_close_file(server);
+    timeflow_x64_close(server);
     tf_index_free(&server->flow_index);
     dos_machine_start_flow(machine, (size_t)megabytes << 20);
     timeflow_build_info(server, dos_machine_flow(machine)->journal_size);
@@ -138,7 +155,7 @@ bool timeflow_stop(Server *server, Arena *arena, [[maybe_unused]] const Value *a
 
 bool timeflow_status(Server *server, Arena *arena, [[maybe_unused]] const Value *args,
                      Value **result, Error *error) {
-    if (server->has_flow_file) {
+    if (server->has_flow_file || server->has_flow_x64_recording) {
         TimeflowView view;
         if (!timeflow_view(server, &view, error)) {
             return false;
@@ -215,7 +232,8 @@ bool timeflow_memory_range(const TimeflowView *view, const Value *args, uint64_t
         if (!protocol_integer(args, "addr", &value, error)) {
             return false;
         }
-        *address = (uint32_t)value;
+        *address = str_equal(view->info->machine, STR_LIT("dos")) ? (uint32_t)value
+                                                                  : (uint64_t)value;
     }
     bool has_size;
     int64_t asked = (int64_t)known_size;
@@ -227,7 +245,10 @@ bool timeflow_memory_range(const TimeflowView *view, const Value *args, uint64_t
         return false;
     }
     *size = (size_t)asked;
-    if (*address + *size > DOS_MEMORY_SIZE) {
+    bool is_dos = str_equal(view->info->machine, STR_LIT("dos"));
+    uint64_t start = is_dos ? 0 : view->recording->memory_start;
+    uint64_t end = is_dos ? DOS_MEMORY_SIZE : start + view->recording->memory_size;
+    if (*address < start || *address + *size > end) {
         error_set(error, "endereco fora da memoria gravada");
         return false;
     }
@@ -316,7 +337,7 @@ bool timeflow_hits(Server *server, Arena *arena, const Value *args, Value **resu
     TimeflowView view;
     uint64_t from;
     uint64_t to;
-    if (!timeflow_view(server, &view, error)
+    if (!timeflow_view_decoded(server, &view, error)
         || !timeflow_range_of(view.recording, args, &from, &to, error)) {
         return false;
     }
@@ -377,7 +398,7 @@ bool timeflow_hits(Server *server, Arena *arena, const Value *args, Value **resu
 bool timeflow_frames(Server *server, Arena *arena, const Value *args, Value **result,
                      Error *error) {
     TimeflowView view;
-    if (!timeflow_view(server, &view, error)) {
+    if (!timeflow_view_decoded(server, &view, error)) {
         return false;
     }
     Str file = protocol_optional_string(args, "file", (Str){ 0 });

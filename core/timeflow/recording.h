@@ -104,6 +104,13 @@ void tf_recording_free(TfRecording *recording);
 uint64_t tf_recording_instruction(TfRecording *recording, uint32_t segment, uint64_t address,
                                   bool continues_run);
 
+/* A whole run at once: `count` instructions from `start` to `last` (a basic block of a
+   machine that records blocks, not instructions: the x86-64 instrumentation). The open run
+   is closed and this one is left open, so the writes its instructions made can follow it.
+   Returns the tick of its first instruction. */
+uint64_t tf_recording_open_run(TfRecording *recording, uint32_t segment, uint64_t start,
+                               uint64_t last, uint32_t count);
+
 /* Puts the open run in the journal (the recording is stopping). */
 void tf_recording_close_run(TfRecording *recording);
 

@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.97 (2026-12-22)
+Versão do documento: 1.98 (2026-12-22)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -454,8 +454,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX1a | TimeFlow no DOS, parte 1: modelo de gravação no núcleo (blocos, frames, diário de escritas com valor novo, reconstrução de valores, última escrita) e comandos do serve | Concluída e aprovada (2026-12-22) |
 | FX1b | TimeFlow no DOS, parte 2: formato `.tflow` autossuficiente (anel, telas, fatos estáticos, cópia das fontes, versão) — salvar e abrir | Concluída e aprovada (2026-12-22) |
 | FX1c | TimeFlow no DOS, parte 3: `TimeFlow.exe` (janela da v3, uma gravação), "◉ Gravar" (F6) no asmdbg e abrir arquivo sozinho | Concluída e aprovada (2026-12-22) |
-| FX2 | TimeFlow no DOS: comparar A × B (alinhamento, trechos, marcas, "só um executou") e relatório de divergência filtrado pelos fatos estáticos | Concluída (aguardando aprovação) |
-| FX3a | TimeFlow x86-64, parte 1: instrumentador (`build-timeflow/`, blocos + diário + marcador de frame, sem registrador reservado), anel em memória compartilhada e pausa cooperativa | Planejada |
+| FX2 | TimeFlow no DOS: comparar A × B (alinhamento, trechos, marcas, "só um executou") e relatório de divergência filtrado pelos fatos estáticos | Concluída e aprovada (2026-12-22) |
+| FX3a | TimeFlow x86-64, parte 1: instrumentador (`build-timeflow/`, blocos + diário + marcador de frame, sem registrador reservado), anel em memória compartilhada e pausa cooperativa | Concluída (aguardando aprovação) |
 | FX3b | TimeFlow x86-64, parte 2: tela por PrintWindow a 30/60 por s, painel de dados para console, Gravar com opções, janela ao vivo e salvar | Planejada |
 | FX3c | TimeFlow x86-64, parte 3: validação nos casos reais do Brick Smash (caso 1 critério; caso 2 investigação) | Planejada |
 | FX4 | TimeFlow: projetos C (gcc -S + mesmo instrumentador), escritas externas (possível escritor), instalador/associação `.tflow` e release | Planejada |
@@ -624,6 +624,12 @@ depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O f
   com alternativas se falhar. Anel em memória compartilhada: o asmdbg lê sem depurador e "Pausar e revisar" é
   uma flag conferida no marcador de frame (sem gdb nem Debug API). Critério: Brick Smash (cópia) a 144 fps e
   reconstrução validada como no spike 2.
+  **Feito (diário 1.98)**: medição `docs/timeflow/MEDICAO3.md` (sem reserva: ~2 ns por registro, registradores
+  salvos em slots TLS do TEB, fim de pedaço por página de guarda); instrumentador `core/timeflow/x64_instrument`
+  (sobre `nasm -E`), runtime `core/timeflow/target/tf_runtime.c` (callback TLS, memória compartilhada, base mantida
+  ao reusar pedaço, pausa no marcador), build `asmdbg timeflow build` em `build-timeflow/` (regra NASM pelo
+  `asmdbg tf-nasm`), leitura `core/timeflow/x64_ring` → TfRecording; comandos `flow_x64_start/status/pause/
+  resume/stop`; exemplo `examples/timeflow64`.
 - FX3b — tela (PrintWindow 30/60 por s, sincronizada por frame) e painel de dados para console; Gravar F6 com
   opções, janela ao vivo e salvar `.tflow`. Critério: programa mais rápido e mais lento que a taxa sem erro e um
   programa de console mostrando dados.
@@ -3555,3 +3561,80 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   estáticos continuam sem seguir desvios (diário 1.95), então "uso como índice/condição" vale por função.
 - Próximo passo: o usuário revisa e aprova a FX2; depois a FX3a (sessão nova; começa pela medição da macro sem
   registrador reservado).
+
+### Sessão FX3a — 2026-12-22 (documento 1.98)
+
+- Feito: **TimeFlow x86-64, parte 1: instrumentador, anel em memória compartilhada e pausa cooperativa** (a FX2
+  foi aprovada e commitada pelo usuário).
+  - Medição primeiro (`docs/timeflow/MEDICAO3.md`, fontes em `docs/timeflow/spike3/`): sem registrador reservado
+    a macro custa ~2 ns por registro (bloco ou escrita) contra 0,5–0,8 ns com r13/r14 reservados; salvar em globais,
+    em slots TLS do TEB ou com push/pop custa o mesmo. Escolha: **slots TLS do TEB 60–63** (`mov [gs:0x1660..]`):
+    cada thread tem o seu ponteiro, então outra thread que rode código do projeto escreve num buffer próprio que é
+    descartado e nunca corrompe a gravação; push/pop descartado (escreve abaixo de rsp). Fim de pedaço sem
+    comparação (nada mexe nas flags): página de guarda sem acesso depois de cada pedaço do anel e um tratador de
+    exceção vetorizado que move o registro cortado para o próximo pedaço.
+  - Formato (`core/timeflow/x64_layout.h`, compartilhado pelo asmdbg e pelo runtime): memória nomeada
+    `Local\asmdbg-timeflow-<pid>` = cabeçalho + base (memória gravável da imagem no início) + pedaços com guarda.
+    Registros: bloco = RVA (4 B); escrita = marca + endereço + bytes novos relidos depois da instrução (16 B para
+    até 4 bytes); preenchimento = `rep stos`/`stos` (rdi, rcx, rax), antes da instrução. A n-ésima escrita depois de
+    um bloco pertence à n-ésima instrução do bloco que grava (o bloco roda inteiro); seção `.tfmap` do executável
+    descreve cada instrução (RVA, linha, flags) e referencia `__tf_frame` (sem o runtime o link falha).
+  - Instrumentador `core/timeflow/x64_instrument.{h,c}` (biblioteca nova `asmdbg_timeflow_x64`): sobre as linhas de
+    `nasm -E`; bloco depois de rótulo usado como código, desvio condicional, `call`, `jmp`/`ret` e início de seção
+    (não entre um rótulo e dados, como tabelas de salto); escrita depois de toda instrução que grava memória fora
+    da pilha (base/índice rsp/rbp fica de fora), com tamanho pela palavra de tamanho, pela instrução ou pelo
+    registro (até 32 bytes: xmm, ymm, tword); registradores de trabalho escolhidos fora do endereço; atômicos,
+    `movs`, `fs:`/`gs:` e instruções que ele não conhece ficam marcados como não vistos. Linhas acrescentadas
+    atribuídas (por `%line`) à instrução, linhas originais no lugar delas. Marcador de frame: `call __tf_frame`
+    antes do registro do bloco da linha marcada (num rótulo, vale a próxima instrução).
+  - Runtime `core/timeflow/target/tf_runtime.c` (embutido no asmdbg por `#embed`, escrito e compilado em
+    `build-timeflow/timeflow-runtime/`): callback TLS (antes do código do programa e da CRT) toma os slots, cria a
+    memória compartilhada (anel `ASMDBG_TF_RING_MB`, padrão 256), copia a base e instala o tratador; cada thread
+    nova ganha um buffer descartado; ao reusar um pedaço aplica as escritas dele na base e avança `base_tick`
+    (conta as instruções pelos blocos do `.tfmap`); `__tf_frame` guarda todos os registradores e flags, conta o
+    frame, publica a posição e espera enquanto o asmdbg pede pausa. Sem gdb nem Debug API.
+  - Build: `asmdbg timeflow build ROOT --frame ARQUIVO:LINHA` (`core/toolchain/timeflow_build.{h,c}`) configura o
+    mesmo CMake em `ROOT/build-timeflow` com `CMAKE_ASM_NASM_COMPILE_OBJECT` = `asmdbg tf-nasm [--frame=...] <nasm>
+    ...` (roda `nasm -E` com as opções da regra — o arquivo de dependências continua certo —, instrumenta, grava
+    `OBJ.tf.asm` e monta) e o runtime em `CMAKE_EXE_LINKER_FLAGS`; `CmakeProject` ganhou pasta própria +
+    definições extras. As pastas de build normais não são tocadas.
+  - Leitura `core/timeflow/x64_ring.{h,c}`: mapa do `.tfmap` e símbolos COFF das seções graváveis do executável;
+    pedaços em ordem de sequência → `TfRecording` (novo `tf_recording_open_run`: um bloco inteiro de uma vez),
+    `TfInfo` com fontes, linhas e símbolos. Base: `base/shared_memory`; `process_start_unattached` e
+    `process_has_exited` em `base/process`.
+  - Servidor `server/timeflow_x64.c`: `flow_x64_start {program, args?, ring_mb?}`, `flow_x64_status`,
+    `flow_x64_pause {timeout_ms?}` (pede a pausa, espera o marcador ou o fim do programa e lê a gravação: daí em
+    diante todos os `flow_*` respondem dela), `flow_x64_resume`, `flow_x64_stop`. Ordem das perguntas: arquivo
+    aberto > gravação x86-64 > gravação DOS; endereços de 64 bits em `timeflow_memory_range`.
+  - `examples/timeflow64` (CMake, Windows): laço de frames que escreve em globais de vários jeitos (inc, add,
+    indireto, byte, word, float, 16 bytes, `rep stosb`, `stosq`, pilha) e uma segunda thread.
+- Verificado:
+  - Critério no Brick Smash (cópia em `%LOCALAPPDATA%\hermes\cache\scratch\fx3a-spike\bs`, original intacto:
+    `git status` vazio): 2.122 instruções, 624 blocos, 221 escritas (as 159 + 62 do spike 2), 13 na pilha, 1
+    `rep stosb`, 0 não vistas. **144 fps** com gravação (menu 143,8; jogo 143,4–143,8; build normal 143,7). Sem teto,
+    bola em movimento, rodadas alternadas: normal 3.367 / 3.984 fps, gravação 3.644 / 3.108 (contador do anel
+    3.787 / 3.538) — dentro do ruído. Reconstrução contra ReadProcessMemory (90.112 B) com o jogo parado no
+    marcador: 16 pausas (6 com a bola em movimento), `balls` idêntico 16/16, diferenças de 129–134 B sempre em
+    nomes escritos fora do código do jogo (`event` 36 B, `window`, `renderer`, `scoreBuffer`, `HiScoreBuffer`, CRT,
+    o estado do gravador), como no spike 2. Anel de 256 MB que deu a volta: 36,2 milhões de blocos lidos, nenhum
+    desconhecido, nenhum salto de tick.
+  - `tests/test_core_timeflow_x64.py` (4): build separado e instrumentado; 5 pausas com anel de 1 MB (dá várias
+    voltas) comparando a memória toda com o processo real — nenhuma variável do projeto difere, `counter` =
+    frames − 1 (espera antes do `inc` do frame), a variável da outra thread difere (não gravada); depois do fim:
+    valores finais, última escrita de `counter` na linha do `inc`, de `buf+16` no `rep stosb`, de `buf` no `movups`,
+    nenhuma escrita na linha da pilha; programa sem `.tfmap` recusado. Mutação (ignorar os registros de
+    preenchimento na leitura) faz dois testes falharem.
+  - `core/tests/test_timeflow_x64.c`: escritas indiretas com registradores de trabalho fora do endereço, pilha,
+    atômicos/`movs`/`fs:` não vistos, `rep stosd`/`stosb`, 16 e 10 bytes, `cmp` sem registro, blocos, tabela em
+    código, marcador num rótulo e numa instrução.
+  - ctest debug 42/42 (-Werror); release compila. pytest timeflow, tflow, timeflow_browse, timeflow_compare,
+    timeflow_x64, toolchain, server (sem `test_gdb_session`): 38 passed; timeflow_ui 2 passed (o teste A × B travou
+    uma vez rodando junto com o Brick Smash e passou sozinho em 27 s).
+- Pendências: ler a gravação numa pausa custa 0,55–0,63 s com ~2,5 milhões de blocos e cresce com ela (cada bloco
+  vira um trecho de 41 B no `TfRecording`); o diário do asmdbg é 12× o anel usado, até 1 GB. Programa sem
+  marcador de frame (console) só é lido depois de terminar. `flow_hits`, `flow_frames`, `flow_at`, `flow_loops` e
+  A × B decodificam código DOS: numa gravação x86-64 respondem "ainda nao disponivel para gravacoes x86-64"
+  (`timeflow_view_decoded`); ficam para a FX3b/FX3c (mapa de instruções no lugar do decodificador). `flow_value`,
+  `flow_last_write`, `flow_writes`, `flow_runs`, `flow_changes`, `flow_status` e `flow_symbols` já respondem. Tela, painel de dados, Gravar F6, janela ao vivo e salvar `.tflow` x86-64 = FX3b. Escritas de
+  DLL/CRT e de outras threads ficam fora, como decidido.
+- Próximo passo: o usuário revisa e aprova a FX3a; depois a FX3b (sessão nova).

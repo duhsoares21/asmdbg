@@ -47,6 +47,18 @@
  *     flow_unmark     {tick}                           -> {marks, removed}
  *     flow_marks                                       -> {marks}
  *
+ * x86-64 (server/timeflow_x64.c, phase FX3a): the program built by `asmdbg timeflow build`
+ * records by itself; these start it, pause it at the frame marker (where its recording is
+ * read and becomes the one the questions above go to), let it go on and end it.
+ *
+ *     flow_x64_start  {program, args?, ring_mb?}       -> {pid, ring, chunks, chunk_size,
+ *                                                          instructions, blocks, unseen,
+ *                                                          has_frame}
+ *     flow_x64_status                                  -> {running, paused, exited, frames, ...}
+ *     flow_x64_pause  {timeout_ms?}                    -> status + {frames, read}
+ *     flow_x64_resume                                  -> {resumed}
+ *     flow_x64_stop                                    -> status
+ *
  * The questions that move through the recording (flow_at, flow_changes, flow_value,
  * flow_last_write, flow_screen) go through an index of it (timeflow/index.h), built on the
  * first question after the recording changed (server/timeflow_browse.c).
@@ -61,7 +73,8 @@
 #include "timeflow/recording.h"
 #include "timeflow/tflow.h"
 
-/* The recording the questions go to: the open file, else the live DOS recording. */
+/* The recording the questions go to: the open file, else the x86-64 recording read at the
+   last pause, else the live DOS recording. */
 typedef struct {
     const TfRecording *recording;
     const TfInfo *info;
@@ -70,6 +83,10 @@ typedef struct {
 } TimeflowView;
 
 [[nodiscard]] bool timeflow_view(Server *server, TimeflowView *view, Error *error);
+
+/* timeflow_view for the questions that decode the machine's code (lines run, passes,
+   loops, A x B): only DOS recordings so far; x86-64 ones are refused with a message. */
+[[nodiscard]] bool timeflow_view_decoded(Server *server, TimeflowView *view, Error *error);
 
 /* "file", "line", "src" and "text" of the source line at `address` (null/empty if none). */
 void timeflow_set_place(const TimeflowView *view, Value *object, Arena *arena, uint64_t address);
@@ -151,6 +168,19 @@ bool timeflow_unmark(Server *server, Arena *arena, const Value *args, Value **re
                      Error *error);
 bool timeflow_marks(Server *server, Arena *arena, const Value *args, Value **result,
                     Error *error);
+
+/* server/timeflow_x64.c */
+void timeflow_x64_close(Server *server);
+bool timeflow_x64_start(Server *server, Arena *arena, const Value *args, Value **result,
+                        Error *error);
+bool timeflow_x64_status(Server *server, Arena *arena, const Value *args, Value **result,
+                         Error *error);
+bool timeflow_x64_pause(Server *server, Arena *arena, const Value *args, Value **result,
+                        Error *error);
+bool timeflow_x64_resume(Server *server, Arena *arena, const Value *args, Value **result,
+                         Error *error);
+bool timeflow_x64_stop(Server *server, Arena *arena, const Value *args, Value **result,
+                       Error *error);
 
 /* server/timeflow_file.c */
 bool timeflow_save(Server *server, Arena *arena, const Value *args, Value **result,

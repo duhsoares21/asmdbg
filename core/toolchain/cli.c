@@ -1,9 +1,10 @@
 /*
- * toolchain/cli.c — the `tools`, `rcwrap` and `new` commands. See cli.h.
+ * toolchain/cli.c — the `tools`, `rcwrap`, `new`, `tf-nasm` and `timeflow` commands. See cli.h.
  */
 #include "toolchain/cli.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "base/file.h"
@@ -12,6 +13,7 @@
 #include "toolchain/dos_build.h"
 #include "toolchain/new_project.h"
 #include "toolchain/rc_wrap.h"
+#include "toolchain/timeflow_build.h"
 
 constexpr size_t ARENA_BLOCK = 1024 * 1024;
 
@@ -283,6 +285,79 @@ int toolchain_cli_rc_wrap(int argc, char **argv) {
     }
     arena_free(&arena);
     return exit_code;
+}
+
+/* ------------------------------------------------------------------ timeflow */
+
+int toolchain_cli_tf_nasm(int argc, char **argv) {
+    Arena arena;
+    arena_init(&arena, ARENA_BLOCK);
+    size_t count = argc > 2 ? (size_t)(argc - 2) : 0;
+    Str *arguments = arena_alloc(&arena, (count + 1) * sizeof(Str));
+    for (size_t i = 0; i < count; i++) {
+        arguments[i] = str_from_cstr(argv[i + 2]);
+    }
+    Str output;
+    Str problems;
+    int exit_code = 2;
+    TfxStats stats;
+    Error error;
+    if (toolchain_tf_nasm(&arena, arguments, count, &output, &problems, &exit_code, &stats,
+                          &error)) {
+        fwrite(output.data, 1, output.length, stdout);
+        fwrite(problems.data, 1, problems.length, stderr);
+    } else {
+        fprintf(stderr, "tf-nasm: %s\n", error.message);
+        exit_code = 2;
+    }
+    arena_free(&arena);
+    return exit_code;
+}
+
+int toolchain_cli_timeflow(int argc, char **argv) {
+    if (argc < 3 || strcmp(argv[2], "build") != 0) {
+        return -1;
+    }
+    Arena arena;
+    arena_init(&arena, ARENA_BLOCK);
+    TimeflowBuild build = { .root = STR_LIT("."), .output = print_line };
+    bool has_root = false;
+    int status = 0;
+    for (int i = 3; i < argc && status == 0; i++) {
+        if (strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
+            Str value = str_from_cstr(argv[++i]);
+            size_t colon = value.length;
+            while (colon > 0 && value.data[colon - 1] != ':') {
+                colon--;
+            }
+            build.frame_line = colon > 1 ? atoi(value.data + colon) : 0;
+            build.frame_file = str_slice(value, 0, colon > 0 ? colon - 1 : 0);
+            status = build.frame_line > 0 ? 0 : -1;
+        } else if (argv[i][0] != '-' && !has_root) {
+            build.root = str_from_cstr(argv[i]);
+            has_root = true;
+        } else {
+            status = -1;
+        }
+    }
+    if (status == 0) {
+        Toolset toolset;
+        toolset_resolve(&arena, &toolset);
+        build.root = file_full_path(&arena, build.root);
+        if (build.frame_file.length > 0) {
+            build.frame_file = file_full_path(&arena, build.frame_file);
+        }
+        build.asmdbg = process_own_path(&arena);
+        Str program;
+        Error error;
+        if (toolchain_timeflow_build(&arena, &toolset, &build, &program, &error)) {
+            printf("programa: %.*s\n", STR_PRINT(program));
+        } else {
+            status = fail(&error);
+        }
+    }
+    arena_free(&arena);
+    return status;
 }
 
 /* ------------------------------------------------------------------ new */

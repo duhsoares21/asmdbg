@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "base/json.h"
+#include "server/timeflow.h"
 
 void server_init(Server *server, FILE *output) {
     /* Not a compound literal: the server holds whole emulated machines (megabytes), which
@@ -121,6 +122,7 @@ void server_free(Server *server) {
         tf_recording_free(&server->flow_file_recording);
         arena_free(&server->flow_file_arena);
     }
+    timeflow_x64_close(server);
     tf_index_free(&server->flow_index);
     tf_compare_free(&server->flow_compare);
     arena_free(&server->registers_arena);

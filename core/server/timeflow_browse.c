@@ -68,7 +68,7 @@ bool timeflow_at(Server *server, Arena *arena, const Value *args, Value **result
     uint64_t tick;
     bool has_around;
     int64_t around = 0;
-    if (!timeflow_view(server, &view, error)
+    if (!timeflow_view_decoded(server, &view, error)
         || !timeflow_covered_tick(view.recording, args, &tick, error)
         || !protocol_optional_integer(args, "around", &has_around, &around, error)) {
         return false;
@@ -146,7 +146,7 @@ bool timeflow_loops(Server *server, Arena *arena, const Value *args, Value **res
     TimeflowView view;
     bool has_limit;
     int64_t limit = DEFAULT_LOOPS;
-    if (!timeflow_view(server, &view, error)
+    if (!timeflow_view_decoded(server, &view, error)
         || !protocol_optional_integer(args, "limit", &has_limit, &limit, error)) {
         return false;
     }

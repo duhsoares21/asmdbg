@@ -28,6 +28,11 @@ typedef struct {
     Str rc_wrapper;             /* the asmdbg executable whose `rcwrap` compiles .rc files */
     ToolchainOutput *output;
     void *context;
+    /* A build folder of its own (the TimeFlow recording build): configured on every build,
+       with these -D options added. Empty: the usual folder. */
+    Str folder;
+    const Str *definitions;
+    size_t definition_count;
 } CmakeProject;
 
 /* Whether `root` has a CMakeLists.txt. */

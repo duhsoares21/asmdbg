@@ -467,6 +467,15 @@ int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "rcwrap") == 0) {
         return toolchain_cli_rc_wrap(argc, argv);
     }
+    if (argc >= 2 && strcmp(argv[1], "tf-nasm") == 0) {
+        return toolchain_cli_tf_nasm(argc, argv);
+    }
+    if (argc >= 2 && strcmp(argv[1], "timeflow") == 0) {
+        int status = toolchain_cli_timeflow(argc, argv);
+        if (status >= 0) {
+            return status;
+        }
+    }
     if (argc >= 2 && strcmp(argv[1], "new") == 0) {
         int status = toolchain_cli_new(argc, argv);
         if (status >= 0) {

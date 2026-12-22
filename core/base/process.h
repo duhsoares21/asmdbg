@@ -90,6 +90,11 @@ typedef struct {
    nothing to wait for. It keeps running after asmdbg exits. */
 [[nodiscard]] bool process_start_detached(const ProcessCommand *command, Error *error);
 
+/* Starts the program without pipes (its streams are the NUL device; a console program gets
+   a console of its own when `new_console`), keeping it to wait for, kill or ask its id. */
+[[nodiscard]] bool process_start_unattached(const ProcessCommand *command, Process *process,
+                                            Error *error);
+
 /* Starts the program in asmdbg's own console, with the console as its standard input,
    output and error (the console host runs the program there). Only process_wait,
    process_kill, process_id and process_close apply to it. */
@@ -102,6 +107,9 @@ bool process_watch_id(uint32_t process_id, Process *process);
 
 /* The system's id of the process. */
 uint32_t process_id(const Process *process);
+
+/* Whether the program has exited (its exit code to `exit_code`), without waiting. */
+bool process_has_exited(Process *process, int *exit_code);
 
 /* Waits for the program to exit and returns its exit code. */
 [[nodiscard]] bool process_wait(Process *process, int *exit_code, Error *error);

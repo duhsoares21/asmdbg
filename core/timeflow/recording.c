@@ -183,6 +183,17 @@ uint64_t tf_recording_instruction(TfRecording *recording, uint32_t segment, uint
     return recording->now_tick++;
 }
 
+uint64_t tf_recording_open_run(TfRecording *recording, uint32_t segment, uint64_t start,
+                               uint64_t last, uint32_t count) {
+    tf_recording_close_run(recording);
+    uint64_t tick = recording->now_tick;
+    recording->open = (TfRun){ .tick = tick, .count = count, .segment = segment,
+                               .start = start, .last = last };
+    recording->has_open = true;
+    recording->now_tick += count;
+    return tick;
+}
+
 void tf_recording_close_run(TfRecording *recording) {
     if (recording->has_open) {
         append_run(recording, &recording->open);

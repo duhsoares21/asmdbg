@@ -330,6 +330,9 @@ static bool configure_in(Arena *arena, const Toolset *toolset, const CmakeProjec
     if (!extra_defines(arena, toolset, project, folder, &arguments, error)) {
         return false;
     }
+    for (size_t i = 0; i < project->definition_count; i++) {
+        push(&arguments, project->definitions[i]);
+    }
     for (size_t i = 0; i < arguments.count; i++) {
         Str *argument = vec_at(&arguments, i);
         if (str_starts_with(*argument, STR_LIT("-D"))) {
@@ -363,6 +366,10 @@ bool cmake_configure(Arena *arena, const Toolset *toolset, const CmakeProject *p
         error_set(error, "%.*s nao tem CMakeLists.txt", STR_PRINT(project->root));
         return false;
     }
+    if (project->folder.length > 0) {
+        *build_folder = project->folder;
+        return configure_in(arena, toolset, project, project->folder, error);
+    }
     bool is_configured;
     Str folder = cmake_build_folder(arena, project->root, toolset, project->build_type,
                                     &is_configured);
@@ -379,10 +386,13 @@ bool cmake_configure(Arena *arena, const Toolset *toolset, const CmakeProject *p
 
 bool cmake_build(Arena *arena, const Toolset *toolset, const CmakeProject *project, bool clean,
                  Str *build_folder, Error *error) {
-    bool is_configured;
-    Str folder = cmake_build_folder(arena, project->root, toolset, project->build_type,
-                                    &is_configured);
-    if (!is_configured || rules_are_stale(arena, folder, toolset, project->rc_wrapper)) {
+    bool is_configured = false;
+    Str folder = project->folder.length > 0
+                     ? project->folder
+                     : cmake_build_folder(arena, project->root, toolset, project->build_type,
+                                          &is_configured);
+    if (project->folder.length > 0 || !is_configured
+        || rules_are_stale(arena, folder, toolset, project->rc_wrapper)) {
         if (!cmake_configure(arena, toolset, project, &folder, error)) {
             return false;
         }

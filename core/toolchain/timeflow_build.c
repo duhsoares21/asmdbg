@@ -1,0 +1,340 @@
+/*
+ * toolchain/timeflow_build.c — see timeflow_build.h.
+ */
+#include "toolchain/timeflow_build.h"
+
+#include <string.h>
+
+#include "base/file.h"
+#include "base/process.h"
+#include "nasm/directives.h"
+#include "nasm/preprocess.h"
+#include "nasm/unit.h"
+
+static const char RUNTIME_SOURCE[] = {
+#embed "../timeflow/target/tf_runtime.c"
+};
+
+static const char RUNTIME_LAYOUT[] = {
+#embed "../timeflow/x64_layout.h"
+};
+
+static const char FOLDER_NAME[] = "build-timeflow";
+static const char RUNTIME_FOLDER[] = "timeflow-runtime";
+
+/* ------------------------------------------------------------------ tf-nasm */
+
+/* "FILE:LINE" (FILE may have a drive's colon). */
+static bool parse_frame(Str value, Str *file, int *line) {
+    size_t colon = value.length;
+    while (colon > 0 && value.data[colon - 1] != ':') {
+        colon--;
+    }
+    if (colon < 2 || colon == value.length) {
+        return false;
+    }
+    int number = 0;
+    for (size_t i = colon; i < value.length; i++) {
+        if (value.data[i] < '0' || value.data[i] > '9') {
+            return false;
+        }
+        number = number * 10 + (value.data[i] - '0');
+    }
+    *file = str_slice(value, 0, colon - 1);
+    *line = number;
+    return number > 0;
+}
+
+/* nasm options whose value may come as the next argument. */
+static bool takes_value(Str option) {
+    static const char *const OPTIONS[] = {
+        "-o", "-f", "-F", "-I", "-i", "-D", "-d", "-U", "-u", "-P", "-p", "-l", "-L",
+        "-MF", "-MT", "-MQ", "-MD", nullptr,
+    };
+    for (size_t i = 0; OPTIONS[i] != nullptr; i++) {
+        if (str_equal(option, str_from_cstr(OPTIONS[i]))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void push(Vec *vec, Str text) {
+    *(Str *)vec_push(vec) = text;
+}
+
+static bool run_nasm(Arena *arena, Str nasm, const Vec *arguments, Str cwd, Str *output,
+                     Str *problems, int *exit_code, Error *error) {
+    ProcessCommand command = {
+        .program = nasm,
+        .arguments = arguments->items,
+        .argument_count = arguments->count,
+        .working_directory = cwd,
+    };
+    ProcessOutput result;
+    if (!process_run(arena, &command, &result, error)) {
+        return false;
+    }
+    *output = result.standard_output;
+    *problems = result.standard_error;
+    *exit_code = result.exit_code;
+    return true;
+}
+
+bool toolchain_tf_nasm(Arena *arena, const Str *arguments, size_t argument_count, Str *output,
+                       Str *problems, int *exit_code, TfxStats *stats, Error *error) {
+    memset(stats, 0, sizeof *stats);
+    *output = (Str){ 0 };
+    *problems = (Str){ 0 };
+    *exit_code = 2;
+    TfxOptions options = { 0 };
+    size_t first = 0;
+    while (first < argument_count && str_starts_with(arguments[first], STR_LIT("--frame="))) {
+        Str value = str_slice(arguments[first], 8, arguments[first].length);
+        if (!parse_frame(value, &options.frame_file, &options.frame_line)) {
+            error_set(error, "marcador de frame invalido: %.*s (use ARQUIVO:LINHA)",
+                      STR_PRINT(value));
+            return false;
+        }
+        options.frame_file = file_full_path(arena, options.frame_file);
+        first++;
+    }
+    if (first >= argument_count) {
+        error_set(error, "falta o nasm");
+        return false;
+    }
+    Str nasm = arguments[first];
+    Str cwd = file_full_path(arena, STR_LIT("."));
+
+    /* The unit's options, the object and the source. */
+    Vec command;
+    vec_init(&command, arena, sizeof(Str));
+    Vec preprocess;
+    vec_init(&preprocess, arena, sizeof(Str));
+    Str object = { 0 };
+    Str source = { 0 };
+    for (size_t i = first; i < argument_count; i++) {
+        Str argument = arguments[i];
+        push(&command, argument);
+        if (i == first) {
+            continue;
+        }
+        bool has_value = takes_value(argument) && i + 1 < argument_count;
+        if (str_equal(argument, STR_LIT("-o")) && has_value) {
+            object = arguments[++i];
+            push(&command, object);
+            continue;
+        }
+        if (has_value) {
+            push(&preprocess, argument);
+            push(&preprocess, arguments[++i]);
+            push(&command, arguments[i]);
+            continue;
+        }
+        if (argument.length > 0 && argument.data[0] == '-') {
+            push(&preprocess, argument);
+        } else {
+            source = argument;
+        }
+    }
+    if (object.length == 0 || source.length == 0) {
+        error_set(error, "tf-nasm precisa de -o OBJETO e da fonte");
+        return false;
+    }
+    NasmCommandFlags flags = nasm_parse_command(arena, &command);
+    NasmUnit unit;
+    nasm_unit_init(&unit, arena);
+    unit.source = file_is_absolute(source) ? source : file_join(arena, cwd, source);
+    unit.cwd = cwd;
+    unit.format = flags.format;
+    unit.defines = flags.defines;
+    unit.include_dirs = flags.include_dirs;
+    unit.nasm = nasm;
+    unit.build_flags = flags.build_flags;
+
+    /* nasm -E with every option of the rule (the dependency file is written here). */
+    Str preprocessed_path = str_format(arena, "%.*s.tf.i", STR_PRINT(object));
+    Vec arguments_e;
+    vec_init(&arguments_e, arena, sizeof(Str));
+    push(&arguments_e, STR_LIT("-E"));
+    for (size_t i = 0; i < preprocess.count; i++) {
+        push(&arguments_e, *(Str *)vec_at(&preprocess, i));
+    }
+    push(&arguments_e, STR_LIT("-o"));
+    push(&arguments_e, preprocessed_path);
+    push(&arguments_e, source);
+    if (!run_nasm(arena, nasm, &arguments_e, cwd, output, problems, exit_code, error)) {
+        return false;
+    }
+    if (*exit_code != 0) {
+        return true;
+    }
+    Str text;
+    if (!file_read_all(arena, file_join(arena, cwd, preprocessed_path), &text, error)) {
+        return false;
+    }
+    NasmDirectiveScan scan;
+    if (!nasm_scan_directives(arena, &unit, &scan, error)) {
+        return false;
+    }
+    Vec lines = nasm_trace_lines(arena, text, unit.source, cwd, &scan);
+    Str instrumented = tfx_instrument(arena, &lines, &options, stats);
+    Str instrumented_path = str_format(arena, "%.*s.tf.asm", STR_PRINT(object));
+    if (!file_write_all(file_join(arena, cwd, instrumented_path), instrumented, error)) {
+        return false;
+    }
+
+    /* Assembles the instrumented text with the format, the build flags and the include
+       folders (incbin is read by the assembler, not the preprocessor). */
+    Vec arguments_a;
+    vec_init(&arguments_a, arena, sizeof(Str));
+    if (flags.format.length > 0) {
+        push(&arguments_a, STR_LIT("-f"));
+        push(&arguments_a, flags.format);
+    }
+    for (size_t i = 0; i < flags.build_flags.count; i++) {
+        push(&arguments_a, *(Str *)vec_at(&flags.build_flags, i));
+    }
+    for (size_t i = 0; i < flags.include_dirs.count; i++) {
+        Str folder = *(Str *)vec_at(&flags.include_dirs, i);
+        push(&arguments_a, str_format(arena, "-I%.*s", STR_PRINT(folder)));
+    }
+    push(&arguments_a, STR_LIT("-o"));
+    push(&arguments_a, object);
+    push(&arguments_a, instrumented_path);
+    return run_nasm(arena, nasm, &arguments_a, cwd, output, problems, exit_code, error);
+}
+
+/* ------------------------------------------------------------------ the build */
+
+Str toolchain_timeflow_folder(Arena *arena, Str root) {
+    return file_join(arena, root, str_from_cstr(FOLDER_NAME));
+}
+
+static Str forward_slashes(Arena *arena, Str path) {
+    char *copy = arena_alloc(arena, path.length + 1);
+    for (size_t i = 0; i < path.length; i++) {
+        copy[i] = path.data[i] == '\\' ? '/' : path.data[i];
+    }
+    return (Str){ copy, path.length };
+}
+
+/* `path` for a CMake command line: forward slashes, quoted when it has a space. */
+static Str command_path(Arena *arena, Str path) {
+    size_t space;
+    Str slashed = forward_slashes(arena, path);
+    return str_find(slashed, STR_LIT(" "), &space)
+               ? str_format(arena, "\"%.*s\"", STR_PRINT(slashed))
+               : slashed;
+}
+
+static bool compile_runtime(Arena *arena, const Toolset *toolset, Str folder, Str *object,
+                            Error *error) {
+    Str runtime = file_join(arena, folder, str_from_cstr(RUNTIME_FOLDER));
+    Str source = file_join(arena, runtime, STR_LIT("tf_runtime.c"));
+    *object = file_join(arena, runtime, STR_LIT("tf_runtime.o"));
+    if (!file_make_folders(runtime, error)
+        || !file_write_all(source, (Str){ RUNTIME_SOURCE, sizeof RUNTIME_SOURCE }, error)
+        || !file_write_all(file_join(arena, runtime, STR_LIT("x64_layout.h")),
+                           (Str){ RUNTIME_LAYOUT, sizeof RUNTIME_LAYOUT }, error)) {
+        return false;
+    }
+    toolset_put_on_path(arena, toolset);
+    Str arguments[] = { STR_LIT("-O2"), STR_LIT("-c"), STR_LIT("-o"), *object, source };
+    ProcessCommand command = {
+        .program = toolset->paths[TOOL_GCC],
+        .arguments = arguments,
+        .argument_count = sizeof arguments / sizeof arguments[0],
+        .working_directory = runtime,
+    };
+    ProcessOutput output;
+    if (!process_run(arena, &command, &output, error)) {
+        return false;
+    }
+    if (output.exit_code != 0) {
+        error_set(error, "o runtime do TimeFlow nao compilou:\n%.*s",
+                  STR_PRINT(output.standard_error));
+        return false;
+    }
+    return true;
+}
+
+/* The newest .exe in the folder or one level below it (CMakeFiles left out). */
+static Str newest_program(Arena *arena, Str folder) {
+    Str best = { 0 };
+    FileStamp best_stamp = { 0 };
+    Vec folders;
+    vec_init(&folders, arena, sizeof(Str));
+    push(&folders, folder);
+    for (size_t f = 0; f < folders.count; f++) {
+        Str current = *(Str *)vec_at(&folders, f);
+        Vec entries = file_list_folder(arena, current);
+        for (size_t i = 0; i < entries.count; i++) {
+            FileEntry *entry = vec_at(&entries, i);
+            Str path = file_join(arena, current, entry->name);
+            if (entry->is_folder) {
+                if (f == 0 && !str_equal(entry->name, STR_LIT("CMakeFiles"))
+                    && !str_equal(entry->name, str_from_cstr(RUNTIME_FOLDER))) {
+                    push(&folders, path);
+                }
+                continue;
+            }
+            FileStamp stamp;
+            if (str_ends_with(entry->name, STR_LIT(".exe")) && file_stamp(path, &stamp)
+                && (best.length == 0 || stamp.write_time > best_stamp.write_time)) {
+                best = path;
+                best_stamp = stamp;
+            }
+        }
+    }
+    return best;
+}
+
+bool toolchain_timeflow_build(Arena *arena, const Toolset *toolset, const TimeflowBuild *build,
+                              Str *program, Error *error) {
+    if (!toolset_is_ready(toolset)) {
+        error_set(error, "faltam ferramentas: %.*s (rode 'asmdbg tools install')",
+                  STR_PRINT(toolset_missing_text(arena, toolset)));
+        return false;
+    }
+    Str folder = toolchain_timeflow_folder(arena, build->root);
+    Str runtime_object;
+    if (!compile_runtime(arena, toolset, folder, &runtime_object, error)) {
+        return false;
+    }
+    Str frame = { 0 };
+    if (build->frame_file.length > 0) {
+        Str value = str_format(arena, "--frame=%.*s:%d",
+                               STR_PRINT(forward_slashes(arena, build->frame_file)),
+                               build->frame_line);
+        frame = str_format(arena, "%.*s ", STR_PRINT(command_path(arena, value)));
+    }
+    Str definitions[] = {
+        str_format(arena,
+                   "-DCMAKE_ASM_NASM_COMPILE_OBJECT=%.*s tf-nasm %.*s<CMAKE_ASM_NASM_COMPILER> "
+                   "<DEFINES> <INCLUDES> -f win64 <FLAGS> -o <OBJECT> <SOURCE>",
+                   STR_PRINT(command_path(arena, build->asmdbg)), STR_PRINT(frame)),
+        str_format(arena, "-DCMAKE_EXE_LINKER_FLAGS=%.*s",
+                   STR_PRINT(command_path(arena, runtime_object))),
+    };
+    CmakeProject project = {
+        .root = build->root,
+        .build_type = STR_LIT("Debug"),
+        .rc_wrapper = build->asmdbg,
+        .output = build->output,
+        .context = build->context,
+        .folder = folder,
+        .definitions = definitions,
+        .definition_count = sizeof definitions / sizeof definitions[0],
+    };
+    Str built_folder;
+    if (!cmake_build(arena, toolset, &project, false, &built_folder, error)) {
+        return false;
+    }
+    *program = newest_program(arena, folder);
+    if (program->length == 0) {
+        error_set(error, "o build do TimeFlow nao gerou um .exe em %.*s", STR_PRINT(folder));
+        return false;
+    }
+    return true;
+}

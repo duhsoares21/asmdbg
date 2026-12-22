@@ -394,6 +394,19 @@ bool process_start_detached(const ProcessCommand *command, Error *error) {
     return ok;
 }
 
+bool process_start_unattached(const ProcessCommand *command, Process *process, Error *error) {
+    HANDLE null_device = open_null_device();
+    PROCESS_INFORMATION started = {};
+    DWORD flags = command->new_console ? CREATE_NEW_CONSOLE : CREATE_NO_WINDOW;
+    bool ok = spawn_with(command, null_device, null_device, null_device, flags, &started, error);
+    CloseHandle(null_device);
+    if (!ok) {
+        return false;
+    }
+    *process = (Process){ .process = started.hProcess };
+    return true;
+}
+
 bool process_write(Process *process, Str text, Error *error) {
     size_t written = 0;
     while (written < text.length) {
@@ -452,6 +465,16 @@ bool process_watch_id(uint32_t process_id, Process *process) {
 
 uint32_t process_id(const Process *process) {
     return GetProcessId(process->process);
+}
+
+bool process_has_exited(Process *process, int *exit_code) {
+    DWORD code = 0;
+    if (WaitForSingleObject(process->process, 0) != WAIT_OBJECT_0
+        || !GetExitCodeProcess(process->process, &code)) {
+        return false;
+    }
+    *exit_code = (int)code;
+    return true;
 }
 
 bool process_wait(Process *process, int *exit_code, Error *error) {

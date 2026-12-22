@@ -29,6 +29,7 @@ add_library(asmdbg_base STATIC
     base/map.c
     base/process.c
     base/registry.c
+    base/shared_memory.c
     base/sha256.c
     base/str.c
     base/thread.c
@@ -73,6 +74,14 @@ add_library(asmdbg_nasm STATIC
     nasm/unit.c
 )
 target_link_libraries(asmdbg_nasm PUBLIC asmdbg_base)
+
+# timeflow x64: the instrumentation of x86-64 NASM units and the reading of what the
+# instrumented program records (phase FX3a). It reads NASM, so it sits above nasm.
+add_library(asmdbg_timeflow_x64 STATIC
+    timeflow/x64_instrument.c
+    timeflow/x64_ring.c
+)
+target_link_libraries(asmdbg_timeflow_x64 PUBLIC asmdbg_nasm asmdbg_timeflow asmdbg_base)
 
 # dos: the emulated PC that runs DOS programs (phase C2).
 add_library(asmdbg_dos STATIC
@@ -140,10 +149,12 @@ add_library(asmdbg_toolchain STATIC
     toolchain/project_cmake.c
     toolchain/project_sources.c
     toolchain/rc_wrap.c
+    toolchain/timeflow_build.c
     toolchain/toolset.c
 )
 # The DOS build reads the project settings and links with dos/omf.
-target_link_libraries(asmdbg_toolchain PUBLIC asmdbg_analysis asmdbg_dos asmdbg_base)
+target_link_libraries(asmdbg_toolchain PUBLIC asmdbg_analysis asmdbg_dos asmdbg_timeflow_x64
+                      asmdbg_base)
 
 # gdb: debugging x86-64 programs through gdb's machine interface (phase C5).
 add_library(asmdbg_gdb STATIC
@@ -208,6 +219,7 @@ add_library(asmdbg_server STATIC
     server/timeflow_browse.c
     server/timeflow_compare.c
     server/timeflow_file.c
+    server/timeflow_x64.c
     server/variables.c
     server/workspace.c
 )

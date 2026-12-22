@@ -51,6 +51,7 @@
 #include "timeflow/index.h"
 #include "timeflow/recording.h"
 #include "timeflow/tflow.h"
+#include "timeflow/x64_ring.h"
 
 typedef struct {
     Str id;
@@ -144,6 +145,19 @@ typedef struct Server {
     Str flow_file_path;
     TfInfo flow_file_info;
     TfRecording flow_file_recording;
+    /* TimeFlow x86-64 (server/timeflow_x64): the instrumented program started by
+       flow_x64_start, its map and shared memory, and the recording read at the last pause,
+       which flow_* questions answer from (when no file is open). */
+    bool has_flow_x64;
+    Process flow_x64_process;
+    TfxRing flow_x64_ring;
+    Arena flow_x64_arena;
+    TfxMap flow_x64_map;
+    TfInfo flow_x64_info;
+    uint64_t flow_x64_ring_bytes;
+    bool has_flow_x64_recording;
+    TfRecording flow_x64_recording;
+    TfxReadStats flow_x64_stats;
     TfIndex flow_index;         /* of the recording the questions go to (timeflow_index) */
     TfCompare flow_compare;     /* the last flow_compare, for flow_compare_at */
 

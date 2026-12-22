@@ -1,0 +1,10 @@
+# asmdbg.toml - gerado pelo asmdbg (novo projeto); sem ele a UI tambem detecta o projeto.
+# Descreve o build do Windows (o asmdbg depura no Windows).
+sources = ["src/**/*.asm"]
+include_dirs = ["includes"]
+defines = ["WIN32"]
+c_sources = []
+entry_points = ["main"]
+default_abi = "win64"                 # externos sem regra
+internal_abi = "win64"                # funcoes asm do projeto
+known_externs = ["CreateThread", "WaitForSingleObject", "CloseHandle"]
