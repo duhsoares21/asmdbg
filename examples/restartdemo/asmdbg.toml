@@ -1,0 +1,4 @@
+target = "com"
+format = "bin"
+sources = ["src/main.asm"]
+output = "build/restartdemo.com"

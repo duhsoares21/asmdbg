@@ -29,6 +29,7 @@ void tf_info_init(TfInfo *info, Arena *arena) {
     vec_init(&info->lines, arena, sizeof(TfLine));
     vec_init(&info->symbols, arena, sizeof(TfSymbol));
     vec_init(&info->facts, arena, sizeof(TfFact));
+    vec_init(&info->marks, arena, sizeof(TfMark));
     map_init(&info->symbol_index, arena);
 }
 
@@ -69,6 +70,32 @@ void tf_info_add_fact(TfInfo *info, uint64_t address, Str symbol, uint8_t flags)
     TfFact *fact = vec_push(&info->facts);
     *fact = (TfFact){ .address = address, .symbol = str_copy(info->arena, symbol),
                       .flags = flags };
+}
+
+void tf_info_set_mark(TfInfo *info, uint64_t tick, Str label) {
+    size_t at = 0;
+    while (at < info->marks.count && ((TfMark *)vec_at(&info->marks, at))->tick < tick) {
+        at += 1;
+    }
+    if (at == info->marks.count || ((TfMark *)vec_at(&info->marks, at))->tick != tick) {
+        (void)vec_push(&info->marks);
+        TfMark *marks = info->marks.items;
+        memmove(marks + at + 1, marks + at, (info->marks.count - 1 - at) * sizeof *marks);
+    }
+    TfMark *mark = vec_at(&info->marks, at);
+    *mark = (TfMark){ .tick = tick, .label = str_copy(info->arena, label) };
+}
+
+bool tf_info_remove_mark(TfInfo *info, uint64_t tick) {
+    TfMark *marks = info->marks.items;
+    for (size_t i = 0; i < info->marks.count; i++) {
+        if (marks[i].tick == tick) {
+            memmove(marks + i, marks + i + 1, (info->marks.count - 1 - i) * sizeof *marks);
+            info->marks.count -= 1;
+            return true;
+        }
+    }
+    return false;
 }
 
 /* Insertion sort by the leading uint64_t address: stable, and nearly linear on the
@@ -245,6 +272,15 @@ static void put_info(Writer *writer, Arena *arena, const TfInfo *info) {
         pack(&out, fact->flags, 1);
     }
     put_chunk(writer, "FACT", &out);
+
+    str_builder_init(&out, arena);
+    pack(&out, info->marks.count, 4);
+    for (size_t i = 0; i < info->marks.count; i++) {
+        const TfMark *mark = vec_at(&info->marks, i);
+        pack(&out, mark->tick, 8);
+        pack_str(&out, mark->label);
+    }
+    put_chunk(writer, "MARK", &out);
 }
 
 static void put_recording(Writer *writer, Arena *arena, const TfRecording *recording) {
@@ -429,6 +465,17 @@ static void read_facts(Cursor *cursor, TfInfo *info) {
     }
 }
 
+static void read_marks(Cursor *cursor, TfInfo *info) {
+    uint64_t count = take_count(cursor, 12);
+    for (uint64_t i = 0; i < count && cursor->is_ok; i++) {
+        uint64_t tick = take(cursor, 8);
+        Str label = take_str(cursor);
+        if (cursor->is_ok) {
+            tf_info_set_mark(info, tick, label);
+        }
+    }
+}
+
 /* The RECD chunk: its fixed part, then the base and the journal straight into the
    recording. */
 static bool read_recording(Reader *reader, uint64_t chunk_size, TfRecording *recording) {
@@ -538,7 +585,7 @@ bool tf_file_load(Str path, Arena *arena, TfInfo *info, TfRecording *recording,
             is_ok = read_recording(&reader, size, recording);
         } else if (str_equal(tag, STR_LIT("INFO")) || str_equal(tag, STR_LIT("SRCS"))
                    || str_equal(tag, STR_LIT("LINE")) || str_equal(tag, STR_LIT("SYMB"))
-                   || str_equal(tag, STR_LIT("FACT"))) {
+                   || str_equal(tag, STR_LIT("FACT")) || str_equal(tag, STR_LIT("MARK"))) {
             uint8_t *payload = arena_alloc(arena, (size_t)size + 1);
             Cursor cursor = { payload, (size_t)size, 0, get(&reader, payload, (size_t)size) };
             if (str_equal(tag, STR_LIT("INFO"))) {
@@ -550,8 +597,10 @@ bool tf_file_load(Str path, Arena *arena, TfInfo *info, TfRecording *recording,
                 read_lines(&cursor, info);
             } else if (str_equal(tag, STR_LIT("SYMB"))) {
                 read_symbols(&cursor, info);
-            } else {
+            } else if (str_equal(tag, STR_LIT("FACT"))) {
                 read_facts(&cursor, info);
+            } else {
+                read_marks(&cursor, info);
             }
             is_ok = cursor.is_ok;
         } else {

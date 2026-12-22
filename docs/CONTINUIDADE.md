@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.96 (2026-12-22)
+Versão do documento: 1.97 (2026-12-22)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -453,8 +453,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Concluída e aprovada (2026-12-16) |
 | FX1a | TimeFlow no DOS, parte 1: modelo de gravação no núcleo (blocos, frames, diário de escritas com valor novo, reconstrução de valores, última escrita) e comandos do serve | Concluída e aprovada (2026-12-22) |
 | FX1b | TimeFlow no DOS, parte 2: formato `.tflow` autossuficiente (anel, telas, fatos estáticos, cópia das fontes, versão) — salvar e abrir | Concluída e aprovada (2026-12-22) |
-| FX1c | TimeFlow no DOS, parte 3: `TimeFlow.exe` (janela da v3, uma gravação), "◉ Gravar" (F6) no asmdbg e abrir arquivo sozinho | Concluída (aguardando aprovação) |
-| FX2 | TimeFlow no DOS: comparar A × B (alinhamento, trechos, marcas, "só um executou") e relatório de divergência filtrado pelos fatos estáticos | Planejada |
+| FX1c | TimeFlow no DOS, parte 3: `TimeFlow.exe` (janela da v3, uma gravação), "◉ Gravar" (F6) no asmdbg e abrir arquivo sozinho | Concluída e aprovada (2026-12-22) |
+| FX2 | TimeFlow no DOS: comparar A × B (alinhamento, trechos, marcas, "só um executou") e relatório de divergência filtrado pelos fatos estáticos | Concluída (aguardando aprovação) |
 | FX3a | TimeFlow x86-64, parte 1: instrumentador (`build-timeflow/`, blocos + diário + marcador de frame, sem registrador reservado), anel em memória compartilhada e pausa cooperativa | Planejada |
 | FX3b | TimeFlow x86-64, parte 2: tela por PrintWindow a 30/60 por s, painel de dados para console, Gravar com opções, janela ao vivo e salvar | Planejada |
 | FX3c | TimeFlow x86-64, parte 3: validação nos casos reais do Brick Smash (caso 1 critério; caso 2 investigação) | Planejada |
@@ -615,6 +615,10 @@ depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O f
   executou", passagens A/B por linha, relatório de divergência filtrado pelos fatos estáticos (sem divergência
   real, sem achado). Validação: exemplo `.COM` novo em `examples/` com o padrão do `ball_counter` (contador só
   zerado na primeira entrada). Critério: o TimeFlow aponta a variável, os dois valores e a última escrita.
+  **Feito (diário 1.97)**: motor `core/timeflow/align` + `compare` (A e B = trechos da mesma gravação; blocos
+  canônicos; divergência = valor diferente na leitura alinhada + uso como índice/endereço/condição na função +
+  valor herdado de antes do trecho em A ou B); comandos `flow_segments/compare/compare_at/mark/unmark/marks`;
+  marcas no `.tflow` (pedaço MARK); modo "⇄ A × B" e "⚑ Marcar" no TimeFlow; exemplo `examples/restartdemo`.
 - FX3a — instrumentador x86-64 (`build-timeflow/`; blocos, diário, marcador de frame) **sem reservar
   registradores**: a fase começa com uma medição curta da solução (ex.: ponteiro do anel num slot de TLS) e para
   com alternativas se falhar. Anel em memória compartilhada: o asmdbg lê sem depurador e "Pausar e revisar" é
@@ -3480,3 +3484,74 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   A lista de variáveis do Estado vem dos fatos estáticos (rótulos de dados usados pelo código); tamanho padrão
   continua o da FX1a.
 - Próximo passo: o usuário revisa e aprova a FX1c; depois a FX2 (sessão nova).
+
+### Sessão FX2 — 2026-12-22 (documento 1.97)
+
+- Feito: **TimeFlow no DOS, comparar A × B e divergência** (a FX1c foi aprovada e commitada pelo usuário).
+  - Decisão desta sessão (anunciada no relatório): A e B são **dois trechos da mesma gravação** (a do DOS cobre o
+    programa inteiro: 1ª rodada e rodada depois de reiniciar), como no mockup ("ainda no anel"). Comparar dois
+    arquivos `.tflow` diferentes não entrou.
+  - `core/timeflow/align.{h,c}`: alinhamento guloso de duas sequências (igual = mesma coluna; na diferença, o ponto
+    mais próximo em que voltam a concordar por 4 itens, até 64 de cada lado; o resto vira colunas de um lado só).
+  - `core/timeflow/compare.{h,c}` (genérico; a máquina dá `TfRunDecode` e `TfIndexInRun`): cada trecho vira a lista
+    de **blocos do projeto** que executou — o trecho como rodou é cortado depois de todo desvio condicional não tomado
+    e antes de todo endereço onde algum trecho de A ou B começa, então o mesmo código dá os mesmos blocos nos dois
+    lados (o corpo de um laço que só A executou depois de um `jge` não tomado vira bloco próprio; uma interrupção no
+    meio de um bloco só num lado também não cria código "diferente"). Código fora do projeto (sem linha) fica de fora.
+    Divergência = na coluna em que os dois executaram o mesmo bloco, a variável que o fato estático diz que o bloco lê
+    tem valor diferente em A e B **e** a função que a lê a usa como índice, endereço ou condição **e** em A ou em B
+    nada a escreveu dentro do trecho antes da leitura (um caminho a definiu, o outro herdou). Instrução que lê e
+    escreve (`inc [x]`) não é ponto de comparação: só leva o valor adiante. Cada variável é apontada uma vez; as outras
+    diferenças ficam como "sem risco" (ocultas, com "mostrar"). Cada divergência aponta o trecho que só um lado
+    executou depois dela na mesma função, com as variáveis que ele escreveu. Valores por duas imagens da memória
+    andando uma vez pelo diário (sem consulta por tick). Limite: 500 mil trechos lidos por lado (`truncated`).
+  - Servidor `server/timeflow_compare.c`: `flow_segments` (sem função: candidatas = funções que entraram 2+ vezes,
+    sugerida = a de menos entradas, depois a que entrou primeiro; com função: os trechos de cada entrada até a
+    próxima), `flow_compare {a, b}` (passos, colunas, `only` com escritas nos ligados a divergências, `divergences`
+    com valores, `written`, `uses`, última escrita de cada lado, `hidden`), `flow_compare_at {side, tick, around}`
+    (colunas em volta e `other_tick` = a mesma instrução do mesmo bloco no outro lado; onde só um lado executou, o
+    outro fica no fim do último bloco comum), `flow_mark/flow_unmark/flow_marks`. Resultado guardado em
+    `Server.flow_compare`, invalidado quando a gravação muda. `dos_flow_run_instructions` decodifica um trecho.
+  - `.tflow`: pedaço novo `MARK` (tick + rótulo); leitores antigos o pulam, então a versão do formato continua 1.
+  - TimeFlow (`ui/TimeFlow`): botão "⇄ A × B" (C) entra no modo comparar já com a função sugerida (A = 1ª entrada,
+    B = 2ª); cartões A (ciano) e B (magenta) clicáveis para trocar o trecho (entradas da função e trechos entre
+    marcas); chip "alinhado: função ▾" troca a função; TELA com as duas telas lado a lado; FLUXO com as colunas A × B
+    em raias e a faixa vermelha "só um executou" (`Views.Compare.cs`); CÓDIGO com passagens A e B por linha e as
+    linhas que só um lado executou tingidas; ESTADO com colunas A e B, o cartão de divergência (valores, uso,
+    trecho que só um lado executou e o que escreveu, origem de cada valor) com "Ir ao ponto", "Trecho que só A
+    executou" e "Última escrita em B" (anterior ao trecho B → volta ao modo Gravação naquele ponto; ⇄ retoma a
+    mesma comparação), "N diferenças sem risco ocultas · mostrar"; LINHA DO TEMPO com os trechos A e B, o ponto
+    alinhado de B tracejado, marcas e divergências. "⚑ Marcar" (M) marca/desmarca o ponto atual; Salvar… guarda as
+    marcas. No modo comparar Abrir/Salvar/Marcar ficam só com ícone (o topo não cabia a 1600 px).
+  - `examples/restartdemo` (DOS .COM, modo 13h, sem menção a projeto do usuário): duas rodadas automáticas;
+    `ball_counter` só é zerado no início do programa, o laço de frames o deixa em `total_balls`, e na 2ª rodada
+    `setup_balls` não dá velocidade à bola.
+- Verificado:
+  - Critério (`tests/test_core_timeflow_compare.py`, oráculo = execução real): breakpoint na leitura
+    `cmp [ball_counter], ax` no programa vivo lê 0, 1, 1 (A lê duas vezes, B uma). Gravado, salvo e **com o projeto
+    apagado**: sugerida `setup_round` (2 entradas), 2 trechos; `flow_compare` aponta **só** `ball_counter` em
+    `setup_balls` (main.asm:51), A = 0000 e B = 0100 (= 1ª leitura de A e de B no programa vivo), usos índice +
+    condição, última escrita em A = `mov word [ball_counter], 0` (linha 27) e em B = `inc word [ball_counter]` no
+    laço de frames da rodada anterior (antes do início de B); trecho que só A executou = corpo do laço (linha 53) com
+    `ball_speed = 0300`; `round`, `ball_x`, `ball_speed` ficam ocultas; os trechos de um lado só batem com as linhas
+    que `flow_hits` de cada trecho mostra; `flow_compare_at` no ponto da divergência dá o tick de B da divergência;
+    valores e última escrita iguais a `flow_value`/`flow_last_write`. Marcas: salvas e reabertas; erros.
+  - `core/tests/test_timeflow_compare.c`: alinhamento (casos + 300 rodadas aleatórias: todo item uma vez e em ordem,
+    coluna só com chaves iguais, inserção isolada achada exata) e uma gravação feita à mão com uma variável por regra
+    (herdada+índice = apontada; sem uso; escrita no trecho; lida por `inc`). Quatro mutações (tirar a regra do
+    `inc`, a da escrita no trecho, o corte nos inícios de trecho, o corte depois do desvio) fazem falhar.
+  - Janela (`tests/test_timeflow_ui.py::test_timeflow_compares_a_and_b` → harness "TimeFlowCompare", arquivo sem o
+    projeto): entra em A × B com `setup_round`, trechos, divergência e textos do cartão; "Ir ao ponto" põe A e B na
+    mesma coluna com os valores do núcleo no Estado; "Trecho que só A executou" vai ao corpo do laço (passagens A > 0,
+    B = 0; faixa no fluxo); clique em B faz A acompanhar; "Última escrita em B" volta ao modo Gravação no tick dela;
+    ⇄ retoma; marca. Capturas do TimeFlow.exe real (PrintWindow) conferidas com vision_analyze: duas telas, raias A/B
+    com a faixa vermelha, topo legível depois do modo compacto.
+  - ctest debug 41/41 (-Werror); release compila. pytest timeflow, tflow, timeflow_browse, timeflow_compare,
+    dos_session, dos_machine, dos_cpu: 62 passed; timeflow_ui: 2 passed (harness 6 ok); test_core_server (sem
+    `test_gdb_session`, falha conhecida do Windhawk) + ui_editor: 9 passed.
+- Pendências: custo do `flow_compare` numa gravação grande não medido (só no exemplo, instantâneo); limite de 500 mil
+  trechos por lado. Comparar dois arquivos `.tflow` não entrou. As marcas só ficam no arquivo depois de Salvar…. A
+  ÚLTIMA ESCRITA da variável selecionada mostra o lado ativo (o cartão de divergência mostra os dois). Os fatos
+  estáticos continuam sem seguir desvios (diário 1.95), então "uso como índice/condição" vale por função.
+- Próximo passo: o usuário revisa e aprova a FX2; depois a FX3a (sessão nova; começa pela medição da macro sem
+  registrador reservado).

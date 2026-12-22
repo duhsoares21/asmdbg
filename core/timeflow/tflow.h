@@ -24,6 +24,7 @@
  *     LINE  count u32, then per line: address u64, size u32, source u32, line i32, text str
  *     SYMB  count u32, then per symbol: name str, address u64, size u64
  *     FACT  count u32, then per fact: address u64, symbol str, flags u8
+ *     MARK  count u32, then per mark: tick u64, label str   (FX2; older files have none)
  *     END   (empty: the file is complete)
  *
  * where str = length u32 + UTF-8 bytes. A reader skips chunks it does not know, so new
@@ -86,6 +87,12 @@ typedef struct {
     uint8_t flags;              /* TfFactFlag bits */
 } TfFact;
 
+/* A moment the user marked in the recording, to compare from there. */
+typedef struct {
+    uint64_t tick;
+    Str label;                  /* may be empty */
+} TfMark;
+
 typedef struct {
     Arena *arena;
     Str machine;                /* "dos" */
@@ -96,6 +103,7 @@ typedef struct {
     Vec lines;                  /* TfLine, by address (lines at one address keep their order) */
     Vec symbols;                /* TfSymbol, in the order the program defines them */
     Vec facts;                  /* TfFact, by address */
+    Vec marks;                  /* TfMark, by tick, one per tick */
     Map symbol_index;           /* name -> index + 1 */
 } TfInfo;
 
@@ -112,6 +120,11 @@ void tf_info_add_line(TfInfo *info, uint64_t address, uint32_t size, uint32_t so
                       int32_t line, Str text);
 void tf_info_add_symbol(TfInfo *info, Str name, uint64_t address, uint64_t size);
 void tf_info_add_fact(TfInfo *info, uint64_t address, Str symbol, uint8_t flags);
+
+/* Marks `tick` (a mark already there takes the new label); removes the mark of `tick`,
+   returning whether there was one. */
+void tf_info_set_mark(TfInfo *info, uint64_t tick, Str label);
+bool tf_info_remove_mark(TfInfo *info, uint64_t tick);
 
 /* Sorts lines and facts by address (stable). Call after adding them, before asking. */
 void tf_info_finish(TfInfo *info);

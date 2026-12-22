@@ -94,6 +94,7 @@ const TfIndex *timeflow_index(Server *server, const TimeflowView *view) {
 
 void timeflow_close_file(Server *server) {
     tf_index_free(&server->flow_index);
+    tf_compare_free(&server->flow_compare);
     if (server->has_flow_file) {
         tf_recording_free(&server->flow_file_recording);
         arena_free(&server->flow_file_arena);
@@ -455,7 +456,7 @@ const char *timeflow_origin_name(TfOrigin origin) {
     }
 }
 
-static Value *write_value(const TimeflowView *view, Arena *arena, const TfWrite *write) {
+Value *timeflow_write_value(const TimeflowView *view, Arena *arena, const TfWrite *write) {
     Value *entry = value_new_object(arena);
     protocol_set_unsigned(entry, arena, "tick", write->tick);
     protocol_set_unsigned(entry, arena, "at", write->at);
@@ -491,7 +492,7 @@ bool timeflow_last_write(Server *server, Arena *arena, const Value *args, Value 
         protocol_set_unsigned(*result, arena, "since", recording->base_tick);
         return true;
     }
-    *result = write_value(&view, arena, &write);
+    *result = timeflow_write_value(&view, arena, &write);
     protocol_set_bool(*result, arena, "found", true);
     /* The asked range just before and just after that write. */
     bool has_before = tf_replay_covers(recording, write.tick);
@@ -518,7 +519,7 @@ bool timeflow_writes(Server *server, Arena *arena, const Value *args, Value **re
     bool is_truncated = tf_replay_writes(view.recording, arena, from, to, limit, &writes);
     Value *list = value_new_array(arena);
     for (size_t i = 0; i < writes.count; i++) {
-        value_array_push(list, write_value(&view, arena, vec_at(&writes, i)));
+        value_array_push(list, timeflow_write_value(&view, arena, vec_at(&writes, i)));
     }
     *result = value_new_object(arena);
     protocol_set(*result, "writes", list);

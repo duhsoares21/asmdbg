@@ -38,6 +38,14 @@
  *     flow_loops      {limit?}                         -> {loops: [...], suggested}
  *     flow_changes    {symbol | addr, size?, from?, to?, limit?}
  *                                                      -> {addr, size, changes, truncated}
+ *     flow_segments   {symbol? | addr?, limit?}        -> {candidates, suggested} or
+ *                                                         {addr, function, segments}
+ *     flow_compare    {a: {from, to}, b: {from, to}}   -> {steps, columns, only, divergences,
+ *                                                          hidden, truncated}
+ *     flow_compare_at {side, tick, around?}            -> {tick, other_tick, columns, current}
+ *     flow_mark       {tick, label?}                   -> {marks}
+ *     flow_unmark     {tick}                           -> {marks, removed}
+ *     flow_marks                                       -> {marks}
  *
  * The questions that move through the recording (flow_at, flow_changes, flow_value,
  * flow_last_write, flow_screen) go through an index of it (timeflow/index.h), built on the
@@ -86,6 +94,10 @@ const TfIndex *timeflow_index(Server *server, const TimeflowView *view);
 /* A run as the protocol shows it: tick, count, start, last and its place. */
 Value *timeflow_run_value(const TimeflowView *view, Arena *arena, const TfRun *run);
 
+/* A write as the protocol shows it: tick, at, addr, size, origin, hex (up to 64 bytes) and
+   the place of the instruction. */
+Value *timeflow_write_value(const TimeflowView *view, Arena *arena, const TfWrite *write);
+
 /* "program", "system" or "debugger". */
 const char *timeflow_origin_name(TfOrigin origin);
 
@@ -125,6 +137,20 @@ bool timeflow_loops(Server *server, Arena *arena, const Value *args, Value **res
                     Error *error);
 bool timeflow_changes(Server *server, Arena *arena, const Value *args, Value **result,
                       Error *error);
+
+/* server/timeflow_compare.c */
+bool timeflow_segments(Server *server, Arena *arena, const Value *args, Value **result,
+                       Error *error);
+bool timeflow_compare(Server *server, Arena *arena, const Value *args, Value **result,
+                      Error *error);
+bool timeflow_compare_at(Server *server, Arena *arena, const Value *args, Value **result,
+                         Error *error);
+bool timeflow_mark(Server *server, Arena *arena, const Value *args, Value **result,
+                   Error *error);
+bool timeflow_unmark(Server *server, Arena *arena, const Value *args, Value **result,
+                     Error *error);
+bool timeflow_marks(Server *server, Arena *arena, const Value *args, Value **result,
+                    Error *error);
 
 /* server/timeflow_file.c */
 bool timeflow_save(Server *server, Arena *arena, const Value *args, Value **result,

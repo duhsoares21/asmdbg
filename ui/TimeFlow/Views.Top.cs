@@ -155,7 +155,7 @@ public sealed class TfButton : NeonControl
 public sealed class TopStrip : NeonControl
 {
     private GraphicsPath? _logo;
-    private Rectangle _pill, _card, _pos;
+    private Rectangle _pill, _card, _cardB, _align, _pos;
     private readonly List<Control> _buttons = [];
     private readonly Panel _transport = new() { BackColor = Theme.Panel };
 
@@ -173,6 +173,38 @@ public sealed class TopStrip : NeonControl
     public string PillSub { get; set; } = "";
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool HasRecording { get; set; }
+    /// <summary>Cartao B (modo Comparar A × B); null = so a gravacao A.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string? CardBTitle { get; set; }
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string CardBSub { get; set; } = "";
+    /// <summary>Chip "alinhado: funcao" ao lado dos cartoes no modo comparar.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string AlignText { get; set; } = "";
+
+    public event Action? CardAClicked;
+    public event Action? CardBClicked;
+    public event Action? AlignClicked;
+
+    public Rectangle CardABounds => _card;
+    public Rectangle CardBBounds => _cardB;
+    public Rectangle AlignBounds => _align;
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (CardBTitle == null) return;
+        if (_card.Contains(e.Location)) CardAClicked?.Invoke();
+        else if (_cardB.Contains(e.Location)) CardBClicked?.Invoke();
+        else if (_align.Contains(e.Location)) AlignClicked?.Invoke();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        bool on = CardBTitle != null && (_card.Contains(e.Location) || _cardB.Contains(e.Location) || _align.Contains(e.Location));
+        Cursor = on ? Cursors.Hand : Cursors.Default;
+    }
 
     public TopStrip(IEnumerable<Control> fileButtons, IEnumerable<Control> transport)
     {
@@ -216,6 +248,16 @@ public sealed class TopStrip : NeonControl
         int cw = Math.Max(Theme.Measure(CardTitle, Theme.UiSmall).Width, Theme.Measure(CardSub, Theme.UiTiny).Width) + Theme.S(24);
         _card = new Rectangle(x, cy - Theme.S(20), cw, Theme.S(40));
         x = _card.Right + Theme.S(10);
+        if (CardBTitle != null)
+        {
+            int bw = Math.Max(Theme.Measure(CardBTitle, Theme.UiSmall).Width, Theme.Measure(CardBSub, Theme.UiTiny).Width) + Theme.S(24);
+            _cardB = new Rectangle(x, cy - Theme.S(20), bw, Theme.S(40));
+            x = _cardB.Right + Theme.S(8);
+            int aw = Theme.Measure(AlignText, Theme.UiTiny).Width + Theme.S(18);
+            _align = new Rectangle(x, cy - Theme.S(11), aw, Theme.S(22));
+            x = _align.Right + Theme.S(10);
+        }
+        else _cardB = _align = Rectangle.Empty;
         foreach (var b in _buttons)
         {
             b.Location = new Point(x, cy - b.Height / 2);
@@ -269,6 +311,16 @@ public sealed class TopStrip : NeonControl
         using (var b = new SolidBrush(Theme.Acc2)) g.FillRectangle(b, _card.X + 1, _card.Y + Theme.S(4), Theme.S(3), _card.Height - Theme.S(8));
         Theme.Text(g, CardTitle, Theme.UiSmall, Theme.Ink, _card.X + Theme.S(12), _card.Y + Theme.S(5));
         Theme.Text(g, CardSub, Theme.UiTiny, Theme.Dim, _card.X + Theme.S(12), _card.Y + Theme.S(22));
+        if (CardBTitle != null)
+        {
+            Theme.FillRound(g, Theme.Panel, _cardB, Theme.S(6));
+            Theme.DrawRound(g, Theme.Line, _cardB, Theme.S(6));
+            using (var b = new SolidBrush(Theme.Acc)) g.FillRectangle(b, _cardB.X + 1, _cardB.Y + Theme.S(4), Theme.S(3), _cardB.Height - Theme.S(8));
+            Theme.Text(g, CardBTitle, Theme.UiSmall, Theme.Ink, _cardB.X + Theme.S(12), _cardB.Y + Theme.S(5));
+            Theme.Text(g, CardBSub, Theme.UiTiny, Theme.Dim, _cardB.X + Theme.S(12), _cardB.Y + Theme.S(22));
+            Theme.DrawRound(g, Theme.Alpha(Theme.Acc2, 0.7), _align, Theme.S(11));
+            Theme.Text(g, AlignText, Theme.UiTiny, Theme.Mut, _align, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+        }
         // posicao
         var bsz = Theme.SpacedWidth(PosBig, Theme.State, 0.06);
         Theme.Spaced(g, PosBig, Theme.State, Theme.Ink, _pos.Right - bsz, _pos.Y + Theme.S(3), 0.06);

@@ -29,7 +29,7 @@ public sealed record ChangeInfo(long Tick, string Hex, string Src, string Text, 
 
 /// <summary>Uma gravacao do TimeFlow aberta no nucleo (flow_open): o que se carrega uma vez ao abrir e as
 /// perguntas por tick. A navegacao (bloco, frame, reproducao) e calculada aqui, sem a janela, para ser testada.</summary>
-public sealed class FlowRecording
+public sealed partial class FlowRecording
 {
     private readonly Backend _backend;
     private readonly Dictionary<string, string> _sourceText = new(StringComparer.OrdinalIgnoreCase);
@@ -102,6 +102,7 @@ public sealed class FlowRecording
             rec.SuggestedFrame = loops["suggested"] is JsonNode sug ? sug.GetValue<long>() : null;
         }
         await rec.SetFrameMarker(rec.SuggestedFrame);
+        await rec.LoadCompareInfo();
         return rec;
     }
 

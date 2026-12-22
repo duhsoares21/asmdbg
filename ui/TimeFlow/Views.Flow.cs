@@ -129,6 +129,7 @@ public sealed class PassCode : ScrollPainted
 {
     private string[] _lines = [];
     private Dictionary<int, long> _hits = [];
+    private Dictionary<int, long>? _hitsB;
     private int _current, _bandFrom, _bandTo, _frameLine;
 
     public string File { get; private set; } = "";
@@ -139,7 +140,24 @@ public sealed class PassCode : ScrollPainted
     public int TopLine => ScrollY / LineH + 1;
     public int CurrentLine => _current;
 
+    /// <summary>Passagens de A e de B por linha (modo comparar); hitsB null = uma gravacao so.</summary>
+    public void SetSource(string file, string text, Dictionary<int, long> hits, Dictionary<int, long>? hitsB)
+    {
+        _hitsB = hitsB;
+        Load(file, text, hits);
+    }
+
+    public bool IsCompare => _hitsB != null;
+    public long HitsB(int line) => _hitsB != null && _hitsB.TryGetValue(line, out long n) ? n : 0;
+    public long HitsA(int line) => _hits.TryGetValue(line, out long n) ? n : 0;
+
     public void SetSource(string file, string text, Dictionary<int, long> hits)
+    {
+        _hitsB = null;
+        Load(file, text, hits);
+    }
+
+    private void Load(string file, string text, Dictionary<int, long> hits)
     {
         File = file;
         _lines = text.Replace("\r\n", "\n").Split('\n');
@@ -191,13 +209,17 @@ public sealed class PassCode : ScrollPainted
             Theme.Text(g, "sem fonte gravado para este ponto", Theme.UiSmall, Theme.Dim, Theme.S(12), Theme.S(12));
             return;
         }
-        int numW = Theme.S(46), passW = Theme.S(54), codeX = numW + passW + Theme.S(18);
+        int numW = Theme.S(46), passW = Theme.S(_hitsB != null ? 84 : 54), codeX = numW + passW + Theme.S(18);
         int first = Math.Max(1, LineAt(0)), last = Math.Min(_lines.Length, LineAt(Height) + 1);
         float charW = Theme.Measure("MMMMMMMMMM", Theme.Code).Width / 10f;
         for (int line = first; line <= last; line++)
         {
             int y = Theme.S(4) + (line - 1) * LineH - ScrollY;
             var row = new Rectangle(0, y, ContentWidth, LineH);
+            long hitA = HitsA(line), hitB = HitsB(line);
+            bool onlyOne = _hitsB != null && (hitA > 0) != (hitB > 0);
+            if (onlyOne)
+                using (var b = new SolidBrush(Theme.Alpha(Theme.Err, 0.10))) g.FillRectangle(b, row);
             if (line >= _bandFrom && line <= _bandTo && _bandFrom > 0)
                 using (var b = new SolidBrush(Theme.Alpha(Theme.Acc, 0.13))) g.FillRectangle(b, row);
             if (line == _current)
@@ -208,13 +230,24 @@ public sealed class PassCode : ScrollPainted
             }
             Theme.Text(g, line.ToString(CultureInfo.InvariantCulture), Theme.Micro, line == _current ? Theme.Ink : Theme.Dim,
                 new Rectangle(0, y, numW - Theme.S(4), LineH), TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
-            if (_hits.TryGetValue(line, out long n))
+            if (_hitsB != null)
+            {
+                int half = (passW - Theme.S(4)) / 2;
+                if (hitA > 0 || hitB > 0)
+                {
+                    Theme.Text(g, hitA > 0 ? FlowRecording.Count(hitA) : "0", Theme.Micro, hitA > 0 ? Theme.Acc2 : Theme.Err,
+                        new Rectangle(numW, y, half, LineH), TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
+                    Theme.Text(g, hitB > 0 ? FlowRecording.Count(hitB) : "0", Theme.Micro, hitB > 0 ? Theme.Acc : Theme.Err,
+                        new Rectangle(numW + half, y, half, LineH), TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
+                }
+            }
+            else if (_hits.TryGetValue(line, out long n))
                 Theme.Text(g, n.ToString("N0", CultureInfo.GetCultureInfo("pt-BR")), Theme.Micro, Theme.Acc2,
                     new Rectangle(numW, y, passW - Theme.S(4), LineH), TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
             if (line == _frameLine) Theme.Text(g, "⧗", Theme.Icon, Theme.Num, numW + passW, y + Theme.S(1));
             if (line == _current) Theme.Text(g, "▶", Theme.Icon, Theme.Acc, numW + passW + Theme.S(2), y + Theme.S(1));
             string text = CodeView.ExpandTabs(_lines[line - 1]);
-            bool ran = _hits.ContainsKey(line);
+            bool ran = _hits.ContainsKey(line) || HitsB(line) > 0;
             foreach (var (index, token, c, style) in CodeView.Colorize(text, true))
             {
                 Font f = style switch { 1 => Theme.CodeItalic, 2 => Theme.CodeSemi, 3 => Theme.CodeBold, _ => Theme.Code };

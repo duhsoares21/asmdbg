@@ -30,6 +30,7 @@
 #include "base/arena.h"
 #include "base/vec.h"
 #include "dos/cpu.h"
+#include "timeflow/compare.h"
 #include "timeflow/recording.h"
 
 constexpr int DOS_FLOW_PENDING_CAPACITY = 256;
@@ -110,6 +111,12 @@ int64_t dos_flow_index_in_run(void *context, const TfRun *run, uint64_t address)
 /* Whether the run's last instruction is a jump (JMP, a conditional jump, LOOP/JCXZ): not a
    call, return or interrupt. */
 bool dos_flow_run_ends_in_jump(const TfRecording *recording, const TfRun *run);
+
+/* TfRunDecode for DOS recordings (`context` is the TfRecording): each instruction of the
+   run (TfInstruction, from `arena`), ending a block after a conditional jump or LOOP that
+   was not taken (taken ones end the run). */
+void dos_flow_run_instructions(void *context, const TfRun *run, Arena *arena,
+                               Vec *instructions);
 
 /* The linear address of each instruction of the run, in order, into `addresses` (uint32_t,
    from `arena`). */

@@ -1,4 +1,5 @@
-"""TimeFlow, phase FX1c: the TimeFlow window walks a DOS recording by block, frame and playback.
+"""TimeFlow, phases FX1c and FX2: the TimeFlow window walks a DOS recording by block, frame and
+playback, and compares two stretches of one (A x B).
 
 The recording is made here through `serve` (a mode 13h program with a main loop that runs 12
 frames and goes back to text mode), saved to a .tflow, and what the core answers (runs, the
@@ -122,4 +123,60 @@ def test_timeflow_walks_a_dos_recording(tmp_path):
                        timeout=600, env=env)
     out = r.stdout + r.stderr
     assert r.returncode == 0, out[-4000:]
-    assert "5 ok, 0 falharam" in out, out[-4000:]
+    assert "6 ok, 0 falharam" in out, out[-4000:]
+
+
+def record_compare(tmp_path: Path) -> tuple[Path, dict]:
+    """examples/restartdemo recorded, saved, and what the core answers for A x B (FX2)."""
+    root = tmp_path / "restartdemo"
+    shutil.copytree(REPO / "examples" / "restartdemo", root, ignore=shutil.ignore_patterns("build"))
+    (root / "build").mkdir()
+    source = root / "src" / "main.asm"
+    subprocess.run([str(NASM), "-f", "bin", "-o", str(root / "build" / "restartdemo.com"), str(source)],
+                   check=True)
+    tflow = tmp_path / "restart.tflow"
+    answers, _ = exchange("c", [
+        {"id": 1, "cmd": "open", "args": {"folder": str(root)}},
+        {"id": 2, "cmd": "start"},
+        {"id": 3, "cmd": "flow_start", "args": {"ring_mb": 8}},
+        {"id": 4, "cmd": "cont"},
+        {"id": 5, "cmd": "flow_save", "args": {"path": str(tflow)}},
+        {"id": 6, "cmd": "flow_segments"},
+    ])
+    assert ok(answers[4])["exited"]
+    suggested = ok(answers[6])["suggested"]
+    answers, _ = exchange("c", [
+        {"id": 1, "cmd": "flow_open", "args": {"path": str(tflow)}},
+        {"id": 2, "cmd": "flow_segments", "args": {"addr": suggested}},
+    ])
+    a, b = ok(answers[2])["segments"][:2]
+    answers, _ = exchange("c", [
+        {"id": 1, "cmd": "flow_open", "args": {"path": str(tflow)}},
+        {"id": 2, "cmd": "flow_compare", "args": {"a": a, "b": b}},
+    ])
+    shutil.rmtree(root)                 # the window must not need the project
+    compare = ok(answers[2])
+    div = compare["divergences"][0]
+    only = compare["only"][div["only"]]
+    return tflow, {
+        "a_from": a["from"], "a_to": a["to"], "b_from": b["from"], "b_to": b["to"],
+        "a_hex": div["a"]["hex"], "b_hex": div["b"]["hex"], "a_tick": div["a"]["tick"],
+        "b_tick": div["b"]["tick"], "last_b_src": div["b"]["last_write"]["src"],
+        "last_b_tick": div["b"]["last_write"]["tick"], "only_from": only["from"],
+        "only_line": only["line"],
+    }
+
+
+@pytest.mark.skipif(shutil.which("dotnet") is None, reason="SDK .NET nao instalado")
+def test_timeflow_compares_a_and_b(tmp_path):
+    tflow, expect = record_compare(tmp_path)
+    assert expect["a_hex"] != expect["b_hex"]
+    expect_file = tmp_path / "expect.json"
+    expect_file.write_text(json.dumps(expect), encoding="utf-8")
+    env = dict(os.environ, ASMDBG_TFLOW_COMPARE=str(tflow), ASMDBG_TFLOW_COMPARE_EXPECT=str(expect_file))
+    r = subprocess.run(["dotnet", "run", "--project", str(HARNESS), "-c", "Release", "--", "TimeFlowCompare"],
+                       cwd=REPO, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=600, env=env)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out[-4000:]
+    assert "1 ok, 0 falharam" in out, out[-4000:]

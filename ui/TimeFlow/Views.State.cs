@@ -10,6 +10,10 @@ public sealed class StateRow(SymbolInfo variable)
 {
     public SymbolInfo Variable { get; } = variable;
     public string Value { get; set; } = "";
+    /// <summary>Valor no ponto alinhado de B (modo comparar); hexa cru para comparar com A.</summary>
+    public string ValueB { get; set; } = "";
+    public string HexA { get; set; } = "";
+    public string HexB { get; set; } = "";
     public string InitialHex { get; set; } = "";
     public List<ChangeInfo>? Changes { get; set; }
     public bool Truncated { get; set; }
@@ -27,9 +31,55 @@ public sealed class StateView : ScrollPainted
     private Rectangle _goWrite;
 
     public const string SingleNote = "Divergências aparecem ao comparar duas gravações (ou duas passagens pelo mesmo ponto).";
+    public const string NoDivergence = "Nenhuma divergência que possa causar erro entre A e B: valores diferentes só contam quando a análise estática diz que o valor é usado como índice, endereço ou condição sem ser reescrito antes no trecho.";
+    public const string GoPoint = "Ir ao ponto";
+    public const string GoWriteB = "Última escrita em B";
+
+    public static string GoOnly(string side) => $"Trecho que só {side.ToUpperInvariant()} executou";
+
+    private CompareResult? _cmp;
+    private bool _showHidden;
+    private readonly List<(Rectangle Box, Action Act)> _actions = [];
+    private int _paintedHeight;
 
     public event Action<StateRow?>? SelectionChanged;
     public event Action? GoToWrite;
+    /// <summary>Acao num cartao de divergencia: "point", "only" ou "write".</summary>
+    public event Action<DivergenceInfo, string>? DivergenceAction;
+
+    public CompareResult? Compare => _cmp;
+
+    /// <summary>Modo comparar (coluna B, divergencias) ou null para uma gravacao so.</summary>
+    public void SetCompare(CompareResult? cmp)
+    {
+        _cmp = cmp;
+        _showHidden = false;
+        _paintedHeight = 0;
+        Relayout();
+    }
+
+    /// <summary>Textos de um cartao de divergencia (o mesmo que a janela pinta; usado pelos testes).</summary>
+    public static List<string> DivergenceLines(CompareResult cmp, DivergenceInfo d)
+    {
+        var lines = new List<string>();
+        string uses = FlowRecording.UsesText(d.Uses);
+        lines.Add($"Usado {uses} em {d.Function} sem ser reescrito antes no trecho (análise estática).");
+        if (d.Only is int o && o < cmp.Only.Count)
+        {
+            var only = cmp.Only[o];
+            string other = only.Side == "a" ? "B" : "A";
+            string where = only.File != null ? $"{Path.GetFileName(only.File)}:{only.Line}" + (only.LastLine is int ll && ll > only.Line ? $"–{ll}" : "") : only.Src;
+            string writes = only.Writes.Count > 0 ? " Só ali: " + string.Join(", ", only.Writes.Take(4).Select(w => $"{w.Symbol} = {FlowRecording.ValueText(w.Hex)}")) + "." : "";
+            lines.Add($"Em {other} o trecho {where} ({only.Function}) não aparece na gravação: só {only.Side.ToUpperInvariant()} o executou.{writes}");
+        }
+        foreach (var (name, side, stretch) in new[] { ("A", d.A, cmp.A), ("B", d.B, cmp.B) })
+        {
+            if (side.LastWrite is not WriteInfo w) { lines.Add($"Em {name} o valor vem de antes da gravação (nunca escrito)."); continue; }
+            string when = w.Tick < stretch.From ? $"{FlowRecording.Count(stretch.From - w.Tick)} instruções antes do início de {name}" : $"dentro de {name}";
+            lines.Add($"Em {name} o valor vem da última escrita, {w.Src} ({w.Text}), {when}.");
+        }
+        return lines;
+    }
 
     public StateRow? Selected => _selected >= 0 && _selected < _rows.Count ? _rows[_selected] : null;
     public IReadOnlyList<StateRow> Rows => _rows;
@@ -39,6 +89,7 @@ public sealed class StateView : ScrollPainted
     {
         string? keep = Selected?.Variable.Name;
         _rows = rows;
+        _paintedHeight = 0;
         _selected = keep == null ? (rows.Count > 0 ? 0 : -1) : rows.FindIndex(r => r.Variable.Name == keep);
         if (_selected < 0 && rows.Count > 0) _selected = 0;
         Relayout();
@@ -71,7 +122,7 @@ public sealed class StateView : ScrollPainted
 
     private void Relayout()
     {
-        SetContentHeight(Theme.S(30) + _rows.Count * RowH + Theme.S(240));
+        SetContentHeight(Math.Max(_paintedHeight, Theme.S(30) + _rows.Count * RowH + Theme.S(240)));
         Invalidate();
     }
 
@@ -79,6 +130,8 @@ public sealed class StateView : ScrollPainted
     {
         base.OnMouseUp(e);
         if (_canGo && _goWrite.Contains(e.Location)) { GoToWrite?.Invoke(); return; }
+        foreach (var (box, act) in _actions)
+            if (box.Contains(e.Location)) { act(); return; }
         int y = e.Y + ScrollY - Theme.S(30);
         if (y < 0) return;
         int i = y / RowH;
@@ -88,7 +141,7 @@ public sealed class StateView : ScrollPainted
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        Cursor = _canGo && _goWrite.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
+        Cursor = (_canGo && _goWrite.Contains(e.Location)) || _actions.Any(a => a.Box.Contains(e.Location)) ? Cursors.Hand : Cursors.Default;
     }
 
     private static double? Num(string hex) => FlowRecording.Number(hex) is ulong v ? v : null;
@@ -125,11 +178,20 @@ public sealed class StateView : ScrollPainted
         var g = e.Graphics;
         g.Clear(Theme.Panel);
         int w = ContentWidth, pad = Theme.S(10);
-        int sparkW = Math.Min(Theme.S(90), w / 4), valueW = Math.Max(Theme.S(90), w / 3);
+        bool cmp = _cmp != null;
+        int sparkW = Math.Min(Theme.S(cmp ? 60 : 90), w / 4), valueW = Math.Max(Theme.S(90), w / 3);
         int nameW = w - pad * 2 - sparkW - valueW - Theme.S(12);
+        int halfV = valueW / 2;
         int y = -ScrollY + Theme.S(6);
+        _actions.Clear();
         Theme.Spaced(g, "VARIÁVEL", Theme.Micro, Theme.Dim, pad, y + Theme.S(4), 0.12);
-        Theme.Text(g, "A", Theme.Badge, Theme.Acc2, new Rectangle(pad + nameW, y, valueW, Theme.S(20)), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+        if (cmp)
+        {
+            Theme.Text(g, "A", Theme.Badge, Theme.Acc2, new Rectangle(pad + nameW, y, halfV, Theme.S(20)), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            Theme.Text(g, "B", Theme.Badge, Theme.Acc, new Rectangle(pad + nameW + halfV, y, valueW - halfV, Theme.S(20)), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+        }
+        else
+            Theme.Text(g, "A", Theme.Badge, Theme.Acc2, new Rectangle(pad + nameW, y, valueW, Theme.S(20)), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
         Theme.Spaced(g, "NO TEMPO", Theme.Micro, Theme.Dim, w - pad - sparkW, y + Theme.S(4), 0.12);
         y = -ScrollY + Theme.S(30);
         if (_rows.Count == 0)
@@ -145,8 +207,21 @@ public sealed class StateView : ScrollPainted
             if (i == _selected) using (var b = new SolidBrush(Theme.Sel)) g.FillRectangle(b, rr);
             using (var pen = new Pen(Theme.RowLine)) g.DrawLine(pen, pad, rr.Bottom - 1, w - pad, rr.Bottom - 1);
             Theme.Text(g, row.Variable.Name, Theme.Data, i == _selected ? Theme.Ink : Theme.Lab, new Rectangle(pad, y, nameW, RowH));
-            Theme.Text(g, row.Value, Theme.Data, row.ChangedJustBefore ? Theme.Acc : Theme.Num,
-                new Rectangle(pad + nameW, y, valueW, RowH), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            if (cmp)
+            {
+                bool differs = row.HexA != row.HexB;
+                bool risky = differs && _cmp!.Divergences.Any(d => d.Symbol == row.Variable.Name);
+                Color vc = risky ? Theme.Err : differs ? Theme.Num : Theme.Mut;
+                string a = FlowRecording.Number(row.HexA) is ulong va && row.HexA.Length <= 16 ? va.ToString(CultureInfo.InvariantCulture) : row.Value;
+                string b = FlowRecording.Number(row.HexB) is ulong vb && row.HexB.Length <= 16 ? vb.ToString(CultureInfo.InvariantCulture) : row.ValueB;
+                Theme.Text(g, a, Theme.Data, row.ChangedJustBefore ? Theme.Acc2 : vc,
+                    new Rectangle(pad + nameW, y, halfV, RowH), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+                Theme.Text(g, b, Theme.Data, vc,
+                    new Rectangle(pad + nameW + halfV, y, valueW - halfV, RowH), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            }
+            else
+                Theme.Text(g, row.Value, Theme.Data, row.ChangedJustBefore ? Theme.Acc : Theme.Num,
+                    new Rectangle(pad + nameW, y, valueW, RowH), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Sparkline(g, new Rectangle(w - pad - sparkW, y + Theme.S(7), sparkW, RowH - Theme.S(14)), row);
             g.SmoothingMode = SmoothingMode.None;
@@ -175,8 +250,103 @@ public sealed class StateView : ScrollPainted
         }
         else _goWrite = Rectangle.Empty;
         y = box.Bottom + Theme.S(10);
-        TextRenderer.DrawText(g, SingleNote, Theme.UiTiny, new Rectangle(pad, y, w - pad * 2, Theme.S(40)), Theme.Dim,
-            TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+        if (_cmp == null)
+        {
+            TextRenderer.DrawText(g, SingleNote, Theme.UiTiny, new Rectangle(pad, y, w - pad * 2, Theme.S(40)), Theme.Dim,
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            y += Theme.S(40);
+        }
+        else y = PaintDivergences(g, _cmp, pad, y, w - pad * 2);
+        // so cresce ate os dados mudarem (SetRows/SetCompare zeram): mudar a altura muda a barra e a largura do
+        // texto, e acompanhar para os dois lados repintaria sem fim
+        int height = y + ScrollY + Theme.S(20);
+        if (height > _paintedHeight)
+        {
+            _paintedHeight = height;
+            BeginInvoke(Relayout);
+        }
+    }
+
+    private const TextFormatFlags Wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+
+    private int Paragraph(Graphics g, string text, Font font, Color color, int x, int y, int width)
+    {
+        var sz = TextRenderer.MeasureText(g, text, font, new Size(width, int.MaxValue), Wrap);
+        TextRenderer.DrawText(g, text, font, new Rectangle(x, y, width, sz.Height), color, Wrap);
+        return y + sz.Height + Theme.S(4);
+    }
+
+    private int Link(Graphics g, string text, int x, int y, Action act)
+    {
+        var sz = Theme.Measure(text, Theme.UiSmall);
+        var r = new Rectangle(x, y, sz.Width + Theme.S(14), sz.Height + Theme.S(6));
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Theme.DrawRound(g, Theme.Alpha(Theme.Acc2, 0.6), r, Theme.S(4));
+        g.SmoothingMode = SmoothingMode.None;
+        Theme.Text(g, text, Theme.UiSmall, Theme.Acc2, r, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+        _actions.Add((r, act));
+        return r.Right + Theme.S(6);
+    }
+
+    private int PaintDivergences(Graphics g, CompareResult cmp, int x, int y, int width)
+    {
+        int tx = Theme.Spaced(g, "DIVERGÊNCIAS", Theme.TitleSmall, Theme.Mut, x, y, 0.14);
+        Theme.Text(g, cmp.Divergences.Count.ToString(CultureInfo.InvariantCulture), Theme.Badge,
+            cmp.Divergences.Count > 0 ? Theme.Err : Theme.Dim, tx + Theme.S(8), y);
+        y += Theme.S(24);
+        if (cmp.Divergences.Count == 0) y = Paragraph(g, NoDivergence, Theme.UiTiny, Theme.Dim, x, y, width);
+        foreach (var d in cmp.Divergences)
+        {
+            int top = y;
+            int ix = x + Theme.S(10), iw = width - Theme.S(20);
+            y += Theme.S(8);
+            int hx = ix;
+            Theme.Text(g, "▲", Theme.Icon, Theme.Err, hx, y);
+            hx += Theme.S(18);
+            var nsz = Theme.Measure(d.Symbol, Theme.DataBold);
+            Theme.Text(g, d.Symbol, Theme.DataBold, Theme.Ink, hx, y);
+            Theme.Text(g, $"em {d.Function} · {d.Src}", Theme.UiSmall, Theme.Mut, hx + nsz.Width + Theme.S(8), y + Theme.S(1));
+            y += Theme.S(24);
+            int col = ix + Math.Min(Theme.S(120), iw / 3), colW = (iw - (col - ix)) / 2;
+            Theme.Text(g, "A", Theme.Badge, Theme.Acc2, new Rectangle(col, y, colW, Theme.S(18)), TextFormatFlags.Right);
+            Theme.Text(g, "B", Theme.Badge, Theme.Acc, new Rectangle(col + colW, y, colW, Theme.S(18)), TextFormatFlags.Right);
+            y += Theme.S(18);
+            Theme.Text(g, d.Symbol, Theme.Data, Theme.Lab, new Rectangle(ix, y, col - ix, Theme.S(20)));
+            Theme.Text(g, FlowRecording.ValueText(d.A.Hex), Theme.Data, Theme.Num, new Rectangle(col, y, colW, Theme.S(20)), TextFormatFlags.Right);
+            Theme.Text(g, FlowRecording.ValueText(d.B.Hex), Theme.Data, Theme.Err, new Rectangle(col + colW, y, colW, Theme.S(20)), TextFormatFlags.Right);
+            y += Theme.S(24);
+            var lines = DivergenceLines(cmp, d);
+            for (int i = 0; i < lines.Count; i++)
+                y = Paragraph(g, lines[i], i < 2 ? Theme.UiSmall : Theme.UiTiny, i < 2 ? Theme.Ink : Theme.Dim, ix, y, iw);
+            y += Theme.S(2);
+            int lx = ix;
+            var div = d;
+            lx = Link(g, GoPoint, lx, y, () => DivergenceAction?.Invoke(div, "point"));
+            if (d.Only is int o && o < cmp.Only.Count)
+                lx = Link(g, GoOnly(cmp.Only[o].Side), lx, y, () => DivergenceAction?.Invoke(div, "only"));
+            if (d.B.LastWrite != null) Link(g, GoWriteB, lx, y, () => DivergenceAction?.Invoke(div, "write"));
+            y += Theme.S(32);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Theme.DrawRound(g, Theme.Alpha(Theme.Err, 0.55), new Rectangle(x, top, width, y - top), Theme.S(6));
+            g.SmoothingMode = SmoothingMode.None;
+            y += Theme.S(10);
+        }
+        if (cmp.HiddenCount > 0)
+        {
+            string names = string.Join(", ", cmp.Hidden.Take(3).Select(h => h.Symbol)) + (cmp.HiddenCount > 3 ? "…" : "");
+            string note = $"{cmp.HiddenCount} {(cmp.HiddenCount == 1 ? "diferença sem risco oculta" : "diferenças sem risco ocultas")} ({names}) · {(_showHidden ? "esconder" : "mostrar")}";
+            var sz = TextRenderer.MeasureText(g, note, Theme.UiTiny, new Size(width, int.MaxValue), Wrap);
+            var r = new Rectangle(x, y, width, sz.Height);
+            TextRenderer.DrawText(g, note, Theme.UiTiny, r, Theme.Mut, Wrap);
+            _actions.Add((r, () => { _showHidden = !_showHidden; Invalidate(); }));
+            y += sz.Height + Theme.S(6);
+            if (_showHidden)
+                foreach (var h in cmp.Hidden)
+                    y = Paragraph(g, $"{h.Symbol}  A {FlowRecording.ValueText(h.HexA)} · B {FlowRecording.ValueText(h.HexB)}  ({h.Function} · {h.Src})",
+                        Theme.UiTiny, Theme.Dim, x + Theme.S(10), y, width - Theme.S(10));
+        }
+        if (cmp.Truncated) y = Paragraph(g, $"trecho longo: comparados os primeiros {FlowRecording.Count(500000)} trechos de cada lado", Theme.UiTiny, Theme.Err, x, y, width);
+        return y;
     }
 }
 
@@ -188,10 +358,27 @@ public sealed class TimelineView : NeonControl
     private List<long> _frames = [];
     private List<(long Tick, string Text)> _events = [];
     private bool _drag;
+    private Stretch? _a, _b;
+    private long _cursorB;
+    private List<long> _divergences = [];
+    private List<MarkInfo> _marks = [];
 
     public event Action<long>? Seek;
 
     public const string Hint = "uma gravação · clique ou arraste para mover";
+    public const string CompareHint = "A × B na mesma gravação · clique no trecho A ou B para mover";
+
+    /// <summary>Modo comparar: os dois trechos, o ponto alinhado de B e as divergencias (ticks de A); a = null desliga.</summary>
+    public void SetCompare(Stretch? a, Stretch? b, long cursorB, List<long> divergences)
+    {
+        _a = a;
+        _b = b;
+        _cursorB = cursorB;
+        _divergences = divergences;
+        Invalidate();
+    }
+
+    public void SetMarks(List<MarkInfo> marks) { _marks = marks; Invalidate(); }
 
     public void SetRange(long baseTick, long now, List<long> frames)
     {
@@ -265,7 +452,17 @@ public sealed class TimelineView : NeonControl
         // trilha
         var track = new Rectangle(TrackLeft, trackY, TrackRight - TrackLeft, trackH);
         using (var b = new SolidBrush(Theme.Mix(Theme.Panel, Theme.Panel2, 0.9f))) g.FillRectangle(b, track);
-        Theme.Text(g, "A", Theme.TitleBig, Theme.Acc2, Theme.S(14), trackY + trackH / 2 - Theme.S(10));
+        if (_a != null && _b != null)
+        {
+            foreach (var (s, c, name) in new[] { (_a, Theme.Acc2, "A"), (_b, Theme.Acc, "B") })
+            {
+                float x0 = XOf(s.From), x1 = Math.Max(x0 + 2, XOf(s.To));
+                using (var b = new SolidBrush(Theme.Alpha(c, 0.16))) g.FillRectangle(b, x0, track.Y, x1 - x0, track.Height);
+                using (var b = new SolidBrush(c)) g.FillRectangle(b, x0, track.Bottom - Theme.S(3), x1 - x0, Theme.S(3));
+                Theme.Text(g, name, Theme.Badge, c, (int)x0 + Theme.S(4), track.Y + Theme.S(2));
+            }
+        }
+        else Theme.Text(g, "A", Theme.TitleBig, Theme.Acc2, Theme.S(14), trackY + trackH / 2 - Theme.S(10));
         // frames: um traco por passagem pelo marcador (densidade quando ha mais frames que pixels)
         if (_frames.Count > 0)
         {
@@ -293,13 +490,32 @@ public sealed class TimelineView : NeonControl
             if (x + Theme.S(10) + sz.Width < next - Theme.S(6))
                 Theme.Text(g, _events[i].Text, Theme.Micro, Theme.Acc2, (int)x + Theme.S(8), ey - sz.Height / 2);
         }
+        // marcas e divergencias
+        foreach (var m in _marks)
+        {
+            float x = XOf(m.Tick);
+            using (var mp = new Pen(Theme.Num)) g.DrawLine(mp, x, track.Y, x, track.Bottom);
+            Theme.Text(g, "⚑" + (m.Label.Length > 0 ? " " + m.Label : ""), Theme.Micro, Theme.Num, (int)x + Theme.S(2), track.Bottom - Theme.S(28));
+        }
+        foreach (long d in _divergences)
+        {
+            float x = XOf(d);
+            Diamond(g, x, track.Bottom - Theme.S(12), Theme.S(5), Theme.Err);
+        }
+        if (_a != null && _b != null)
+        {
+            float bx = XOf(_cursorB);
+            using (var bp = new Pen(Theme.Alpha(Theme.Acc, 0.8), Theme.Sf(2)) { DashStyle = DashStyle.Dash }) g.DrawLine(bp, bx, rulerY + Theme.S(16), bx, track.Bottom);
+        }
         // cursor
         float cx = XOf(_cursor);
-        using (var cp = new Pen(Theme.Acc, Theme.Sf(2))) g.DrawLine(cp, cx, rulerY + Theme.S(16), cx, track.Bottom);
-        Diamond(g, cx, trackY + Theme.S(4), Theme.S(6), Theme.Acc);
+        Color cc = _a != null ? Theme.Acc2 : Theme.Acc;
+        using (var cp = new Pen(cc, Theme.Sf(2))) g.DrawLine(cp, cx, rulerY + Theme.S(16), cx, track.Bottom);
+        Diamond(g, cx, trackY + Theme.S(4), Theme.S(6), cc);
         g.SmoothingMode = SmoothingMode.None;
-        var hint = Theme.Measure(Hint, Theme.Micro);
-        Theme.Text(g, Hint, Theme.Micro, Theme.Dim, TrackRight - hint.Width - Theme.S(6), track.Bottom - hint.Height - Theme.S(14));
+        string text = _a != null ? CompareHint : Hint;
+        var hint = Theme.Measure(text, Theme.Micro);
+        Theme.Text(g, text, Theme.Micro, Theme.Dim, TrackRight - hint.Width - Theme.S(6), track.Bottom - hint.Height - Theme.S(14));
     }
 
     private static void Diamond(Graphics g, float x, float y, float r, Color c)

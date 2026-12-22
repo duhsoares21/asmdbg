@@ -193,4 +193,65 @@ internal static partial class Program
         Eq(now.ToString(), form.CursorTick.ToString(), "reproduzir chega ao fim e para");
         form.Close();
     }
+
+    /// <summary>FX2: A × B na janela sozinha, sobre uma gravacao do exemplo restartdemo (ASMDBG_TFLOW_COMPARE e
+    /// ASMDBG_TFLOW_COMPARE_EXPECT, de tests/test_timeflow_ui.py): alinhamento sugerido, a divergencia com os dois
+    /// valores e a ultima escrita, e os botoes do cartao levam aos pontos que o nucleo respondeu.</summary>
+    private static void TestTimeFlowCompareWindow()
+    {
+        string? file = Environment.GetEnvironmentVariable("ASMDBG_TFLOW_COMPARE");
+        string? expectFile = Environment.GetEnvironmentVariable("ASMDBG_TFLOW_COMPARE_EXPECT");
+        if (file == null || expectFile == null || !File.Exists(file)) { Console.WriteLine("  (sem gravacao: ASMDBG_TFLOW_COMPARE)"); return; }
+        var expect = (JsonObject)JsonNode.Parse(File.ReadAllText(expectFile))!;
+        long L(string k) => expect[k]!.GetValue<long>();
+        string Str(string k) => expect[k]!.GetValue<string>();
+        using var form = new TimeFlowForm(null) { Size = new Size(1600, 960), StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000) };
+        form.Show();
+        Pump(form.OpenFile(file));
+        if (form.Comparison != null) throw new Exception("abriu ja comparando");
+        Pump(form.EnterCompare(null));
+        var cmp = form.Comparison ?? throw new Exception("nao entrou em A × B: " + form.Status);
+        Eq("setup_round", cmp.Align, "alinhamento sugerido");
+        Eq($"{L("a_from")}-{L("a_to")} {L("b_from")}-{L("b_to")}", $"{cmp.A.From}-{cmp.A.To} {cmp.B.From}-{cmp.B.To}", "trechos A e B");
+        Eq("ball_counter", string.Join(",", cmp.Divergences.Select(d => d.Symbol)), "divergencias");
+        var div = cmp.Divergences[0];
+        Eq($"{Str("a_hex")} {Str("b_hex")}", $"{div.A.Hex} {div.B.Hex}", "valores A e B");
+        var lines = StateView.DivergenceLines(cmp, div);
+        if (!lines[0].Contains("como índice") || !lines[0].Contains("condição de laço")) throw new Exception("uso: " + lines[0]);
+        if (!lines[1].Contains("só A o executou") || !lines[1].Contains("ball_speed = 3")) throw new Exception("so A: " + lines[1]);
+        string lastB = $"Em B o valor vem da última escrita, {Str("last_b_src")} (inc word [ball_counter])";
+        if (!lines.Any(l => l.StartsWith(lastB, StringComparison.Ordinal))) throw new Exception("ultima escrita em B: " + string.Join(" | ", lines));
+        if (!form.TopView.AlignText.Contains("setup_round") || form.TopView.CardBTitle == null) throw new Exception("topo: " + form.TopView.AlignText);
+
+        Pump(form.OnDivergence(div, "point"));
+        Eq($"a {L("a_tick")} {L("b_tick")}", $"{form.Side} {form.TickA} {form.TickB}", "Ir ao ponto: A e B no mesmo ponto");
+        var row = form.StateView.Rows.FirstOrDefault(r => r.Variable.Name == "ball_counter") ?? throw new Exception("ball_counter fora do Estado");
+        Eq($"{Str("a_hex")} {Str("b_hex")}", $"{row.HexA} {row.HexB}", "Estado: colunas A e B");
+        var at = form.CompareAtNow!;
+        var col = at.Columns[at.Current!.Value];
+        if (col.A == null || col.B == null || col.A.Start != col.B.Start) throw new Exception("coluna atual nao alinhada");
+
+        Pump(form.OnDivergence(div, "only"));
+        Eq(L("only_from").ToString(), form.TickA.ToString(), "Trecho que so A executou");
+        at = form.CompareAtNow!;
+        if (at.Columns[at.Current!.Value].B != null) throw new Exception("no trecho so de A a coluna tem B");
+        int bodyLine = (int)L("only_line");
+        if (form.CodeView.HitsA(bodyLine) == 0 || form.CodeView.HitsB(bodyLine) != 0) throw new Exception($"passagens A/B da linha {bodyLine}");
+        if (form.CompareLanesView.OneSided == 0) throw new Exception("fluxo sem a faixa 'só um executou'");
+
+        Pump(form.MoveTo('b', cmp.B.From));
+        Eq($"b {cmp.A.From} {cmp.B.From}", $"{form.Side} {form.TickA} {form.TickB}", "clique em B: A acompanha");
+        Pump(form.Step(-1, frame: false));
+        if (form.TickB < cmp.B.From) throw new Exception("bloco anterior saiu do trecho B");
+
+        Pump(form.OnDivergence(div, "write"));
+        if (form.Comparison != null) throw new Exception("ultima escrita antes de B deveria voltar ao modo Gravacao");
+        Eq(L("last_b_tick").ToString(), form.CursorTick.ToString(), "Ultima escrita em B");
+        Pump(form.ToggleCompare());
+        Eq($"{cmp.A.From} {cmp.B.From}", $"{form.Comparison?.A.From} {form.Comparison?.B.From}", "⇄ volta a mesma comparacao");
+
+        Pump(form.AddMark(L("a_tick"), "aqui"));
+        if (!form.Recording!.Marks.Any(m => m.Tick == L("a_tick") && m.Label == "aqui")) throw new Exception("marca");
+        form.Close();
+    }
 }

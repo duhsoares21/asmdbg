@@ -104,6 +104,12 @@ static const CommandEntry COMMANDS[] = {
     { "flow_at", timeflow_at, false },
     { "flow_loops", timeflow_loops, false },
     { "flow_changes", timeflow_changes, false },
+    { "flow_segments", timeflow_segments, false },
+    { "flow_compare", timeflow_compare, false },
+    { "flow_compare_at", timeflow_compare_at, false },
+    { "flow_mark", timeflow_mark, false },
+    { "flow_unmark", timeflow_unmark, false },
+    { "flow_marks", timeflow_marks, false },
 };
 
 static const CommandEntry *find_command(Str name) {

@@ -45,6 +45,8 @@ target_link_libraries(asmdbg_base PUBLIC winhttp bcrypt advapi32 user32)
 
 # timeflow: TimeFlow recordings and the questions asked of them, for any machine (phase FX1a).
 add_library(asmdbg_timeflow STATIC
+    timeflow/align.c
+    timeflow/compare.c
     timeflow/index.c
     timeflow/recording.c
     timeflow/replay.c
@@ -204,6 +206,7 @@ add_library(asmdbg_server STATIC
     server/server.c
     server/timeflow.c
     server/timeflow_browse.c
+    server/timeflow_compare.c
     server/timeflow_file.c
     server/variables.c
     server/workspace.c

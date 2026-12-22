@@ -260,6 +260,30 @@ bool dos_flow_run_ends_in_jump(const TfRecording *recording, const TfRun *run) {
            || instruction.kind == DOS_INSTRUCTION_LOOP;
 }
 
+void dos_flow_run_instructions(void *context, const TfRun *run, Arena *arena,
+                               Vec *instructions) {
+    const TfRecording *recording = context;
+    vec_init(instructions, arena, sizeof(TfInstruction));
+    if (run->segment >= 0x10000) {
+        return;
+    }
+    uint16_t segment = (uint16_t)run->segment;
+    uint16_t offset = (uint16_t)(run->start - ((uint64_t)segment << 4));
+    for (uint32_t i = 0; i < run->count; i++) {
+        uint32_t address = dos_cpu_linear(segment, offset);
+        DosInstruction instruction;
+        dos_disasm_decode(recording->base, segment, offset, &instruction);
+        TfInstruction *item = vec_push(instructions);
+        item->address = address;
+        item->ends_block = instruction.kind == DOS_INSTRUCTION_JCC
+                           || instruction.kind == DOS_INSTRUCTION_LOOP;
+        if (address == run->last) {
+            return;
+        }
+        offset = (uint16_t)(offset + instruction.length);
+    }
+}
+
 static bool collect_address(void *context, [[maybe_unused]] uint32_t index, uint32_t address) {
     *(uint32_t *)vec_push(context) = address;
     return true;
