@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.90 (2026-12-22)
+Versão do documento: 1.91 (2026-12-22)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -451,7 +451,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C10a | C com o mesmo valor do asm, parte 1: achados do gcc (`-Wall -Wextra -fanalyzer`) e lista de funções do C | Concluída e aprovada (2026-12-16) |
 | C10b | C, parte 2: painel de variáveis locais e argumentos no depurador e memória com os tipos do C (ambos pelas variáveis do gdb) | Concluída e aprovada (2026-12-16) |
 | C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Concluída e aprovada (2026-12-16) |
-| FX1–FX3 | TimeFlow: visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Técnica de gravação decidida (2026-12-22); design da tela em andamento, divisão em fases depois do design |
+| FX1–FX3 | TimeFlow: visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Técnica de gravação decidida (2026-12-22: blocos + diário de escritas + tela a 30/60 por s); design da tela em andamento, divisão em fases depois do design |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
 
@@ -515,6 +515,27 @@ Objetivo: uma tela no nível da de registradores para **acompanhar o fluxo da ap
   (livres neste jogo); a versão real precisa salvar/restaurar o que usar (ou TLS), tratar threads e medir com
   cache pressionado e valores de tamanho variável. Ordem: começar pelo DOS (emulador, já tem histórico) e
   validar lá; depois x86-64. Os valores por passagem são essenciais (decisão do usuário: é ferramenta de debug).
+  **Valores = diário de escritas (decidido em 2026-12-22, spike 2, `docs/timeflow/MEDICAO2.md`)**: não há lista de
+  variáveis escolhida por projeto; cada instrução do código do projeto que escreve em memória fora da pilha grava
+  endereço + tamanho + valor novo (16 B) no anel, e o valor de qualquer global (ou dado por ponteiro) em qualquer
+  ponto é reconstruído de `.data` + diário — o mesmo modelo do histórico do DOS. Medido no Brick Smash (cópia):
+  159 escritas diretas, 62 indiretas, 13 na pilha (fora); ~110 escritas/frame no menu e ~170 em jogo; ~0,55 ns por
+  escrita; fps igual à base; 0,25–0,39 MB/s a 144 fps; reconstrução validada contra a memória real (pausas no
+  topo e no meio do frame e ~203 mil leituras ao vivo). Fica de fora e a UI marca como "mudou fora do código do
+  projeto": escritas de DLLs/SDL/CRT/sistema (83 de 35.648 B no teste), pilha, `rep`/memcpy, SIMD largo, atômicos,
+  outras threads. Pendências: a macro do spike reservou r13/r14/xmm15 (versão real não pode reservar; custo não
+  medido); nunca salvar flags por escrita (10x mais caro); ler o anel só com pausa cooperativa no topo do frame ou
+  RIP no código do projeto (SDL usa r13).
+  **Painel da esquerda (decisão do usuário, alternativa C)**: se o programa tem tela, mostra a tela; se é console,
+  mostra dados. DOS: tela do emulador (já existe). x86-64 com janela: `PrintWindow(PW_CLIENTONLY|
+  PW_RENDERFULLCONTENT)` de fora do processo (único método com imagem correta; ~11 ms por captura, até ~89–100/s,
+  sem impacto a 144 fps; BitBlt e PrintWindow simples dão preto; DXGI falhou com acesso negado; Graphics Capture
+  não medido). **Taxa de captura: 30 ou 60 por segundo, opção do usuário**, independente do fps do programa: cada
+  captura guarda o número do frame da gravação lido no momento (associar ao frame anterior: 80% exato no teste);
+  se o programa roda abaixo da taxa, capturas sem frame novo são descartadas (sem duplicata); se roda acima, os
+  frames intermediários mostram a captura mais próxima anterior com a defasagem indicada. Sem marcador de frame,
+  as capturas ficam só no tempo. zlib-1 ~36 KB por frame (≈1,1 MB/s a 30/s; ≈2,2 MB/s a 60/s). Anel de 256 MB em
+  jogo: diário + blocos + tela a 30/s ≈ 1,5 MB/s ≈ 3 min; só diário ≈ 11–17 min.
 - **FX2 — Fluxo simulado (sem executar)**: o usuário indica um ponto de partida (e opcionalmente um estado: valores
   de variáveis/registradores, ou o estado capturado numa pausa real) e o asmdbg mostra o que aconteceria a partir
   dali: caminhos possíveis, condições de cada desvio, o que é lido e escrito em cada símbolo. Reaproveita o
@@ -3202,3 +3223,9 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   e o laço do `SetupBalls` não executa (a velocidade nunca é gravada). Recurso que isso pede: gravação contínua
   em anel desde o início do programa, para chegar à última escrita antes do reinício.
 - Próximo passo: mockup HTML da tela do TimeFlow em `docs/design/`; depois de aprovado, divisão das FX.
+- Mockups `docs/design/asmdbg TimeFlow.html` (v1, composição e visual aprovados) e `... v2.html` (só recursos
+  medidos). O usuário apontou que a "cena" e a lista fixa de valores eram específicas do Brick Smash; daí o
+  spike 2 (diário de escritas + captura da janela, `docs/timeflow/MEDICAO2.md`) e as decisões em "FX — TimeFlow"
+  (FX1): diário de escritas como regra geral; painel esquerdo com tela real se houver, dados se for console;
+  captura a 30 ou 60 por s à escolha, sem quebrar com programas mais rápidos ou mais lentos. Documento 1.91.
+- Próximo passo: mockup v3 com essas decisões; depois de aprovado, divisão das FX.
