@@ -12,12 +12,15 @@ internal static partial class Program
     private static readonly MethodInfo KeyPress = typeof(Control).GetMethod("OnKeyPress", BindingFlags.NonPublic | BindingFlags.Instance)!;
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
         // preferencias num arquivo temporario: os testes nao mexem no ui-settings.json do usuario
         Environment.SetEnvironmentVariable("ASMDBG_UI_SETTINGS", Path.Combine(Path.GetTempPath(), $"asmdbg-ui-test-{Environment.ProcessId}.json"));
         using (var g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Init(g.DpiX);
-        foreach (var m in typeof(Program).GetMethods(BindingFlags.NonPublic | BindingFlags.Static).Where(m => m.Name.StartsWith("Test", StringComparison.Ordinal)))
+        // argumento opcional: so os testes cujo nome contem o texto (ex.: "TimeFlow")
+        string filter = args.Length > 0 ? args[0] : "";
+        foreach (var m in typeof(Program).GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
+                     .Where(m => m.Name.StartsWith("Test", StringComparison.Ordinal) && m.Name.Contains(filter, StringComparison.Ordinal)))
         {
             try { m.Invoke(null, null); _passed++; }
             catch (TargetInvocationException ex) { _failed++; Console.WriteLine($"FALHOU {m.Name}: {ex.InnerException?.Message}"); }

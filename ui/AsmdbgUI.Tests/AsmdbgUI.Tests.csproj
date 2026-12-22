@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AsmdbgUI\AsmdbgUI.csproj" />
+    <ProjectReference Include="..\TimeFlow\TimeFlow.csproj" />
   </ItemGroup>
 
 </Project>

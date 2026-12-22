@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.95 (2026-12-22)
+Versão do documento: 1.96 (2026-12-22)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -451,9 +451,9 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C10a | C com o mesmo valor do asm, parte 1: achados do gcc (`-Wall -Wextra -fanalyzer`) e lista de funções do C | Concluída e aprovada (2026-12-16) |
 | C10b | C, parte 2: painel de variáveis locais e argumentos no depurador e memória com os tipos do C (ambos pelas variáveis do gdb) | Concluída e aprovada (2026-12-16) |
 | C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Concluída e aprovada (2026-12-16) |
-| FX1a | TimeFlow no DOS, parte 1: modelo de gravação no núcleo (blocos, frames, diário de escritas com valor novo, reconstrução de valores, última escrita) e comandos do serve | Concluída (aguardando aprovação) |
-| FX1b | TimeFlow no DOS, parte 2: formato `.tflow` autossuficiente (anel, telas, fatos estáticos, cópia das fontes, versão) — salvar e abrir | Concluída (aguardando aprovação) |
-| FX1c | TimeFlow no DOS, parte 3: `TimeFlow.exe` (janela da v3, uma gravação), "◉ Gravar" (F6) no asmdbg e abrir arquivo sozinho | Planejada |
+| FX1a | TimeFlow no DOS, parte 1: modelo de gravação no núcleo (blocos, frames, diário de escritas com valor novo, reconstrução de valores, última escrita) e comandos do serve | Concluída e aprovada (2026-12-22) |
+| FX1b | TimeFlow no DOS, parte 2: formato `.tflow` autossuficiente (anel, telas, fatos estáticos, cópia das fontes, versão) — salvar e abrir | Concluída e aprovada (2026-12-22) |
+| FX1c | TimeFlow no DOS, parte 3: `TimeFlow.exe` (janela da v3, uma gravação), "◉ Gravar" (F6) no asmdbg e abrir arquivo sozinho | Concluída (aguardando aprovação) |
 | FX2 | TimeFlow no DOS: comparar A × B (alinhamento, trechos, marcas, "só um executou") e relatório de divergência filtrado pelos fatos estáticos | Planejada |
 | FX3a | TimeFlow x86-64, parte 1: instrumentador (`build-timeflow/`, blocos + diário + marcador de frame, sem registrador reservado), anel em memória compartilhada e pausa cooperativa | Planejada |
 | FX3b | TimeFlow x86-64, parte 2: tela por PrintWindow a 30/60 por s, painel de dados para console, Gravar com opções, janela ao vivo e salvar | Planejada |
@@ -607,6 +607,10 @@ depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O f
 - FX1c — `TimeFlow.exe` com uma gravação (janela da v3: tela, fluxo, código com passagens, estado, última
   escrita, linha do tempo); "◉ Gravar" (F6) para DOS no asmdbg; "Abrir gravação…" sozinho. Critério:
   percorrer uma gravação DOS por passo, frame e reprodução, pelo asmdbg e sozinho.
+  **Feito (diário 1.96)**: `ui/TimeFlow` (TimeFlow.exe, tema e controles do AsmdbgUI por referência de projeto,
+  o mesmo `asmdbg.exe` por `serve`); índice da gravação no núcleo (`core/timeflow/index`: pontos de controle da
+  memória + marcas dos trechos) e comandos `flow_at`, `flow_loops` (marcador de frame sugerido = laço mais
+  externo que rodou mais de uma vez), `flow_changes`; "◉ Gravar" (F6) e "⧗ TimeFlow" no asmdbg.
 - FX2 — comparar e divergência (DOS): alinhamento A × B por função, trechos automáticos, marcas, "só um
   executou", passagens A/B por linha, relatório de divergência filtrado pelos fatos estáticos (sem divergência
   real, sem achado). Validação: exemplo `.COM` novo em `examples/` com o padrão do `ball_counter` (contador só
@@ -3405,3 +3409,74 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   valor segue linear no anel (tela 13h = 16 consultas de 4 KB); pontos de controle se a FX1c precisar. Fatos não
   seguem desvios nem chamadas. A FX1a segue "aguardando aprovação" (não foi commitada); nada commitado.
 - Próximo passo: o usuário revisa e aprova a FX1a e a FX1b; depois a FX1c (sessão nova).
+
+### Sessão FX1c — 2026-12-22 (documento 1.96)
+
+- Feito: **TimeFlow.exe com uma gravação, Gravar (F6) no asmdbg e abrir arquivo sozinho** (DOS).
+  - **Medição antes (anunciada no relatório)**: num `.COM` modo 13h que enche um anel de 64 MB (1,77 milhão de
+    registros), a tela do tick mais antigo levava **1,1 s** (meio 650 ms, fim 160 ms), valor 60 ms e
+    `flow_runs` 60 ms — reprodução a 30 passos/s impossível. Daí o índice abaixo; depois dele, no mesmo arquivo:
+    1ª tela 68 ms (inclui construir o índice, uma vez por gravação), demais telas **3,6 ms**, valor 0,1–0,8 ms,
+    `flow_at` 0,1–0,2 ms (11 ms o primeiro), `flow_changes` 22 ms, `flow_loops` 426 ms e `flow_hits` 385 ms
+    (uma vez ao abrir).
+  - `core/timeflow/index.{h,c}` (lib `asmdbg_timeflow`): para uma gravação parada, até 64 **pontos de controle**
+    (cópia da memória gravada em fronteiras de registro, espaçados no diário, mín. 256 KB) e uma **marca a cada
+    256 trechos** (posição, tick, ordinal). Memória em qualquer tick (sem o limite de 4 KB), última escrita
+    andando para trás só a partir do ponto seguinte, trecho de um tick e os vizinhos (com o número do bloco),
+    mudanças de um valor num intervalo (instrução que reescreve o mesmo valor não conta). Respostas idênticas às
+    do `replay` (os testes comparam). O servidor guarda um índice (`Server.flow_index`), refeito quando a
+    gravação muda (estado guardado + invalidado em `flow_start`/`flow_open`/`flow_close`); `flow_value`,
+    `flow_last_write` e `flow_screen` passaram a usá-lo.
+  - Servidor `server/timeflow_browse.c`: `flow_at {tick, around}` (instrução do tick, linha, `function` = rótulo
+    não local antes dele, `label`, trechos em volta com função e `last_line`, `current`, `run_index`; no fim da
+    gravação `end` e os últimos trechos), `flow_loops` (saltos para trás: trecho que termina em JMP/Jcc/LOOP —
+    decodificado, `dos_flow_run_ends_in_jump` — seguido de trecho que começa antes; ordenados por extensão;
+    `suggested` = o mais externo com 2+ voltas), `flow_changes {symbol|addr, size, from, to, limit}`.
+  - `ui/TimeFlow` (TimeFlow.exe, WinForms): layout da v3 em modo Gravação — topo (logo, pílula, cartão A, Abrir…/
+    Salvar…, transporte ⏮ ← bloco, ◀ ⇧← frame, ▶ Reproduzir/espaço, ▶ ⇧→, ⏭ →, FRAME n · bloco i/N · instr.),
+    TELA (`DosScreenView`, refeita da gravação), FLUXO (raias por função dos 81 trechos em volta, clique = ir),
+    CÓDIGO (cópia gravada, passagens por linha, faixa do trecho atual, ▶ e ⧗ do marcador; clique = próxima
+    passagem; botão direito = passagem anterior / usar como marcador de frame), ESTADO (variáveis de dados que o
+    código usa pelos fatos estáticos + "+ fixar" símbolo/endereço,tamanho; valor e gráfico no tempo por
+    `flow_changes`; ÚLTIMA ESCRITA exata com origem e "ir para a escrita"), LINHA DO TEMPO (régua em instruções,
+    frames, mudanças da variável selecionada, clique/arraste). Marcador de frame: o sugerido, trocável no chip
+    "frame = …" (laços que rodaram, ou nenhum). Reprodução: um frame por passo a 30/s; sem marcador, 1/600 da
+    gravação por passo. Pedidos seguidos (arrastar) ficam só com o último. Modelo testável em `Recording.cs`.
+  - asmdbg: "◉ Gravar" (F6) ao lado de Executar (`MainForm.TimeFlow.cs`): compila o .COM, `start`,
+    `flow_start` (64 MB), `cont`; F6 de novo ou Parar pausam e salvam; ao terminar salva em
+    `%LOCALAPPDATA%\asmdbg\timeflow\<programa>-<data>.tflow` (ficam as 5 mais novas) e abre o TimeFlow.exe com
+    o arquivo e `ASMDBG_CORE` = o núcleo do asmdbg. Breakpoint para a gravação no ponto (F5 continua). Projeto
+    x86-64: aviso "por enquanto só programas DOS". "⧗ TimeFlow" reabre a última gravação da sessão. TimeFlow.exe
+    é achado ao lado do AsmdbgUI.exe ou, no clone, em `ui/TimeFlow/bin/{Release,Debug}`.
+- Verificado:
+  - Critério, **sozinho**: `tests/test_timeflow_ui.py` grava um `.COM` (modo 13h, 12 frames, volta ao texto),
+    salva, **apaga o projeto** e roda o harness C# (`ui/AsmdbgUI.Tests`, testes "TimeFlow"): bloco a bloco para a
+    frente e para trás visita exatamente os trechos que o núcleo gravou; frame a frame exatamente as passagens
+    pelo marcador sugerido; reproduzir anda frame a frame até o fim (modelo e janela com o timer); a janela aberta
+    fora da tela mostra FRAME/bloco, valor de `box_x` igual ao `flow_value` e o número de mudanças, tela no fim em
+    modo texto. Mutação (bloco anterior errado) faz falhar.
+  - Critério, **pelo asmdbg**: AsmdbgUI (Release do repositório, configurações num arquivo de teste) aberto num
+    projeto DOS de rascunho; F6 compilou, gravou 9.203 instruções, salvou o `.tflow` e abriu o TimeFlow.exe com
+    ele (linha de comando conferida); no TimeFlow → anda bloco a bloco (FRAME 1 · bloco 5/1.796 · instr.
+    15/9.203, `move_box / .x_ok`, main.asm:38), capturas conferidas com vision_analyze. Gravação de teste apagada
+    depois.
+  - `core/tests/test_timeflow_index.c`: anel de 64 KB que deu muitas voltas, indexado com 2 KB entre pontos: memória
+    inteira e faixas em **todo** tick, última escrita, trecho de cada tick, vizinhos + ordinal, mudanças contra a
+    verdade tick a tick; também com o espaçamento padrão e trecho aberto + leitura de 12 KB de uma vez. Três mutações (tick do
+    ponto de controle, parada na escrita do próprio tick, "mudança" sem diferença) fazem falhar.
+  - `tests/test_core_timeflow_browse.py`: `flow_at` em todo tick = linha vista passo a passo (stepi) no programa
+    real; vizinhos = fatia do `flow_runs`; `run_index`; fim; `flow_loops` aponta só `loop again` (call/ret não são
+    laços) com 3 voltas e é o sugerido; `flow_changes` = ticks em que `flow_value` muda; tudo igual depois de
+    salvar/abrir.
+  - ctest debug 40/40 (-Werror); release compila. pytest timeflow, tflow, timeflow_browse, timeflow_ui,
+    dos_session, dos_machine, dos_cpu, ui_editor: 61 passed; test_core_server: 8 passed (`test_gdb_session`
+    deixado de fora: falha conhecida do Windhawk, diário 1.95).
+  - **Achado do ambiente**: o Malwarebytes desta máquina pôs `TimeFlow.dll` em quarentena ao executar
+    ("MachineLearning/Anomalous.95%", detecção em tempo real) enquanto o csproj tinha `ApplicationIcon` (o ícone
+    embutido numa dll pequena). Sem o `ApplicationIcon` não detecta (o ícone da janela vem do recurso do
+    AsmdbgUI). Ícone do TimeFlow.exe e assinatura ficam para a FX4 (instalador).
+- Pendências: instalador/`dist` não leva o TimeFlow.exe ainda (FX4); no asmdbg instalado o Gravar avisa que não
+  achou o TimeFlow.exe. Marcas, trechos automáticos e A × B são a FX2; janela ao vivo e opções do Gravar, a FX3b.
+  A lista de variáveis do Estado vem dos fatos estáticos (rótulos de dados usados pelo código); tamanho padrão
+  continua o da FX1a.
+- Próximo passo: o usuário revisa e aprova a FX1c; depois a FX2 (sessão nova).

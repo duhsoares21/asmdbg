@@ -121,6 +121,7 @@ void server_free(Server *server) {
         tf_recording_free(&server->flow_file_recording);
         arena_free(&server->flow_file_arena);
     }
+    tf_index_free(&server->flow_index);
     arena_free(&server->registers_arena);
     c_compiler_cache_free(&server->c_compiler_cache);
     arena_free(&server->arena);

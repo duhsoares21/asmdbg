@@ -248,6 +248,18 @@ int64_t dos_flow_index_in_run(void *context, const TfRun *run, uint64_t address)
     return search.index;
 }
 
+bool dos_flow_run_ends_in_jump(const TfRecording *recording, const TfRun *run) {
+    uint16_t segment = (uint16_t)run->segment;
+    if (run->segment >= 0x10000 || run->last < ((uint64_t)segment << 4)) {
+        return false;
+    }
+    uint16_t offset = (uint16_t)(run->last - ((uint64_t)segment << 4));
+    DosInstruction instruction;
+    dos_disasm_decode(recording->base, segment, offset, &instruction);
+    return instruction.kind == DOS_INSTRUCTION_JMP || instruction.kind == DOS_INSTRUCTION_JCC
+           || instruction.kind == DOS_INSTRUCTION_LOOP;
+}
+
 static bool collect_address(void *context, [[maybe_unused]] uint32_t index, uint32_t address) {
     *(uint32_t *)vec_push(context) = address;
     return true;

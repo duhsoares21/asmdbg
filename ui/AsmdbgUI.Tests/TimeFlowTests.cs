@@ -1,0 +1,196 @@
+using System.Text.Json.Nodes;
+using AsmdbgUI;
+using TimeFlow;
+
+namespace AsmdbgUI.Tests;
+
+/// <summary>FX1c: o TimeFlow percorre uma gravacao DOS por bloco, por frame e reproduzindo, sozinho (a janela
+/// abre o .tflow com o nucleo) — e o asmdbg acha o TimeFlow.exe e guarda as gravacoes temporarias.
+/// A gravacao vem de tests/test_timeflow_ui.py (ASMDBG_TFLOW_TEST = arquivo, ASMDBG_TFLOW_EXPECT = o que o
+/// nucleo respondeu: trechos, frames, mudancas); sem ela os testes que precisam dela nao rodam.</summary>
+internal static partial class Program
+{
+    private static void Pump(Task t)
+    {
+        var end = DateTime.UtcNow.AddSeconds(60);
+        while (!t.IsCompleted)
+        {
+            Application.DoEvents();
+            Thread.Sleep(2);
+            if (DateTime.UtcNow > end) throw new Exception("tempo esgotado esperando o TimeFlow");
+        }
+        t.GetAwaiter().GetResult();
+    }
+
+    private static T Pump<T>(Task<T> t) { Pump((Task)t); return t.Result; }
+
+    private static (string File, JsonObject Expect)? TimeFlowInput()
+    {
+        string? file = Environment.GetEnvironmentVariable("ASMDBG_TFLOW_TEST");
+        string? expect = Environment.GetEnvironmentVariable("ASMDBG_TFLOW_EXPECT");
+        if (file == null || expect == null || !File.Exists(file)) return null;
+        return (file, (JsonObject)JsonNode.Parse(File.ReadAllText(expect))!);
+    }
+
+    private static List<long> Longs(JsonNode? n) => (n?.AsArray() ?? []).Select(x => x!.GetValue<long>()).ToList();
+
+    private static void TestTimeFlowFindsTheExe()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"asmdbg-tf-{Environment.ProcessId}");
+        try
+        {
+            string bin = Path.Combine(root, "ui", "AsmdbgUI", "bin", "Release", "net10.0-windows");
+            string release = Path.Combine(root, "ui", "TimeFlow", "bin", "Release", "net10.0-windows", "TimeFlow.exe");
+            Directory.CreateDirectory(bin);
+            Directory.CreateDirectory(Path.GetDirectoryName(release)!);
+            File.WriteAllText(release, "");
+            string? saved = Environment.GetEnvironmentVariable("ASMDBG_TIMEFLOW");
+            Environment.SetEnvironmentVariable("ASMDBG_TIMEFLOW", null);
+            try
+            {
+                Eq(release, MainForm.FindTimeFlow(bin) ?? "", "build do repositorio acima do exe");
+                File.WriteAllText(Path.Combine(bin, "TimeFlow.exe"), "");
+                Eq(Path.Combine(bin, "TimeFlow.exe"), MainForm.FindTimeFlow(bin) ?? "", "ao lado do AsmdbgUI.exe vence");
+            }
+            finally { Environment.SetEnvironmentVariable("ASMDBG_TIMEFLOW", saved); }
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    private static void TestTimeFlowKeepsTheNewestRecordings()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"asmdbg-tfrec-{Environment.ProcessId}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var now = new DateTime(2026, 12, 22, 9, 5, 7);
+            Eq(Path.Combine(dir, "jogo-20261222-090507.tflow"), MainForm.NewRecordingPath(dir, @"C:\p\build\jogo.com", now), "nome");
+            for (int i = 0; i < 8; i++)
+            {
+                string f = Path.Combine(dir, $"g{i}.tflow");
+                File.WriteAllText(f, "x");
+                File.SetLastWriteTimeUtc(f, now.AddMinutes(i));
+            }
+            File.WriteAllText(Path.Combine(dir, "outro.txt"), "fica");
+            MainForm.PruneRecordings(dir, 5);
+            var left = Directory.GetFiles(dir, "*.tflow").Select(Path.GetFileName).OrderBy(x => x).ToArray();
+            Eq("g3.tflow g4.tflow g5.tflow g6.tflow g7.tflow", string.Join(" ", left), "as 5 mais novas");
+            if (!File.Exists(Path.Combine(dir, "outro.txt"))) throw new Exception("apagou o que nao e gravacao");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    private static void TestTimeFlowValueText()
+    {
+        Eq("1234 · 0x04D2", FlowRecording.ValueText("d204"), "word");
+        Eq("255 · 0xFF", FlowRecording.ValueText("ff"), "byte");
+        Eq("01 02 03", FlowRecording.ValueText("010203"), "3 bytes");
+        Eq("?", FlowRecording.ValueText(""), "sem valor");
+        Eq("4294967295", FlowRecording.Number("ffffffff")?.ToString() ?? "", "dword");
+        Eq("20", TimelineView.RulerStep(100).ToString(), "regua: passo de ~1/8");
+    }
+
+    /// <summary>O criterio pelo modelo: bloco a bloco ida e volta visita exatamente os trechos que o nucleo
+    /// gravou; frame a frame, exatamente as passagens pelo marcador sugerido; reproduzir anda de frame em frame
+    /// ate o fim.</summary>
+    private static void TestTimeFlowStepsBlocksFramesAndPlay()
+    {
+        if (TimeFlowInput() is not var (file, expect)) { Console.WriteLine("  (sem gravacao: ASMDBG_TFLOW_TEST)"); return; }
+        using var backend = new Backend();
+        var rec = Pump(FlowRecording.Open(backend, file));
+        var runs = Longs(expect["runs"]);
+        var frames = Longs(expect["frames"]);
+        long now = expect["now"]!.GetValue<long>();
+        Eq(now.ToString(), rec.NowTick.ToString(), "fim da gravacao");
+        Eq(expect["suggested"]!.GetValue<long>().ToString(), rec.FrameAddr?.ToString() ?? "", "marcador sugerido");
+        Eq(string.Join(",", frames), string.Join(",", rec.Frames), "frames");
+
+        var visited = new List<long>();
+        long t = rec.BaseTick;
+        while (t < now)
+        {
+            visited.Add(t);
+            var at = Pump(rec.At(t, 2));
+            if (at.Run!.Tick != t) throw new Exception($"tick {t}: trecho atual comeca em {at.Run.Tick}");
+            t = rec.NextBlock(at);
+        }
+        Eq(string.Join(",", runs), string.Join(",", visited), "proximo bloco visita cada trecho");
+        var back = new List<long>();
+        t = now;
+        while (t > rec.BaseTick)
+        {
+            t = rec.PrevBlock(Pump(rec.At(t, 2)));
+            back.Add(t);
+        }
+        back.Reverse();
+        Eq(string.Join(",", runs), string.Join(",", back), "bloco anterior volta por cada trecho");
+        // no meio de um trecho, bloco anterior vai ao inicio dele
+        long mid = runs[1] + 1;
+        if (mid < runs[2]) Eq(runs[1].ToString(), rec.PrevBlock(Pump(rec.At(mid, 2))).ToString(), "inicio do trecho atual");
+
+        var byFrame = new List<long>();
+        for (long? f = rec.NextFrame(rec.BaseTick); f != null; f = rec.NextFrame(f.Value)) byFrame.Add(f.Value);
+        Eq(string.Join(",", frames), string.Join(",", byFrame), "proximo frame");
+        var backFrames = new List<long>();
+        for (long? f = rec.PrevFrame(now); f != null; f = rec.PrevFrame(f.Value)) backFrames.Add(f.Value);
+        backFrames.Reverse();
+        Eq(string.Join(",", frames), string.Join(",", backFrames), "frame anterior");
+        var played = new List<long>();
+        for (long? p = rec.PlayStep(rec.BaseTick); p != null; p = rec.PlayStep(p.Value)) played.Add(p.Value);
+        Eq(string.Join(",", frames.Append(now)), string.Join(",", played), "reproduzir: frame a frame ate o fim");
+        Eq("3", rec.FrameNumber(frames[2]).ToString(), "numero do frame");
+
+        // sem marcador: a reproducao anda 1/600 da gravacao por passo e chega ao fim
+        Pump(rec.SetFrameMarker((long?)null));
+        int steps = 0;
+        for (long? p = rec.PlayStep(rec.BaseTick); p != null; p = rec.PlayStep(p.Value)) steps++;
+        if (steps < 1 || steps > 601) throw new Exception($"reproduzir sem marcador: {steps} passos");
+    }
+
+    /// <summary>A janela sozinha: abre o arquivo, mostra a posicao, anda e mostra valores e ultima escrita
+    /// iguais aos do nucleo.</summary>
+    private static void TestTimeFlowWindowStandalone()
+    {
+        if (TimeFlowInput() is not var (file, expect)) { Console.WriteLine("  (sem gravacao: ASMDBG_TFLOW_TEST)"); return; }
+        var runs = Longs(expect["runs"]);
+        var frames = Longs(expect["frames"]);
+        long now = expect["now"]!.GetValue<long>();
+        using var form = new TimeFlowForm(null) { Size = new Size(1600, 960), StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000) };
+        form.Show();
+        Pump(form.OpenFile(file));
+        if (!form.PositionText.StartsWith("FRAME 0 · bloco 1/", StringComparison.Ordinal)) throw new Exception("posicao inicial: " + form.PositionText);
+        if (!form.Text.Contains(Path.GetFileName(file))) throw new Exception("titulo: " + form.Text);
+        Pump(form.Step(1, frame: false));
+        Eq(runs[1].ToString(), form.CursorTick.ToString(), "→ proximo bloco");
+        int k = frames.FindIndex(f => f > runs[1]);
+        Pump(form.Step(1, frame: true));
+        Eq(frames[k].ToString(), form.CursorTick.ToString(), "⇧→ proximo frame");
+        if (!form.PositionText.StartsWith($"FRAME {k + 1} ", StringComparison.Ordinal)) throw new Exception("no frame: " + form.PositionText);
+        Pump(form.Step(1, frame: true));
+        Pump(form.Step(-1, frame: true));
+        Eq(frames[k].ToString(), form.CursorTick.ToString(), "⇧← frame anterior");
+        Pump(form.Step(-1, frame: false));
+        if (form.CursorTick >= frames[k] || !runs.Contains(form.CursorTick)) throw new Exception("← bloco anterior: " + form.CursorTick);
+
+        // valores: a variavel conhecida no tick esperado
+        string name = expect["variable"]!.GetValue<string>();
+        long tick = expect["value_tick"]!.GetValue<long>();
+        Pump(form.MoveTo(tick));
+        var row = form.StateView.Rows.FirstOrDefault(r => r.Variable.Name == name) ?? throw new Exception($"{name} fora do Estado");
+        Eq(FlowRecording.ValueText(expect["value_hex"]!.GetValue<string>()), row.Value, "valor no Estado");
+        if (row.Changes == null || row.Changes.Count != expect["changes"]!.GetValue<int>()) throw new Exception($"mudancas de {name}: {row.Changes?.Count}");
+        form.StateView.Select(form.StateView.Rows.ToList().IndexOf(row));
+        Pump(Task.Delay(300));
+        Pump(form.MoveTo(now));
+        if (!form.PositionText.StartsWith("FIM", StringComparison.Ordinal)) throw new Exception("no fim: " + form.PositionText);
+        if (form.ScreenView.Mode != expect["end_mode"]!.GetValue<int>()) throw new Exception($"modo da tela no fim: {form.ScreenView.Mode}");
+
+        // reproduzir pela janela: o timer anda frame a frame
+        Pump(form.MoveTo(frames[^3]));
+        form.TogglePlay();
+        var end = DateTime.UtcNow.AddSeconds(30);
+        while (form.Playing && DateTime.UtcNow < end) { Application.DoEvents(); Thread.Sleep(5); }
+        Eq(now.ToString(), form.CursorTick.ToString(), "reproduzir chega ao fim e para");
+        form.Close();
+    }
+}

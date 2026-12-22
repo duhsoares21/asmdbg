@@ -201,16 +201,12 @@ bool timeflow_close(Server *server, Arena *arena, [[maybe_unused]] const Value *
 
 /* ------------------------------------------------------------------ the screen */
 
-/* `size` bytes of memory at `tick`, in pieces of at most TF_VALUE_MAX. */
-static uint8_t *memory_at(Arena *arena, const TfRecording *recording, uint64_t tick,
-                          uint64_t address, size_t size) {
+/* `size` bytes of memory at `tick` (zeros outside the recorded memory). */
+static uint8_t *memory_at(Arena *arena, const TfIndex *index, uint64_t tick, uint64_t address,
+                          size_t size) {
     uint8_t *bytes = arena_alloc(arena, size + 1);
-    for (size_t done = 0; done < size;) {
-        size_t piece = size - done < TF_VALUE_MAX ? size - done : TF_VALUE_MAX;
-        if (!tf_replay_value(recording, tick, address + done, piece, bytes + done)) {
-            memset(bytes + done, 0, piece);
-        }
-        done += piece;
+    if (!tf_index_memory(index, tick, address, size, bytes)) {
+        memset(bytes, 0, size);
     }
     return bytes;
 }
@@ -229,8 +225,8 @@ bool timeflow_screen(Server *server, Arena *arena, const Value *args, Value **re
         || !timeflow_covered_tick(view.recording, args, &tick, error)) {
         return false;
     }
-    const TfRecording *recording = view.recording;
-    const uint8_t *bda = memory_at(arena, recording, tick, 0x400, 0x100);
+    const TfIndex *index = timeflow_index(server, &view);
+    const uint8_t *bda = memory_at(arena, index, tick, 0x400, 0x100);
     uint8_t mode = bda[0x49];
     Value *screen = value_new_object(arena);
     protocol_set_unsigned(screen, arena, "tick", tick);
@@ -244,10 +240,10 @@ bool timeflow_screen(Server *server, Arena *arena, const Value *args, Value **re
         protocol_set_integer(screen, arena, "width", 320);
         protocol_set_integer(screen, arena, "height", 200);
         if (protocol_optional_bool(args, "pixels", false)) {
-            const uint8_t *raw = memory_at(arena, recording, tick, 0xA0000, 64000);
+            const uint8_t *raw = memory_at(arena, index, tick, 0xA0000, 64000);
             protocol_set_string(screen, arena, "pixels",
                                 protocol_base64(arena, (Str){ (const char *)raw, 64000 }));
-            const uint8_t *colors = memory_at(arena, recording, tick, DOS_FLOW_PALETTE,
+            const uint8_t *colors = memory_at(arena, index, tick, DOS_FLOW_PALETTE,
                                               DOS_FLOW_PALETTE_SIZE);
             Value *palette = value_new_array(arena);
             for (int c = 0; c < 256; c++) {
@@ -264,7 +260,7 @@ bool timeflow_screen(Server *server, Arena *arena, const Value *args, Value **re
     int columns = bda[0x4A];
     int rows = bda[0x84] + 1;
     size_t size = (size_t)columns * (size_t)rows * 2;
-    const uint8_t *raw = memory_at(arena, recording, tick, 0xB8000, size);
+    const uint8_t *raw = memory_at(arena, index, tick, 0xB8000, size);
     Value *text = value_new_array(arena);
     for (int r = 0; is_text_mode(mode) && r < rows; r++) {
         const uint8_t *cell = raw + (size_t)(r * columns) * 2;

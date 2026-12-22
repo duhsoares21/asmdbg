@@ -85,7 +85,15 @@ static Value *live_status(Server *server, Arena *arena, DosMachine *machine) {
     return timeflow_status_of(arena, &view);
 }
 
+const TfIndex *timeflow_index(Server *server, const TimeflowView *view) {
+    if (!tf_index_is_current(&server->flow_index, view->recording)) {
+        tf_index_build(&server->flow_index, view->recording);
+    }
+    return &server->flow_index;
+}
+
 void timeflow_close_file(Server *server) {
+    tf_index_free(&server->flow_index);
     if (server->has_flow_file) {
         tf_recording_free(&server->flow_file_recording);
         arena_free(&server->flow_file_arena);
@@ -109,6 +117,7 @@ bool timeflow_start(Server *server, Arena *arena, const Value *args, Value **res
         return false;
     }
     timeflow_close_file(server);
+    tf_index_free(&server->flow_index);
     dos_machine_start_flow(machine, (size_t)megabytes << 20);
     timeflow_build_info(server, dos_machine_flow(machine)->journal_size);
     *result = live_status(server, arena, machine);
@@ -175,7 +184,7 @@ bool timeflow_covered_tick(const TfRecording *recording, const Value *args, uint
     return true;
 }
 
-static bool limit_of(const Value *args, size_t *limit, Error *error) {
+bool timeflow_limit_of(const Value *args, size_t *limit, Error *error) {
     bool is_set;
     int64_t value = DEFAULT_LIMIT;
     if (!protocol_optional_integer(args, "limit", &is_set, &value, error)) {
@@ -188,8 +197,8 @@ static bool limit_of(const Value *args, size_t *limit, Error *error) {
 /* The memory a question is about: a symbol (its recorded size unless "size" says
    otherwise) or an address ("size" or 1 byte), inside the program's memory (on DOS the
    1 MiB; the palette after it is only for the screen). */
-static bool memory_range(const TimeflowView *view, const Value *args, uint64_t *address,
-                         size_t *size, Error *error) {
+bool timeflow_memory_range(const TimeflowView *view, const Value *args, uint64_t *address,
+                           size_t *size, Error *error) {
     Str name = protocol_optional_string(args, "symbol", (Str){ 0 });
     uint64_t known_size = 1;
     if (name.length > 0) {
@@ -245,17 +254,23 @@ void timeflow_set_place(const TimeflowView *view, Value *object, Arena *arena,
     protocol_set_string(object, arena, "text", line->text);
 }
 
-static Value *run_value(const TimeflowView *view, Arena *arena, const TfRun *run) {
+Value *timeflow_run_value(const TimeflowView *view, Arena *arena, const TfRun *run) {
     Value *entry = value_new_object(arena);
     protocol_set_unsigned(entry, arena, "tick", run->tick);
     protocol_set_unsigned(entry, arena, "count", run->count);
     protocol_set_unsigned(entry, arena, "start", run->start);
     protocol_set_unsigned(entry, arena, "last", run->last);
     timeflow_set_place(view, entry, arena, run->start);
+    const TfLine *last_line = tf_info_line_at(view->info, run->last);
+    if (last_line != nullptr) {
+        protocol_set_integer(entry, arena, "last_line", last_line->line);
+    } else {
+        protocol_set_null(entry, arena, "last_line");
+    }
     return entry;
 }
 
-static bool range_of(const TfRecording *recording, const Value *args, uint64_t *from,
+bool timeflow_range_of(const TfRecording *recording, const Value *args, uint64_t *from,
                      uint64_t *to, Error *error) {
     return optional_tick(args, "from", recording->base_tick, from, error)
            && optional_tick(args, "to", recording->now_tick, to, error);
@@ -267,15 +282,16 @@ bool timeflow_runs(Server *server, Arena *arena, const Value *args, Value **resu
     uint64_t from;
     uint64_t to;
     size_t limit;
-    if (!timeflow_view(server, &view, error) || !range_of(view.recording, args, &from, &to, error)
-        || !limit_of(args, &limit, error)) {
+    if (!timeflow_view(server, &view, error)
+        || !timeflow_range_of(view.recording, args, &from, &to, error)
+        || !timeflow_limit_of(args, &limit, error)) {
         return false;
     }
     Vec runs;
     bool is_truncated = tf_replay_runs(view.recording, arena, from, to, limit, &runs);
     Value *list = value_new_array(arena);
     for (size_t i = 0; i < runs.count; i++) {
-        value_array_push(list, run_value(&view, arena, vec_at(&runs, i)));
+        value_array_push(list, timeflow_run_value(&view, arena, vec_at(&runs, i)));
     }
     *result = value_new_object(arena);
     protocol_set(*result, "runs", list);
@@ -300,7 +316,7 @@ bool timeflow_hits(Server *server, Arena *arena, const Value *args, Value **resu
     uint64_t from;
     uint64_t to;
     if (!timeflow_view(server, &view, error)
-        || !range_of(view.recording, args, &from, &to, error)) {
+        || !timeflow_range_of(view.recording, args, &from, &to, error)) {
         return false;
     }
     Vec runs;
@@ -379,7 +395,7 @@ bool timeflow_frames(Server *server, Arena *arena, const Value *args, Value **re
         address = *(uint64_t *)vec_at(&found, 0);
     } else {
         size_t size;
-        if (!memory_range(&view, args, &address, &size, error)) {
+        if (!timeflow_memory_range(&view, args, &address, &size, error)) {
             return false;
         }
     }
@@ -398,10 +414,10 @@ bool timeflow_frames(Server *server, Arena *arena, const Value *args, Value **re
 
 /* ------------------------------------------------------------------ values and writes */
 
-static Str hex_at(Arena *arena, const TfRecording *recording, uint64_t tick, uint64_t address,
+static Str hex_at(Arena *arena, const TfIndex *index, uint64_t tick, uint64_t address,
                   size_t size) {
     uint8_t *bytes = arena_alloc(arena, size);
-    if (!tf_replay_value(recording, tick, address, size, bytes)) {
+    if (!tf_index_memory(index, tick, address, size, bytes)) {
         return STR_LIT("");
     }
     return protocol_hex(arena, (Str){ (const char *)bytes, size });
@@ -413,11 +429,12 @@ bool timeflow_value(Server *server, Arena *arena, const Value *args, Value **res
     uint64_t address;
     size_t size;
     uint64_t tick;
-    if (!timeflow_view(server, &view, error) || !memory_range(&view, args, &address, &size, error)
+    if (!timeflow_view(server, &view, error)
+        || !timeflow_memory_range(&view, args, &address, &size, error)
         || !timeflow_covered_tick(view.recording, args, &tick, error)) {
         return false;
     }
-    Str hex = hex_at(arena, view.recording, tick, address, size);
+    Str hex = hex_at(arena, timeflow_index(server, &view), tick, address, size);
     if (hex.length == 0) {
         error_set(error, "endereco fora da memoria gravada");
         return false;
@@ -430,7 +447,7 @@ bool timeflow_value(Server *server, Arena *arena, const Value *args, Value **res
     return true;
 }
 
-static const char *origin_name(TfOrigin origin) {
+const char *timeflow_origin_name(TfOrigin origin) {
     switch (origin) {
     case TF_ORIGIN_PROGRAM: return "program";
     case TF_ORIGIN_SYSTEM: return "system";
@@ -444,7 +461,8 @@ static Value *write_value(const TimeflowView *view, Arena *arena, const TfWrite 
     protocol_set_unsigned(entry, arena, "at", write->at);
     protocol_set_unsigned(entry, arena, "addr", write->address);
     protocol_set_unsigned(entry, arena, "size", write->size);
-    protocol_set_string(entry, arena, "origin", str_from_cstr(origin_name(write->origin)));
+    protocol_set_string(entry, arena, "origin",
+                        str_from_cstr(timeflow_origin_name(write->origin)));
     size_t shown = write->size < 64 ? write->size : 64;
     char *bytes = arena_alloc(arena, shown + 1);
     tf_recording_read(view->recording, write->data, bytes, shown);
@@ -459,13 +477,15 @@ bool timeflow_last_write(Server *server, Arena *arena, const Value *args, Value 
     uint64_t address;
     size_t size;
     uint64_t tick;
-    if (!timeflow_view(server, &view, error) || !memory_range(&view, args, &address, &size, error)
+    if (!timeflow_view(server, &view, error)
+        || !timeflow_memory_range(&view, args, &address, &size, error)
         || !timeflow_covered_tick(view.recording, args, &tick, error)) {
         return false;
     }
     const TfRecording *recording = view.recording;
+    const TfIndex *index = timeflow_index(server, &view);
     TfWrite write;
-    if (!tf_replay_last_write(recording, tick, address, size, &write)) {
+    if (!tf_index_last_write(index, tick, address, size, &write)) {
         *result = value_new_object(arena);
         protocol_set_bool(*result, arena, "found", false);
         protocol_set_unsigned(*result, arena, "since", recording->base_tick);
@@ -476,10 +496,10 @@ bool timeflow_last_write(Server *server, Arena *arena, const Value *args, Value 
     /* The asked range just before and just after that write. */
     bool has_before = tf_replay_covers(recording, write.tick);
     protocol_set_string(*result, arena, "old_hex",
-                        has_before ? hex_at(arena, recording, write.tick, address, size)
+                        has_before ? hex_at(arena, index, write.tick, address, size)
                                    : STR_LIT(""));
     protocol_set_string(*result, arena, "new_hex",
-                        hex_at(arena, recording, write.tick + 1, address, size));
+                        hex_at(arena, index, write.tick + 1, address, size));
     return true;
 }
 
@@ -489,8 +509,9 @@ bool timeflow_writes(Server *server, Arena *arena, const Value *args, Value **re
     uint64_t from;
     uint64_t to;
     size_t limit;
-    if (!timeflow_view(server, &view, error) || !range_of(view.recording, args, &from, &to, error)
-        || !limit_of(args, &limit, error)) {
+    if (!timeflow_view(server, &view, error)
+        || !timeflow_range_of(view.recording, args, &from, &to, error)
+        || !timeflow_limit_of(args, &limit, error)) {
         return false;
     }
     Vec writes;

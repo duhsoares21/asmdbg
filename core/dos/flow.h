@@ -107,6 +107,10 @@ void dos_flow_debugger_write(DosFlow *flow, uint32_t linear, size_t size);
    start in the recorded memory. */
 int64_t dos_flow_index_in_run(void *context, const TfRun *run, uint64_t address);
 
+/* Whether the run's last instruction is a jump (JMP, a conditional jump, LOOP/JCXZ): not a
+   call, return or interrupt. */
+bool dos_flow_run_ends_in_jump(const TfRecording *recording, const TfRun *run);
+
 /* The linear address of each instruction of the run, in order, into `addresses` (uint32_t,
    from `arena`). */
 void dos_flow_run_addresses(const TfRecording *recording, const TfRun *run, Arena *arena,

@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- TimeFlow: janela propria que percorre uma gravacao (.tflow) usando o mesmo asmdbg.exe (serve).
+       Reaproveita o tema e os controles pintados do AsmdbgUI (referencia de projeto). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyTitle>TimeFlow - gravacoes do asmdbg</AssemblyTitle>
+    <Product>asmdbg</Product>
+    <Company>asmdbg</Company>
+    <Description>TimeFlow: percorre gravacoes (.tflow) de programas feitas pelo asmdbg</Description>
+    <Copyright>asmdbg</Copyright>
+    <AssemblyName>TimeFlow</AssemblyName>
+    <RootNamespace>TimeFlow</RootNamespace>
+    <Version>0.6.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AsmdbgUI.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AsmdbgUI\AsmdbgUI.csproj" />
+  </ItemGroup>
+
+</Project>

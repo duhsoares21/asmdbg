@@ -32,6 +32,16 @@
  *     flow_source     {file}                           -> {file, text}
  *     flow_symbols                                     -> {symbols: [{name, addr, size}]}
  *     flow_facts      {symbol?}                        -> {facts: [{addr, symbol, flags, ...}]}
+ *     flow_at         {tick?, around?}                 -> {tick, end, addr, file, line, src,
+ *                                                          text, function, label, runs,
+ *                                                          current, run_index}
+ *     flow_loops      {limit?}                         -> {loops: [...], suggested}
+ *     flow_changes    {symbol | addr, size?, from?, to?, limit?}
+ *                                                      -> {addr, size, changes, truncated}
+ *
+ * The questions that move through the recording (flow_at, flow_changes, flow_value,
+ * flow_last_write, flow_screen) go through an index of it (timeflow/index.h), built on the
+ * first question after the recording changed (server/timeflow_browse.c).
  */
 #pragma once
 
@@ -39,6 +49,7 @@
 #include "base/error.h"
 #include "base/value.h"
 #include "server/server.h"
+#include "timeflow/index.h"
 #include "timeflow/recording.h"
 #include "timeflow/tflow.h"
 
@@ -58,6 +69,25 @@ void timeflow_set_place(const TimeflowView *view, Value *object, Arena *arena, u
 /* The "tick" argument (absent = the end), which the recording must cover. */
 [[nodiscard]] bool timeflow_covered_tick(const TfRecording *recording, const Value *args,
                                          uint64_t *tick, Error *error);
+
+/* The index of the view's recording, built again if the recording changed. */
+const TfIndex *timeflow_index(Server *server, const TimeflowView *view);
+
+/* The memory a question is about: "symbol" (its recorded size unless "size" says otherwise)
+   or "addr" ("size" or 1 byte), inside the program's memory. */
+[[nodiscard]] bool timeflow_memory_range(const TimeflowView *view, const Value *args,
+                                         uint64_t *address, size_t *size, Error *error);
+
+/* "from" and "to" (absent = the whole recording), and "limit" (absent = 1000, 0 = none). */
+[[nodiscard]] bool timeflow_range_of(const TfRecording *recording, const Value *args,
+                                     uint64_t *from, uint64_t *to, Error *error);
+[[nodiscard]] bool timeflow_limit_of(const Value *args, size_t *limit, Error *error);
+
+/* A run as the protocol shows it: tick, count, start, last and its place. */
+Value *timeflow_run_value(const TimeflowView *view, Arena *arena, const TfRun *run);
+
+/* "program", "system" or "debugger". */
+const char *timeflow_origin_name(TfOrigin origin);
 
 /* Forgets the recording read from a file, if any. */
 void timeflow_close_file(Server *server);
@@ -87,6 +117,14 @@ bool timeflow_last_write(Server *server, Arena *arena, const Value *args, Value 
                          Error *error);
 bool timeflow_writes(Server *server, Arena *arena, const Value *args, Value **result,
                      Error *error);
+
+/* server/timeflow_browse.c */
+bool timeflow_at(Server *server, Arena *arena, const Value *args, Value **result,
+                 Error *error);
+bool timeflow_loops(Server *server, Arena *arena, const Value *args, Value **result,
+                    Error *error);
+bool timeflow_changes(Server *server, Arena *arena, const Value *args, Value **result,
+                      Error *error);
 
 /* server/timeflow_file.c */
 bool timeflow_save(Server *server, Arena *arena, const Value *args, Value **result,

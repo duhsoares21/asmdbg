@@ -82,6 +82,7 @@ public sealed partial class MainForm : Form
     private readonly BarButton _btnBuildType;
     private string _buildType = "Debug";
     private readonly BarButton _btnRun, _btnRestart, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish, _btnRebuild, _btnBack, _btnBackCont;
+    private readonly BarButton _btnRecord;
 
     public MainForm(string[] args)
     {
@@ -110,6 +111,8 @@ public sealed partial class MainForm : Form
         var save = B("⤓", "Salvar", "Salvar arquivo atual (Ctrl+S)", SaveCurrentFile, "", 1);
         _btnRebuild = B("⟳", "Compilar", "Limpar e compilar: limpa os artefatos do CMake e recompila o projeto", RebuildProject, "", 1);
         _btnRun = B("▶", "Executar", "Executar (compila antes o que mudou) / continuar (F5)", () => _stopped ? Exec("cont") : RunWithBuild(), "F5", 6, prime: true);
+        _btnRecord = B("◉", "Gravar", RecordTip, RecordFlow, "F6", 5);
+        var timeFlowBtn = B("⧗", "TimeFlow", "Abre o TimeFlow com a última gravação desta sessão (ou vazio, para abrir um arquivo .tflow)", OpenTimeFlow, "", 2);
         var runNoDbg = B("▷", "Sem depurar", "Executar sem o depurador, no console do programa (Ctrl+F5); compila antes o que mudou", RunNoDebug, "^F5", 1);
         var runCfg = B("⚙", "Execução", "Argumentos e pasta de trabalho do programa", RunSettings, "", 0);
         _btnBuildType = B("◆", "Debug", "Configuração do build: Debug ou Release (clique alterna; pasta de build própria de cada uma)", ToggleBuildType, "", 0);
@@ -131,9 +134,9 @@ public sealed partial class MainForm : Form
         var docsBtn = B("?", "Docs", "Documentação offline (NASM, C, SDL3 e Win32); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
         _top.SetGroups([
             [home, newProj, open, openExe, check, save, _btnRebuild],
-            [_btnRun, runNoDbg, _btnRestart, _btnPause, _btnStop, runCfg, _btnBuildType],
+            [_btnRun, runNoDbg, _btnRecord, _btnRestart, _btnPause, _btnStop, runCfg, _btnBuildType],
             [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI, _btnBack, _btnBackCont],
-            [alignBtn, attach, regMap, dosBtn, toolsBtn, docsBtn],
+            [alignBtn, attach, regMap, timeFlowBtn, dosBtn, toolsBtn, docsBtn],
         ]);
         _top.ButtonClicked += async b => await Guard(b.Action);
 
@@ -582,6 +585,9 @@ public sealed partial class MainForm : Form
         _btnStop.Enabled = _stopped || _busy;
         foreach (var b in new[] { _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish }) b.Enabled = has && (_stopped || _program != null);
         _btnBack.Enabled = _btnBackCont.Enabled = has && _stopped && IsComProject;
+        _btnRecord.Enabled = _backend != null && (!_busy || _flowRecording);
+        _btnRecord.Icon = _flowRecording ? "■" : "◉";
+        _btnRecord.Label = _flowRecording ? "Parar gravação" : "Gravar";
         _top.Refresh(relayout: true);
     }
 
@@ -1697,6 +1703,12 @@ public sealed partial class MainForm : Form
     private async Task Exec(string cmd)
     {
         if (_backend == null) return;
+        if (cmd == "kill" && _flowRecording && !_flowFinishing)
+        {
+            // Parar durante a gravacao: salva o que foi gravado e abre no TimeFlow antes de encerrar
+            await StopFlowRecording();
+            return;
+        }
         if (cmd == "kill")
         {
             // a parada que o interrupt provoca chega antes do kill: nao pode reabrir o estado
@@ -1746,6 +1758,7 @@ public sealed partial class MainForm : Form
             if (_run == RunState.Running) SetRun(_stopped ? RunState.Stopped : RunState.None);
             UpdateButtons();
         }
+        await AfterRunForFlow();
     }
 
     private async Task Pause()
@@ -2264,12 +2277,13 @@ public sealed partial class MainForm : Form
             Keys.F11 => () => Exec("step"),
             Keys.F7 => () => Exec("stepi"),
             Keys.F8 => () => Exec("nexti"),
+            Keys.F6 when !e.Control && !e.Shift && !e.Alt => RecordFlow,
             Keys.O when e.Control => OpenProjectDialog,
             Keys.N when e.Control => NewProject,
             _ => null,
         };
-        // Shift+F5 (parar) tem de funcionar justamente com o programa rodando
-        if (act != null && (!_busy || e.KeyCode == Keys.F5 && e.Shift))
+        // Shift+F5 (parar) e F6 (parar a gravacao) tem de funcionar justamente com o programa rodando
+        if (act != null && (!_busy || e.KeyCode == Keys.F5 && e.Shift || e.KeyCode == Keys.F6))
         {
             e.Handled = true;
             await Guard(act);

@@ -47,6 +47,7 @@
 #include "gdb/session.h"
 #include "server/complete.h"
 #include "server/navigate.h"
+#include "timeflow/index.h"
 #include "timeflow/recording.h"
 #include "timeflow/tflow.h"
 
@@ -142,6 +143,7 @@ typedef struct Server {
     Str flow_file_path;
     TfInfo flow_file_info;
     TfRecording flow_file_recording;
+    TfIndex flow_index;         /* of the recording the questions go to (timeflow_index) */
 
     /* "Run without debugging". */
     bool has_nodebug_host;

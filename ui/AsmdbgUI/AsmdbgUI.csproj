@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="AsmdbgUI.Tests" />
+    <InternalsVisibleTo Include="TimeFlow" />
   </ItemGroup>
 
   <ItemGroup>
