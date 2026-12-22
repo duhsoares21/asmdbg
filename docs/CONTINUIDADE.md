@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.89 (2026-12-16)
+Versão do documento: 1.90 (2026-12-22)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -451,7 +451,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C10a | C com o mesmo valor do asm, parte 1: achados do gcc (`-Wall -Wextra -fanalyzer`) e lista de funções do C | Concluída e aprovada (2026-12-16) |
 | C10b | C, parte 2: painel de variáveis locais e argumentos no depurador e memória com os tipos do C (ambos pelas variáveis do gdb) | Concluída e aprovada (2026-12-16) |
 | C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Concluída e aprovada (2026-12-16) |
-| FX1–FX3 | TimeFlow: visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Planejada (após C9) |
+| FX1–FX3 | TimeFlow: visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Técnica de gravação decidida (2026-12-22); design da tela em andamento, divisão em fases depois do design |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
 
@@ -504,9 +504,17 @@ Objetivo: uma tela no nível da de registradores para **acompanhar o fluxo da ap
 - **FX1 — Fluxo gravado**: executar, pausar e voltar pelo caminho percorrido até ali: sequência de blocos
   básicos/funções executados, com contagem de passagens, ida e volta pelo tempo, clique leva ao código, trechos
   executados destacados no editor (e os não executados apagados). Lado DOS: o emulador já tem histórico de
-  instruções (base pronta). Lado x86-64: decisão técnica da fase — gdb `record` é lento demais para jogo;
-  alternativas: breakpoints por bloco básico rearmados, ou um depurador nativo próprio sobre a API de depuração
-  do Windows (viável quando o núcleo já for C). Medir o custo num jogo SDL real antes de escolher.
+  instruções (base pronta). Lado x86-64: **decidido em 2026-12-22 pela medição** (`docs/timeflow/MEDICAO.md`):
+  **instrumentação na build** — o asmdbg compila uma variante "gravando" do projeto com uma macro no início de
+  cada bloco básico que grava o id do bloco (e valores curtos, até 64 bytes) num ring em memória do próprio
+  processo. Medido no Brick Smash (cópia): ~0,5 ns por passagem (id) e ~1,2 ns (id + 64 bytes), 144 fps mantidos
+  (361 blocos/frame no menu, ~750 em jogo). O depurador nativo (Debug API) só lê o ring e variáveis nas pausas e
+  eventos, nunca por passagem (~121 µs por passagem = 11–23 fps). Modo leve opcional sem recompilar: cobertura
+  por int3 removido no 1º hit (sem sequência nem valores). Descartados para gravação: gdb (~35 ms por passagem,
+  0,04–0,08 fps) e passo a passo por instrução. Pendências técnicas: a macro do spike reservou r13/r14/xmm15
+  (livres neste jogo); a versão real precisa salvar/restaurar o que usar (ou TLS), tratar threads e medir com
+  cache pressionado e valores de tamanho variável. Ordem: começar pelo DOS (emulador, já tem histórico) e
+  validar lá; depois x86-64. Os valores por passagem são essenciais (decisão do usuário: é ferramenta de debug).
 - **FX2 — Fluxo simulado (sem executar)**: o usuário indica um ponto de partida (e opcionalmente um estado: valores
   de variáveis/registradores, ou o estado capturado numa pausa real) e o asmdbg mostra o que aconteceria a partir
   dali: caminhos possíveis, condições de cada desvio, o que é lido e escrito em cada símbolo. Reaproveita o
@@ -3178,3 +3186,19 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Próximo passo: FX1 (provavelmente na semana que vem, cota de tokens baixa).
 - Decisão adicional: variável/contador em memória não é achado por si só; só divergência real no mesmo ponto do
   fluxo que cause problema gera relatório (registrado em "FX — TimeFlow"). Documento 1.89.
+
+### Sessão FX (planejamento, cont.) — 2026-12-22 (documento 1.90)
+
+- Sem código de produto. Decisões do usuário: medir a gravação no x86-64 antes de escolher; gravar também os
+  valores (essenciais); começar pelo DOS; dividir as FX como ficar melhor (o relatório de divergência pode ter
+  fase própria); fechar primeiro o design da tela (bem visual, como o mapa de registradores, talvez com a tela
+  do programa renderizada e overlay dos dados de debug) e só depois dividir as fases, porque o design pode
+  gerar recursos novos.
+- Medição feita numa cópia do Brick Smash fora da pasta original (relatório e peças do spike em
+  `docs/timeflow/`). Resultado e decisão em "FX — TimeFlow" (FX1): instrumentação na build.
+- Mecanismo real do caso 1 encontrado lendo o código (útil para o design e para o critério): o `GameLoop`
+  termina o laço das bolas com `ball_counter` = `total_balls` (`inc dword [ball_counter]`, game.asm:292); na
+  primeira partida o `LoadLevel` → `SetupBalls` roda antes de qualquer `GameLoop` (0), depois de perder chega 1
+  e o laço do `SetupBalls` não executa (a velocidade nunca é gravada). Recurso que isso pede: gravação contínua
+  em anel desde o início do programa, para chegar à última escrita antes do reinício.
+- Próximo passo: mockup HTML da tela do TimeFlow em `docs/design/`; depois de aprovado, divisão das FX.
