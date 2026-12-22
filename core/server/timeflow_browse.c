@@ -13,7 +13,6 @@
 #include <string.h>
 
 #include "base/map.h"
-#include "dos/flow.h"
 #include "server/protocol.h"
 #include "timeflow/replay.h"
 
@@ -57,9 +56,9 @@ static void set_symbols(const TimeflowView *view, Value *object, Arena *arena,
 static uint64_t address_in_run(const TimeflowView *view, Arena *arena, const TfRun *run,
                                uint64_t tick) {
     Vec addresses;
-    dos_flow_run_addresses(view->recording, run, arena, &addresses);
+    timeflow_run_addresses(view, run, arena, &addresses);
     uint64_t index = tick - run->tick;
-    return index < addresses.count ? *(uint32_t *)vec_at(&addresses, (size_t)index) : run->start;
+    return index < addresses.count ? *(uint64_t *)vec_at(&addresses, (size_t)index) : run->start;
 }
 
 bool timeflow_at(Server *server, Arena *arena, const Value *args, Value **result,
@@ -68,7 +67,7 @@ bool timeflow_at(Server *server, Arena *arena, const Value *args, Value **result
     uint64_t tick;
     bool has_around;
     int64_t around = 0;
-    if (!timeflow_view_decoded(server, &view, error)
+    if (!timeflow_view(server, &view, error)
         || !timeflow_covered_tick(view.recording, args, &tick, error)
         || !protocol_optional_integer(args, "around", &has_around, &around, error)) {
         return false;
@@ -146,7 +145,7 @@ bool timeflow_loops(Server *server, Arena *arena, const Value *args, Value **res
     TimeflowView view;
     bool has_limit;
     int64_t limit = DEFAULT_LOOPS;
-    if (!timeflow_view_decoded(server, &view, error)
+    if (!timeflow_view(server, &view, error)
         || !protocol_optional_integer(args, "limit", &has_limit, &limit, error)) {
         return false;
     }
@@ -168,7 +167,7 @@ bool timeflow_loops(Server *server, Arena *arena, const Value *args, Value **res
         bool *is_jump = map_get(&jumps, place);
         if (is_jump == nullptr) {
             is_jump = arena_alloc(arena, sizeof *is_jump);
-            *is_jump = dos_flow_run_ends_in_jump(view.recording, before);
+            *is_jump = timeflow_run_ends_in_jump(&view, before);
             map_put(&jumps, place, is_jump);
         }
         if (!*is_jump) {

@@ -13,14 +13,25 @@
 
 #include <string.h>
 
+#include "analysis/frame_marker.h"
+#include "analysis/program.h"
 #include "base/clock.h"
 #include "base/file.h"
+#include "nasm/symbols.h"
 #include "server/protocol.h"
+#include "server/workspace.h"
 
 constexpr int64_t DEFAULT_RING_MB = 256;
 constexpr int64_t MAX_RING_MB = 4096;
 constexpr double START_TIMEOUT = 10.0;
 constexpr int64_t DEFAULT_PAUSE_MS = 5000;
+/* What each stream takes, in MB/s (docs/timeflow/MEDICAO2.md, a game at 144 fps): block ids
+   + write journal, and the captures compressed at 30 and at 60 a second. ring_mb is shared
+   in this proportion when the screen is captured. */
+constexpr double RING_RATE = 0.82;
+constexpr double SCREEN_RATE_30 = 1.08;
+constexpr double SCREEN_RATE_60 = 2.16;
+constexpr int64_t MIN_RING_PART_MB = 8;
 
 static void forget_recording(Server *server) {
     if (server->has_flow_x64_recording) {
@@ -41,6 +52,8 @@ void timeflow_x64_close(Server *server) {
         server->flow_x64_ring.header->pause_request = 0;
         process_kill(&server->flow_x64_process);
     }
+    timeflow_capture_stop(server);
+    tf_screens_free(&server->flow_x64_screens);
     process_close(&server->flow_x64_process);
     tfx_ring_close(&server->flow_x64_ring);
     arena_free(&server->flow_x64_arena);
@@ -73,11 +86,17 @@ bool timeflow_x64_start(Server *server, Arena *arena, const Value *args, Value *
     }
     bool has_size;
     int64_t megabytes = DEFAULT_RING_MB;
-    if (!protocol_optional_integer(args, "ring_mb", &has_size, &megabytes, error)) {
+    int64_t rate = 0;
+    if (!protocol_optional_integer(args, "ring_mb", &has_size, &megabytes, error)
+        || !protocol_optional_integer(args, "screen", &has_size, &rate, error)) {
         return false;
     }
     if (megabytes < 1 || megabytes > MAX_RING_MB) {
         error_set(error, "tamanho do anel invalido: de 1 a %lld MB", (long long)MAX_RING_MB);
+        return false;
+    }
+    if (rate != 0 && rate != 30 && rate != 60) {
+        error_set(error, "taxa de captura invalida: 30, 60 ou 0 (sem tela)");
         return false;
     }
     timeflow_x64_close(server);
@@ -94,9 +113,24 @@ bool timeflow_x64_start(Server *server, Arena *arena, const Value *args, Value *
         arena_free(own);
         return false;
     }
+    /* Without a frame marker there is nothing to tie a capture to: no screen. */
+    if (!has_frame_marker(&server->flow_x64_map)) {
+        rate = 0;
+    }
+    int64_t ring_part = megabytes;
+    if (rate > 0) {
+        double screen = rate == 30 ? SCREEN_RATE_30 : SCREEN_RATE_60;
+        ring_part = (int64_t)((double)megabytes * RING_RATE / (RING_RATE + screen));
+        ring_part = ring_part < MIN_RING_PART_MB ? MIN_RING_PART_MB : ring_part;
+        if (ring_part >= megabytes) {
+            rate = 0;
+            ring_part = megabytes;
+        }
+    }
+    size_t screen_budget = (size_t)(megabytes - ring_part) << 20;
 
     process_set_environment_variable(STR_LIT("ASMDBG_TF_RING_MB"),
-                                     str_format(arena, "%lld", (long long)megabytes));
+                                     str_format(arena, "%lld", (long long)ring_part));
     process_set_environment_variable(STR_LIT("ASMDBG_TF_NAME"), STR_LIT(""));
     Vec arguments = protocol_string_list(arena, args, "args");
     ProcessCommand command = {
@@ -140,6 +174,9 @@ bool timeflow_x64_start(Server *server, Arena *arena, const Value *args, Value *
     tf_info_init(&server->flow_x64_info, own);
     server->flow_x64_info.ring = server->flow_x64_ring_bytes;
     tfx_build_info(&server->flow_x64_map, header->image_base, &server->flow_x64_info);
+    vec_init(&server->flow_x64_pending_marks, own, sizeof(TimeflowLiveMark));
+    server->flow_x64_started = clock_seconds();
+    timeflow_capture_start(server, (int)rate, screen_budget);
 
     const TfxMap *map = &server->flow_x64_map;
     *result = value_new_object(arena);
@@ -151,6 +188,8 @@ bool timeflow_x64_start(Server *server, Arena *arena, const Value *args, Value *
     protocol_set_unsigned(*result, arena, "blocks", map->blocks.count);
     protocol_set_unsigned(*result, arena, "unseen", map->unseen);
     protocol_set_bool(*result, arena, "has_frame", has_frame_marker(map));
+    protocol_set_integer(*result, arena, "screen", rate);
+    protocol_set_unsigned(*result, arena, "screen_budget", screen_budget);
     protocol_set_string(*result, arena, "program", program);
     return true;
 }
@@ -185,6 +224,39 @@ bool timeflow_x64_status(Server *server, Arena *arena, [[maybe_unused]] const Va
     return true;
 }
 
+/* Ties the frame counter to the recording: the passes through the frame marker are frames
+   first_frame, first_frame + 1, ... While the program waits at the marker it has counted
+   the frame it is about to start, whose pass is not recorded yet; after the end every
+   counted frame has its pass. Then the marks made while it ran get their ticks. */
+static void number_frames(Server *server) {
+    TfInfo *info = &server->flow_x64_info;
+    if (info->frame_address == 0) {
+        return;
+    }
+    TimeflowView view = { .recording = &server->flow_x64_recording, .info = info };
+    const Vec *ticks = timeflow_frame_ticks(server, &view);
+    const TfxHeader *header = server->flow_x64_ring.header;
+    uint64_t counted = header->frames;
+    uint64_t recorded = ticks->count + (header->paused != 0 ? 1 : 0);
+    info->first_frame = counted + 1 > recorded ? counted + 1 - recorded : 0;
+    /* Every mark is at or before the frame counted now, so all of them are placed here (or
+       were dropped from the ring with their frame). */
+    Vec *pending = &server->flow_x64_pending_marks;
+    for (size_t i = 0; i < pending->count; i++) {
+        TimeflowLiveMark *mark = vec_at(pending, i);
+        uint64_t tick = UINT64_MAX;
+        if (mark->frame >= info->first_frame && mark->frame - info->first_frame < ticks->count) {
+            tick = *(uint64_t *)vec_at(ticks, (size_t)(mark->frame - info->first_frame));
+        } else if (header->paused != 0 && mark->frame == counted) {
+            tick = server->flow_x64_recording.now_tick;
+        }
+        if (tick != UINT64_MAX) {
+            tf_info_set_mark(info, tick, mark->label);
+        }
+    }
+    pending->count = 0;
+}
+
 /* Reads the ring into the server's recording (the program waits or has ended). */
 static bool read_recording(Server *server, Error *error) {
     forget_recording(server);
@@ -199,6 +271,7 @@ static bool read_recording(Server *server, Error *error) {
         return false;
     }
     server->has_flow_x64_recording = true;
+    number_frames(server);
     return true;
 }
 
@@ -286,9 +359,113 @@ bool timeflow_x64_stop(Server *server, Arena *arena, [[maybe_unused]] const Valu
         Error ignored;
         (void)process_wait(&server->flow_x64_process, &exit_code, &ignored);
     }
+    /* After the end: a capture in progress waits for the window, which is gone now. */
+    timeflow_capture_stop(server);
     *result = program_status(server, arena);
     if (server->has_flow_x64_recording) {
         protocol_set(*result, "read", read_value(server, arena));
     }
+    return true;
+}
+
+/* ------------------------------------------------------------------ live (phase FX3b) */
+
+bool timeflow_x64_live(Server *server, Arena *arena, const Value *args, Value **result,
+                       Error *error) {
+    bool has_after;
+    int64_t after = -1;
+    bool has_size;
+    int64_t max_width = 0;
+    int64_t max_height = 0;
+    if (!require_program(server, error)
+        || !protocol_optional_integer(args, "after", &has_after, &after, error)
+        || !protocol_optional_integer(args, "max_width", &has_size, &max_width, error)
+        || !protocol_optional_integer(args, "max_height", &has_size, &max_height, error)) {
+        return false;
+    }
+    const TfxHeader *header = server->flow_x64_ring.header;
+    *result = program_status(server, arena);
+    protocol_set(*result, "seconds",
+                 value_new_float(arena, clock_seconds() - server->flow_x64_started));
+    uint64_t started = header->sequence;
+    uint64_t kept = started < header->chunk_count ? started : header->chunk_count;
+    protocol_set_unsigned(*result, arena, "ring", server->flow_x64_ring_bytes);
+    protocol_set_unsigned(*result, arena, "ring_used", kept * header->chunk_size);
+    protocol_set_bool(*result, arena, "ring_wrapped", started > header->chunk_count);
+    protocol_set_integer(*result, arena, "screen", server->flow_x64_screen_rate);
+    protocol_set_unsigned(*result, arena, "marks", server->flow_x64_pending_marks.count);
+    mutex_lock(&server->flow_x64_capture_lock);
+    const TfScreens *screens = &server->flow_x64_screens;
+    protocol_set_unsigned(*result, arena, "captures", tf_screens_count(screens));
+    protocol_set_unsigned(*result, arena, "captures_taken", server->flow_x64_captures_taken);
+    protocol_set_unsigned(*result, arena, "captures_skipped", server->flow_x64_captures_skipped);
+    protocol_set_unsigned(*result, arena, "capture_failures", server->flow_x64_capture_failures);
+    protocol_set_unsigned(*result, arena, "captures_dropped", screens->dropped);
+    protocol_set_unsigned(*result, arena, "screen_used", screens->used);
+    protocol_set_unsigned(*result, arena, "screen_budget", screens->budget);
+    double average = server->flow_x64_captures_taken > 0
+                         ? server->flow_x64_capture_seconds * 1000.0
+                               / (double)server->flow_x64_captures_taken
+                         : 0;
+    protocol_set(*result, "capture_ms", value_new_float(arena, average));
+    const TfCapture *last = tf_screens_last(screens);
+    if (last != nullptr && (after < 0 || last->frame > (uint64_t)after)) {
+        protocol_set(*result, "capture",
+                     timeflow_capture_value(arena, last, max_width, max_height, true));
+    }
+    mutex_unlock(&server->flow_x64_capture_lock);
+    return true;
+}
+
+bool timeflow_x64_mark(Server *server, Arena *arena, const Value *args, Value **result,
+                       Error *error) {
+    if (!require_program(server, error)) {
+        return false;
+    }
+    if (server->flow_x64_info.frame_address == 0) {
+        error_set(error, "sem marcador de frame: marque depois de pausar");
+        return false;
+    }
+    TimeflowLiveMark *mark = vec_push(&server->flow_x64_pending_marks);
+    mark->frame = server->flow_x64_ring.header->frames;
+    mark->label = str_copy(&server->flow_x64_arena,
+                           protocol_optional_string(args, "label", STR_LIT("")));
+    *result = value_new_object(arena);
+    protocol_set_unsigned(*result, arena, "frame", mark->frame);
+    protocol_set_unsigned(*result, arena, "pending", server->flow_x64_pending_marks.count);
+    return true;
+}
+
+bool timeflow_x64_suggest(Server *server, Arena *arena, [[maybe_unused]] const Value *args,
+                          Value **result, Error *error) {
+    if (!server->has_project) {
+        error_set(error, "nenhum projeto aberto");
+        return false;
+    }
+    Vec units;
+    if (!workspace_units(server, arena, &units, error)) {
+        return false;
+    }
+    Vec tables;
+    vec_init(&tables, arena, sizeof(NasmSymbolTable));
+    for (size_t u = 0; u < units.count; u++) {
+        NasmSymbolTable *table = vec_push(&tables);
+        Error ignored;
+        if (!nasm_load_unit(arena, vec_at(&units, u), table, &ignored)) {
+            tables.count -= 1;
+        }
+    }
+    Program program;
+    program_init(&program, arena, &server->project, &tables);
+    FrameMarker marker = frame_marker_suggest(&program);
+    if (!marker.is_found) {
+        *result = value_new_null(arena);
+        return true;
+    }
+    *result = value_new_object(arena);
+    protocol_set_string(*result, arena, "file", file_full_path(arena, marker.site.file));
+    protocol_set_integer(*result, arena, "line", marker.site.line);
+    protocol_set_string(*result, arena, "label", marker.label);
+    protocol_set_string_or_null(*result, arena, "shows", marker.shown);
     return true;
 }

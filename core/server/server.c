@@ -120,9 +120,11 @@ void server_free(Server *server) {
     }
     if (server->has_flow_file) {
         tf_recording_free(&server->flow_file_recording);
+        tf_screens_free(&server->flow_file_screens);
         arena_free(&server->flow_file_arena);
     }
     timeflow_x64_close(server);
+    arena_free(&server->flow_frame_arena);
     tf_index_free(&server->flow_index);
     tf_compare_free(&server->flow_compare);
     arena_free(&server->registers_arena);

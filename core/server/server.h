@@ -145,6 +145,7 @@ typedef struct Server {
     Str flow_file_path;
     TfInfo flow_file_info;
     TfRecording flow_file_recording;
+    TfScreens flow_file_screens;
     /* TimeFlow x86-64 (server/timeflow_x64): the instrumented program started by
        flow_x64_start, its map and shared memory, and the recording read at the last pause,
        which flow_* questions answer from (when no file is open). */
@@ -158,6 +159,26 @@ typedef struct Server {
     bool has_flow_x64_recording;
     TfRecording flow_x64_recording;
     TfxReadStats flow_x64_stats;
+    /* Its window, captured by a thread of the server (server/timeflow_capture) while it
+       runs; the lock guards the captures and the counters below. */
+    TfScreens flow_x64_screens;
+    Mutex flow_x64_capture_lock;
+    bool has_flow_x64_capture;
+    Thread flow_x64_capture_thread;
+    volatile bool flow_x64_capture_stop;
+    int flow_x64_screen_rate;       /* captures a second; 0: none */
+    double flow_x64_started;        /* clock_seconds() at the start */
+    uint64_t flow_x64_captures_taken;
+    uint64_t flow_x64_captures_skipped; /* no new frame since the last one */
+    uint64_t flow_x64_capture_failures;
+    double flow_x64_capture_seconds;    /* spent capturing and compressing */
+    Vec flow_x64_pending_marks;     /* TimeflowLiveMark: marked while running */
+    /* The ticks of the passes through the frame marker of the recording asked last
+       (timeflow_frame_ticks), and what they were computed for. */
+    Arena flow_frame_arena;
+    Vec flow_frame_ticks;
+    const TfRecording *flow_frame_recording;
+    uint64_t flow_frame_key[3];
     TfIndex flow_index;         /* of the recording the questions go to (timeflow_index) */
     TfCompare flow_compare;     /* the last flow_compare, for flow_compare_at */
 

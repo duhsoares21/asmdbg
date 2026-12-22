@@ -19,13 +19,17 @@ public sealed record AtInfo(long Tick, bool End, long? Addr, string? File, int? 
         function.Length > 0 && label.StartsWith(function + ".", StringComparison.Ordinal) ? label[function.Length..] : label;
 }
 
-public sealed record SymbolInfo(string Name, long Addr, long Size);
+public sealed record SymbolInfo(string Name, long Addr, long Size, long Writes = 0);
 
 /// <summary>Laco que rodou (salto para tras): candidato a marcador de frame.</summary>
 public sealed record LoopInfo(long Addr, long BackJumps, string? File, int? Line, string Src, string Text, string Label);
 
 /// <summary>Mudanca de um valor: a instrucao do tick Tick escreveu e o valor passou a Hex.</summary>
 public sealed record ChangeInfo(long Tick, string Hex, string Src, string Text, string Origin);
+
+/// <summary>Uma escrita do diario (painel de dados dos programas de console): tick, endereco, bytes novos e a
+/// instrucao que escreveu.</summary>
+public sealed record DataWrite(long Tick, long Addr, int Size, string Hex, string Src, string Text, string Origin);
 
 /// <summary>Uma gravacao do TimeFlow aberta no nucleo (flow_open): o que se carrega uma vez ao abrir e as
 /// perguntas por tick. A navegacao (bloco, frame, reproducao) e calculada aqui, sem a janela, para ser testada.</summary>
@@ -57,6 +61,18 @@ public sealed partial class FlowRecording
     public long? FrameAddr { get; private set; }
     /// <summary>Ticks de cada passagem pelo marcador, em ordem.</summary>
     public List<long> Frames { get; } = [];
+    /// <summary>x86-64: o marcador de frame com que o programa foi compilado (null = nenhum) e o numero do frame da
+    /// 1a passagem dele que ficou na gravacao (as capturas da janela usam esses numeros).</summary>
+    public long? RecordedFrame { get; private set; }
+    public long FirstFrame { get; private set; }
+    /// <summary>Capturas da janela guardadas (x86-64; 0 = programa de console ou sem tela).</summary>
+    public long Captures { get; private set; }
+    /// <summary>Memoria gravada (x86-64: as secoes gravaveis do executavel).</summary>
+    public long MemoryStart { get; private set; }
+    public long MemorySize { get; private set; }
+    public bool IsX64 => Machine == "x64";
+    /// <summary>Gravacao lida do programa ao vivo (ainda sem arquivo).</summary>
+    public bool IsLive { get; private set; }
 
     private FlowRecording(Backend backend, string path)
     {
@@ -75,6 +91,23 @@ public sealed partial class FlowRecording
         var rec = new FlowRecording(backend, path);
         var st = await backend.Call("flow_open", new { path }) as JsonObject ?? throw new InvalidOperationException("flow_open sem resposta");
         rec.FilePathOpened = S(st["file"]);
+        await rec.Load(st);
+        return rec;
+    }
+
+    /// <summary>A gravacao x86-64 que o nucleo leu na ultima pausa do programa ao vivo (flow_x64_pause/stop).</summary>
+    public static async Task<FlowRecording> FromLive(Backend backend)
+    {
+        var rec = new FlowRecording(backend, "") { IsLive = true };
+        var st = await backend.Call("flow_status") as JsonObject ?? throw new InvalidOperationException("flow_status sem resposta");
+        await rec.Load(st);
+        return rec;
+    }
+
+    private async Task Load(JsonObject st)
+    {
+        var rec = this;
+        var backend = _backend;
         rec.Machine = S(st["machine"]);
         rec.Program = S(st["program"]);
         rec.Root = S(st["root"]);
@@ -83,7 +116,7 @@ public sealed partial class FlowRecording
             foreach (var s in src["sources"]?.AsArray() ?? []) rec.Sources.Add(S(s));
         if (await backend.Call("flow_symbols") is JsonObject sym)
             foreach (var s in sym["symbols"]?.AsArray() ?? [])
-                rec.Symbols.Add(new SymbolInfo(S(s!["name"]), L(s["addr"]), L(s["size"])));
+                rec.Symbols.Add(new SymbolInfo(S(s!["name"]), L(s["addr"]), L(s["size"]), L(s["writes"])));
         if (await backend.Call("flow_facts") is JsonObject facts)
             foreach (var f in facts["facts"]?.AsArray() ?? [])
             {
@@ -101,9 +134,8 @@ public sealed partial class FlowRecording
                     S(l["src"]), S(l["text"]), S(l["label"])));
             rec.SuggestedFrame = loops["suggested"] is JsonNode sug ? sug.GetValue<long>() : null;
         }
-        await rec.SetFrameMarker(rec.SuggestedFrame);
+        await rec.SetFrameMarker(rec.RecordedFrame ?? rec.SuggestedFrame);
         await rec.LoadCompareInfo();
-        return rec;
     }
 
     /// <summary>O caminho completo que o nucleo abriu.</summary>
@@ -118,6 +150,11 @@ public sealed partial class FlowRecording
         DroppedRuns = L(st["dropped_runs"]);
         Ring = L(st["ring"]);
         Used = L(st["used"]);
+        RecordedFrame = st["frame_addr"] is JsonNode f ? f.GetValue<long>() : null;
+        FirstFrame = L(st["first_frame"]);
+        Captures = L(st["captures"]);
+        MemoryStart = L(st["memory_start"]);
+        MemorySize = L(st["memory_size"]);
     }
 
     /// <summary>Troca o marcador de frame (null = nenhum: a navegacao por frame fica desligada).</summary>
@@ -165,6 +202,50 @@ public sealed partial class FlowRecording
     }
 
     public async Task<JsonObject?> Screen(long tick) => await _backend.Call("flow_screen", new { tick, pixels = true }) as JsonObject;
+
+    /// <summary>A captura da janela no tick (x86-64), reduzida para caber em maxWidth x maxHeight.</summary>
+    public async Task<JsonObject?> Capture(long tick, int maxWidth, int maxHeight) =>
+        await _backend.Call("flow_screen", new { tick, pixels = true, max_width = maxWidth, max_height = maxHeight }) as JsonObject;
+
+    /// <summary>As escritas do diario perto do tick (painel de dados): ate `each` antes (o tick incluido) e `each`
+    /// depois, procurando numa janela que cresce ate achar ou cobrir a gravacao.</summary>
+    public async Task<(List<DataWrite> Before, List<DataWrite> After)> WritesAround(long tick, int each)
+    {
+        var before = new List<DataWrite>();
+        var after = new List<DataWrite>();
+        for (long window = 2048; ; window *= 8)
+        {
+            long from = Math.Max(BaseTick, tick - window), to = Math.Min(NowTick, tick + window);
+            before.Clear();
+            after.Clear();
+            if (await _backend.Call("flow_writes", new { from, to, limit = 0 }) is JsonObject o)
+                foreach (var w in o["writes"]?.AsArray() ?? [])
+                {
+                    var d = new DataWrite(L(w!["tick"]), L(w["addr"]), w["size"]?.GetValue<int>() ?? 0, S(w["hex"]), S(w["src"]), S(w["text"]), S(w["origin"]));
+                    (d.Tick < tick ? before : after).Add(d);
+                }
+            bool covered = from == BaseTick && to == NowTick;
+            if ((before.Count >= each || from == BaseTick) && (after.Count >= each || to == NowTick) || covered || window > 1L << 40) break;
+        }
+        return (before.Skip(Math.Max(0, before.Count - each)).ToList(), after.Take(each).ToList());
+    }
+
+    /// <summary>O simbolo que contem o endereco (o mais proximo antes dele dentro do tamanho), com o deslocamento.</summary>
+    public string NameOf(long addr)
+    {
+        SymbolInfo? best = null;
+        foreach (var s in Symbols)
+            if (s.Addr <= addr && (best == null || s.Addr > best.Addr)) best = s;
+        if (best == null || addr >= best.Addr + Math.Max(1, best.Size)) return $"0x{addr:X}";
+        return addr == best.Addr ? best.Name : $"{best.Name}+{addr - best.Addr}";
+    }
+
+    /// <summary>Numero do frame mostrado: x86-64 com o marcador gravado conta como o programa (o das capturas).</summary>
+    public long DisplayFrame(long tick)
+    {
+        int n = FrameNumber(tick);
+        return IsX64 && FrameAddr != null && FrameAddr == RecordedFrame ? FirstFrame + n - 1 : n;
+    }
 
     public async Task<string> Value(SymbolInfo v, long tick)
     {
@@ -277,9 +358,13 @@ public sealed partial class FlowRecording
 
     /// <summary>Variaveis do painel Estado sem escolha manual: os simbolos de dados que o codigo usa (fatos
     /// estaticos), em ordem de endereco.</summary>
-    public List<SymbolInfo> DefaultVariables(int max) =>
-        Symbols.Where(s => Facts.ContainsKey(s.Name)).OrderBy(s => s.Addr).ThenBy(s => s.Name, StringComparer.Ordinal).Take(max)
+    public List<SymbolInfo> DefaultVariables(int max)
+    {
+        // x86-64 ainda sem fatos estaticos: as variaveis que o codigo do projeto escreveu na gravacao
+        var pick = Facts.Count > 0 ? Symbols.Where(s => Facts.ContainsKey(s.Name)) : Symbols.Where(s => s.Writes > 0);
+        return pick.OrderBy(s => s.Addr).ThenBy(s => s.Name, StringComparer.Ordinal).Take(max)
             .Select(s => s with { Size = Math.Clamp(s.Size, 1, 64) }).ToList();
+    }
 
     /// <summary>"nome", "nome,tamanho", "0x1234", "1234h" ou "0x1234,4" -> simbolo do painel (null = invalido).</summary>
     public SymbolInfo? ParseVariable(string text)

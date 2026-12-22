@@ -38,12 +38,15 @@ bool timeflow_view(Server *server, TimeflowView *view, Error *error) {
     if (server->has_flow_file) {
         *view = (TimeflowView){ .recording = &server->flow_file_recording,
                                 .info = &server->flow_file_info,
-                                .file = server->flow_file_path };
+                                .file = server->flow_file_path,
+                                .screens = &server->flow_file_screens };
         return true;
     }
     if (server->has_flow_x64_recording) {
         *view = (TimeflowView){ .recording = &server->flow_x64_recording,
-                                .info = &server->flow_x64_info };
+                                .info = &server->flow_x64_info,
+                                .screens = &server->flow_x64_screens,
+                                .screens_lock = &server->flow_x64_capture_lock };
         return true;
     }
     DosMachine *machine = stopped_machine(server, error);
@@ -64,11 +67,68 @@ bool timeflow_view_decoded(Server *server, TimeflowView *view, Error *error) {
     if (!timeflow_view(server, view, error)) {
         return false;
     }
-    if (!str_equal(view->info->machine, STR_LIT("dos"))) {
+    if (!timeflow_is_dos(view)) {
         error_set(error, "ainda nao disponivel para gravacoes x86-64");
         return false;
     }
     return true;
+}
+
+bool timeflow_is_dos(const TimeflowView *view) {
+    return str_equal(view->info->machine, STR_LIT("dos"));
+}
+
+/* ------------------------------------------------------------------ the machine's code */
+
+void timeflow_run_addresses(const TimeflowView *view, const TfRun *run, Arena *arena,
+                            Vec *addresses) {
+    vec_init(addresses, arena, sizeof(uint64_t));
+    if (timeflow_is_dos(view)) {
+        Vec decoded;
+        dos_flow_run_addresses(view->recording, run, arena, &decoded);
+        for (size_t i = 0; i < decoded.count; i++) {
+            *(uint64_t *)vec_push(addresses) = *(uint32_t *)vec_at(&decoded, i);
+        }
+        return;
+    }
+    /* x86-64: the recorded lines give every instruction's address and size (up to the next
+       instruction of the program, past the instrumentation). */
+    uint64_t address = run->start;
+    for (uint32_t i = 0; i < run->count; i++) {
+        *(uint64_t *)vec_push(addresses) = address;
+        const TfLine *line = tf_info_line_at(view->info, address);
+        if (line == nullptr || line->address != address || line->size == 0) {
+            break;
+        }
+        address += line->size;
+    }
+}
+
+int64_t timeflow_index_in_run(void *context, const TfRun *run, uint64_t address) {
+    const TimeflowView *view = context;
+    if (timeflow_is_dos(view)) {
+        return dos_flow_index_in_run((void *)view->recording, run, address);
+    }
+    if (address < run->start || address > run->last) {
+        return -1;
+    }
+    uint64_t at = run->start;
+    for (uint32_t i = 0; i < run->count; i++) {
+        if (at == address) {
+            return i;
+        }
+        const TfLine *line = tf_info_line_at(view->info, at);
+        if (line == nullptr || line->address != at || line->size == 0) {
+            return -1;
+        }
+        at += line->size;
+    }
+    return -1;
+}
+
+bool timeflow_run_ends_in_jump(const TimeflowView *view, const TfRun *run) {
+    return timeflow_is_dos(view) ? dos_flow_run_ends_in_jump(view->recording, run)
+                                 : tf_info_is_jump(view->info, run->last);
 }
 
 Value *timeflow_status_of(Arena *arena, const TimeflowView *view) {
@@ -86,6 +146,12 @@ Value *timeflow_status_of(Arena *arena, const TimeflowView *view) {
     if (view->file.length > 0) {
         protocol_set_string(status, arena, "file", view->file);
     }
+    protocol_set_string(status, arena, "machine", view->info->machine);
+    protocol_set_string(status, arena, "program", view->info->program);
+    protocol_set_string(status, arena, "root", view->info->root);
+    protocol_set_unsigned(status, arena, "memory_start", recording->memory_start);
+    protocol_set_unsigned(status, arena, "memory_size", recording->memory_size);
+    timeflow_set_frame_info(status, arena, view);
     return status;
 }
 
@@ -113,6 +179,7 @@ void timeflow_close_file(Server *server) {
     tf_compare_free(&server->flow_compare);
     if (server->has_flow_file) {
         tf_recording_free(&server->flow_file_recording);
+        tf_screens_free(&server->flow_file_screens);
         arena_free(&server->flow_file_arena);
         server->has_flow_file = false;
     }
@@ -337,7 +404,7 @@ bool timeflow_hits(Server *server, Arena *arena, const Value *args, Value **resu
     TimeflowView view;
     uint64_t from;
     uint64_t to;
-    if (!timeflow_view_decoded(server, &view, error)
+    if (!timeflow_view(server, &view, error)
         || !timeflow_range_of(view.recording, args, &from, &to, error)) {
         return false;
     }
@@ -364,9 +431,9 @@ bool timeflow_hits(Server *server, Arena *arena, const Value *args, Value **resu
     for (size_t s = 0; s < shapes.entries.count; s++) {
         const RunShape *shape = ((const MapEntry *)vec_at(&shapes.entries, s))->value;
         Vec addresses;
-        dos_flow_run_addresses(view.recording, &shape->run, arena, &addresses);
+        timeflow_run_addresses(&view, &shape->run, arena, &addresses);
         for (size_t a = 0; a < addresses.count; a++) {
-            const TfLine *line = tf_info_line_at(view.info, *(uint32_t *)vec_at(&addresses, a));
+            const TfLine *line = tf_info_line_at(view.info, *(uint64_t *)vec_at(&addresses, a));
             if (line == nullptr) {
                 continue;
             }
@@ -398,7 +465,7 @@ bool timeflow_hits(Server *server, Arena *arena, const Value *args, Value **resu
 bool timeflow_frames(Server *server, Arena *arena, const Value *args, Value **result,
                      Error *error) {
     TimeflowView view;
-    if (!timeflow_view_decoded(server, &view, error)) {
+    if (!timeflow_view(server, &view, error)) {
         return false;
     }
     Str file = protocol_optional_string(args, "file", (Str){ 0 });
@@ -415,6 +482,13 @@ bool timeflow_frames(Server *server, Arena *arena, const Value *args, Value **re
             return false;
         }
         address = *(uint64_t *)vec_at(&found, 0);
+    } else if (protocol_value(args, "addr") != nullptr) {
+        /* Code: x86-64 code is outside the recorded (writable) memory. */
+        int64_t asked;
+        if (!protocol_integer(args, "addr", &asked, error)) {
+            return false;
+        }
+        address = (uint64_t)asked;
     } else {
         size_t size;
         if (!timeflow_memory_range(&view, args, &address, &size, error)) {
@@ -422,8 +496,7 @@ bool timeflow_frames(Server *server, Arena *arena, const Value *args, Value **re
         }
     }
     Vec ticks;
-    tf_replay_passes(view.recording, arena, address, dos_flow_index_in_run,
-                     (void *)view.recording, &ticks);
+    tf_replay_passes(view.recording, arena, address, timeflow_index_in_run, &view, &ticks);
     Value *list = value_new_array(arena);
     for (size_t i = 0; i < ticks.count; i++) {
         value_array_push(list, value_new_unsigned(arena, *(uint64_t *)vec_at(&ticks, i)));

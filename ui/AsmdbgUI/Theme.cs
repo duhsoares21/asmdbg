@@ -152,6 +152,19 @@ internal static class Theme
         public List<string> RecentProjects { get; set; } = [];
         public int DosSpeed { get; set; }            // X6: % da velocidade de um 8086 de 4,77 MHz; 0 = maxima
         public bool DosSound { get; set; } = true;   // X6: alto-falante do PC na Tela DOS
+        public Dictionary<string, TimeFlowRecordOptions> TimeFlow { get; set; } = [];  // FX3b: opcoes do Gravar por projeto
+    }
+
+    /// <summary>Opcoes do Gravar (TimeFlow x86-64) do projeto `root`, ou null se ainda nao foram escolhidas.</summary>
+    public static TimeFlowRecordOptions? TimeFlowOptions(string root) =>
+        _settings.TimeFlow.TryGetValue(TimeFlowKey(root), out var o) ? o : null;
+
+    private static string TimeFlowKey(string root) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)).ToLowerInvariant();
+
+    public static void SetTimeFlowOptions(string root, TimeFlowRecordOptions options)
+    {
+        _settings.TimeFlow[TimeFlowKey(root)] = options;
+        SaveSettings();
     }
 
     /// <summary>Velocidade do emulador DOS em % (0 = maxima); salva entre sessoes.</summary>

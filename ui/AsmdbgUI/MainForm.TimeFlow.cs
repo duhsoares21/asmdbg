@@ -5,7 +5,8 @@ namespace AsmdbgUI;
 
 /// <summary>TimeFlow no asmdbg: "◉ Gravar" (F6) executa o programa DOS gravando (o emulador grava cada
 /// instrucao, as escritas na memoria e a tela) e, quando ele termina ou o usuario para, salva a gravacao num
-/// .tflow e abre o TimeFlow.exe com ela. "⧗ TimeFlow" reabre a ultima gravacao da sessao.</summary>
+/// .tflow e abre o TimeFlow.exe com ela. Num projeto x86-64 (CMake) compila a variante gravando em
+/// build-timeflow/ e abre o TimeFlow.exe ao vivo com ela (FX3b). "⧗ TimeFlow" reabre a ultima gravacao.</summary>
 public sealed partial class MainForm
 {
     /// <summary>Tamanho do anel da gravacao (MB): o mais antigo e descartado quando enche.</summary>
@@ -13,9 +14,10 @@ public sealed partial class MainForm
     /// <summary>Gravacoes temporarias guardadas (as mais novas); "Salvar…" no TimeFlow guarda de vez.</summary>
     public const int KeptRecordings = 5;
 
-    public const string RecordTip = "Gravar com o TimeFlow (F6): executa o programa DOS gravando cada instrução, as escritas na memória e a tela; "
-        + "ao terminar (ou F6 de novo / Parar) abre a gravação no TimeFlow. Breakpoints param a gravação no ponto; F5 continua.";
-    public const string RecordDosOnly = "O TimeFlow grava por enquanto só programas DOS (.COM/.EXE no emulador do asmdbg).";
+    public const string RecordTip = "Gravar com o TimeFlow (F6). DOS: executa no emulador gravando cada instrução, as escritas e a tela; ao terminar (ou F6 / Parar) abre no TimeFlow. "
+        + "x86-64 (CMake): compila uma variante gravando em build-timeflow/ (o build normal fica intacto) e a executa sem depurador, com a janela do TimeFlow ao vivo. ▾ = opções.";
+    public const string RecordOptionsTip = "Opções do Gravar (x86-64): marcador de frame, tela 30/60 por s e tamanho do anel, lembradas por projeto";
+    public const string RecordDosOnly = "O TimeFlow grava programas DOS e projetos x86-64 com CMake.";
 
     private bool _flowRecording, _flowStopAsked, _flowFinishing;
     private string? _lastRecording;
@@ -63,10 +65,11 @@ public sealed partial class MainForm
         if (_backend == null) return;
         if (_flowRecording) { await StopFlowRecording(); return; }
         if (_busy) return;
+        if (IsCMakeProject && _root != null) { await RecordX64(Theme.TimeFlowOptions(_root) == null); return; }
         if (!IsComProject)
         {
             SetState(RecordDosOnly);
-            _toast.Show("TIMEFLOW: POR ENQUANTO SÓ PROGRAMAS DOS", 2400);
+            _toast.Show("TIMEFLOW: DOS OU PROJETO X86-64 COM CMAKE", 2400);
             return;
         }
         await StopSessionForBuild();
@@ -130,6 +133,108 @@ public sealed partial class MainForm
             _flowRecording = _flowStopAsked = _flowFinishing = false;
             UpdateButtons();
         }
+    }
+
+    // ───────────── x86-64 (FX3b) ─────────────
+
+    /// <summary>Marcador sugerido pela analise do projeto aberto (flow_x64_suggest), ou null.</summary>
+    private async Task<(string File, int Line, string Label, string? Shows)?> SuggestFrame()
+    {
+        if (_backend == null) return null;
+        try
+        {
+            if (await _backend.Call("flow_x64_suggest") is JsonObject s)
+                return (s["file"]!.GetValue<string>(), s["line"]!.GetValue<int>(), s["label"]?.GetValue<string>() ?? "", s["shows"]?.GetValue<string>());
+        }
+        catch (BackendException ex) { Log("[TimeFlow] sem sugestão de marcador: " + ex.Message); }
+        return null;
+    }
+
+    /// <summary>▾: as opcoes do Gravar deste projeto (sem gravar). Devolve as escolhidas, ou null se cancelou.</summary>
+    private async Task<TimeFlowRecordOptions?> EditRecordOptions()
+    {
+        if (_root == null || !IsCMakeProject) { SetState("Opções do Gravar: só para projetos x86-64 com CMake"); return null; }
+        var current = Theme.TimeFlowOptions(_root) ?? new TimeFlowRecordOptions();
+        var suggested = await SuggestFrame();
+        (string, int)? cursor = CurrentView is CodeView v && v.IsAsm && v.FilePath.Length > 0 ? (v.FilePath, v.CaretLine) : null;
+        using var dlg = new TimeFlowOptionsDialog(current, suggested, cursor);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return null;
+        Theme.SetTimeFlowOptions(_root, dlg.Options);
+        ApplyFrameMarkers();
+        return dlg.Options;
+    }
+
+    private async Task RecordOptions()
+    {
+        if (await EditRecordOptions() is { } o && _root != null)
+            SetState($"Gravar: {(o.HasFrame ? $"marcador {Path.GetFileName(o.FrameFile)}:{o.FrameLine}" : "sem marcador")} · {(o.Screen > 0 && o.HasFrame ? $"tela {o.Screen}/s" : "sem tela")} · anel {o.RingMb} MB");
+    }
+
+    /// <summary>⧗ na margem do editor na linha do marcador de frame escolhido.</summary>
+    private void ApplyFrameMarkers()
+    {
+        var o = _root != null ? Theme.TimeFlowOptions(_root) : null;
+        foreach (var (path, ed) in _editors)
+        {
+            int line = o is { HasFrame: true } && string.Equals(Path.GetFullPath(o.FrameFile!), path, StringComparison.OrdinalIgnoreCase) ? o.FrameLine : 0;
+            if (ed.View.FrameMarkerLine != line) { ed.View.FrameMarkerLine = line; ed.View.Invalidate(); }
+        }
+    }
+
+    /// <summary>F6 num projeto x86-64: compila a variante gravando (asmdbg timeflow build) e abre o TimeFlow.exe ao vivo
+    /// com ela; a primeira vez (ou com ▾) mostra as opcoes antes.</summary>
+    private async Task RecordX64(bool askFirst)
+    {
+        if (_backend == null || _root == null) return;
+        var o = askFirst ? await EditRecordOptions() : Theme.TimeFlowOptions(_root);
+        if (o == null) return;
+        string? program = null;
+        _busy = true;
+        UpdateButtons();
+        try
+        {
+            SaveAllDirty();
+            string frame = o.HasFrame ? $" --frame \"{o.FrameFile}:{o.FrameLine}\"" : "";
+            Log($"[TimeFlow] compilando a variante gravando em {Path.Combine(_root, "build-timeflow")}" + (o.HasFrame ? $" (marcador {Path.GetFileName(o.FrameFile)}:{o.FrameLine})" : " (sem marcador)"));
+            SetState("TimeFlow: compilando a variante gravando (build-timeflow/)…");
+            _bottomTabs.Select(_tabOutput);
+            int code = await RunAsmdbg($"timeflow build \"{_root}\"{frame}", "[TimeFlow] ", line =>
+            {
+                if (line.StartsWith("programa: ", StringComparison.Ordinal)) program = line["programa: ".Length..].Trim();
+                SetState("TimeFlow: " + Clip(line));
+            });
+            if (code != 0 || program == null) { SetState($"TimeFlow: a variante gravando não compilou (código {code}; veja a aba Saída)"); _toast.Show("TIMEFLOW: BUILD FALHOU · VER SAÍDA", 2400); return; }
+        }
+        finally
+        {
+            _busy = false;
+            UpdateButtons();
+        }
+        var args = new List<string>();
+        try
+        {
+            if (await _backend.Call("run_settings") is JsonObject rs)
+                args.AddRange(rs["args"]?.AsArray().Select(a => a?.GetValue<string>() ?? "") ?? []);
+        }
+        catch (BackendException) { }
+        int screen = o.HasFrame ? o.Screen : 0;
+        Log($"[TimeFlow] gravando {Path.GetFileName(program)} ao vivo (anel {o.RingMb} MB, {(screen > 0 ? $"tela {screen}/s" : "sem tela")})");
+        LaunchTimeFlowLive(program, o.RingMb, screen, args);
+    }
+
+    /// <summary>TimeFlow.exe --live: o TimeFlow inicia o programa gravando pelo mesmo asmdbg.exe.</summary>
+    private void LaunchTimeFlowLive(string program, int ringMb, int screen, IReadOnlyList<string> args)
+    {
+        var exe = FindTimeFlow();
+        if (exe == null) { SetState("TimeFlow.exe não encontrado ao lado do asmdbg (reinstale o asmdbg)"); return; }
+        var psi = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! };
+        foreach (var a in new[] { "--live", program, "--ring", ringMb.ToString(System.Globalization.CultureInfo.InvariantCulture), "--screen", screen.ToString(System.Globalization.CultureInfo.InvariantCulture) })
+            psi.ArgumentList.Add(a);
+        if (args.Count > 0) { psi.ArgumentList.Add("--"); foreach (var a in args) psi.ArgumentList.Add(a); }
+        if (_backend != null) psi.Environment["ASMDBG_CORE"] = _backend.CorePath;
+        Process.Start(psi)?.Dispose();
+        SetState("TimeFlow ao vivo: ❚❚ Pausar e revisar (F6 na janela do TimeFlow) · ⚑ Ctrl+Alt+M marca com o programa em foco");
+        _toast.Show("◉ GRAVANDO COM O TIMEFLOW");
     }
 
     private Task OpenTimeFlow()

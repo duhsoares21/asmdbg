@@ -1,0 +1,228 @@
+"""TimeFlow, phase FX3b: the screen of an x86-64 recording, through `serve`.
+
+examples/timeflowgui paints its whole window, every frame, with a colour that encodes the
+frame number (red = frame & 255, green = frame >> 8), at the frame rate given on its command
+line. While it records, the server captures the window from outside the process
+(PrintWindow) 30 or 60 times a second and tags each capture with a frame; the oracle is the
+image itself: the colour read back from a capture must be the frame it is tagged with.
+
+Criterion of the phase: a program faster than the capture rate (144 fps) and one slower
+(10 fps) are recorded without error — every capture has its own frame (no duplicates), in
+order, showing that frame; the screen of any tick is the last capture at or before its frame,
+with the lag — and a console program (examples/timeflow64) has no capture and shows data
+(the write journal around a tick). The captures, the frame marker and the jumps go into the
+.tflow, which opens in another folder without the project and shows the same screens.
+
+Skipped without the asmdbg toolchain.
+"""
+from __future__ import annotations
+
+import base64
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from tests.test_core_base import BUILD, built_core  # noqa: F401 - builds core/
+from tests.test_core_server import pytestmark  # noqa: F401 - same skip
+from tests.test_core_timeflow_x64 import Serve, line_of
+
+REPO = Path(__file__).resolve().parents[1]
+GUI = REPO / "examples" / "timeflowgui"
+CONSOLE = REPO / "examples" / "timeflow64"
+ASMDBG = BUILD / "asmdbg.exe"
+
+
+def timeflow_build(root: Path, source: Path, label: str) -> Path:
+    frame = line_of(source, label)
+    result = subprocess.run([str(ASMDBG), "timeflow", "build", str(root), "--frame",
+                             f"{source}:{frame}"], capture_output=True, text=True, timeout=280)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return Path(result.stdout.strip().splitlines()[-1].removeprefix("programa: "))
+
+
+@pytest.fixture(scope="module")
+def gui(tmp_path_factory, built_core) -> tuple[Path, Path]:  # noqa: F811
+    root = tmp_path_factory.mktemp("tfgui") / "timeflowgui"
+    shutil.copytree(GUI, root)
+    return root, timeflow_build(root, root / "src" / "frames.asm", ".frame:")
+
+
+@pytest.fixture(scope="module")
+def console(tmp_path_factory, built_core) -> Path:  # noqa: F811
+    root = tmp_path_factory.mktemp("tfcon") / "timeflow64"
+    shutil.copytree(CONSOLE, root)
+    return timeflow_build(root, root / "src" / "main.asm", ".frame:")
+
+
+def shown_frame(screen: dict) -> int | None:
+    """The frame number painted in the middle of a capture (None: nothing painted yet)."""
+    pixels = base64.b64decode(screen["bgra"])
+    width, height = screen["shown_width"], screen["shown_height"]
+    at = ((height // 2) * width + width // 2) * 4
+    blue, green, red = pixels[at], pixels[at + 1], pixels[at + 2]
+    if blue != 128:
+        return None
+    return red + 256 * green
+
+
+def record(program: Path, fps: int, rate: int, seconds: float, serve: Serve) -> dict:
+    started = serve.ok("flow_x64_start", program=str(program), args=[str(fps), "0"], ring_mb=64,
+                       screen=rate)
+    assert started["screen"] == rate and started["has_frame"]
+    assert 0 < started["screen_budget"] < 64 << 20            # part of the 64 MB, not more
+    time.sleep(seconds)
+    live = serve.ok("flow_x64_live", max_width=160)
+    paused = serve.ok("flow_x64_pause")
+    return {"started": started, "live": live, "paused": paused}
+
+
+def screens_by_pass(serve: Serve, paused: dict) -> list[tuple[int, dict]]:
+    passes = serve.ok("flow_frames", addr=paused["frame_addr"])["ticks"]
+    first = paused["first_frame"]
+    out = []
+    for k, tick in enumerate(passes):
+        screen = serve.ok("flow_screen", tick=tick, pixels=True, max_width=64)
+        assert screen["frame"] == first + k               # the frame of each pass
+        out.append((first + k, screen))
+    return out
+
+
+def check_captures(screens: list[tuple[int, dict]], max_lag: int) -> set[int]:
+    tags: list[int] = []
+    wrong: dict[int, int] = {}
+    for frame, screen in screens:
+        if screen["kind"] != "capture":
+            assert screen["reason"]
+            continue
+        assert screen["capture_frame"] <= frame and screen["lag"] == frame - screen["capture_frame"]
+        assert screen["lag"] <= max_lag
+        if not tags or tags[-1] != screen["capture_frame"]:
+            tags.append(screen["capture_frame"])
+            shown = shown_frame(screen)
+            if shown is None and screen["capture_frame"] <= 2:
+                continue                                  # the new window, not painted yet
+            if shown != screen["capture_frame"]:
+                wrong[screen["capture_frame"]] = shown
+    assert tags == sorted(set(tags))                      # in order, each frame once
+    # The capture shows its frame; the rare miss is the frame before (the window thread
+    # answered PrintWindow just before painting).
+    assert len(wrong) <= max(1, len(tags) // 10), (wrong, len(tags))
+    return set(tags)
+
+
+def test_program_faster_than_the_rate(gui):
+    _, program = gui
+    serve = Serve()
+    try:
+        got = record(program, 144, 30, 2.5, serve)
+        live, paused = got["live"], got["paused"]
+        assert live["capture"]["shown_width"] == 160 and live["capture"]["width"] == 320
+        assert live["capture_failures"] == 0 and live["captures"] == live["captures_taken"]
+        assert 30 <= live["captures_taken"] <= 30 * live["seconds"] + 2
+        assert live["frames"] > 2 * live["captures_taken"]   # faster: frames between captures
+        screens = screens_by_pass(serve, paused)
+        tags = check_captures(screens, max_lag=3 * 144 // 30)
+        assert len(tags) >= live["captures_taken"] - 2
+        assert any(s["kind"] == "capture" and s["lag"] > 0 for _, s in screens)
+        serve.ok("flow_x64_stop")
+    finally:
+        serve.close()
+
+
+def test_program_slower_than_the_rate(gui):
+    _, program = gui
+    serve = Serve()
+    try:
+        got = record(program, 10, 60, 3.0, serve)
+        live, paused = got["live"], got["paused"]
+        assert live["capture_failures"] == 0
+        assert live["captures_taken"] <= live["frames"]     # at most one capture per frame
+        assert live["captures_skipped"] > 0                 # the rest had no new frame
+        assert live["captures_taken"] >= live["frames"] // 3
+        screens = screens_by_pass(serve, paused)
+        tags = check_captures(screens, max_lag=3)
+        assert len(tags) == serve.ok("flow_status")["captures"]
+        serve.ok("flow_x64_stop")
+    finally:
+        serve.close()
+
+
+def test_saved_screens_open_elsewhere(gui, tmp_path):
+    root, program = gui
+    serve = Serve()
+    try:
+        record(program, 60, 30, 1.5, serve)
+        mark = serve.ok("flow_x64_mark", label="aqui")
+        assert mark["pending"] == 1
+        serve.ok("flow_x64_resume")
+        time.sleep(0.5)
+        stopped = serve.ok("flow_x64_stop")
+        assert "read" in stopped
+        status = serve.ok("flow_status")
+        marks = serve.ok("flow_marks")["marks"]
+        assert [m["label"] for m in marks] == ["aqui"]
+        passes = serve.ok("flow_frames", addr=status["frame_addr"])["ticks"]
+        assert marks[0]["tick"] == passes[mark["frame"] - status["first_frame"]]
+        ticks = passes[::7]
+        before = [serve.ok("flow_screen", tick=t, pixels=True) for t in ticks]
+        at = serve.ok("flow_at", tick=passes[len(passes) // 2], around=2)
+        assert at["function"] == "run_frames" and at["label"] == "run_frames.frame"
+        loops = serve.ok("flow_loops")
+        assert loops["suggested"] == status["frame_addr"]
+        saved = serve.ok("flow_save", path=str(tmp_path / "gui.tflow"))["path"]
+    finally:
+        serve.close()
+    elsewhere = tmp_path / "outra" / "copia.tflow"
+    elsewhere.parent.mkdir()
+    shutil.move(saved, elsewhere)
+    shutil.rmtree(root / "build-timeflow")
+    other = Serve()
+    try:
+        opened = other.ok("flow_open", path=str(elsewhere))
+        assert opened["machine"] == "x64"
+        for key in ("frame_addr", "first_frame", "captures", "now_tick", "base_tick"):
+            assert opened[key] == status[key], key
+        assert [m["label"] for m in other.ok("flow_marks")["marks"]] == ["aqui"]
+        assert [other.ok("flow_screen", tick=t, pixels=True) for t in ticks] == before
+        assert other.ok("flow_at", tick=passes[len(passes) // 2], around=2) == at
+    finally:
+        other.close()
+
+
+def test_console_program_shows_data(console):
+    serve = Serve()
+    try:
+        started = serve.ok("flow_x64_start", program=str(console), ring_mb=64, screen=30)
+        time.sleep(0.6)
+        live = serve.ok("flow_x64_live")
+        assert live["captures"] == 0 and "capture" not in live      # no window of its own
+        paused = serve.ok("flow_x64_pause")
+        assert started["screen"] == 30 and paused["captures"] == 0
+        tick = paused["now_tick"] - 50
+        screen = serve.ok("flow_screen", tick=tick, pixels=True)
+        assert screen["kind"] == "none" and screen["reason"] == "sem capturas da janela"
+        # The data panel: the writes around the tick, each with its instruction's place.
+        writes = serve.ok("flow_writes", **{"from": tick - 200, "to": tick + 200, "limit": 100})
+        assert writes["writes"] and all(w["src"].startswith("main.asm:") for w in writes["writes"])
+        names = {s["name"] for s in serve.ok("flow_symbols")["symbols"]}
+        assert {"counter", "total", "main", "main.frame"} <= names
+        serve.ok("flow_x64_stop")
+    finally:
+        serve.close()
+
+
+def test_suggested_frame_marker(gui):
+    root, _ = gui
+    serve = Serve()
+    try:
+        serve.ok("open", folder=str(root))
+        suggestion = serve.ok("flow_x64_suggest")
+        source = root / "src" / "frames.asm"
+        assert Path(suggestion["file"]) == source
+        assert suggestion["line"] == line_of(source, ".frame:")
+        assert suggestion["label"] == "run_frames.frame" and suggestion["shows"] is None
+    finally:
+        serve.close()

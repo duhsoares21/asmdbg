@@ -43,6 +43,7 @@ typedef struct {
 } PeFile;
 
 constexpr uint32_t SCN_MEM_WRITE = 0x80000000u;
+constexpr uint32_t SCN_MEM_EXECUTE = 0x20000000u;
 
 static bool pe_read(Arena *arena, Str bytes, PeFile *pe, Error *error) {
     const uint8_t *data = (const uint8_t *)bytes.data;
@@ -106,8 +107,9 @@ static int compare_symbols(const void *a, const void *b) {
     return x->rva < y->rva ? -1 : x->rva > y->rva ? 1 : 0;
 }
 
-/* The named data of the writable sections, from the COFF symbol table ld keeps. */
-static void read_symbols(Arena *arena, const PeFile *pe, Vec *symbols) {
+/* The named data of the writable sections (`want` = SCN_MEM_WRITE) or the labels of the code
+   (SCN_MEM_EXECUTE), from the COFF symbol table ld keeps. */
+static void read_symbols(Arena *arena, const PeFile *pe, uint32_t want, Vec *symbols) {
     vec_init(symbols, arena, sizeof(TfxSymbol));
     const uint8_t *data = (const uint8_t *)pe->bytes.data;
     uint64_t start = pe->symbol_table;
@@ -127,7 +129,8 @@ static void read_symbols(Arena *arena, const PeFile *pe, Vec *symbols) {
             continue;
         }
         const PeSection *section = &pe->sections[section_number - 1];
-        if ((section->characteristics & SCN_MEM_WRITE) == 0) {
+        if ((section->characteristics & want) == 0
+            || (want == SCN_MEM_EXECUTE && (section->characteristics & SCN_MEM_WRITE) != 0)) {
             continue;
         }
         Str name;
@@ -260,7 +263,24 @@ bool tfx_map_load(Arena *arena, Str program, TfxMap *map, Error *error) {
     if (!read_map(arena, pe_section_bytes(&pe, section), map, error)) {
         return false;
     }
-    read_symbols(arena, &pe, &map->symbols);
+    read_symbols(arena, &pe, SCN_MEM_WRITE, &map->symbols);
+    /* The labels of the project's code only (the CRT's are many and never run in a tick). */
+    Vec code;
+    read_symbols(arena, &pe, SCN_MEM_EXECUTE, &code);
+    vec_init(&map->code_symbols, arena, sizeof(TfxSymbol));
+    uint32_t low = UINT32_MAX;
+    uint32_t high = 0;
+    for (size_t i = 0; i < map->instructions.count; i++) {
+        uint32_t rva = ((const TfxInstruction *)vec_at(&map->instructions, i))->rva;
+        low = rva < low ? rva : low;
+        high = rva > high ? rva : high;
+    }
+    for (size_t i = 0; i < code.count; i++) {
+        const TfxSymbol *symbol = vec_at(&code, i);
+        if (symbol->rva <= high && symbol->rva + symbol->size > low) {
+            *(TfxSymbol *)vec_push(&map->code_symbols) = *symbol;
+        }
+    }
     return true;
 }
 
@@ -553,6 +573,19 @@ void tfx_build_info(const TfxMap *map, uint64_t image_base, TfInfo *info) {
         tf_info_add_line(info, image_base + instruction->rva, instruction->size,
                          *(uint32_t *)vec_at(&indexes, instruction->file), instruction->line,
                          text);
+    }
+    for (size_t i = 0; i < map->instructions.count; i++) {
+        const TfxInstruction *instruction = vec_at(&map->instructions, i);
+        if ((instruction->flags & TFX_INSTRUCTION_JUMP) != 0) {
+            tf_info_add_jump(info, image_base + instruction->rva);
+        }
+        if ((instruction->flags & TFX_INSTRUCTION_FRAME) != 0) {
+            info->frame_address = image_base + instruction->rva;
+        }
+    }
+    for (size_t i = 0; i < map->code_symbols.count; i++) {
+        const TfxSymbol *symbol = vec_at(&map->code_symbols, i);
+        tf_info_add_symbol(info, symbol->name, image_base + symbol->rva, symbol->size);
     }
     for (size_t i = 0; i < map->symbols.count; i++) {
         const TfxSymbol *symbol = vec_at(&map->symbols, i);

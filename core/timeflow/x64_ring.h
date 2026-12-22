@@ -54,6 +54,7 @@ typedef struct {
     Vec instructions;           /* TfxInstruction, unit by unit, in each unit's order */
     Vec blocks;                 /* TfxBlock, by RVA */
     Vec symbols;                /* TfxSymbol of the writable sections, by RVA */
+    Vec code_symbols;           /* TfxSymbol: labels of the project's code, by RVA */
     size_t unseen;              /* instructions whose writes the journal does not see */
 } TfxMap;
 

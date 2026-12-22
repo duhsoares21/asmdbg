@@ -1,0 +1,142 @@
+using System.Text.Json.Nodes;
+using AsmdbgUI;
+using TimeFlow;
+
+namespace AsmdbgUI.Tests;
+
+/// <summary>FX3b: o TimeFlow com gravacoes x86-64 — a janela capturada por frame (com a defasagem), o painel de
+/// dados de um programa de console, a gravacao ao vivo (marcar, pausar e revisar, continuar, parar, salvar) e as
+/// opcoes do Gravar no asmdbg. As gravacoes vem de tests/test_timeflow_ui.py: ASMDBG_TFLOW64_TEST (janela),
+/// ASMDBG_TFLOW64_CONSOLE (console), ASMDBG_TFLOW64_EXPECT (o que o nucleo respondeu) e ASMDBG_TFLOW64_PROGRAM
+/// (o exemplo com janela compilado para o TimeFlow, para gravar ao vivo).</summary>
+internal static partial class Program
+{
+    private static JsonObject? X64Expect()
+    {
+        string? expect = Environment.GetEnvironmentVariable("ASMDBG_TFLOW64_EXPECT");
+        return expect != null && File.Exists(expect) ? (JsonObject)JsonNode.Parse(File.ReadAllText(expect))! : null;
+    }
+
+    private static TimeFlowForm ShowForm(TimeFlowForm form)
+    {
+        form.StartPosition = FormStartPosition.Manual;
+        form.Location = new Point(-3000, 0);
+        form.Show();
+        Application.DoEvents();
+        return form;
+    }
+
+    private static void TestTimeFlowX64Options()
+    {
+        Eq("≈ 1,90 MB/s → o anel de 256 MB guarda os últimos ~2,2 min (medido num jogo SDL a 144 fps; varia com o programa)",
+            TimeFlowOptionsDialog.Estimate(256, 30), "estimativa 256 MB a 30/s");
+        Eq("≈ 2,98 MB/s → o anel de 1 GB guarda os últimos ~5,7 min (medido num jogo SDL a 144 fps; varia com o programa)",
+            TimeFlowOptionsDialog.Estimate(1024, 60), "estimativa 1 GB a 60/s");
+        Eq("≈ 0,82 MB/s → o anel de 128 MB guarda os últimos ~2,6 min (medido num jogo SDL a 144 fps; varia com o programa)",
+            TimeFlowOptionsDialog.Estimate(128, 0), "estimativa sem tela");
+        var suggested = (@"C:\p\src\frames.asm", 23, "run_frames.frame", (string?)null);
+        using var dlg = new TimeFlowOptionsDialog(new TimeFlowRecordOptions(), suggested, (@"C:\p\src\outro.asm", 7));
+        Eq("frames.asm:23 .frame  (sugerido)", dlg.FrameText, "marcador sugerido por padrao");
+        dlg.ChooseRing(512);
+        dlg.ChooseScreen(60);
+        if (!dlg.EstimateText.StartsWith("≈ 2,98 MB/s → o anel de 512 MB", StringComparison.Ordinal)) throw new Exception(dlg.EstimateText);
+        dlg.ChooseNone();
+        Eq("nenhum (só tempo)", dlg.FrameText, "nenhum");
+        if (!dlg.EstimateText.StartsWith("≈ 0,82 MB/s", StringComparison.Ordinal)) throw new Exception("sem marcador = sem tela: " + dlg.EstimateText);
+        dlg.ChooseCursor();
+        Eq("outro.asm:7", dlg.FrameText, "linha do cursor");
+        var o = dlg.Options;
+        Eq(@"C:\p\src\outro.asm 7 60 512", $"{o.FrameFile} {o.FrameLine} {o.Screen} {o.RingMb}", "opcoes escolhidas");
+        string root = Path.Combine(Path.GetTempPath(), $"asmdbg-tfopt-{Environment.ProcessId}");
+        Theme.SetTimeFlowOptions(root, o);
+        Eq("7 60", $"{Theme.TimeFlowOptions(root + Path.DirectorySeparatorChar)?.FrameLine} {Theme.TimeFlowOptions(root.ToUpperInvariant())?.Screen}", "lembradas por projeto");
+        var live = LiveStart.Parse(["--live", @"C:\p\x.exe", "--ring", "512", "--screen", "60", "--", "a b", "c"]);
+        Eq(@"C:\p\x.exe 512 60 a b|c", $"{live?.Program} {live?.RingMb} {live?.Screen} {string.Join("|", live?.Args ?? [])}", "argumentos --live");
+        if (LiveStart.Parse([@"C:\x.tflow"]) != null) throw new Exception("arquivo nao e --live");
+    }
+
+    private static long DecodeFrame(Color c) => c.B == 128 ? c.R + 256 * c.G : -1;
+
+    private static void TestTimeFlowX64Recording()
+    {
+        string? gui = Environment.GetEnvironmentVariable("ASMDBG_TFLOW64_TEST");
+        string? console = Environment.GetEnvironmentVariable("ASMDBG_TFLOW64_CONSOLE");
+        var expect = X64Expect();
+        if (gui == null || console == null || expect == null) { Console.WriteLine("  (sem gravacao x86-64: ASMDBG_TFLOW64_TEST)"); return; }
+        var form = ShowForm(new TimeFlowForm(null));
+        try
+        {
+            Pump(form.OpenFile(gui));
+            var rec = form.Recording!;
+            if (!rec.IsX64 || rec.Captures != expect["captures"]!.GetValue<long>()) throw new Exception($"gravacao: {rec.Machine} {rec.Captures}");
+            if (!form.CaptureScreen.Visible || form.DataPanel.Visible || form.ScreenView.Visible) throw new Exception("tela: deveria mostrar a captura");
+            if (rec.FrameAddr != rec.RecordedFrame) throw new Exception("marcador: o gravado");
+            foreach (var probe in expect["probes"]!.AsArray())
+            {
+                long tick = probe!["tick"]!.GetValue<long>(), frame = probe["frame"]!.GetValue<long>(), shown = probe["capture_frame"]!.GetValue<long>();
+                Pump(form.MoveTo(tick));
+                if (!form.PositionText.StartsWith($"FRAME {frame.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("pt-BR"))} ", StringComparison.Ordinal))
+                    throw new Exception($"posicao no tick {tick}: {form.PositionText}");
+                long lag = probe["lag"]!.GetValue<long>();
+                Eq(lag > 0 ? $"(−{lag})" : "", form.CaptureScreen.Badge, $"defasagem no frame {frame}");
+                long painted = DecodeFrame(form.CaptureScreen.CenterColor);
+                if (painted != probe["painted"]!.GetValue<long>()) throw new Exception($"frame {frame}: a captura {shown} mostra {painted}");
+            }
+            if (form.StateView.Rows.All(r => r.Variable.Name != "frame")) throw new Exception("Estado sem a variavel frame (escrita pelo projeto)");
+            Pump(form.OpenFile(console));
+            if (!form.DataPanel.Visible || form.CaptureScreen.Visible) throw new Exception("console: deveria mostrar o painel de dados");
+            Pump(form.MoveTo(expect["console_tick"]!.GetValue<long>()));
+            var names = form.DataPanel.Rows.Select(r => r.Name).ToList();
+            if (names.Count < 4 || !names.Any(n => n == "counter") || !form.DataPanel.Rows.Any(r => r.After) || !form.DataPanel.Rows.Any(r => !r.After))
+                throw new Exception("painel de dados: " + string.Join(", ", names));
+        }
+        finally { form.Close(); }
+    }
+
+    private static void PumpUntil(Func<bool> done, string what, int seconds = 30, Func<string>? detail = null)
+    {
+        var end = DateTime.UtcNow.AddSeconds(seconds);
+        while (!done())
+        {
+            Application.DoEvents();
+            Thread.Sleep(5);
+            if (DateTime.UtcNow > end) throw new Exception("tempo esgotado: " + what + (detail != null ? " " + detail() : ""));
+        }
+    }
+
+    private static void TestTimeFlowX64Live()
+    {
+        string? program = Environment.GetEnvironmentVariable("ASMDBG_TFLOW64_PROGRAM");
+        if (program == null || !File.Exists(program)) { Console.WriteLine("  (sem programa: ASMDBG_TFLOW64_PROGRAM)"); return; }
+        // as continuacoes dos awaits voltam a esta thread (como no TimeFlow.exe, que roda Application.Run): o relogio
+        // ao vivo religado depois de um await precisa ser desta thread para tocar
+        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+        var form = ShowForm(new TimeFlowForm(null, new LiveStart(program, ["60", "0"], 64, 30)));
+        try
+        {
+            PumpUntil(() => form.IsLive && form.LiveView.Screen.ImageSize.Width > 0, "primeira captura ao vivo");
+            if (!form.LiveView.StatusText.Contains("frames (passagens pelo marcador)")) throw new Exception("estado ao vivo: " + form.LiveView.StatusText);
+            Pump(form.MarkLive());
+            Eq("1", form.LiveView.Marks.Count.ToString(), "marca ao vivo");
+            Pump(form.ToggleLivePause());
+            if (form.IsLive || form.Recording is not { IsX64: true, IsLive: true } rec) throw new Exception("pausar e revisar");
+            if (rec.Marks.Count != 1) throw new Exception("a marca ao vivo virou tick: " + rec.Marks.Count);
+            long first = rec.NowTick;
+            Pump(form.ToggleLivePause());
+            if (!form.IsLive) throw new Exception("continuar gravando");
+            double before = form.LiveStatus?["seconds"]?.GetValue<double>() ?? 0;
+            PumpUntil(() => (form.LiveStatus?["seconds"]?.GetValue<double>() ?? 0) > before + 0.5,
+                "continuou", 20, () => $"(polling={form.LivePolling}, timer={form.LiveTimerOn}, visible={form.IsLive}, status={form.Status}, s={form.LiveStatus?["seconds"]})");
+            Pump(form.StopLive());
+            if (form.IsLive || !form.LiveEnded || form.Recording == null || form.Recording.NowTick <= first) throw new Exception("parar: revisao do que foi gravado");
+            string saved = Path.Combine(Path.GetTempPath(), $"asmdbg-tflive-{Environment.ProcessId}.tflow");
+            try
+            {
+                Pump(form.Recording.Save(saved));
+                if (new FileInfo(saved).Length < 1000) throw new Exception("arquivo salvo vazio");
+            }
+            finally { File.Delete(saved); }
+        }
+        finally { form.Close(); }
+    }
+}

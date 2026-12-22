@@ -5,6 +5,7 @@
  */
 #include "server/timeflow.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "analysis/facts.h"
@@ -145,7 +146,14 @@ bool timeflow_save(Server *server, Arena *arena, const Value *args, Value **resu
         return false;
     }
     Str full = file_full_path(arena, path);
-    if (!tf_file_save(full, view.info, view.recording, error)) {
+    if (view.screens_lock != nullptr) {
+        mutex_lock(view.screens_lock);
+    }
+    bool is_saved = tf_file_save_with(full, view.info, view.recording, view.screens, error);
+    if (view.screens_lock != nullptr) {
+        mutex_unlock(view.screens_lock);
+    }
+    if (!is_saved) {
         return false;
     }
     FileStamp stamp = { 0 };
@@ -165,15 +173,17 @@ bool timeflow_open(Server *server, Arena *arena, const Value *args, Value **resu
     Str full = file_full_path(arena, path);
     timeflow_close_file(server);
     arena_init(&server->flow_file_arena, 256 * 1024);
-    if (!tf_file_load(full, &server->flow_file_arena, &server->flow_file_info,
-                      &server->flow_file_recording, error)) {
+    if (!tf_file_load_with(full, &server->flow_file_arena, &server->flow_file_info,
+                           &server->flow_file_recording, &server->flow_file_screens, error)) {
         arena_free(&server->flow_file_arena);
         return false;
     }
-    if (!str_equal(server->flow_file_info.machine, STR_LIT("dos"))) {
+    Str machine = server->flow_file_info.machine;
+    if (!str_equal(machine, STR_LIT("dos")) && !str_equal(machine, STR_LIT("x64"))) {
         error_set(error, "%.*s: gravacao de uma maquina que este asmdbg nao conhece (%.*s)",
-                  STR_PRINT(file_name_of(full)), STR_PRINT(server->flow_file_info.machine));
+                  STR_PRINT(file_name_of(full)), STR_PRINT(machine));
         tf_recording_free(&server->flow_file_recording);
+        tf_screens_free(&server->flow_file_screens);
         arena_free(&server->flow_file_arena);
         return false;
     }
@@ -224,6 +234,9 @@ bool timeflow_screen(Server *server, Arena *arena, const Value *args, Value **re
     if (!timeflow_view(server, &view, error)
         || !timeflow_covered_tick(view.recording, args, &tick, error)) {
         return false;
+    }
+    if (!timeflow_is_dos(&view)) {
+        return timeflow_screen_capture(server, arena, &view, tick, args, result, error);
     }
     const TfIndex *index = timeflow_index(server, &view);
     const uint8_t *bda = memory_at(arena, index, tick, 0x400, 0x100);
@@ -319,12 +332,54 @@ bool timeflow_source(Server *server, Arena *arena, const Value *args, Value **re
     return true;
 }
 
+static int compare_symbol_addresses(const void *left, const void *right) {
+    const TfSymbol *a = *(const TfSymbol *const *)left;
+    const TfSymbol *b = *(const TfSymbol *const *)right;
+    return a->address < b->address ? -1 : a->address > b->address;
+}
+
+/* How many kept writes of the program fall in each symbol (in info order). x86-64 has no
+   static facts yet: the window picks the variables the project's code wrote this way. */
+static uint64_t *count_writes(Arena *arena, const TimeflowView *view) {
+    const Vec *symbols = &view->info->symbols;
+    uint64_t *counts = arena_alloc(arena, (symbols->count + 1) * sizeof *counts);
+    const TfSymbol **sorted = arena_alloc(arena, (symbols->count + 1) * sizeof *sorted);
+    for (size_t i = 0; i < symbols->count; i++) {
+        sorted[i] = vec_at(symbols, i);
+    }
+    qsort(sorted, symbols->count, sizeof *sorted, compare_symbol_addresses);
+    TfRecord record;
+    for (bool has = tf_recording_first(view->recording, &record); has;
+         has = tf_recording_next(view->recording, &record)) {
+        if (record.kind != TF_RECORD_WRITE) {
+            continue;
+        }
+        TfWrite write;
+        tf_recording_write(view->recording, &record, &write);
+        size_t low = 0;
+        size_t high = symbols->count;
+        while (low < high) {    /* the last symbol at or before the address */
+            size_t middle = (low + high) / 2;
+            if (sorted[middle]->address <= write.address) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        if (low > 0 && write.address < sorted[low - 1]->address + sorted[low - 1]->size) {
+            counts[sorted[low - 1] - (const TfSymbol *)symbols->items] += 1;
+        }
+    }
+    return counts;
+}
+
 bool timeflow_symbols(Server *server, Arena *arena, [[maybe_unused]] const Value *args,
                       Value **result, Error *error) {
     TimeflowView view;
     if (!timeflow_view(server, &view, error)) {
         return false;
     }
+    uint64_t *writes = timeflow_is_dos(&view) ? nullptr : count_writes(arena, &view);
     Value *list = value_new_array(arena);
     for (size_t i = 0; i < view.info->symbols.count; i++) {
         const TfSymbol *symbol = vec_at(&view.info->symbols, i);
@@ -332,6 +387,9 @@ bool timeflow_symbols(Server *server, Arena *arena, [[maybe_unused]] const Value
         protocol_set_string(item, arena, "name", symbol->name);
         protocol_set_unsigned(item, arena, "addr", symbol->address);
         protocol_set_unsigned(item, arena, "size", symbol->size);
+        if (writes != nullptr) {
+            protocol_set_unsigned(item, arena, "writes", writes[i]);
+        }
         value_array_push(list, item);
     }
     *result = value_new_object(arena);

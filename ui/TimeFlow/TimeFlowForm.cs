@@ -7,7 +7,7 @@ namespace TimeFlow;
 /// <summary>Janela do TimeFlow com uma gravacao (layout da v3, modo "Gravacao"): tela refeita da gravacao,
 /// fluxo em raias, codigo com passagens, estado + ultima escrita e linha do tempo. Anda por bloco, por frame
 /// (passagens pelo marcador) e reproduz. Tudo vem do nucleo (flow_*), sem o projeto.</summary>
-public sealed class TimeFlowForm : Form
+public sealed partial class TimeFlowForm : Form
 {
     public const int Around = 40;
     public const int MaxVariables = 40;
@@ -51,6 +51,8 @@ public sealed class TimeFlowForm : Form
     private readonly FlowPane _paneState = new("Estado") { Crumb = "qualquer endereço", Chip = "+ fixar" };
     private readonly FlowPane _paneTime = new("Linha do tempo") { Crumb = "DOS · histórico do emulador · cada instrução · memória e tela" };
     private readonly DosScreenView _screen = new() { Dock = DockStyle.Fill };
+    private readonly CaptureView _capture = new() { Dock = DockStyle.Fill, Visible = false };
+    private readonly DataView _data = new() { Dock = DockStyle.Fill, Visible = false };
     private readonly Label _screenCaption = new()
     {
         Dock = DockStyle.Bottom, Height = Theme.S(40), ForeColor = Theme.Dim, BackColor = Theme.Panel, Font = Theme.UiTiny,
@@ -68,6 +70,8 @@ public sealed class TimeFlowForm : Form
     public long CursorTick => _cursor;
     public bool Playing => _playTimer.Enabled;
     public DosScreenView ScreenView => _screen;
+    public CaptureView CaptureScreen => _capture;
+    public DataView DataPanel => _data;
     public StateView StateView => _state;
     public FlowLanes LanesView => _lanes;
     public PassCode CodeView => _code;
@@ -83,9 +87,10 @@ public sealed class TimeFlowForm : Form
     public TopStrip TopView => _top;
     public string Status => _paneTime.Crumb;
 
-    public TimeFlowForm(string? file)
+    public TimeFlowForm(string? file, LiveStart? live = null)
     {
         _startFile = file;
+        _liveStart = live;
         Text = "TimeFlow";
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
@@ -100,9 +105,13 @@ public sealed class TimeFlowForm : Form
             if (s != null) Icon = new Icon(s);
         }
         catch (ArgumentException) { }
-        _top = new TopStrip([_open, _save, _compareBtn, _markBtn], [_prevB, _prevF, _play, _nextF, _nextB]);
+        _top = new TopStrip([_livePause, _liveStop, _open, _save, _compareBtn, _markBtn], [_prevB, _prevF, _play, _nextF, _nextB]);
+        ShowButton(_livePause, false);
+        ShowButton(_liveStop, false);
         // ordem de encaixe: legenda embaixo, B a direita, o vao entre as duas telas, A no resto
         _paneScreen.Controls.Add(_screen);
+        _paneScreen.Controls.Add(_capture);
+        _paneScreen.Controls.Add(_data);
         _paneScreen.Controls.Add(_screenGap);
         _paneScreen.Controls.Add(_screenB);
         _paneScreen.Controls.Add(_screenCaption);
@@ -112,7 +121,12 @@ public sealed class TimeFlowForm : Form
         _paneCode.Controls.Add(_code);
         _paneState.Controls.Add(_state);
         _paneTime.Controls.Add(_time);
-        Controls.AddRange([_top, _paneScreen, _paneFlow, _paneCode, _paneState, _paneTime]);
+        Controls.AddRange([_top, _live, _paneScreen, _paneFlow, _paneCode, _paneState, _paneTime]);
+        _live.Visible = false;
+        _data.WriteClicked += t => _ = Guard(() => MoveTo(t));
+        _livePause.Click += async (_, _) => await Guard(ToggleLivePause);
+        _liveStop.Click += async (_, _) => await Guard(StopLive);
+        _liveTimer.Tick += async (_, _) => await Guard(PollLive);
 
         _open.Click += async (_, _) => await Guard(OpenDialog);
         _save.Click += async (_, _) => await Guard(SaveDialog);
@@ -164,12 +178,15 @@ public sealed class TimeFlowForm : Form
             }
             catch (BackendException) { }
             if (_startFile != null) await OpenFile(_startFile);
+            else if (_liveStart != null) await StartLive(_liveStart);
         });
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _playTimer.Stop();
+        _liveTimer.Stop();
+        UnregisterMarkHotkey();
         _backend?.Dispose();
         base.OnFormClosed(e);
     }
@@ -180,6 +197,7 @@ public sealed class TimeFlowForm : Form
         if (_top == null) return;
         int gap = Theme.S(8), w = ClientSize.Width, h = ClientSize.Height;
         _top.SetBounds(gap, gap / 2, w - 2 * gap, Theme.S(54));
+        _live.SetBounds(0, _top.Bottom, w, Math.Max(Theme.S(200), h - _top.Bottom));
         int timeH = Theme.S(170);
         int midTop = _top.Bottom + gap / 2, midBottom = h - gap - timeH - gap;
         _paneTime.SetBounds(gap, h - gap - timeH, w - 2 * gap, timeH);
@@ -202,9 +220,12 @@ public sealed class TimeFlowForm : Form
 
     private void UpdateEnabled()
     {
-        bool has = _rec != null;
+        bool has = _rec != null && !_live.Visible;
         foreach (var b in new[] { _save, _prevB, _nextB, _play, _compareBtn, _markBtn }) b.Enabled = has;
         _prevF.Enabled = _nextF.Enabled = has && _rec!.Frames.Count > 0;
+        _compareBtn.Enabled = has && !_rec!.IsX64;     // A x B de x86-64: fase FX3c
+        _markBtn.Enabled = has || _live.Visible;
+        _open.Enabled = !_live.Visible;
     }
 
     // ───────────── arquivo ─────────────
@@ -237,15 +258,28 @@ public sealed class TimeFlowForm : Form
         _lastPair = null;
         _alignAddr = null;
         _rec = await FlowRecording.Open(_backend, path);
+        await ShowRecording();
+    }
+
+    /// <summary>Mostra a gravacao carregada em _rec (de arquivo ou do programa ao vivo) a partir do inicio.</summary>
+    private async Task ShowRecording()
+    {
+        if (_rec == null) return;
+        _screen.Visible = !_rec.IsX64;
+        _capture.Visible = _data.Visible = false;
         _pinned.Clear();
         _time.SetMarks(_rec.Marks.ToList());
-        Text = $"TimeFlow · {Path.GetFileName(_rec.Program)} · {Path.GetFileName(_rec.FilePathOpened)}";
+        string where = _rec.IsLive ? "não salva" : Path.GetFileName(_rec.FilePathOpened);
+        Text = $"TimeFlow · {Path.GetFileName(_rec.Program)} · {where}";
         _top.HasRecording = true;
         _top.PillText = "GRAVAÇÃO";
-        _top.PillSub = _rec.Machine == "dos" ? "histórico do emulador" : _rec.Machine;
+        _top.PillSub = MachineText(_rec);
         _top.CardTitle = "A · " + Path.GetFileName(_rec.Program);
         long n = _rec.NowTick - _rec.BaseTick;
-        _top.CardSub = $"{n.ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))} instruções · {Path.GetFileName(_rec.FilePathOpened)}";
+        _top.CardSub = $"{n.ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))} instruções · {where}";
+        _paneTime.Crumb = _rec.IsX64
+            ? "x86-64 · blocos e diário de escritas do código do projeto" + (_rec.Captures > 0 ? " · janela capturada por frame" : " · console: painel de dados")
+            : "DOS · histórico do emulador · cada instrução · memória e tela";
         _top.Changed();
         _time.SetRange(_rec.BaseTick, _rec.NowTick, _rec.Frames);
         UpdateFrameChip();
@@ -395,6 +429,11 @@ public sealed class TimeFlowForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (_liveStart != null && (keyData == Keys.F6 || keyData == Keys.M && _live.Visible))
+        {
+            _ = Guard(keyData == Keys.F6 ? ToggleLivePause : MarkLive);
+            return true;
+        }
         Func<Task>? act = keyData switch
         {
             Keys.Left => () => Step(-1, false),
@@ -555,7 +594,7 @@ public sealed class TimeFlowForm : Form
         _top.CardBTitle = null;
         Compact(false);
         _top.PillText = "GRAVAÇÃO";
-        _top.PillSub = _rec?.Machine == "dos" ? "histórico do emulador" : _rec?.Machine ?? "";
+        _top.PillSub = _rec != null ? MachineText(_rec) : "";
         if (_rec != null)
         {
             _top.CardTitle = "A · " + Path.GetFileName(_rec.Program);
@@ -676,8 +715,12 @@ public sealed class TimeFlowForm : Form
             _cmpAt = await _rec.CompareAt(_side, tick, Around);
             _other = _cmpAt.OtherTick;
         }
-        if (await _rec.Screen(TickA) is JsonObject scr) ApplyScreen(_screen, scr);
-        if (_cmp != null && await _rec.Screen(TickB) is JsonObject scrB) ApplyScreen(_screenB, scrB);
+        if (_rec.IsX64) await ShowX64Screen(tick);
+        else
+        {
+            if (await _rec.Screen(TickA) is JsonObject scr) ApplyScreen(_screen, scr);
+            if (_cmp != null && await _rec.Screen(TickB) is JsonObject scrB) ApplyScreen(_screenB, scrB);
+        }
         foreach (var row in _state.Rows)
         {
             row.HexA = await _rec.Value(row.Variable, TickA);
@@ -693,7 +736,7 @@ public sealed class TimeFlowForm : Form
         await ShowCode(at);
         _time.SetCursor(tick);
         if (_cmp != null) _time.SetCompare(_cmp.A, _cmp.B, _other, _cmp.Divergences.Select(d => d.A.Tick).ToList());
-        int frame = _rec.FrameNumber(tick);
+        long frame = _rec.DisplayFrame(tick);
         string fn = _rec.FrameAddr == null ? "SEM FRAME" : $"FRAME {frame}";
         _paneFlow.Crumb = string.Join(" › ", new[] { _rec.FrameAddr == null ? "" : $"frame {frame}", at.Function, at.Label != at.Function ? AtInfo.ShortLabel(at.Function, at.Label) : "" }.Where(s => s.Length > 0));
         _paneFlow.Chip = at.End ? "fim da gravação" : at.Src;
@@ -707,10 +750,11 @@ public sealed class TimeFlowForm : Form
                             $"B {FlowRecording.Count(TickB - _cmp.B.From)}/{FlowRecording.Count(_cmp.B.To - _cmp.B.From)}";
         }
         _top.Changed();
-        _screenCaption.Text = _cmp != null
-            ? $"A (esquerda) e B (direita) no mesmo ponto do fluxo · antes de {at.Src} em {char.ToUpperInvariant(_side)} · telas refeitas da gravação"
-            : (at.End ? "fim da gravação · " : $"antes de {at.Src} · ") +
-              "tela do emulador refeita da gravação (memória de vídeo, modo e paleta gravados)";
+        if (!_rec.IsX64)
+            _screenCaption.Text = _cmp != null
+                ? $"A (esquerda) e B (direita) no mesmo ponto do fluxo · antes de {at.Src} em {char.ToUpperInvariant(_side)} · telas refeitas da gravação"
+                : (at.End ? "fim da gravação · " : $"antes de {at.Src} · ") +
+                  "tela do emulador refeita da gravação (memória de vídeo, modo e paleta gravados)";
     }
 
     private void ApplyScreen(DosScreenView view, JsonObject res) => ApplyScreenTo(view, res);

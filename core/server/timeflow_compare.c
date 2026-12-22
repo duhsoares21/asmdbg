@@ -500,7 +500,10 @@ bool timeflow_compare_at(Server *server, Arena *arena, const Value *args, Value 
 /* ------------------------------------------------------------------ marks */
 
 static TfInfo *marked_info(Server *server) {
-    return server->has_flow_file ? &server->flow_file_info : &server->flow_info;
+    if (server->has_flow_file) {
+        return &server->flow_file_info;
+    }
+    return server->has_flow_x64_recording ? &server->flow_x64_info : &server->flow_info;
 }
 
 static Value *marks_value(Arena *arena, const TfInfo *info) {

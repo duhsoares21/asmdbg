@@ -112,6 +112,7 @@ public sealed partial class MainForm : Form
         _btnRebuild = B("⟳", "Compilar", "Limpar e compilar: limpa os artefatos do CMake e recompila o projeto", RebuildProject, "", 1);
         _btnRun = B("▶", "Executar", "Executar (compila antes o que mudou) / continuar (F5)", () => _stopped ? Exec("cont") : RunWithBuild(), "F5", 6, prime: true);
         _btnRecord = B("◉", "Gravar", RecordTip, RecordFlow, "F6", 5);
+        var recordOpts = B("▾", "", RecordOptionsTip, RecordOptions, "", 4);
         var timeFlowBtn = B("⧗", "TimeFlow", "Abre o TimeFlow com a última gravação desta sessão (ou vazio, para abrir um arquivo .tflow)", OpenTimeFlow, "", 2);
         var runNoDbg = B("▷", "Sem depurar", "Executar sem o depurador, no console do programa (Ctrl+F5); compila antes o que mudou", RunNoDebug, "^F5", 1);
         var runCfg = B("⚙", "Execução", "Argumentos e pasta de trabalho do programa", RunSettings, "", 0);
@@ -134,7 +135,7 @@ public sealed partial class MainForm : Form
         var docsBtn = B("?", "Docs", "Documentação offline (NASM, C, SDL3 e Win32); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
         _top.SetGroups([
             [home, newProj, open, openExe, check, save, _btnRebuild],
-            [_btnRun, runNoDbg, _btnRecord, _btnRestart, _btnPause, _btnStop, runCfg, _btnBuildType],
+            [_btnRun, runNoDbg, _btnRecord, recordOpts, _btnRestart, _btnPause, _btnStop, runCfg, _btnBuildType],
             [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI, _btnBack, _btnBackCont],
             [alignBtn, attach, regMap, timeFlowBtn, dosBtn, toolsBtn, docsBtn],
         ]);
@@ -1042,6 +1043,7 @@ public sealed partial class MainForm : Form
             _editors[path] = ed;
             RememberFileState(path);
             ApplyFindings(path, view);
+            ApplyFrameMarkers();
         }
         else if (FileChangedExternally(path))
         {

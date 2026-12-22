@@ -30,6 +30,7 @@ void tf_info_init(TfInfo *info, Arena *arena) {
     vec_init(&info->symbols, arena, sizeof(TfSymbol));
     vec_init(&info->facts, arena, sizeof(TfFact));
     vec_init(&info->marks, arena, sizeof(TfMark));
+    vec_init(&info->jumps, arena, sizeof(uint64_t));
     map_init(&info->symbol_index, arena);
 }
 
@@ -98,6 +99,25 @@ bool tf_info_remove_mark(TfInfo *info, uint64_t tick) {
     return false;
 }
 
+void tf_info_add_jump(TfInfo *info, uint64_t address) {
+    *(uint64_t *)vec_push(&info->jumps) = address;
+}
+
+bool tf_info_is_jump(const TfInfo *info, uint64_t address) {
+    const uint64_t *jumps = info->jumps.items;
+    size_t low = 0;
+    size_t high = info->jumps.count;
+    while (low < high) {
+        size_t middle = (low + high) / 2;
+        if (jumps[middle] < address) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    return low < info->jumps.count && jumps[low] == address;
+}
+
 /* Insertion sort by the leading uint64_t address: stable, and nearly linear on the
    mostly sorted lists the callers give. */
 static void sort_by_address(Vec *items) {
@@ -129,6 +149,7 @@ static_assert(offsetof(TfLine, address) == 0 && offsetof(TfFact, address) == 0);
 void tf_info_finish(TfInfo *info) {
     sort_by_address(&info->lines);
     sort_by_address(&info->facts);
+    sort_by_address(&info->jumps);
 }
 
 const TfLine *tf_info_line_at(const TfInfo *info, uint64_t address) {
@@ -281,6 +302,50 @@ static void put_info(Writer *writer, Arena *arena, const TfInfo *info) {
         pack_str(&out, mark->label);
     }
     put_chunk(writer, "MARK", &out);
+
+    if (info->frame_address == 0 && info->jumps.count == 0) {
+        return;                 /* DOS: the files stay as phase FX2 wrote them */
+    }
+    str_builder_init(&out, arena);
+    pack(&out, info->frame_address, 8);
+    pack(&out, info->first_frame, 8);
+    put_chunk(writer, "FRAM", &out);
+    str_builder_init(&out, arena);
+    pack(&out, info->jumps.count, 4);
+    for (size_t i = 0; i < info->jumps.count; i++) {
+        pack(&out, *(uint64_t *)vec_at(&info->jumps, i), 8);
+    }
+    put_chunk(writer, "JUMP", &out);
+}
+
+constexpr size_t CAPTURE_HEADER = 8 + 4 + 4 + 4 + 4;
+
+static void put_screens(Writer *writer, const TfScreens *screens) {
+    size_t count = tf_screens_count(screens);
+    uint64_t size = 4;
+    for (size_t i = 0; i < count; i++) {
+        size += CAPTURE_HEADER + tf_screens_at(screens, i)->data.length;
+    }
+    put_chunk_header(writer, "SCRN", size);
+    uint8_t head[CAPTURE_HEADER];
+    for (int b = 0; b < 4; b++) {
+        head[b] = (uint8_t)(count >> (8 * b));
+    }
+    put(writer, head, 4);
+    for (size_t i = 0; i < count; i++) {
+        const TfCapture *capture = tf_screens_at(screens, i);
+        uint64_t fields[] = { capture->frame, capture->milliseconds, capture->width,
+                              capture->height, capture->data.length };
+        int sizes[] = { 8, 4, 4, 4, 4 };
+        size_t at = 0;
+        for (size_t f = 0; f < 5; f++) {
+            for (int b = 0; b < sizes[f]; b++) {
+                head[at++] = (uint8_t)(fields[f] >> (8 * b));
+            }
+        }
+        put(writer, head, sizeof head);
+        put(writer, capture->data.data, capture->data.length);
+    }
 }
 
 static void put_recording(Writer *writer, Arena *arena, const TfRecording *recording) {
@@ -317,6 +382,11 @@ static void put_recording(Writer *writer, Arena *arena, const TfRecording *recor
 }
 
 bool tf_file_save(Str path, const TfInfo *info, const TfRecording *recording, Error *error) {
+    return tf_file_save_with(path, info, recording, nullptr, error);
+}
+
+bool tf_file_save_with(Str path, const TfInfo *info, const TfRecording *recording,
+                       const TfScreens *screens, Error *error) {
     FileProblem problem;
     Writer writer = { .is_ok = true };
     if (!file_open(path, FILE_OPEN_CREATE, &writer.file, &problem)) {
@@ -333,6 +403,9 @@ bool tf_file_save(Str path, const TfInfo *info, const TfRecording *recording, Er
     put(&writer, version, sizeof version);
     put_info(&writer, &arena, info);
     put_recording(&writer, &arena, recording);
+    if (screens != nullptr && tf_screens_count(screens) > 0) {
+        put_screens(&writer, screens);
+    }
     put_chunk_header(&writer, "END ", 0);
     arena_free(&arena);
     file_close(writer.file);
@@ -476,6 +549,61 @@ static void read_marks(Cursor *cursor, TfInfo *info) {
     }
 }
 
+static void read_frame(Cursor *cursor, TfInfo *info) {
+    info->frame_address = take(cursor, 8);
+    info->first_frame = take(cursor, 8);
+}
+
+static void read_jumps(Cursor *cursor, TfInfo *info) {
+    uint64_t count = take_count(cursor, 8);
+    for (uint64_t i = 0; i < count && cursor->is_ok; i++) {
+        tf_info_add_jump(info, take(cursor, 8));
+    }
+}
+
+/* Images larger than this (compressed) mean a damaged file. */
+constexpr uint64_t MAX_CAPTURE = 256u << 20;
+
+/* The SCRN chunk, one capture at a time into `screens`. */
+static bool read_screens(Reader *reader, uint64_t chunk_size, TfScreens *screens) {
+    uint8_t head[CAPTURE_HEADER];
+    if (chunk_size < 4 || !get(reader, head, 4)) {
+        return false;
+    }
+    uint64_t left = chunk_size - 4;
+    uint64_t count = (uint64_t)head[0] | (uint64_t)head[1] << 8 | (uint64_t)head[2] << 16
+                     | (uint64_t)head[3] << 24;
+    Arena scratch;
+    arena_init(&scratch, 64 * 1024);
+    bool is_ok = true;
+    for (uint64_t i = 0; i < count && is_ok; i++) {
+        if (left < CAPTURE_HEADER || !get(reader, head, sizeof head)) {
+            is_ok = false;
+            break;
+        }
+        left -= CAPTURE_HEADER;
+        Cursor cursor = { head, sizeof head, 0, true };
+        uint64_t frame = take(&cursor, 8);
+        uint32_t milliseconds = (uint32_t)take(&cursor, 4);
+        uint32_t width = (uint32_t)take(&cursor, 4);
+        uint32_t height = (uint32_t)take(&cursor, 4);
+        uint64_t size = take(&cursor, 4);
+        if (size > left || size > MAX_CAPTURE) {
+            is_ok = false;
+            break;
+        }
+        char *bytes = arena_alloc(&scratch, (size_t)size + 1);
+        is_ok = get(reader, bytes, (size_t)size)
+                && tf_screens_add(screens, frame, milliseconds, width, height,
+                                  (Str){ bytes, (size_t)size });
+        left -= size;
+        arena_free(&scratch);
+        arena_init(&scratch, 64 * 1024);
+    }
+    arena_free(&scratch);
+    return is_ok && left == 0;
+}
+
 /* The RECD chunk: its fixed part, then the base and the journal straight into the
    recording. */
 static bool read_recording(Reader *reader, uint64_t chunk_size, TfRecording *recording) {
@@ -529,6 +657,11 @@ static bool fail(Error *error, Str path, const char *what) {
 
 bool tf_file_load(Str path, Arena *arena, TfInfo *info, TfRecording *recording,
                   Error *error) {
+    return tf_file_load_with(path, arena, info, recording, nullptr, error);
+}
+
+bool tf_file_load_with(Str path, Arena *arena, TfInfo *info, TfRecording *recording,
+                       TfScreens *screens, Error *error) {
     FileProblem problem;
     Reader reader = { 0 };
     if (!file_open(path, FILE_OPEN_READ, &reader.file, &problem)) {
@@ -542,6 +675,9 @@ bool tf_file_load(Str path, Arena *arena, TfInfo *info, TfRecording *recording,
     reader.size = end;
     memset(recording, 0, sizeof *recording);
     tf_info_init(info, arena);
+    if (screens != nullptr) {
+        tf_screens_init(screens, SIZE_MAX);
+    }
 
     uint8_t head[12];
     bool is_ok = can_seek && get(&reader, head, sizeof head)
@@ -583,9 +719,12 @@ bool tf_file_load(Str path, Arena *arena, TfInfo *info, TfRecording *recording,
                 tf_recording_free(recording);
             }
             is_ok = read_recording(&reader, size, recording);
+        } else if (str_equal(tag, STR_LIT("SCRN")) && screens != nullptr) {
+            is_ok = read_screens(&reader, size, screens);
         } else if (str_equal(tag, STR_LIT("INFO")) || str_equal(tag, STR_LIT("SRCS"))
                    || str_equal(tag, STR_LIT("LINE")) || str_equal(tag, STR_LIT("SYMB"))
-                   || str_equal(tag, STR_LIT("FACT")) || str_equal(tag, STR_LIT("MARK"))) {
+                   || str_equal(tag, STR_LIT("FACT")) || str_equal(tag, STR_LIT("MARK"))
+                   || str_equal(tag, STR_LIT("FRAM")) || str_equal(tag, STR_LIT("JUMP"))) {
             uint8_t *payload = arena_alloc(arena, (size_t)size + 1);
             Cursor cursor = { payload, (size_t)size, 0, get(&reader, payload, (size_t)size) };
             if (str_equal(tag, STR_LIT("INFO"))) {
@@ -599,6 +738,10 @@ bool tf_file_load(Str path, Arena *arena, TfInfo *info, TfRecording *recording,
                 read_symbols(&cursor, info);
             } else if (str_equal(tag, STR_LIT("FACT"))) {
                 read_facts(&cursor, info);
+            } else if (str_equal(tag, STR_LIT("FRAM"))) {
+                read_frame(&cursor, info);
+            } else if (str_equal(tag, STR_LIT("JUMP"))) {
+                read_jumps(&cursor, info);
             } else {
                 read_marks(&cursor, info);
             }
@@ -613,6 +756,9 @@ bool tf_file_load(Str path, Arena *arena, TfInfo *info, TfRecording *recording,
     if (!is_ok || !has_end || !has_info || recording->journal == nullptr) {
         if (recording->journal != nullptr) {
             tf_recording_free(recording);
+        }
+        if (screens != nullptr) {
+            tf_screens_free(screens);
         }
         return fail(error, path, "gravacao incompleta ou corrompida");
     }

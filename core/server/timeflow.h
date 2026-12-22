@@ -51,13 +51,23 @@
  * records by itself; these start it, pause it at the frame marker (where its recording is
  * read and becomes the one the questions above go to), let it go on and end it.
  *
- *     flow_x64_start  {program, args?, ring_mb?}       -> {pid, ring, chunks, chunk_size,
+ *     flow_x64_start  {program, args?, ring_mb?, screen?}
+ *                                                      -> {pid, ring, chunks, chunk_size,
  *                                                          instructions, blocks, unseen,
- *                                                          has_frame}
+ *                                                          has_frame, screen, screen_budget}
  *     flow_x64_status                                  -> {running, paused, exited, frames, ...}
  *     flow_x64_pause  {timeout_ms?}                    -> status + {frames, read}
  *     flow_x64_resume                                  -> {resumed}
  *     flow_x64_stop                                    -> status
+ *     flow_x64_live   {after?, max_width?, max_height?} -> status + {seconds, captures, ...,
+ *                                                          capture?}   (phase FX3b)
+ *     flow_x64_mark   {label?}                         -> {frame, pending}
+ *     flow_x64_suggest                                 -> {file, line, label, reason} | null
+ *
+ * ring_mb is everything the recording may keep: with screen (30 or 60 captures a second,
+ * only with a frame marker) part of it goes to the captures, in the proportion measured
+ * (docs/timeflow/MEDICAO2.md). flow_x64_suggest proposes the frame marker of the open
+ * project from its code (analysis/frame_marker).
  *
  * The questions that move through the recording (flow_at, flow_changes, flow_value,
  * flow_last_write, flow_screen) go through an index of it (timeflow/index.h), built on the
@@ -80,13 +90,26 @@ typedef struct {
     const TfInfo *info;
     bool is_recording;          /* still growing (live only) */
     Str file;                   /* the open file; empty for the live recording */
+    const TfScreens *screens;   /* captures of the program's window (x86-64), or nullptr */
+    Mutex *screens_lock;        /* held to read them while they still grow, or nullptr */
 } TimeflowView;
 
 [[nodiscard]] bool timeflow_view(Server *server, TimeflowView *view, Error *error);
 
-/* timeflow_view for the questions that decode the machine's code (lines run, passes,
-   loops, A x B): only DOS recordings so far; x86-64 ones are refused with a message. */
+/* timeflow_view for the questions that compare A x B (they decode each instruction): only
+   DOS recordings so far; x86-64 ones are refused with a message (phase FX3c). */
 [[nodiscard]] bool timeflow_view_decoded(Server *server, TimeflowView *view, Error *error);
+
+bool timeflow_is_dos(const TimeflowView *view);
+
+/* The machine's code as the questions need it: the address of each instruction of a run
+   (uint64_t, in order), where an address falls in a run (TfIndexInRun, `context` = the
+   view; -1 when it is not there) and whether a run ends in a jump. DOS decodes the recorded
+   memory; x86-64 walks the recorded lines and the JUMP list of the info. */
+void timeflow_run_addresses(const TimeflowView *view, const TfRun *run, Arena *arena,
+                            Vec *addresses);
+int64_t timeflow_index_in_run(void *context, const TfRun *run, uint64_t address);
+bool timeflow_run_ends_in_jump(const TimeflowView *view, const TfRun *run);
 
 /* "file", "line", "src" and "text" of the source line at `address` (null/empty if none). */
 void timeflow_set_place(const TimeflowView *view, Value *object, Arena *arena, uint64_t address);
@@ -169,6 +192,41 @@ bool timeflow_unmark(Server *server, Arena *arena, const Value *args, Value **re
 bool timeflow_marks(Server *server, Arena *arena, const Value *args, Value **result,
                     Error *error);
 
+/* server/timeflow_capture.c: the window of an x86-64 program. */
+
+/* Starts the capture thread (`rate` a second; 0: none) with `budget` bytes of images. */
+void timeflow_capture_start(Server *server, int rate, size_t budget);
+void timeflow_capture_stop(Server *server);
+
+/* The ticks of the passes through the view's frame marker (uint64_t, in order; empty
+   without a marker), kept until the recording changes. */
+const Vec *timeflow_frame_ticks(Server *server, const TimeflowView *view);
+
+/* The frame running at `tick`: the info's first_frame for the first pass, and so on. */
+uint64_t timeflow_frame_at(const TimeflowView *view, const Vec *ticks, uint64_t tick);
+
+/* "frame_addr" (null without a marker), "first_frame" and "captures". */
+void timeflow_set_frame_info(Value *object, Arena *arena, const TimeflowView *view);
+
+/* A capture as the protocol shows it: capture_frame, ms, width, height, shown_width and
+   shown_height (scaled down to fit max_width x max_height; 0 = no limit) and, with
+   pixels, "bgra" (base64 of shown_width x shown_height BGRA pixels, top row first). */
+Value *timeflow_capture_value(Arena *arena, const TfCapture *capture, int64_t max_width,
+                              int64_t max_height, bool with_pixels);
+
+/* flow_screen of an x86-64 recording: {kind: "capture", frame, lag, ...capture} or
+   {kind: "none", frame, reason}. */
+[[nodiscard]] bool timeflow_screen_capture(Server *server, Arena *arena,
+                                           const TimeflowView *view, uint64_t tick,
+                                           const Value *args, Value **result, Error *error);
+
+/* A mark made while the program runs: its frame, resolved to the tick of that frame's
+   pass when the recording is read. */
+typedef struct {
+    uint64_t frame;
+    Str label;
+} TimeflowLiveMark;
+
 /* server/timeflow_x64.c */
 void timeflow_x64_close(Server *server);
 bool timeflow_x64_start(Server *server, Arena *arena, const Value *args, Value **result,
@@ -181,6 +239,12 @@ bool timeflow_x64_resume(Server *server, Arena *arena, const Value *args, Value 
                          Error *error);
 bool timeflow_x64_stop(Server *server, Arena *arena, const Value *args, Value **result,
                        Error *error);
+bool timeflow_x64_live(Server *server, Arena *arena, const Value *args, Value **result,
+                       Error *error);
+bool timeflow_x64_mark(Server *server, Arena *arena, const Value *args, Value **result,
+                       Error *error);
+bool timeflow_x64_suggest(Server *server, Arena *arena, const Value *args, Value **result,
+                          Error *error);
 
 /* server/timeflow_file.c */
 bool timeflow_save(Server *server, Arena *arena, const Value *args, Value **result,

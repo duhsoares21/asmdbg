@@ -1,0 +1,7 @@
+# Exemplo do TimeFlow x86-64 com janela (Windows): o laco de frames em asm, a janela em C.
+sources = ["src/**/*.asm"]
+defines = ["WIN32"]
+c_sources = ["src/window.c"]
+entry_points = ["main"]
+default_abi = "win64"
+internal_abi = "win64"

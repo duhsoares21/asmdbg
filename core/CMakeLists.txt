@@ -18,6 +18,7 @@ add_compile_options(
 add_library(asmdbg_base STATIC
     base/arena.c
     base/clock.c
+    base/compress.c
     base/console.c
     base/dialog.c
     base/error.c
@@ -37,12 +38,13 @@ add_library(asmdbg_base STATIC
     base/value.c
     base/vec.c
     base/win32.c
+    base/window_capture.c
     base/zip.c
 )
 target_include_directories(asmdbg_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-# WinHTTP for downloads, CNG (bcrypt) for SHA-256, the registry and message boxes: all ship
-# with Windows.
-target_link_libraries(asmdbg_base PUBLIC winhttp bcrypt advapi32 user32)
+# WinHTTP for downloads, CNG (bcrypt) for SHA-256, the registry and message boxes, the
+# compression API (cabinet) and window captures (gdi32): all ship with Windows.
+target_link_libraries(asmdbg_base PUBLIC winhttp bcrypt advapi32 user32 gdi32 cabinet)
 
 # timeflow: TimeFlow recordings and the questions asked of them, for any machine (phase FX1a).
 add_library(asmdbg_timeflow STATIC
@@ -51,6 +53,7 @@ add_library(asmdbg_timeflow STATIC
     timeflow/index.c
     timeflow/recording.c
     timeflow/replay.c
+    timeflow/screens.c
     timeflow/tflow.c
 )
 target_link_libraries(asmdbg_timeflow PUBLIC asmdbg_base)
@@ -121,6 +124,7 @@ add_library(asmdbg_analysis STATIC
     analysis/facts.c
     analysis/finding.c
     analysis/flow.c
+    analysis/frame_marker.c
     analysis/hygiene.c
     analysis/includes.c
     analysis/liveness.c
@@ -217,6 +221,7 @@ add_library(asmdbg_server STATIC
     server/server.c
     server/timeflow.c
     server/timeflow_browse.c
+    server/timeflow_capture.c
     server/timeflow_compare.c
     server/timeflow_file.c
     server/timeflow_x64.c

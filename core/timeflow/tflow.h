@@ -25,14 +25,23 @@
  *     SYMB  count u32, then per symbol: name str, address u64, size u64
  *     FACT  count u32, then per fact: address u64, symbol str, flags u8
  *     MARK  count u32, then per mark: tick u64, label str   (FX2; older files have none)
+ *     FRAM  frame marker address u64, first frame u64                 (FX3b, x86-64)
+ *     JUMP  count u32, then per jump: address u64                     (FX3b, x86-64)
+ *     SCRN  count u32, then per capture: frame u64, milliseconds u32, width u32,
+ *           height u32, size u32, the compressed image (size bytes)  (FX3b, x86-64)
  *     END   (empty: the file is complete)
  *
  * where str = length u32 + UTF-8 bytes. A reader skips chunks it does not know, so new
  * chunks can be added without breaking older readers; a change to an existing chunk raises
  * the version, and a file newer than the reader is refused.
  *
- * The screen is not a chunk of its own: on DOS the video memory and the palette are part of
+ * On DOS the screen is not a chunk of its own: the video memory and the palette are part of
  * the recorded memory (dos/flow.h), so the screen of any tick is rebuilt from the recording.
+ * An x86-64 program's window is captured from outside (timeflow/screens.h) and saved as
+ * SCRN; FRAM ties the captures' frame numbers to ticks: the passes through the instruction
+ * at the frame marker address are frames first_frame, first_frame + 1, ... in order. JUMP
+ * lists the instructions that are jumps (jmp, jcc, loop), which the x86-64 machine cannot
+ * decode from the recording.
  */
 #pragma once
 
@@ -45,6 +54,7 @@
 #include "base/str.h"
 #include "base/vec.h"
 #include "timeflow/recording.h"
+#include "timeflow/screens.h"
 
 constexpr uint32_t TF_FILE_VERSION = 1;
 
@@ -104,6 +114,9 @@ typedef struct {
     Vec symbols;                /* TfSymbol, in the order the program defines them */
     Vec facts;                  /* TfFact, by address */
     Vec marks;                  /* TfMark, by tick, one per tick */
+    Vec jumps;                  /* uint64_t: addresses of jump instructions, sorted (x86-64) */
+    uint64_t frame_address;     /* the frame marker's instruction; 0: none */
+    uint64_t first_frame;       /* the frame number of its first pass in the recording */
     Map symbol_index;           /* name -> index + 1 */
 } TfInfo;
 
@@ -126,7 +139,11 @@ void tf_info_add_fact(TfInfo *info, uint64_t address, Str symbol, uint8_t flags)
 void tf_info_set_mark(TfInfo *info, uint64_t tick, Str label);
 bool tf_info_remove_mark(TfInfo *info, uint64_t tick);
 
-/* Sorts lines and facts by address (stable). Call after adding them, before asking. */
+/* Notes that the instruction at `address` is a jump; whether it is one (after finishing). */
+void tf_info_add_jump(TfInfo *info, uint64_t address);
+bool tf_info_is_jump(const TfInfo *info, uint64_t address);
+
+/* Sorts lines, facts and jumps by address (stable). Call after adding them, before asking. */
 void tf_info_finish(TfInfo *info);
 
 /* The line whose bytes include `address`, or nullptr: the last line starting at or before
@@ -150,3 +167,11 @@ const TfSource *tf_info_source(const TfInfo *info, Str path);
    is not a recording, is cut short, or comes from a newer version. */
 [[nodiscard]] bool tf_file_load(Str path, Arena *arena, TfInfo *info, TfRecording *recording,
                                 Error *error);
+
+/* The same with the window captures: `screens` (may be nullptr) is saved as SCRN; on load it
+   is initialized here (no budget) with the captures of the file, if any. */
+[[nodiscard]] bool tf_file_save_with(Str path, const TfInfo *info, const TfRecording *recording,
+                                     const TfScreens *screens, Error *error);
+[[nodiscard]] bool tf_file_load_with(Str path, Arena *arena, TfInfo *info,
+                                     TfRecording *recording, TfScreens *screens,
+                                     Error *error);

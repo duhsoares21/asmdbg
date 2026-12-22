@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -180,3 +181,62 @@ def test_timeflow_compares_a_and_b(tmp_path):
     out = r.stdout + r.stderr
     assert r.returncode == 0, out[-4000:]
     assert "1 ok, 0 falharam" in out, out[-4000:]
+
+
+def record_x64(tmp_path: Path) -> tuple[dict[str, str], Path]:
+    """examples/timeflowgui and examples/timeflow64 recorded through `serve` and saved (FX3b), with
+    what the core answers for a few frames of the window recording."""
+    from tests.test_core_timeflow_screen import Serve, shown_frame, timeflow_build
+    gui_root = tmp_path / "timeflowgui"
+    shutil.copytree(REPO / "examples" / "timeflowgui", gui_root)
+    gui = timeflow_build(gui_root, gui_root / "src" / "frames.asm", ".frame:")
+    con_root = tmp_path / "timeflow64"
+    shutil.copytree(REPO / "examples" / "timeflow64", con_root)
+    console = timeflow_build(con_root, con_root / "src" / "main.asm", ".frame:")
+    serve = Serve()
+    try:
+        serve.ok("flow_x64_start", program=str(gui), args=["144", "0"], ring_mb=64, screen=30)
+        time.sleep(1.5)
+        serve.ok("flow_x64_stop")
+        status = serve.ok("flow_status")
+        passes = serve.ok("flow_frames", addr=status["frame_addr"])["ticks"]
+        probes = []
+        for k in range(len(passes) // 3, len(passes), max(1, len(passes) // 8)):
+            screen = serve.ok("flow_screen", tick=passes[k], pixels=True, max_width=64)
+            if screen["kind"] != "capture":
+                continue
+            probes.append({"tick": passes[k], "frame": screen["frame"], "lag": screen["lag"],
+                           "capture_frame": screen["capture_frame"],
+                           "painted": shown_frame(screen) if shown_frame(screen) is not None else -1})
+        gui_file = tmp_path / "janela.tflow"
+        serve.ok("flow_save", path=str(gui_file))
+        serve.ok("flow_x64_start", program=str(console), ring_mb=64, screen=30)
+        time.sleep(0.5)
+        serve.ok("flow_x64_stop")
+        console_status = serve.ok("flow_status")
+        console_file = tmp_path / "console.tflow"
+        serve.ok("flow_save", path=str(console_file))
+    finally:
+        serve.close()
+    assert len(probes) >= 5 and any(p["lag"] > 0 for p in probes)
+    expect = {"captures": status["captures"], "probes": probes,
+              "console_tick": console_status["now_tick"] - 500}
+    expect_file = tmp_path / "expect64.json"
+    expect_file.write_text(json.dumps(expect), encoding="utf-8")
+    return {"ASMDBG_TFLOW64_TEST": str(gui_file), "ASMDBG_TFLOW64_CONSOLE": str(console_file),
+            "ASMDBG_TFLOW64_EXPECT": str(expect_file), "ASMDBG_TFLOW64_PROGRAM": str(gui)}, gui_root
+
+
+@pytest.mark.skipif(shutil.which("dotnet") is None, reason="SDK .NET nao instalado")
+def test_timeflow_x64_screen_data_and_live(tmp_path):
+    """FX3b in the window: captures by frame with the lag, the data panel of a console program,
+    the live recording (mark, pause and review, go on, stop, save) and the Gravar options."""
+    extra, gui_root = record_x64(tmp_path)
+    shutil.rmtree(gui_root / "src")              # the recording opens without the sources
+    env = dict(os.environ, **extra)
+    r = subprocess.run(["dotnet", "run", "--project", str(HARNESS), "-c", "Release", "--", "TimeFlowX64"],
+                       cwd=REPO, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=600, env=env)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out[-4000:]
+    assert "3 ok, 0 falharam" in out, out[-4000:]

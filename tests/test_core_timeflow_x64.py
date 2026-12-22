@@ -213,7 +213,15 @@ def test_values_and_last_writes_after_the_end(built):
         status = serve.ok("flow_status")
         recent = serve.ok("flow_writes", **{"from": status["now_tick"] - 200})["writes"]
         assert recent and all(w["line"] != stack_line for w in recent)
-        refused = serve.call("flow_hits")
+        # Phase FX3b: the lines run come from the recorded lines (the first line of the frame
+        # loop ran once per pass kept in the ring); A x B still decodes DOS code only (FX3c).
+        hits = {(Path(h["file"]).name, h["line"]): h["count"]
+                for h in serve.ok("flow_hits")["lines"]}
+        inc = line_of(source, "inc dword [counter]")
+        passes = serve.ok("flow_frames", file=str(source), line=inc)["ticks"]
+        assert hits[("main.asm", inc)] == len(passes) > 1000
+        assert hits[("main.asm", line_of(source, "rep stosb"))] == len(passes)
+        refused = serve.call("flow_segments")
         assert not refused["ok"] and "x86-64" in refused["error"]
     finally:
         serve.close()

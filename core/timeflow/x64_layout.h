@@ -76,6 +76,7 @@ enum {
                                        atomic, segment override, too wide) */
     TFX_INSTRUCTION_STACK = 16,     /* writes the stack (not journaled) */
     TFX_INSTRUCTION_FRAME = 32,     /* the frame marker: the runtime counts a frame before it */
+    TFX_INSTRUCTION_JUMP = 64,      /* a jump (jmp, jcc, loop): its block ends with it */
 };
 
 typedef struct {

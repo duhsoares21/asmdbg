@@ -130,6 +130,11 @@ static bool is_set_cc(Str word) {
     return word.length >= 4 && word.length <= 6 && str_starts_with(word, STR_LIT("set"));
 }
 
+static bool is_jump(Str word) {
+    static const char *const LOOPS[] = { "loop", "loope", "loopne", "loopz", "loopnz", nullptr };
+    return (word.length >= 2 && word.data[0] == 'j') || in_list(word, LOOPS);
+}
+
 static bool ends_block(Str word) {
     static const char *const ENDERS[] = {
         "call", "ret", "retn", "retf", "iret", "iretd", "iretq", "loop", "loope", "loopne",
@@ -550,7 +555,8 @@ Str tfx_instrument(Arena *arena, const Vec *lines, const TfxOptions *options, Tf
                          | (store.kind == STORE_FILL ? TFX_INSTRUCTION_FILL : 0)
                          | (store.kind == STORE_UNSEEN ? TFX_INSTRUCTION_UNSEEN : 0)
                          | (store.kind == STORE_STACK ? TFX_INSTRUCTION_STACK : 0)
-                         | (is_frame ? TFX_INSTRUCTION_FRAME : 0);
+                         | (is_frame ? TFX_INSTRUCTION_FRAME : 0)
+                         | (is_jump(op->word) ? TFX_INSTRUCTION_JUMP : 0);
         str_builder_append_format(&writer.map, " dd ..@tfi%zu wrt ..imagebase, %u, %d, %u\n",
                                   label, file_number(&writer, line->site.file), line->site.line,
                                   flags);

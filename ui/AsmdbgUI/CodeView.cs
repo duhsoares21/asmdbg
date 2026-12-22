@@ -53,6 +53,9 @@ public sealed partial class CodeView : Control
     public string FilePath { get; private set; } = "";
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public HashSet<int> Breakpoints { get; } = [];
+    /// <summary>Linha do marcador de frame do TimeFlow neste arquivo (⧗ na margem); 0 = nenhuma.</summary>
+    [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public int FrameMarkerLine { get; set; }
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public HashSet<int> CodeLines { get; private set; } = [];
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -1061,6 +1064,11 @@ public sealed partial class CodeView : Control
             {
                 using var b = new SolidBrush(Theme.Alpha(Theme.Err, 0.4));
                 g.FillEllipse(b, cx - d / 2, cy - d / 2, d, d);
+            }
+            else if (line == FrameMarkerLine)
+            {
+                var gs = TextRenderer.MeasureText(g, "⧗", Theme.Icon, Size.Empty, flags);
+                TextRenderer.DrawText(g, "⧗", Theme.Icon, new Point((int)(cx - gs.Width / 2f), (int)(cy - gs.Height / 2f)), Theme.Acc2, flags);
             }
             else if (CodeLines.Contains(line))
             {

@@ -260,6 +260,7 @@ public sealed class TopStrip : NeonControl
         else _cardB = _align = Rectangle.Empty;
         foreach (var b in _buttons)
         {
+            if (b.Tag is "hidden") continue;
             b.Location = new Point(x, cy - b.Height / 2);
             x = b.Right + Theme.S(4);
         }
