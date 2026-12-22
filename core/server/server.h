@@ -47,6 +47,8 @@
 #include "gdb/session.h"
 #include "server/complete.h"
 #include "server/navigate.h"
+#include "timeflow/recording.h"
+#include "timeflow/tflow.h"
 
 typedef struct {
     Str id;
@@ -128,6 +130,18 @@ typedef struct Server {
     bool has_dos_program;
     Arena dos_program_arena;
     DosProgram dos_program;
+
+    /* TimeFlow (server/timeflow): what the live DOS recording needs to be read (made by
+       flow_start), and a recording read from a file by flow_open, which flow_* questions
+       answer from while it is open. */
+    bool has_flow_info;
+    Arena flow_info_arena;
+    TfInfo flow_info;
+    bool has_flow_file;
+    Arena flow_file_arena;
+    Str flow_file_path;
+    TfInfo flow_file_info;
+    TfRecording flow_file_recording;
 
     /* "Run without debugging". */
     bool has_nodebug_host;

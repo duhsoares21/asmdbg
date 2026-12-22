@@ -90,8 +90,16 @@ static bool is_watched(const DosMachine *machine, uint32_t linear) {
     return machine->watch_count > 0 && (machine->watched_bits[linear >> 3] >> (linear & 7)) & 1;
 }
 
-/* Called before every byte written, by the CPU (through the bus) and by the handlers. */
-static void before_write(DosMachine *machine, uint32_t linear) {
+static bool is_recording_flow(const DosMachine *machine) {
+    return machine->flow != nullptr && machine->flow->is_recording;
+}
+
+/* Called before every byte written, by the CPU (through the bus, `by_program`) and by the
+   handlers. */
+static void before_write(DosMachine *machine, uint32_t linear, bool by_program) {
+    if (is_recording_flow(machine)) {
+        dos_flow_note_write(machine->flow, linear, 1, by_program);
+    }
     if (machine->journaling) {
         uint8_t payload[5];
         memcpy(payload, &linear, 4);
@@ -104,13 +112,16 @@ static void before_write(DosMachine *machine, uint32_t linear) {
 }
 
 void dos_machine_poke(DosMachine *machine, uint32_t linear, uint8_t value) {
-    before_write(machine, linear);
+    before_write(machine, linear, false);
     machine->memory[linear] = value;
 }
 
 /* Before `size` bytes at `linear` are replaced: one record for the whole block, and one
    watchpoint check (the first watch it overlaps). */
 static void before_block_write(DosMachine *machine, uint32_t linear, size_t size) {
+    if (is_recording_flow(machine)) {
+        dos_flow_note_write(machine->flow, linear, size, false);
+    }
     if (machine->journaling) {
         dos_history_record(&machine->history, RECORD_BLOCK, &linear, 4,
                            machine->memory + linear, size);
@@ -174,6 +185,9 @@ void dos_machine_note_soft_state(DosMachine *machine) {
 }
 
 void dos_machine_note_palette(DosMachine *machine) {
+    if (is_recording_flow(machine)) {
+        dos_flow_note_palette(machine->flow, false);
+    }
     if (!machine->journaling || machine->palette_noted) {
         return;
     }
@@ -298,6 +312,9 @@ static void drop_partial_instruction(DosMachine *machine) {
         undo_newest(machine);
     }
     machine->journaling = false;
+    if (is_recording_flow(machine)) {
+        dos_flow_cancel_instruction(machine->flow);
+    }
 }
 
 /* ------------------------------------------------------------------ halts */
@@ -664,6 +681,9 @@ static void port_out(DosMachine *machine, uint16_t port, uint16_t value, bool is
         dos_machine_note_soft_state(machine);
     }
     if (dos_devices_writes_palette(&machine->devices, port)) {
+        if (is_recording_flow(machine)) {
+            dos_flow_note_palette(machine->flow, true);
+        }
         dos_machine_note_palette(machine);
     }
     dos_devices_port_out(&machine->devices, &machine->palette, port, value, is_word,
@@ -827,12 +847,13 @@ static void bus_before_read(void *context, uint32_t linear) {
 }
 
 static void bus_before_write(void *context, uint32_t linear) {
-    before_write(context, linear);
+    before_write(context, linear, true);
 }
 
 /* The memory hooks cost a call per byte, so they are on only while something needs them. */
 static void update_memory_hooks(DosMachine *machine) {
-    bool hook_writes = machine->history_enabled || machine->has_write_watches;
+    bool hook_writes = machine->history_enabled || machine->has_write_watches
+                       || is_recording_flow(machine);
     machine->cpu.bus.before_write = hook_writes ? bus_before_write : nullptr;
     machine->cpu.bus.before_read = machine->has_read_watches ? bus_before_read : nullptr;
 }
@@ -988,6 +1009,10 @@ void dos_machine_init(DosMachine *machine, Str cwd, bool timer, bool blocking_in
 }
 
 void dos_machine_free(DosMachine *machine) {
+    if (machine->flow != nullptr) {
+        dos_flow_free(machine->flow);
+        machine->flow = nullptr;
+    }
     dos_kernel_close_files(machine);
     if (machine->history_enabled) {
         dos_history_free(&machine->history);
@@ -1203,12 +1228,21 @@ static DosRunStop stop_for_halt(DosMachine *machine) {
     DosCpu *cpu = &machine->cpu;
     DosHalt *halt = &machine->halt;
     DosRunStop stop = run_stop(DOS_STOP_FAULT);
+    bool finished = halt->kind == DOS_HALT_EXIT || halt->kind == DOS_HALT_TRAP
+                    || ((halt->kind == DOS_HALT_FAULT || halt->kind == DOS_HALT_NONE)
+                        && !halt->rewind);
+    if (finished && is_recording_flow(machine)) {
+        dos_flow_end_instruction(machine->flow, cpu->fetched);
+    }
     switch (halt->kind) {
     case DOS_HALT_EXIT:
         machine->exited = true;
         machine->exit_code = halt->exit_code;
         snprintf(machine->exit_note, sizeof machine->exit_note, "%s", halt->message);
         dos_kernel_close_files(machine);
+        if (finished && is_recording_flow(machine)) {
+            dos_machine_stop_flow(machine);     /* the program has no future to record */
+        }
         stop = run_stop(DOS_STOP_EXITED);
         stop.exit_code = halt->exit_code;
         snprintf(stop.message, sizeof stop.message, "%s", halt->message);
@@ -1260,7 +1294,12 @@ static DosRunStop run_loop(DosMachine *machine, uint64_t limit, bool skip_breakp
             machine->soft_state_noted = false;
             machine->palette_noted = false;
         }
-        if (linear >= DOS_STUB_LINEAR && linear < DOS_STUB_LINEAR + 256) {
+        bool is_stub = linear >= DOS_STUB_LINEAR && linear < DOS_STUB_LINEAR + 256;
+        bool is_recording = is_recording_flow(machine);
+        if (is_recording) {
+            dos_flow_begin_instruction(machine->flow, cpu->segments[DOS_CS], cpu->ip, is_stub);
+        }
+        if (is_stub) {
             if (!stub_call(machine, (uint8_t)(linear - DOS_STUB_LINEAR))) {
                 return stop_for_halt(machine);
             }
@@ -1276,6 +1315,9 @@ static DosRunStop run_loop(DosMachine *machine, uint64_t limit, bool skip_breakp
                 snprintf(stop.message, sizeof stop.message, "%s", cpu->fault.message);
                 return stop;
             }
+        }
+        if (is_recording) {
+            dos_flow_end_instruction(machine->flow, cpu->fetched);
         }
 
         if (machine->has_watch_hit) {
@@ -1454,6 +1496,9 @@ const char *dos_machine_undo(DosMachine *machine) {
                  "a instrucao anterior teve efeito no disco que nao volta: %s", barrier);
         return machine->undo_refusal;
     }
+    if (is_recording_flow(machine)) {
+        dos_machine_stop_flow(machine);
+    }
     undo_newest(machine);
     return nullptr;
 }
@@ -1513,6 +1558,36 @@ int dos_machine_watch_written_by_last(const DosMachine *machine) {
     return -1;
 }
 
+/* ------------------------------------------------------------------ TimeFlow */
+
+void dos_machine_start_flow(DosMachine *machine, size_t journal_size) {
+    if (machine->flow == nullptr) {
+        machine->flow = arena_alloc(&machine->arena, sizeof *machine->flow);
+        memset(machine->flow, 0, sizeof *machine->flow);
+    }
+    dos_flow_start(machine->flow, machine->memory, &machine->palette.colors[0][0], journal_size);
+    update_memory_hooks(machine);
+}
+
+void dos_machine_stop_flow(DosMachine *machine) {
+    if (machine->flow != nullptr) {
+        dos_flow_stop(machine->flow);
+        update_memory_hooks(machine);
+    }
+}
+
+bool dos_machine_is_recording_flow(const DosMachine *machine) {
+    return is_recording_flow(machine);
+}
+
+const TfRecording *dos_machine_flow(DosMachine *machine) {
+    if (machine->flow == nullptr) {
+        return nullptr;
+    }
+    dos_flow_sync(machine->flow);
+    return &machine->flow->recording;
+}
+
 /* ------------------------------------------------------------------ state */
 
 uint32_t dos_machine_pc(const DosMachine *machine) {
@@ -1533,7 +1608,11 @@ void dos_machine_write(DosMachine *machine, uint32_t linear, const void *data, s
     }
     linear &= DOS_MEMORY_SIZE - 1;
     size_t available = DOS_MEMORY_SIZE - linear;
-    memcpy(machine->memory + linear, data, size < available ? size : available);
+    size_t count = size < available ? size : available;
+    memcpy(machine->memory + linear, data, count);
+    if (is_recording_flow(machine)) {
+        dos_flow_debugger_write(machine->flow, linear, count);
+    }
 }
 
 const char *dos_machine_error_text(int code) {

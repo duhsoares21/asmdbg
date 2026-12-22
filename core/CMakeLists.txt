@@ -43,6 +43,14 @@ target_include_directories(asmdbg_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # with Windows.
 target_link_libraries(asmdbg_base PUBLIC winhttp bcrypt advapi32 user32)
 
+# timeflow: TimeFlow recordings and the questions asked of them, for any machine (phase FX1a).
+add_library(asmdbg_timeflow STATIC
+    timeflow/recording.c
+    timeflow/replay.c
+    timeflow/tflow.c
+)
+target_link_libraries(asmdbg_timeflow PUBLIC asmdbg_base)
+
 # nasm: reading NASM sources as the assembler sees them (phase C3).
 add_library(asmdbg_nasm STATIC
     nasm/directives.c
@@ -71,6 +79,7 @@ add_library(asmdbg_dos STATIC
     dos/cpu.c
     dos/devices.c
     dos/disasm.c
+    dos/flow.c
     dos/font.c
     dos/history.c
     dos/kernel.c
@@ -82,7 +91,8 @@ add_library(asmdbg_dos STATIC
     dos/srcmap.c
 )
 # dos/program builds the source map from NASM units: dos sits above nasm.
-target_link_libraries(asmdbg_dos PUBLIC asmdbg_nasm asmdbg_base)
+# dos/flow feeds TimeFlow recordings: dos sits above timeflow.
+target_link_libraries(asmdbg_dos PUBLIC asmdbg_nasm asmdbg_timeflow asmdbg_base)
 
 # analysis: the static analysis of a project and its reports (phase C4).
 add_library(asmdbg_analysis STATIC
@@ -96,6 +106,7 @@ add_library(asmdbg_analysis STATIC
     analysis/check.c
     analysis/dos.c
     analysis/effects.c
+    analysis/facts.c
     analysis/finding.c
     analysis/flow.c
     analysis/hygiene.c
@@ -190,6 +201,8 @@ add_library(asmdbg_server STATIC
     server/protocol.c
     server/serve.c
     server/server.c
+    server/timeflow.c
+    server/timeflow_file.c
     server/variables.c
     server/workspace.c
 )

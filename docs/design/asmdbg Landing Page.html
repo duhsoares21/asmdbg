@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>asmdbg · o depurador que entende assembly</title>
+<meta name="description" content="Análise estática, depuração por linha .asm e explicação de crashes para projetos NASM + C x86-64 e programas DOS de 16 bits.">
+<style>
+/* Fontes do próprio app (OFL), embutidas em ui/AsmdbgUI/Fonts */
+@font-face{font-family:"Orbitron";font-weight:700;src:url("../../ui/AsmdbgUI/Fonts/Orbitron-Bold.ttf") format("truetype");font-display:swap}
+@font-face{font-family:"Orbitron";font-weight:900;src:url("../../ui/AsmdbgUI/Fonts/Orbitron-Black.ttf") format("truetype");font-display:swap}
+@font-face{font-family:"JetBrains Mono";font-weight:400;src:url("../../ui/AsmdbgUI/Fonts/JetBrainsMono-Regular.ttf") format("truetype");font-display:swap}
+@font-face{font-family:"JetBrains Mono";font-weight:600;src:url("../../ui/AsmdbgUI/Fonts/JetBrainsMono-SemiBold.ttf") format("truetype");font-display:swap}
+@font-face{font-family:"JetBrains Mono";font-weight:700;src:url("../../ui/AsmdbgUI/Fonts/JetBrainsMono-Bold.ttf") format("truetype");font-display:swap}
+
+/* Tokens = ui/AsmdbgUI/Theme.cs (direção E · Outrun+Vetor) */
+:root{
+  --bg:#0b0418; --panel:#120726; --panel2:#170a31; --ink:#f2e9ff; --mut:#b9a9dc; --dim:#8571b0; --line:#2d1655;
+  --acc:#ff3ea5; --acc2:#22e4ff; --ok:#3dffb0; --warn:#ffb347; --err:#ff4d6d; --num:#ffd166; --lab:#c792ff; --str:#7ee8c7;
+  --cur:rgba(255,62,165,.16); --sel:rgba(34,228,255,.14); --rowline:#1e0d3d;
+  --f-title:"Orbitron","Segoe UI",sans-serif; --f-mono:"JetBrains Mono",Consolas,monospace;
+  --f-prose:"Segoe UI Variable Text","Segoe UI",sans-serif;
+  --r:6px; --dock-h:34px; --wrap:1200px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:calc(var(--dock-h) + 70px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--f-prose);padding-top:var(--dock-h);overflow-x:hidden}
+a{color:var(--acc2);text-decoration:none}
+a:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--acc2);outline-offset:2px;border-radius:3px}
+code,kbd,pre,.mono{font-family:var(--f-mono)}
+code{font-size:.9em;color:var(--str)}
+img{display:block;max-width:100%;height:auto}
+.wrap{max-width:var(--wrap);margin:0 auto;padding:0 28px}
+.mut{color:var(--mut)} .dim{color:var(--dim)}
+::selection{background:rgba(255,62,165,.35)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line);border:2px solid var(--bg);border-radius:6px}
+
+/* ---------- Faixa da proposta (fora da composição) ---------- */
+#dock{position:fixed;top:0;left:0;right:0;height:var(--dock-h);z-index:50;display:flex;align-items:center;gap:14px;padding:0 16px;
+  background:#07020f;border-bottom:1px dashed var(--line);font:11.5px var(--f-mono);color:var(--mut);letter-spacing:.04em}
+#dock b{font:700 10px var(--f-title);letter-spacing:.18em;color:var(--mut)}
+#dock .seg{display:flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+#dock .seg button{font:11px var(--f-mono);color:var(--mut);background:none;border:0;padding:4px 10px;cursor:pointer}
+#dock .seg button[aria-pressed=true]{background:var(--sel);color:var(--ink)}
+#dock label{display:flex;align-items:center;gap:5px;cursor:pointer}
+#dock input{accent-color:var(--acc)}
+#dock .sp{flex:1}
+
+/* ---------- Barra superior (como o TopBar do app) ---------- */
+#top{position:sticky;top:var(--dock-h);z-index:40;background:rgba(11,4,24,.86);backdrop-filter:saturate(1.2) blur(6px);-webkit-backdrop-filter:saturate(1.2) blur(6px)}
+#top .wrap{display:flex;align-items:center;gap:18px;height:60px}
+#top::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;
+  background:linear-gradient(90deg,transparent,rgba(255,62,165,.45) 20%,rgba(34,228,255,.45) 80%,transparent)}
+#top::before{content:"";position:absolute;bottom:-1px;left:0;width:180px;height:3px;border-radius:2px;pointer-events:none;
+  background:radial-gradient(closest-side,#fff,rgba(34,228,255,.8),transparent);animation:horizon 6s linear infinite}
+@keyframes horizon{from{transform:translateX(-200px)}to{transform:translateX(calc(100vw + 20px))}}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none!important}
+.sun{position:relative;width:34px;height:34px;flex:none;animation:sunglow 4s ease-in-out infinite}
+.sun::before{content:"";position:absolute;inset:0;border-radius:50%;
+  background:linear-gradient(180deg,#ffe14d 0%,#ff8a3d 45%,#ff3ea5 100%);
+  -webkit-mask:linear-gradient(#000 0 48%,transparent 48%),repeating-linear-gradient(180deg,#000 0 5px,transparent 5px 8px);
+          mask:linear-gradient(#000 0 48%,transparent 48%),repeating-linear-gradient(180deg,#000 0 5px,transparent 5px 8px);
+  -webkit-mask-size:100% 100%,100% 8px;mask-size:100% 100%,100% 8px;animation:sunbands 1.6s linear infinite}
+@keyframes sunbands{from{-webkit-mask-position:0 0,0 0;mask-position:0 0,0 0}to{-webkit-mask-position:0 0,0 8px;mask-position:0 0,0 8px}}
+@keyframes sunglow{0%,100%{filter:drop-shadow(0 0 6px rgba(255,62,165,.55))}50%{filter:drop-shadow(0 0 16px rgba(255,138,61,.9)) drop-shadow(0 0 4px rgba(255,225,77,.6))}}
+.logo{font:italic 900 22px var(--f-title);letter-spacing:.04em;color:transparent;filter:drop-shadow(0 0 8px rgba(255,62,165,.55));
+  background:linear-gradient(105deg,transparent 42%,rgba(255,255,255,.95) 50%,transparent 58%) no-repeat,
+    linear-gradient(180deg,#fff 0%,#c9f4ff 28%,#38c8ff 50%,#2a0b4a 51%,#7a2cff 62%,#ff3ea5 80%,#ffd1f0 100%);
+  background-size:300% 100%,100% 100%;background-position:150% 0,0 0;-webkit-background-clip:text;background-clip:text;animation:chrome 7s ease-in-out infinite}
+@keyframes chrome{0%,72%{background-position:150% 0,0 0}100%{background-position:-50% 0,0 0}}
+nav.caps{display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:8px;background:rgba(18,7,38,.6)}
+nav.caps a{font:12.5px var(--f-mono);color:var(--mut);padding:6px 12px;border-radius:5px;text-decoration:none}
+nav.caps a:hover{color:var(--ink);background:var(--sel)}
+#top .sp{flex:1}
+.pill{display:inline-flex;align-items:center;gap:7px;font:700 10px var(--f-title);letter-spacing:.16em;color:var(--acc2);
+  border:1px solid rgba(34,228,255,.45);border-radius:999px;padding:5px 11px;box-shadow:0 0 14px rgba(34,228,255,.18) inset;white-space:nowrap}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+
+/* ---------- Botões ---------- */
+.btn{display:inline-flex;align-items:center;gap:10px;min-height:44px;padding:0 20px;border-radius:var(--r);font:700 12px var(--f-title);
+  letter-spacing:.14em;text-transform:uppercase;text-decoration:none!important;cursor:pointer;transition:box-shadow .2s,background .2s,transform .2s}
+.btn.primary{color:#fff;background:linear-gradient(180deg,#ff5cb4,#e0278c);border:1px solid #ff8fcb;box-shadow:0 0 0 1px rgba(255,62,165,.3),0 0 24px rgba(255,62,165,.35)}
+.btn.primary:hover{box-shadow:0 0 0 1px rgba(255,62,165,.5),0 0 38px rgba(255,62,165,.6);transform:translateY(-1px)}
+.btn.ghost{color:var(--acc2);border:1px solid rgba(34,228,255,.5);background:rgba(34,228,255,.05)}
+.btn.ghost:hover{background:rgba(34,228,255,.12)}
+.btn small{font:400 11px var(--f-mono);letter-spacing:0;text-transform:none;opacity:.85}
+#top .btn{min-height:36px;padding:0 14px;font-size:10.5px}
+
+/* ---------- Pane (como Controls.cs Pane) ---------- */
+.pane{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;
+  box-shadow:0 0 0 1px rgba(255,62,165,.05),0 10px 40px rgba(0,0,0,.45)}
+.ph{display:flex;align-items:center;gap:10px;height:30px;padding:0 12px;border-bottom:1px solid var(--line);font:11px var(--f-mono);color:var(--mut);white-space:nowrap}
+.ph .pt{font:700 10.5px var(--f-title);letter-spacing:.16em;text-transform:uppercase;color:var(--ink)}
+.ph .sp{flex:1}
+.ph .tag{font:700 9.5px var(--f-title);letter-spacing:.14em;color:var(--dim)}
+
+/* ---------- Herói ---------- */
+#hero{position:relative;overflow:hidden;padding:86px 0 0;isolation:isolate}
+#hero::before{content:"";position:absolute;inset:0;z-index:-2;pointer-events:none;
+  background:radial-gradient(1100px 520px at 78% 8%,rgba(255,62,165,.16),transparent 60%),radial-gradient(900px 600px at 0% 100%,rgba(34,228,255,.09),transparent 60%)}
+.stars{position:absolute;inset:0;z-index:-2;pointer-events:none;background-image:radial-gradient(1px 1px at 12% 20%,#fff8,transparent),radial-gradient(1px 1px at 33% 8%,#fff6,transparent),radial-gradient(1px 1px at 64% 14%,#fff8,transparent),radial-gradient(1px 1px at 82% 30%,#fff5,transparent),radial-gradient(1px 1px at 91% 6%,#fff8,transparent),radial-gradient(1px 1px at 47% 26%,#fff5,transparent),radial-gradient(1px 1px at 5% 40%,#fff6,transparent)}
+.stage{position:relative;padding-bottom:96px}
+.sunclip{position:absolute;z-index:-1;right:28px;bottom:0;width:min(380px,34vw);height:calc(min(380px,34vw) * .78);overflow:hidden;pointer-events:none;filter:drop-shadow(0 0 34px rgba(255,62,165,.5))}
+.sunclip .bigsun{position:absolute;left:0;top:0;width:100%}
+.bigsun{position:absolute;aspect-ratio:1;pointer-events:none;opacity:.92}
+.bigsun::before{content:"";position:absolute;inset:0;border-radius:50%;
+  background:linear-gradient(180deg,#ffe14d 0%,#ff8a3d 42%,#ff3ea5 78%,#a0127a 100%);
+  -webkit-mask:linear-gradient(#000 0 46%,transparent 46%),repeating-linear-gradient(180deg,#000 0 16px,transparent 16px 26px);
+          mask:linear-gradient(#000 0 46%,transparent 46%),repeating-linear-gradient(180deg,#000 0 16px,transparent 16px 26px);
+  -webkit-mask-size:100% 100%,100% 26px;mask-size:100% 100%,100% 26px;animation:bigbands 3.2s linear infinite}
+@keyframes bigbands{from{-webkit-mask-position:0 0,0 0;mask-position:0 0,0 0}to{-webkit-mask-position:0 0,0 26px;mask-position:0 0,0 26px}}
+.floor{position:absolute;z-index:-1;left:-50vw;right:-50vw;top:100%;height:420px;pointer-events:none;
+  background:repeating-linear-gradient(90deg,rgba(255,62,165,.38) 0 1px,transparent 1px 70px),repeating-linear-gradient(0deg,rgba(255,62,165,.38) 0 1px,transparent 1px 34px);
+  transform:perspective(300px) rotateX(64deg);transform-origin:top;
+  -webkit-mask:linear-gradient(#000 0%,transparent 85%);mask:linear-gradient(#000,transparent 85%);animation:floor 2.6s linear infinite}
+@keyframes floor{from{background-position:0 0,0 0}to{background-position:0 0,0 34px}}
+.horizon{position:absolute;z-index:0;left:-50vw;right:-50vw;top:100%;height:1px;background:linear-gradient(90deg,transparent,#ff3ea5 25%,#22e4ff 75%,transparent);box-shadow:0 0 18px #ff3ea5}
+.hero-copy{max-width:700px}
+.kicker{font:700 11px var(--f-title);letter-spacing:.24em;color:var(--acc2);text-transform:uppercase;margin:0 0 18px}
+.kicker span{color:var(--dim)}
+h1{font:900 clamp(40px,5.6vw,72px)/1.12 var(--f-title);letter-spacing:.01em;margin:0 0 22px;text-wrap:balance}
+h1 em{font-style:italic;color:transparent;background:linear-gradient(180deg,#fff 0%,#c9f4ff 30%,#38c8ff 52%,#7a2cff 53%,#ff3ea5 82%,#ffd1f0 100%);-webkit-background-clip:text;background-clip:text;filter:drop-shadow(0 0 14px rgba(255,62,165,.45))}
+.lede{font-size:19px;line-height:1.55;color:var(--mut);margin:0 0 30px;max-width:560px;text-wrap:pretty}
+.lede b{color:var(--ink);font-weight:600}
+.ctas{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.meta{margin:18px 0 0;font:12.5px var(--f-mono);color:var(--mut);display:flex;flex-wrap:wrap;gap:6px 16px}
+.meta span::before{content:"▸ ";color:var(--acc)}
+.shot{margin:0 auto;max-width:calc(var(--wrap) + 120px);padding:0 28px;position:relative;z-index:1}
+.shot .pane{border-color:#4a2380;box-shadow:0 0 0 1px rgba(255,62,165,.25),0 0 60px rgba(255,62,165,.22),0 30px 80px rgba(0,0,0,.7)}
+.shot figcaption{font:12px var(--f-mono);color:var(--dim);padding:12px 2px 0}
+.shot figcaption b{color:var(--mut);font-weight:600}
+/* herói B: boot */
+.boot{display:none}
+body[data-hero=boot] .hero-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,520px);gap:48px;align-items:center}
+body[data-hero=boot] .boot{display:block}
+body[data-hero=boot] #hero .sunclip{display:none}
+body[data-hero=boot] .boot{position:relative;z-index:1}
+.boot pre{margin:0;padding:16px 18px;font-size:12.5px;line-height:1.6;color:var(--mut);min-height:330px;white-space:pre-wrap}
+.boot .ascii{color:var(--acc);text-shadow:0 0 10px rgba(255,62,165,.6)}
+.boot .k{color:var(--ink)} .boot .ok{color:var(--ok)} .boot .er{color:var(--err)} .boot .c{color:var(--acc2)}
+.caret{display:inline-block;width:8px;height:15px;background:var(--acc);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* ---------- Seções ---------- */
+section{position:relative;padding:120px 0 0}
+.sec-head{display:grid;grid-template-columns:120px minmax(0,1fr);gap:24px;margin-bottom:44px}
+.sec-no{font:700 11px var(--f-title);letter-spacing:.2em;color:var(--acc);padding-top:12px;border-top:1px solid var(--acc);height:max-content}
+h2{font:900 clamp(28px,3.4vw,42px)/1.12 var(--f-title);margin:0 0 16px;letter-spacing:.01em;text-wrap:balance}
+h2 .hl{color:var(--acc);text-shadow:0 0 22px rgba(255,62,165,.5)}
+h3{font:700 13px var(--f-title);letter-spacing:.16em;text-transform:uppercase;margin:0 0 10px;color:var(--ink)}
+.sec-head p{color:var(--mut);font-size:17.5px;max-width:720px;margin:0;text-wrap:pretty}
+.sec-head p + p{margin-top:12px}
+
+/* Código (CodeView) */
+.code{margin:0;padding:10px 0;font:13px/21px var(--f-mono);color:var(--ink);overflow:auto}
+.code .ln{position:relative;display:grid;grid-template-columns:52px minmax(0,1fr);white-space:pre;transition:background .25s}
+.code .ln .n{color:var(--dim);text-align:right;padding-right:16px;user-select:none}
+.code .ln.cur{background:linear-gradient(90deg,rgba(255,62,165,.28),rgba(34,228,255,.08) 70%,transparent);box-shadow:inset 0 1px 0 rgba(255,62,165,.5),inset 0 -1px 0 rgba(255,62,165,.5)}
+.code .ln.cur .n{color:var(--acc)}
+.code .ln.cur .n::before{content:"▶";position:absolute;left:6px;color:var(--acc);font-size:10px}
+.code .ln.warnln{background:rgba(255,77,109,.12);box-shadow:inset 2px 0 0 var(--err)}
+.code .ln.warnln .n{color:var(--err)}
+.code .ln .sq{text-decoration:underline wavy var(--err);text-underline-offset:4px}
+.kw{color:var(--acc2)} .nu{color:var(--num)} .la{color:var(--lab)} .st{color:var(--str)} .co{color:var(--dim);font-style:italic} .ty{color:var(--acc2)} .re{color:#ff9bd2}
+
+/* Seção 1: rastro do crash */
+.trace{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:12px}
+.trace .left{display:grid;gap:12px;grid-template-rows:auto 1fr}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.step{text-align:left;font:12px/1.4 var(--f-mono);color:var(--mut);background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;cursor:pointer;min-height:64px;transition:border-color .2s,box-shadow .2s,color .2s}
+.step b{display:block;font:700 10px var(--f-title);letter-spacing:.18em;color:var(--dim);margin-bottom:4px}
+.step:hover{border-color:#4a2380;color:var(--ink)}
+.step[aria-pressed=true]{border-color:var(--acc);color:var(--ink);box-shadow:0 0 18px rgba(255,62,165,.25) inset}
+.step[aria-pressed=true] b{color:var(--acc)}
+.step .bar{display:block;height:2px;margin-top:8px;background:var(--line);border-radius:2px;overflow:hidden}
+.step .bar i{display:block;height:100%;width:0;background:var(--acc)}
+.step[aria-pressed=true] .bar i{animation:fill var(--step-ms,4200ms) linear forwards}
+body.paused .step .bar i{animation:none!important;width:100%}
+@keyframes fill{to{width:100%}}
+.explain{font:13px/1.75 var(--f-mono);padding:16px 18px;color:var(--mut)}
+.explain .t{font:900 14px var(--f-title);letter-spacing:.06em;color:var(--err);margin:0 0 2px;text-shadow:0 0 14px rgba(255,77,109,.45)}
+.explain .x{display:block;padding:1px 8px;margin:0 -8px;border-radius:3px;transition:background .25s,color .25s}
+.explain .x.on{background:var(--cur);color:var(--ink)}
+.explain .x .v{color:var(--num)} .explain .x .id{color:var(--acc);font-weight:700}
+.explain .chain{color:var(--acc2)}
+.crashpill{color:var(--err);border-color:rgba(255,77,109,.6);box-shadow:0 0 14px rgba(255,77,109,.2) inset}
+.crashpill i{background:var(--err);box-shadow:0 0 8px var(--err)}
+.stackmini{display:grid;grid-template-columns:24px minmax(0,1fr) auto;font:12.5px/1 var(--f-mono)}
+.stackmini div{padding:9px 12px;border-bottom:1px solid var(--rowline);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .25s}
+.stackmini .i{color:var(--dim);padding-right:0}
+.stackmini .w{color:var(--mut)} .stackmini .f{color:var(--lab)}
+.stackmini .on{background:var(--sel)}
+
+/* Seção 2: antes de rodar */
+.split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:44px;align-items:start}
+.finding{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:4px 14px;padding:14px 16px;font:13px/1.55 var(--f-mono);border-top:1px solid var(--line)}
+.sev{font:700 9.5px var(--f-title);letter-spacing:.14em;color:#fff;background:var(--err);border-radius:3px;padding:3px 7px;height:max-content;margin-top:2px}
+.finding .id{color:var(--acc);font-weight:700}
+.finding .msg{color:var(--ink)}
+.finding .row2{grid-column:2/-1;color:var(--mut)}
+.finding .row2 b{color:var(--dim);font-weight:400}
+.finding .fix{grid-column:1/-1;margin-top:8px;padding:10px 12px;border:1px dashed rgba(61,255,176,.35);border-radius:4px;color:var(--ok);font-family:var(--f-prose);font-size:14px}
+.finding .fix b{font:700 9.5px var(--f-title);letter-spacing:.16em;margin-right:8px}
+.families{list-style:none;padding:0;margin:26px 0 0;display:flex;flex-wrap:wrap;gap:8px}
+.families li{font:12px var(--f-mono);color:var(--mut);border:1px solid var(--line);border-radius:999px;padding:5px 12px;background:rgba(18,7,38,.6)}
+.families li.gcc{color:var(--acc2);border-color:rgba(34,228,255,.4)}
+.count{display:flex;align-items:baseline;gap:14px;margin:0 0 6px}
+.count strong{font:900 64px/1 var(--f-title);color:var(--acc);text-shadow:0 0 28px rgba(255,62,165,.45)}
+.count span{font:13px/1.4 var(--f-mono);color:var(--mut)}
+.formats{margin-top:18px;font:13px var(--f-mono);color:var(--dim)}
+.formats b{color:var(--ink);font-weight:600}
+figure{margin:0}
+.framed{border:1px solid #3b1b6b;border-radius:var(--r);overflow:hidden;box-shadow:0 0 0 1px rgba(255,62,165,.12),0 24px 60px rgba(0,0,0,.55)}
+.cap{font:12px var(--f-mono);color:var(--dim);margin-top:10px}
+
+/* Seção 3: depuração por teclado */
+.keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--panel)}
+.keys div{display:flex;align-items:center;gap:14px;padding:14px 16px;border-right:1px solid var(--rowline);border-bottom:1px solid var(--rowline);color:var(--mut);font-size:14.5px}
+kbd{display:inline-block;min-width:44px;text-align:center;font:700 12px var(--f-mono);color:var(--ink);padding:5px 8px;border:1px solid #4a2380;border-bottom-width:3px;border-radius:5px;background:var(--panel2);white-space:nowrap}
+.debug-points{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px;margin-top:44px}
+.debug-points p{color:var(--mut);margin:0;font-size:15.5px}
+.debug-points p b{color:var(--ink);font-weight:600}
+
+/* Seção 4: DOS */
+.dos{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:44px;align-items:start}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:-1px}
+.tabs button{font:700 10px var(--f-title);letter-spacing:.14em;color:var(--dim);background:none;border:1px solid transparent;border-bottom:0;border-radius:var(--r) var(--r) 0 0;padding:10px 14px;cursor:pointer;min-height:40px}
+.tabs button[aria-selected=true]{color:var(--ink);background:var(--panel);border-color:var(--line);box-shadow:inset 0 2px 0 var(--acc)}
+.tabpanel{border:1px solid var(--line);border-radius:0 var(--r) var(--r) var(--r);background:#05010c;display:grid;place-items:center;aspect-ratio:16/10;overflow:hidden}
+.tabpanel img{max-height:100%;width:auto;image-rendering:pixelated}
+.tabpanel img.wide{width:100%;height:100%;object-fit:cover;object-position:left top;image-rendering:auto}
+.rewind{margin-top:26px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);padding:16px}
+.rewind .tl{position:relative;height:34px;margin:10px 0 6px}
+.rewind .tl::before{content:"";position:absolute;left:0;right:0;top:16px;height:2px;background:var(--line)}
+.rewind .tl i{position:absolute;top:11px;width:12px;height:12px;border-radius:50%;background:var(--panel2);border:2px solid var(--dim)}
+.rewind .tl i.w{border-color:var(--warn);background:var(--warn)}
+.rewind .tl .head{position:absolute;top:4px;width:2px;margin-left:5px;height:26px;background:var(--acc);box-shadow:0 0 10px var(--acc);transition:left .6s cubic-bezier(.2,.8,.2,1)}
+.rewind .lbl{position:relative;height:18px;font:11.5px var(--f-mono);color:var(--mut)}
+.rewind .lbl span{position:absolute;top:0;white-space:nowrap}
+.rewind .lbl b{color:var(--warn);font-weight:600}
+.dos ul{list-style:none;padding:0;margin:0}
+.dos li{padding:12px 0;border-bottom:1px solid var(--rowline);color:var(--mut);font-size:15.5px}
+.dos li b{color:var(--ink);font-weight:600}
+
+/* Seção 5: docs */
+.docs{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:44px;align-items:center}
+.srcs{list-style:none;padding:0;margin:20px 0 0;font:13px var(--f-mono)}
+.srcs li{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px solid var(--rowline);color:var(--ink)}
+.srcs li span{color:var(--dim);text-align:right}
+
+/* Seção 6: zero configuração */
+.zero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:44px;align-items:start}
+.log{padding:14px 18px;font:12.5px/1.85 var(--f-mono);color:var(--mut)}
+.log .r{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px;align-items:center}
+.log .r > span:first-child{overflow:hidden;white-space:nowrap}
+.log .dots{color:var(--line)}
+.log .dots::after{content:" ................................................................................"}
+.log .ver{color:var(--num)} .log .okk{color:var(--ok);font-weight:700}
+.log .sum{margin-top:8px;padding-top:8px;border-top:1px solid var(--rowline);color:var(--dim)}
+.cli{margin-top:18px;font:13px/1.9 var(--f-mono);color:var(--mut)}
+.cli div::before{content:"> ";color:var(--acc)}
+.cli b{color:var(--ink);font-weight:600}
+.stepsl{counter-reset:s;list-style:none;padding:0;margin:0}
+.stepsl li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);gap:14px;padding:16px 0;border-bottom:1px solid var(--rowline);color:var(--mut)}
+.stepsl li::before{content:"0" counter(s);font:900 20px var(--f-title);color:var(--acc)}
+.stepsl b{color:var(--ink);font-weight:600}
+
+/* Seção 7: CLI */
+.cli-grid{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:24px;align-items:start}
+.cli-list{display:grid;gap:6px}
+.cli-list button{display:grid;gap:2px;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:11px 14px;cursor:pointer;min-height:44px;color:var(--mut);font:13.5px var(--f-prose);transition:border-color .2s,box-shadow .2s}
+.cli-list button code{font:600 13px var(--f-mono);color:var(--ink)}
+.cli-list button:hover{border-color:#4a2380}
+.cli-list button[aria-selected=true]{border-color:var(--acc);box-shadow:0 0 18px rgba(255,62,165,.22) inset}
+.cli-list button[aria-selected=true] code{color:var(--acc)}
+.cli-note{margin:12px 2px 0;font-size:14px;color:var(--mut)}
+.cli-note b{font-family:var(--f-mono);color:var(--ink)}
+.term{margin:0;padding:16px 18px;min-height:440px;font:12px/1.7 var(--f-mono);color:var(--mut);white-space:pre;overflow-x:auto;background:#0a0316}
+.term .o{display:inline}
+.term .o.hide{visibility:hidden}
+.term .p{color:var(--ink)} .term .pr{color:var(--acc2)}
+.term .er{color:var(--err);font-weight:700} .term .id{color:var(--acc);font-weight:700} .term .fl{color:var(--lab)} .term .ok{color:var(--ok)}
+.term .ex{color:var(--mut)}
+
+/* CTA final */
+#get{padding:100px 0 0;overflow:hidden;position:relative;isolation:isolate}
+#get .sunclip{width:300px;height:234px}
+#get .floor{height:240px}
+#get .after{height:220px}
+.final{display:grid;grid-template-columns:minmax(0,1fr);gap:28px;max-width:640px;position:relative;z-index:1}
+.final h2{font-size:clamp(32px,4.2vw,54px);margin:0}
+.final p{color:var(--mut);margin:12px 0 0;font:13px var(--f-mono)}
+footer{border-top:1px solid var(--line);background:#07020f;position:relative;z-index:1}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;padding:22px 28px;font:12px var(--f-mono);color:var(--dim)}
+footer .sp{flex:1}
+
+/* Decoração/movimento */
+body.nodeco .sunclip,body.nodeco .floor,body.nodeco .horizon,body.nodeco .stars,body.nodeco #top::before{display:none}
+body.nomotion *,body.nomotion *::before,body.nomotion *::after{animation:none!important;transition:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* Responsivo */
+@media (max-width:980px){
+  nav.caps{display:none}
+  .trace,.split,.dos,.docs,.zero,.cli-grid,body[data-hero=boot] .hero-grid{grid-template-columns:minmax(0,1fr)}
+  .debug-points{grid-template-columns:minmax(0,1fr);gap:18px}
+  .sec-head{grid-template-columns:minmax(0,1fr);gap:12px}
+  .sec-no{width:max-content;padding-right:10px}
+  .bigsun{opacity:.4}
+  .final{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:640px){
+  .wrap,.shot{padding:0 18px}
+  .steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #top .pill{display:none}
+  #dock .lbl-hide{display:none}
+  #dock{gap:8px;padding:0 8px;overflow-x:auto}
+  #dock b{display:none}
+  #hero .sunclip{display:none}
+  .stage{padding-bottom:64px}
+  section{padding-top:84px}
+}
+</style>
+</head>
+<body data-hero="boot">
+
+<div id="dock" role="region" aria-label="Controles da proposta">
+  <b>PROPOSTA</b>
+  <label><input type="checkbox" id="tw-deco" checked> decoração</label>
+  <label><input type="checkbox" id="tw-motion" checked> movimento</label>
+  <span class="sp"></span>
+  <span class="lbl-hide">tokens = ui/AsmdbgUI/Theme.cs</span>
+</div>
+
+<header id="top">
+  <div class="wrap">
+    <a class="brand" href="#hero" aria-label="asmdbg, início"><span class="sun" aria-hidden="true"></span><span class="logo">ASMDBG</span></a>
+    <nav class="caps" aria-label="Seções">
+      <a href="#crash">Crash</a><a href="#regras">Regras</a><a href="#depurar">Depurar</a><a href="#dos">DOS</a><a href="#docs">Docs</a><a href="#cli">CLI</a>
+    </nav>
+    <span class="sp"></span>
+    <span class="pill"><i></i>V0.6.0 · WINDOWS X64</span>
+    <a class="btn primary" href="#baixar">Baixar</a>
+  </div>
+</header>
+
+<main>
+<!-- =================== HERÓI =================== -->
+<section id="hero" style="padding-top:86px">
+  <div class="stars"></div>
+  <div class="wrap stage">
+  <div class="sunclip" aria-hidden="true"><div class="bigsun"></div></div><div class="horizon"></div><div class="floor"></div>
+  <div class="hero-grid">
+    <div class="hero-copy">
+      <p class="kicker">NASM + C · x86-64 <span>/</span> DOS 16 bits</p>
+      <h1>O depurador que <em>entende</em> assembly.</h1>
+      <p class="lede">Análise estática, depuração por linha <code>.asm</code> e explicação de crashes em português, tudo numa só janela. O asmdbg encontra a causa <b>antes</b> de rodar e, se o programa cair, <b>explica</b> de onde veio.</p>
+      <div class="ctas">
+        <a class="btn primary" href="#baixar">Baixar para Windows</a>
+        <a class="btn ghost" href="#crash">Ver um crash explicado</a>
+      </div>
+      <p class="meta"><span>asmdbg-setup-0.6.0.exe</span><span>Windows 64 bits</span><span>instalação por usuário, sem administrador</span><span>ferramentas baixadas na 1ª compilação</span></p>
+    </div>
+    <div class="boot pane" aria-hidden="true">
+      <div class="ph"><span class="pt">asmdbg</span><span class="sp"></span><span class="tag">BOOT</span></div>
+      <pre id="bootpre"></pre>
+    </div>
+  </div>
+  </div>
+  <figure class="shot">
+    <div class="pane"><img src="../screenshots/depuracao-crash.png" width="1920" height="1004" alt="asmdbg parado num SIGSEGV: linha do crash em main.c, registradores com RSP 8 mod 16, pilha de chamadas atravessando game.asm e a explicação do crash"></div>
+    <figcaption><b>Captura real.</b> Crash em <code>main.c:15</code>, pilha de chamadas atravessando <code>game.asm</code> e a explicação apontando o <code>call</code> que desalinhou a pilha.</figcaption>
+  </figure>
+</section>
+
+<!-- =================== 01 · CRASH =================== -->
+<section id="crash">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-no">01 · CRASH</div>
+      <div>
+        <h2>O sintoma aparece <span class="hl">longe da causa</span>.</h2>
+        <p>Um <code>call</code> com a pilha desalinhada em 8 bytes não quebra na sua linha: quebra três funções depois, dentro de outra função, num <code>movaps</code> que você nunca escreveu. O asmdbg segue o rastro de volta.</p>
+      </div>
+    </div>
+
+    <div class="steps" role="group" aria-label="Passos da explicação">
+      <button class="step" data-step="0" aria-pressed="true"><b>01 · FALHA</b>movaps em Render<span class="bar"><i></i></span></button>
+      <button class="step" data-step="1" aria-pressed="false"><b>02 · POR QUÊ</b>RSP 8 mod 16<span class="bar"><i></i></span></button>
+      <button class="step" data-step="2" aria-pressed="false"><b>03 · ORIGEM</b>call em game.asm:36<span class="bar"><i></i></span></button>
+      <button class="step" data-step="3" aria-pressed="false"><b>04 · JÁ AVISADO</b>STK001 antes de rodar<span class="bar"><i></i></span></button>
+    </div>
+
+    <div class="trace">
+      <div class="left">
+        <div class="pane">
+          <div class="ph"><span class="pt">main.c</span><span class="sp"></span><span class="tag">C</span></div>
+<pre class="code" id="c-main"><div class="ln" data-l="12"><span class="n">12</span><span><span class="ty">__attribute__</span>((noinline)) <span class="ty">void</span> <span class="la">Render</span>(<span class="ty">int</span> frame)</span></div><div class="ln" data-l="13"><span class="n">13</span><span>{</span></div><div class="ln" data-l="14"><span class="n">14</span><span>    <span class="ty">__attribute__</span>((aligned(<span class="nu">16</span>))) <span class="ty">float</span> buf[<span class="nu">4</span>];</span></div><div class="ln" data-l="15"><span class="n">15</span><span>    <span class="ty">__m128</span> v = _mm_set1_ps((<span class="ty">float</span>)frame);</span></div><div class="ln" data-l="16"><span class="n">16</span><span>    <span class="kw">__asm__</span> <span class="kw">volatile</span>(<span class="st">"movaps %1, %0"</span> : <span class="st">"=m"</span>(buf) : <span class="st">"x"</span>(v));</span></div><div class="ln" data-l="17"><span class="n">17</span><span>    sink = buf[<span class="nu">0</span>];</span></div></pre>
+        </div>
+        <div class="pane">
+          <div class="ph"><span class="pt">game.asm</span><span class="sp"></span><span class="tag">NASM · WIN64</span></div>
+<pre class="code" id="c-asm"><div class="ln" data-l="32"><span class="n">32</span><span><span class="co">; quadro extra de animacao</span></span></div><div class="ln" data-l="33"><span class="n">33</span><span><span class="la">Step:</span></span></div><div class="ln" data-l="34"><span class="n">34</span><span>    <span class="kw">sub</span> <span class="re">rsp</span>, <span class="nu">32</span>       <span class="co">; bug: devia ser 40 (entra com e = 8)</span></span></div><div class="ln" data-l="35"><span class="n">35</span><span>    <span class="kw">mov</span> <span class="re">ecx</span>, <span class="nu">100</span></span></div><div class="ln" data-l="36"><span class="n">36</span><span>    <span class="kw">call</span> <span class="la">Render</span>       <span class="co">; RSP desalinhado aqui</span></span></div><div class="ln" data-l="37"><span class="n">37</span><span>    <span class="kw">add</span> <span class="re">rsp</span>, <span class="nu">32</span></span></div><div class="ln" data-l="38"><span class="n">38</span><span>    <span class="kw">ret</span></span></div></pre>
+        </div>
+      </div>
+      <div class="left">
+        <div class="pane">
+          <div class="ph"><span class="pt">Explicação do crash</span><span class="sp"></span><span class="pill crashpill"><i></i>CRASH</span></div>
+          <div class="explain" id="explain">
+            <p class="t">O PROGRAMA PAROU: SIGSEGV (SEGMENTATION FAULT)</p>
+            <span class="x" data-s="0">instrucao: movaps XMMWORD PTR [rbp-0x10],xmm0 [Render]</span>
+            <span class="x" data-s="1">RSP = <span class="v">0x5ffd98</span> (8 mod 16)</span>
+            <span class="x" data-s="1">causa: 'movaps' exige endereco alinhado em 16 bytes; o endereco esta 8 mod 16.</span>
+            <span class="x" data-s="2">call desalinhado provavel: game.asm:36 (call Render) em Step</span>
+            <span class="x" data-s="3">o analisador estatico ja apontava <span class="id">STK001</span> em game.asm:36: call para Render com RSP desalinhado (8 mod 16)</span>
+            <span class="x" data-s="2">cadeia: <span class="chain">GameLoop → Step → Render</span></span>
+          </div>
+        </div>
+        <div class="pane">
+          <div class="ph"><span class="pt">Pilha de chamadas</span><span class="sp"></span><span class="tag">ATRAVESSA ASM</span></div>
+          <div class="stackmini" id="stack">
+            <div class="i" data-s="0">0</div><div class="f" data-s="0">Render</div><div class="w" data-s="0">main.c:15</div>
+            <div class="i" data-s="2">1</div><div class="f" data-s="2">Step</div><div class="w" data-s="2">game.asm:36</div>
+            <div class="i">2</div><div class="f">GameLoop</div><div class="w">game.asm:23</div>
+            <div class="i">3</div><div class="f">main</div><div class="w">main.c:27</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="cap">Código e texto da explicação do projeto de exemplo <code>examples/crashdemo</code>; endereços da captura acima.</p>
+  </div>
+</section>
+
+<!-- =================== 02 · REGRAS =================== -->
+<section id="regras">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-no">02 · ANTES</div>
+      <div>
+        <h2>Acha o bug <span class="hl">antes</span> de você executar.</h2>
+        <p>Regras de análise estática feitas para NASM + C. Cada achado traz a cadeia de chamadas, a origem do problema e como corrigir.</p>
+      </div>
+    </div>
+    <div class="split">
+      <div>
+        <div class="count"><strong>59</strong><span>regras<br>3 delas com o gcc julgando o C</span></div>
+        <ul class="families" aria-label="Famílias de regras">
+          <li>pilha e alinhamento</li><li>flags</li><li>fluxo de controle</li><li>Win64 e System V</li><li>protótipos C</li><li>recursos</li><li>memória</li><li>higiene</li><li>includes</li><li>seções</li><li>DOS .COM e .EXE</li><li class="gcc">gcc -Wall -Wextra -fanalyzer</li>
+        </ul>
+        <p class="formats">Relatórios em <b>texto</b>, <b>JSON</b> e <b>SARIF</b> (CI, VS Code, CLion). Supressões por projeto.</p>
+      </div>
+      <div class="pane">
+        <div class="ph"><span class="pt">Achados</span><span class="sp"></span><span class="tag">1 ERRO</span></div>
+<pre class="code"><div class="ln"><span class="n">33</span><span><span class="la">Step:</span></span></div><div class="ln"><span class="n">34</span><span>    <span class="kw">sub</span> <span class="re">rsp</span>, <span class="nu">32</span>         <span class="co">; bug: devia ser 40</span></span></div><div class="ln"><span class="n">35</span><span>    <span class="kw">mov</span> <span class="re">ecx</span>, <span class="nu">100</span></span></div><div class="ln warnln"><span class="n">36</span><span>    <span class="kw sq">call</span><span class="sq"> </span><span class="la sq">Render</span></span></div><div class="ln"><span class="n">37</span><span>    <span class="kw">add</span> <span class="re">rsp</span>, <span class="nu">32</span></span></div></pre>
+        <div class="finding">
+          <span class="sev">ERRO</span><span class="id">STK001</span><span class="msg">call com RSP desalinhado (8 mod 16)</span>
+          <span class="row2"><b>em</b> game.asm:36 <b>· cadeia</b> GameLoop → Step → Render</span>
+          <div class="fix"><b>COMO CORRIGIR</b>Ajuste a pilha antes do call (sub rsp, 8 ou um push a mais) para que RSP fique múltiplo de 16; corrija no ponto de origem da cadeia.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- =================== 03 · DEPURAR =================== -->
+<section id="depurar">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-no">03 · DEPURAR</div>
+      <div>
+        <h2>Linha a linha, <span class="hl">no seu .asm</span>.</h2>
+        <p>Breakpoints na margem, disassembly, memória tipada e console do gdb. Os atalhos de uma IDE, com o depurador entendendo onde cada linha <code>.asm</code> está na memória.</p>
+      </div>
+    </div>
+    <div class="keys">
+      <div><kbd>F5</kbd>compila o que mudou e executa</div>
+      <div><kbd>Ctrl+F5</kbd>executa sem depurar</div>
+      <div><kbd>Shift+F5</kbd>para</div>
+      <div><kbd>F10</kbd>passa</div>
+      <div><kbd>F11</kbd>entra</div>
+      <div><kbd>Shift+F11</kbd>sai da função</div>
+      <div><kbd>F12</kbd>vai para a definição</div>
+      <div><kbd>Shift+F12</kbd>lista os usos</div>
+      <div><kbd>F1</kbd>abre a documentação da palavra</div>
+    </div>
+    <div class="debug-points">
+      <p><b>Registradores que mudaram</b> ficam destacados a cada passo, e o editor mostra os valores ao lado da linha.</p>
+      <p><b>A torre da pilha</b> marca cada frame e cada endereço de retorno, mesmo atravessando funções em assembly sem frame pointer.</p>
+      <p><b>No C também:</b> locais e parâmetros do frame, definição e usos respeitando escopo, navegação entre <code>.asm</code> e <code>.c</code>.</p>
+    </div>
+  </div>
+</section>
+
+<!-- =================== 04 · DOS =================== -->
+<section id="dos">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-no">04 · DOS</div>
+      <div>
+        <h2>Programas de 16 bits, e dá para <span class="hl">voltar no tempo</span>.</h2>
+        <p>O emulador 8086/80186/386 em modo real é do próprio asmdbg. Por isso ele roda e depura <code>.COM</code> e <code>.EXE</code> e consegue desfazer a execução linha por linha.</p>
+      </div>
+    </div>
+    <div class="dos">
+      <div>
+        <div class="tabs" role="tablist" aria-label="Capturas do modo DOS">
+          <button role="tab" aria-selected="true" data-img="t1">MODO TEXTO</button>
+          <button role="tab" aria-selected="false" data-img="t2">MODO 13H</button>
+          <button role="tab" aria-selected="false" data-img="t3">REGISTRADORES</button>
+        </div>
+        <div class="tabpanel" role="tabpanel">
+          <img id="t1" src="../screenshots/dos-tela-texto.png" width="734" height="601" alt="Tela DOS em modo texto 80x25">
+          <img id="t2" src="../screenshots/dos-modo13h.png" width="734" height="601" alt="Tela DOS em modo 13h, 320x200 com 256 cores" hidden>
+          <img id="t3" class="wide" src="../screenshots/dos-registradores.png" width="1920" height="1004" alt="Depuração DOS com registradores de 16 bits e pilha SS:SP" hidden>
+        </div>
+      </div>
+      <div>
+        <ul>
+          <li><b>Voltar no tempo:</b> desfazer linha por linha, ou voltar até a instrução que escreveu por último numa variável.</li>
+          <li><b>Watchpoints</b> de escrita e de leitura, que pegam até o que o BIOS e o DOS escrevem.</li>
+          <li><b>Breakpoint numa interrupção</b>, como <code>INT 21h</code> com <code>AH=09h</code>.</li>
+          <li><b>Tela DOS</b> em modo texto 80x25 ou modo 13h, com o teclado indo direto para o programa.</li>
+          <li><b>Linker de .EXE próprio</b>, a partir do <code>nasm -f obj</code>.</li>
+        </ul>
+        <div class="rewind" aria-hidden="true">
+          <div class="ph" style="margin:-16px -16px 0;border-radius:0"><span class="pt">Histórico</span><span class="sp"></span><span class="tag" id="rw-tag">AO VIVO</span></div>
+          <div class="tl"><i style="left:4%"></i><i style="left:20%"></i><i class="w" style="left:36%"></i><i style="left:52%"></i><i style="left:68%"></i><i style="left:84%"></i><span class="head" id="rw-head" style="left:84%"></span></div>
+          <div class="lbl"><span style="left:calc(4% + 6px);transform:translateX(-50%)">início</span><span style="left:calc(36% + 6px);transform:translateX(-50%)"><b>mov [score], ax</b></span><span style="left:calc(84% + 6px);transform:translateX(-50%)">agora</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- =================== 05 · DOCS =================== -->
+<section id="docs">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-no">05 · DOCS</div>
+      <div>
+        <h2>A documentação a <span class="hl">um F1</span> de distância.</h2>
+        <p>Offline, com busca instantânea. F1 numa palavra do editor abre a página certa, inclusive em <code>int 21h</code>.</p>
+      </div>
+    </div>
+    <div class="docs">
+      <figure><div class="framed"><img src="../screenshots/documentacao.png" width="1920" height="1004" alt="Aba de documentação offline do asmdbg" loading="lazy"></div></figure>
+      <ul class="srcs" aria-label="Fontes de documentação">
+        <li>Manual do NASM<span>diretivas, instruções</span></li>
+        <li>Referência C<span>cppreference</span></li>
+        <li>SDL3 e extensões<span>ttf, mixer, image</span></li>
+        <li>Win32 básico<span>janelas e botões</span></li>
+        <li>MS-DOS 2.0<span>documentos técnicos</span></li>
+        <li>Ralf Brown's Interrupt List<span>INT 21h, 10h, 16h…</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- =================== 06 · ZERO CONFIG =================== -->
+<section id="zero">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-no">06 · INSTALAR</div>
+      <div>
+        <h2>O instalador <span class="hl">não pede nada</span>.</h2>
+        <p>Compilador, depurador e build são baixados na primeira compilação, de releases oficiais, com versão e SHA256 fixos.</p>
+      </div>
+    </div>
+    <div class="zero">
+      <div class="pane">
+        <div class="ph"><span class="pt">Ferramentas</span><span class="sp"></span><span class="tag">%LOCALAPPDATA%\asmdbg</span></div>
+        <div class="log">
+          <div class="r"><span>MinGW-w64 GCC <span class="dots"></span></span><span class="ver">16.2</span><span class="okk">OK</span></div>
+          <div class="r"><span>GDB <span class="dots"></span></span><span class="ver">18.1</span><span class="okk">OK</span></div>
+          <div class="r"><span>CMake <span class="dots"></span></span><span class="ver">4.5.1</span><span class="okk">OK</span></div>
+          <div class="r"><span>Ninja <span class="dots"></span></span><span class="ver">1.13.2</span><span class="okk">OK</span></div>
+          <div class="r"><span>NASM <span class="dots"></span></span><span class="ver">3.02</span><span class="okk">OK</span></div>
+          <div class="sum">cerca de 320 MB · uma vez · SHA256 conferido</div>
+        </div>
+      </div>
+      <div>
+        <ol class="stepsl">
+          <li><span>Baixe o <b>asmdbg-setup-0.6.0.exe</b> e execute. Instala por usuário e cria o atalho no Menu Iniciar.</span></li>
+          <li><span>Clique em <b>Novo</b>: NASM + C com CMake para Windows e/ou Linux, só C, ou DOS .COM/.EXE.</span></li>
+          <li><span>Aperte <b>F5</b>.</span></li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- =================== 07 · CLI =================== -->
+<section id="cli">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-no">07 · CLI</div>
+      <div>
+        <h2>Tudo também <span class="hl">no terminal</span>.</h2>
+        <p>O mesmo analisador, o mesmo depurador e as mesmas ferramentas do app, prontos para scripts e integração contínua. Saídas reais de <code>asmdbg 0.6.0</code> no projeto de exemplo.</p>
+      </div>
+    </div>
+    <div class="cli-grid">
+      <div class="cli-list" role="tablist" aria-label="Comandos">
+        <button role="tab" aria-selected="true" data-cli="check"><code>asmdbg check</code><span>análise estática, antes de compilar</span></button>
+        <button role="tab" aria-selected="false" data-cli="run"><code>asmdbg run</code><span>executa no gdb e explica o crash</span></button>
+        <button role="tab" aria-selected="false" data-cli="sarif"><code>asmdbg check --format sarif</code><span>relatório para CI e editores</span></button>
+        <button role="tab" aria-selected="false" data-cli="new"><code>asmdbg new</code><span>cria um projeto NASM + C pronto</span></button>
+        <button role="tab" aria-selected="false" data-cli="build"><code>asmdbg tools</code><span>configura e compila com as ferramentas do asmdbg</span></button>
+        <p class="cli-note">O código de saída diz o resultado: <b>0</b> sem achados, <b>1</b> com achados, <b>2</b> erro. Relatórios em texto, JSON ou SARIF.</p>
+      </div>
+      <div class="pane">
+        <div class="ph"><span class="pt">Terminal</span><span class="sp"></span><span class="tag">ASMDBG 0.6.0</span></div>
+        <pre class="term" data-cli="check"><span class="o p"><span class="pr">C:\projetos&gt;</span> asmdbg check --config crashdemo\asmdbg.toml</span>
+<span class="o"><span class="fl">game.asm:36</span>: <span class="er">error</span> <span class="id">STK001</span>: call para Render com RSP desalinhado (8 mod 16) [em Step]</span>
+<span class="o">    cadeia: GameLoop -&gt; Step -&gt; Render</span>
+<span class="o">    origem: <span class="fl">game.asm:36</span> (call onde o desalinhamento entrou)</span>
+<span class="o">    <span class="ok">como corrigir:</span> Ajuste a pilha antes do call (sub rsp, 8 ou um push a mais) para que RSP fique múltiplo de 16; corrija no ponto de origem da cadeia.</span>
+<span class="o">1 achado(s): 1 erro(s), 0 aviso(s)</span>
+<span class="o ex">código de saída 1 · achados</span></pre>
+<pre class="term" data-cli="run" hidden><span class="o p"><span class="pr">C:\projetos&gt;</span> asmdbg run --config crashdemo\asmdbg.toml crashdemo\cmake-build-debug\crashdemo.exe</span>
+<span class="o">frame 0</span>
+<span class="o">O programa parou: <span class="er">SIGSEGV</span> (Segmentation fault) em 0x7ff7df401782</span>
+<span class="o">  instrucao: movaps XMMWORD PTR [rbp-0x10],xmm0  [Render]</span>
+<span class="o">  RSP = 0x5ffd98 (8 mod 16)</span>
+<span class="o">  endereco acessado: 0x5ffdd8 (8 mod 16)</span>
+<span class="o">  causa: &#x27;movaps&#x27; exige endereco alinhado em 16 bytes; o endereco esta 8 mod 16.</span>
+<span class="o">  call desalinhado provavel: <span class="fl">game.asm:36</span> (call Render) em Step</span>
+<span class="o">  linha do C: <span class="fl">main.c:15</span>: __m128 v = _mm_set1_ps((float)frame);</span>
+<span class="o">  o analisador estatico ja apontava <span class="id">STK001</span> em <span class="fl">game.asm:36</span>: call para Render com RSP desalinhado (8 mod 16)</span>
+<span class="o">  pilha de chamadas:</span>
+<span class="o">    #0 0x7ff7df401782 Render em <span class="fl">main.c:15</span></span>
+<span class="o">    #1 0x7ff7df40185d Step em <span class="fl">game.asm:36</span></span>
+<span class="o">    #2 0x7ff7df401835 GameLoop em <span class="fl">game.asm:23</span></span>
+<span class="o">    #3 0x7ff7df4017f1 main em <span class="fl">main.c:27</span></span>
+<span class="o ex">código de saída 3 · o programa caiu</span></pre>
+<pre class="term" data-cli="sarif" hidden><span class="o p"><span class="pr">C:\projetos&gt;</span> asmdbg check --config crashdemo\asmdbg.toml --format sarif -o achados.sarif</span>
+<span class="o">1 achado(s): 1 erro(s), 0 aviso(s)</span>
+<span class="o ex">código de saída 1 · achados</span></pre>
+<pre class="term" data-cli="new" hidden><span class="o p"><span class="pr">C:\projetos&gt;</span> asmdbg new meujogo --main c --platform windows</span>
+<span class="o">projeto criado em C:\projetos\meujogo</span>
+<span class="o">  .gitignore</span>
+<span class="o">  CMakeLists.txt</span>
+<span class="o">  <span class="fl">asmdbg.toml</span></span>
+<span class="o">  <span class="fl">includes/platform.inc</span></span>
+<span class="o">  <span class="fl">src/main.c</span></span>
+<span class="o">  <span class="fl">src/meujogo.asm</span></span>
+<span class="o ex">código de saída 0 · ok</span></pre>
+<pre class="term" data-cli="build" hidden><span class="o p"><span class="pr">C:\projetos&gt;</span> asmdbg tools build crashdemo</span>
+<span class="o">-- The C compiler identification is GNU 16.2.0</span>
+<span class="o">-- The ASM_NASM compiler identification is NASM</span>
+<span class="o">-- Build files have been written to: C:/projetos/crashdemo/cmake-build-debug</span>
+<span class="o">[1/3] Building ASM_NASM object <span class="fl">CMakeFiles/crashdemo.dir/game.asm.obj</span></span>
+<span class="o">[2/3] Building C object <span class="fl">CMakeFiles/crashdemo.dir/main.c.obj</span></span>
+<span class="o">[3/3] Linking C executable <span class="fl">crashdemo.exe</span></span>
+<span class="o">pasta de build: C:\projetos\crashdemo\cmake-build-debug</span>
+<span class="o ex">código de saída 0 · ok</span></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- =================== CTA FINAL =================== -->
+<section id="get">
+  <span id="baixar"></span>
+  <div class="wrap stage"><div class="sunclip" aria-hidden="true"><div class="bigsun"></div></div><div class="horizon"></div><div class="floor"></div>
+  <div class="final">
+    <div>
+      <h2>Aperte F5.<br>O resto é com ele.</h2>
+      <p>Windows 64 bits · v0.6.0 · sem administrador</p>
+    </div>
+    <div class="ctas">
+      <a class="btn primary" href="#baixar">Baixar asmdbg</a>
+      <a class="btn ghost" href="#cli">Ver a linha de comando</a>
+    </div>
+  </div>
+  </div>
+  <div class="after"></div>
+</section>
+</main>
+
+<footer><div class="wrap">
+  <span class="logo" style="font-size:15px">ASMDBG</span>
+  <a href="#regras">Regras</a>
+  <a href="#cli">Linha de comando</a>
+  <a href="#baixar">Baixar</a>
+  <span class="sp"></span>
+  <span>Windows 64 bits · v0.6.0</span>
+</div></footer>
+
+<script>
+(function(){
+  var store = {
+    get:function(k){try{return localStorage.getItem(k)}catch(e){return null}},
+    set:function(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+  };
+  var body = document.body;
+  var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---- Tweaks ---- */
+  var deco = document.getElementById('tw-deco'), motion = document.getElementById('tw-motion');
+  function applyTweaks(){
+    body.classList.toggle('nodeco', !deco.checked);
+    body.classList.toggle('nomotion', !motion.checked);
+    store.set('asmdbg-lp-deco', deco.checked ? '1' : '0');
+    store.set('asmdbg-lp-motion', motion.checked ? '1' : '0');
+    restartAuto();
+  }
+  if (store.get('asmdbg-lp-deco') === '0') deco.checked = false;
+  if (store.get('asmdbg-lp-motion') === '0') motion.checked = false;
+  deco.addEventListener('change', applyTweaks);
+  motion.addEventListener('change', applyTweaks);
+
+
+  /* ---- Herói B: boot ---- */
+  var BOOT = [
+    ['ascii','  ▄▀█ █▀ █▀▄▀█ █▀▄ █▄▄ █▀▀'],
+    ['ascii','  █▀█ ▄█ █░▀░█ █▄▀ █▄█ █▄█'],
+    ['',''],
+    ['c','  ── NASM + C · x86-64 · gdb/mi ──'],
+    ['',''],
+    ['k','  carregando projeto ....... crashdemo'],
+    ['k','  analisador ............... 59 regras'],
+    ['er','  ERRO STK001 game.asm:36'],
+    ['','       call com RSP desalinhado (8 mod 16)'],
+    ['','       cadeia GameLoop → Step → Render'],
+    ['',''],
+    ['k','  gdb ...................... pronto'],
+    ['ok','  F5 para executar']
+  ];
+  var bootTimer = null;
+  function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+  function runBoot(){
+    var pre = document.getElementById('bootpre');
+    clearTimeout(bootTimer);
+    var instant = reduce || !motion.checked;
+    if (instant){
+      pre.innerHTML = BOOT.map(function(l){ return '<span class="'+l[0]+'">'+esc(l[1])+'</span>'; }).join('\n') + ' <span class="caret"></span>';
+      return;
+    }
+    var i = 0, out = [];
+    (function next(){
+      if (i >= BOOT.length){ pre.innerHTML = out.join('\n') + ' <span class="caret"></span>'; return; }
+      out.push('<span class="'+BOOT[i][0]+'">'+esc(BOOT[i][1])+'</span>'); i++;
+      pre.innerHTML = out.join('\n') + ' <span class="caret"></span>';
+      bootTimer = setTimeout(next, BOOT[i-1][1] === '' ? 120 : 260);
+    })();
+  }
+
+  /* ---- 01: rastro do crash ---- */
+  var STEPS = [
+    {main:[16], asm:[]},
+    {main:[14,16], asm:[]},
+    {main:[], asm:[34,36]},
+    {main:[], asm:[36]}
+  ];
+  var stepBtns = document.querySelectorAll('.step');
+  var cur = 0, autoTimer = null, STEP_MS = 4200;
+  document.documentElement.style.setProperty('--step-ms', STEP_MS + 'ms');
+  function show(n){
+    cur = n;
+    stepBtns.forEach(function(b){ b.setAttribute('aria-pressed', String(+b.dataset.step === n)); });
+    var s = STEPS[n];
+    document.querySelectorAll('#c-main .ln').forEach(function(l){ l.classList.toggle('cur', s.main.indexOf(+l.dataset.l) >= 0); });
+    document.querySelectorAll('#c-asm .ln').forEach(function(l){ l.classList.toggle('cur', s.asm.indexOf(+l.dataset.l) >= 0); });
+    document.querySelectorAll('#explain .x').forEach(function(x){ x.classList.toggle('on', +x.dataset.s === n); });
+    document.querySelectorAll('#stack [data-s]').forEach(function(x){ x.classList.toggle('on', +x.dataset.s === n || (n === 1 && +x.dataset.s === 0) || (n === 3 && +x.dataset.s === 2)); });
+  }
+  var visible = false;
+  function restartAuto(){
+    clearTimeout(autoTimer);
+    var on = visible && motion.checked && !reduce && !userPicked;
+    body.classList.toggle('paused', !on);
+    // reinicia a barra do passo atual
+    var b = stepBtns[cur], bar = b && b.querySelector('.bar i');
+    if (bar){ bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = ''; }
+    if (on) autoTimer = setTimeout(function(){ show((cur + 1) % STEPS.length); restartAuto(); }, STEP_MS);
+  }
+  var userPicked = false;
+  stepBtns.forEach(function(b){ b.addEventListener('click', function(){ userPicked = true; show(+b.dataset.step); restartAuto(); }); });
+  if ('IntersectionObserver' in window){
+    new IntersectionObserver(function(es){ visible = es[0].isIntersecting; restartAuto(); }, {threshold:.35})
+      .observe(document.querySelector('.trace'));
+  }
+  show(0);
+
+  /* ---- 04: abas DOS + linha do tempo ---- */
+  var tabs = document.querySelectorAll('.tabs [role=tab]');
+  tabs.forEach(function(t){ t.addEventListener('click', function(){
+    tabs.forEach(function(o){ o.setAttribute('aria-selected', String(o === t)); document.getElementById(o.dataset.img).hidden = o !== t; });
+  }); });
+  var head = document.getElementById('rw-head'), tag = document.getElementById('rw-tag'), back = false;
+  setInterval(function(){
+    if (!motion.checked || reduce) return;
+    back = !back;
+    head.style.left = back ? '36%' : '84%';
+    tag.textContent = back ? 'VOLTOU À ÚLTIMA ESCRITA' : 'AO VIVO';
+  }, 2600);
+
+
+  /* ---- 07: CLI ---- */
+  var cliBtns = document.querySelectorAll('.cli-list [role=tab]'), cliTimer = null;
+  function showCli(k){
+    clearTimeout(cliTimer);
+    cliBtns.forEach(function(b){ b.setAttribute('aria-selected', String(b.dataset.cli === k)); });
+    var shown = null;
+    document.querySelectorAll('.term').forEach(function(t){ t.hidden = t.dataset.cli !== k; if (!t.hidden) shown = t; });
+    var lines = shown.querySelectorAll('.o');
+    if (reduce || !motion.checked){ lines.forEach(function(l){ l.classList.remove('hide'); }); return; }
+    lines.forEach(function(l, i){ l.classList.toggle('hide', i > 0); });
+    var i = 1;
+    (function next(){ if (i >= lines.length) return; lines[i++].classList.remove('hide'); cliTimer = setTimeout(next, i === 2 ? 420 : 70); })();
+  }
+  cliBtns.forEach(function(b){ b.addEventListener('click', function(){ showCli(b.dataset.cli); }); });
+  if ('IntersectionObserver' in window){
+    var seen = false;
+    new IntersectionObserver(function(es){ if (es[0].isIntersecting && !seen){ seen = true; showCli('check'); } }, {threshold:.4})
+      .observe(document.querySelector('.cli-grid'));
+  }
+
+  applyTweaks();
+  runBoot();
+})();
+</script>
+</body>
+</html>

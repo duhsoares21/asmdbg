@@ -1,0 +1,107 @@
+/*
+ * server/timeflow.h — the TimeFlow commands of the server: start and stop a recording on the
+ * stopped DOS session (FX1a), save it to a .tflow file and open one (FX1b), and ask the
+ * recording questions — the runs and the lines they executed, the passes (frames) through a
+ * source line, the value of a symbol or address at any tick, its last write, the write
+ * journal of a stretch of time, the screen, the recorded sources, symbols and static facts.
+ *
+ * Every question is answered from the recording and its info (timeflow/tflow.h), never from
+ * the live machine or the project: flow_start builds the info from the session (source map,
+ * symbols, sources, static facts), and a file brings its own. So a recording opened from a
+ * file, in another folder and without the project, answers exactly as the one just made.
+ * While a file is open (flow_open, until flow_close or flow_start) the questions go to it.
+ * Ticks count instructions from the start of the recording; "tick" absent = the end.
+ *
+ *     flow_start      {ring_mb?}                       -> status
+ *     flow_stop                                        -> status
+ *     flow_status                                      -> {recording, base_tick, now_tick,
+ *                                                          runs, writes, dropped_*, used, ring,
+ *                                                          file?}
+ *     flow_save       {path}                           -> {path, bytes}
+ *     flow_open       {path}                           -> status + {machine, program, root}
+ *     flow_close                                       -> {closed}
+ *     flow_runs       {from?, to?, limit?}             -> {runs: [...], truncated}
+ *     flow_hits       {from?, to?}                     -> {lines: [{file, line, count}]}
+ *     flow_frames     {file, line} | {symbol} | {addr} -> {addr, ticks: [...]}
+ *     flow_value      {symbol | addr, size?, tick?}    -> {addr, size, tick, hex}
+ *     flow_last_write {symbol | addr, size?, tick?}    -> {found, tick, at, file, line, text,
+ *                                                          origin, old_hex, new_hex, ...}
+ *     flow_writes     {from?, to?, limit?}             -> {writes: [...], truncated}
+ *     flow_screen     {tick?, pixels?}                 -> the `screen` shape at that tick
+ *     flow_sources                                     -> {sources: [path]}
+ *     flow_source     {file}                           -> {file, text}
+ *     flow_symbols                                     -> {symbols: [{name, addr, size}]}
+ *     flow_facts      {symbol?}                        -> {facts: [{addr, symbol, flags, ...}]}
+ */
+#pragma once
+
+#include "base/arena.h"
+#include "base/error.h"
+#include "base/value.h"
+#include "server/server.h"
+#include "timeflow/recording.h"
+#include "timeflow/tflow.h"
+
+/* The recording the questions go to: the open file, else the live DOS recording. */
+typedef struct {
+    const TfRecording *recording;
+    const TfInfo *info;
+    bool is_recording;          /* still growing (live only) */
+    Str file;                   /* the open file; empty for the live recording */
+} TimeflowView;
+
+[[nodiscard]] bool timeflow_view(Server *server, TimeflowView *view, Error *error);
+
+/* "file", "line", "src" and "text" of the source line at `address` (null/empty if none). */
+void timeflow_set_place(const TimeflowView *view, Value *object, Arena *arena, uint64_t address);
+
+/* The "tick" argument (absent = the end), which the recording must cover. */
+[[nodiscard]] bool timeflow_covered_tick(const TfRecording *recording, const Value *args,
+                                         uint64_t *tick, Error *error);
+
+/* Forgets the recording read from a file, if any. */
+void timeflow_close_file(Server *server);
+
+/* What flow_status answers for a view. */
+Value *timeflow_status_of(Arena *arena, const TimeflowView *view);
+
+/* Builds server->flow_info from the DOS session, for a recording of `ring` journal bytes
+   (server/timeflow_file.c). */
+void timeflow_build_info(Server *server, uint64_t ring);
+
+bool timeflow_start(Server *server, Arena *arena, const Value *args, Value **result,
+                    Error *error);
+bool timeflow_stop(Server *server, Arena *arena, const Value *args, Value **result,
+                   Error *error);
+bool timeflow_status(Server *server, Arena *arena, const Value *args, Value **result,
+                     Error *error);
+bool timeflow_runs(Server *server, Arena *arena, const Value *args, Value **result,
+                   Error *error);
+bool timeflow_hits(Server *server, Arena *arena, const Value *args, Value **result,
+                   Error *error);
+bool timeflow_frames(Server *server, Arena *arena, const Value *args, Value **result,
+                     Error *error);
+bool timeflow_value(Server *server, Arena *arena, const Value *args, Value **result,
+                    Error *error);
+bool timeflow_last_write(Server *server, Arena *arena, const Value *args, Value **result,
+                         Error *error);
+bool timeflow_writes(Server *server, Arena *arena, const Value *args, Value **result,
+                     Error *error);
+
+/* server/timeflow_file.c */
+bool timeflow_save(Server *server, Arena *arena, const Value *args, Value **result,
+                   Error *error);
+bool timeflow_open(Server *server, Arena *arena, const Value *args, Value **result,
+                   Error *error);
+bool timeflow_close(Server *server, Arena *arena, const Value *args, Value **result,
+                    Error *error);
+bool timeflow_screen(Server *server, Arena *arena, const Value *args, Value **result,
+                     Error *error);
+bool timeflow_sources(Server *server, Arena *arena, const Value *args, Value **result,
+                      Error *error);
+bool timeflow_source(Server *server, Arena *arena, const Value *args, Value **result,
+                     Error *error);
+bool timeflow_symbols(Server *server, Arena *arena, const Value *args, Value **result,
+                      Error *error);
+bool timeflow_facts(Server *server, Arena *arena, const Value *args, Value **result,
+                    Error *error);

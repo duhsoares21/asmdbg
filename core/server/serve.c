@@ -16,6 +16,7 @@
 #include "server/dos_debugging.h"
 #include "server/protocol.h"
 #include "server/server.h"
+#include "server/timeflow.h"
 #include "server/variables.h"
 #include "server/workspace.h"
 
@@ -83,6 +84,23 @@ static const CommandEntry COMMANDS[] = {
     { "dos_speed", dos_debugging_speed, true },
     { "dos_font", dos_debugging_font, true },
     { "dos_screen", dos_debugging_screen, true },
+    { "flow_start", timeflow_start, false },
+    { "flow_stop", timeflow_stop, false },
+    { "flow_status", timeflow_status, false },
+    { "flow_runs", timeflow_runs, false },
+    { "flow_hits", timeflow_hits, false },
+    { "flow_frames", timeflow_frames, false },
+    { "flow_value", timeflow_value, false },
+    { "flow_last_write", timeflow_last_write, false },
+    { "flow_writes", timeflow_writes, false },
+    { "flow_save", timeflow_save, false },
+    { "flow_open", timeflow_open, false },
+    { "flow_close", timeflow_close, false },
+    { "flow_screen", timeflow_screen, false },
+    { "flow_sources", timeflow_sources, false },
+    { "flow_source", timeflow_source, false },
+    { "flow_symbols", timeflow_symbols, false },
+    { "flow_facts", timeflow_facts, false },
 };
 
 static const CommandEntry *find_command(Str name) {

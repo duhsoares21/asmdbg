@@ -134,6 +134,7 @@ uint16_t dos_cpu_pop16(DosCpu *cpu) {
 static uint8_t fetch8(DosCpu *cpu) {
     uint8_t byte = cpu->memory[dos_cpu_linear(cpu->segments[DOS_CS], cpu->ip)];
     cpu->ip += 1;
+    cpu->fetched += 1;
     return byte;
 }
 
@@ -1485,6 +1486,7 @@ static uint8_t read_prefixes(DosCpu *cpu) {
 DosStepResult dos_cpu_step(DosCpu *cpu) {
     cpu->start_cs = cpu->segments[DOS_CS];
     cpu->start_ip = cpu->ip;
+    cpu->fetched = 0;
     cpu->stopped_by_bus = false;
     cpu->segment_override = -1;
     cpu->repeat_prefix = 0;

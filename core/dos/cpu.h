@@ -92,6 +92,8 @@ typedef struct {
     uint64_t instruction_count;     /* instructions completed */
     uint16_t start_cs;              /* where the current (or last) instruction began */
     uint16_t start_ip;
+    uint8_t fetched;                /* bytes of the current (or last) instruction, prefixes
+                                       included: where it ends, for the TimeFlow runs */
     uint8_t last_opcode;            /* opcode of the last instruction, prefixes skipped */
     bool used_32bit;                /* the program used 32-bit registers or FS/GS, so the
                                        debugger shows EAX... instead of AX... */

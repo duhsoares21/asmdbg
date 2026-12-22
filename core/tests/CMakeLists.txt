@@ -8,7 +8,7 @@ foreach(module IN LISTS MODULE_TESTS)
 endforeach()
 
 set(DOS_MODULE_TESTS dos_alu dos_cpu dos_devices dos_cp437 dos_history dos_mz dos_font
-    dos_machine dos_omf dos_srcmap dos_session)
+    dos_machine dos_omf dos_srcmap dos_session dos_flow)
 foreach(module IN LISTS DOS_MODULE_TESTS)
     add_executable(test_${module} test_${module}.c)
     target_link_libraries(test_${module} PRIVATE asmdbg_dos)
@@ -26,6 +26,15 @@ target_compile_definitions(test_nasm_directives PRIVATE TEST_TEMP_DIR="${CMAKE_C
 target_compile_definitions(test_nasm_unit PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(test_dos_machine PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(test_dos_session PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(test_dos_flow PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+
+add_executable(test_timeflow test_timeflow.c)
+target_link_libraries(test_timeflow PRIVATE asmdbg_timeflow)
+add_test(NAME timeflow COMMAND test_timeflow)
+add_executable(test_tflow test_tflow.c)
+target_link_libraries(test_tflow PRIVATE asmdbg_timeflow)
+target_compile_definitions(test_tflow PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME tflow COMMAND test_tflow)
 
 target_compile_definitions(test_file PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(test_glob PRIVATE TEST_TEMP_DIR="${CMAKE_CURRENT_BINARY_DIR}")

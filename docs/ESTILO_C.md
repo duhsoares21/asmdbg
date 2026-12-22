@@ -52,6 +52,7 @@ core/
   server/             C6: servidor JSON, CLI, navegação, autocompletar
   docs/               C7: download, zip, importadores, índice de busca
   toolchain/          C8: download do toolchain, build CMake, novo projeto
+  timeflow/           FX1a-b: gravações do TimeFlow (trechos + diário de escritas), perguntas a elas, arquivo .tflow
   tests/              testes em C dos módulos (seção 11)
 ```
 
@@ -62,8 +63,9 @@ Regras:
 - **Um módulo = um par `nome.h` + `nome.c`.** O `.h` é a porta de entrada: abrindo só ele dá
   para saber o que o módulo oferece, quem é dono de cada ponteiro e como cada função falha.
 - Uma pasta depende só das pastas "abaixo" dela: `base` não inclui ninguém; `nasm` inclui
-  `base`; `dos` inclui `nasm` e `base` (o mapa de linhas de um programa DOS sai do front-end
-  NASM, em `dos/program`); `analysis` inclui `nasm` e `base`; `server` pode incluir todos. Dependência
+  `base`; `timeflow` inclui só `base`; `dos` inclui `nasm`, `timeflow` e `base` (o mapa de
+  linhas de um programa DOS sai do front-end NASM, em `dos/program`; `dos/flow` alimenta a
+  gravação do TimeFlow); `analysis` inclui `nasm` e `base`; `server` pode incluir todos. Dependência
   circular entre módulos não existe; se aparecer, o desenho está errado.
 - Includes com o caminho a partir de `core/`: `#include "base/arena.h"`, nunca `"../base/arena.h"`.
 - Todo `.h` começa (depois do comentário de topo) com `#pragma once`, no lugar do include guard

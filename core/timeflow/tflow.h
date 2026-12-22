@@ -1,0 +1,139 @@
+/*
+ * timeflow/tflow.h — a recording with everything needed to read it later: the `.tflow`
+ * file, and the program facts that go into it.
+ *
+ * A recording (timeflow/recording.h) only knows addresses. To show it, the TimeFlow window
+ * also needs to know what the program was when it was recorded: which source line each
+ * address is, the names and sizes of its variables, the sources themselves (they may change
+ * or disappear afterwards) and what the static analysis knew about each instruction. TfInfo
+ * holds that, so the questions asked of a recording (server/timeflow) never look at the
+ * project or the live machine: a recording read back from a file, in another folder and
+ * without the project, gives the same answers as the one just recorded.
+ *
+ * The file is a header and a list of chunks, all numbers little-endian:
+ *
+ *     "TFLOW\r\n\x1a"  version u32
+ *     chunk:  tag (4 bytes)  size u64  payload (size bytes)
+ *
+ *     INFO  machine str, program str, root str, ring u64
+ *     RECD  memory_start u64, memory_size u64, base_tick u64, now_tick u64, run_count u64,
+ *           write_count u64, dropped_runs u64, dropped_writes u64, has_open u8, open run
+ *           (tick u64, count u32, segment u32, start u64, last u64), used u64,
+ *           base (memory_size bytes), journal (used bytes, oldest record first)
+ *     SRCS  count u32, then per source: path str, text str
+ *     LINE  count u32, then per line: address u64, size u32, source u32, line i32, text str
+ *     SYMB  count u32, then per symbol: name str, address u64, size u64
+ *     FACT  count u32, then per fact: address u64, symbol str, flags u8
+ *     END   (empty: the file is complete)
+ *
+ * where str = length u32 + UTF-8 bytes. A reader skips chunks it does not know, so new
+ * chunks can be added without breaking older readers; a change to an existing chunk raises
+ * the version, and a file newer than the reader is refused.
+ *
+ * The screen is not a chunk of its own: on DOS the video memory and the palette are part of
+ * the recorded memory (dos/flow.h), so the screen of any tick is rebuilt from the recording.
+ */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "base/arena.h"
+#include "base/error.h"
+#include "base/map.h"
+#include "base/str.h"
+#include "base/vec.h"
+#include "timeflow/recording.h"
+
+constexpr uint32_t TF_FILE_VERSION = 1;
+
+/* A recorded source file, as it was when recorded. */
+typedef struct {
+    Str path;                   /* absolute, as the project had it */
+    Str text;
+} TfSource;
+
+/* The source line of the instruction at `address` (its bytes: [address, address + size)). */
+typedef struct {
+    uint64_t address;
+    uint32_t size;
+    uint32_t source;            /* index in TfInfo.sources */
+    int32_t line;               /* 1-based */
+    Str text;                   /* the line, trimmed */
+} TfLine;
+
+/* A named address, with the byte size a value question takes by default. */
+typedef struct {
+    Str name;
+    uint64_t address;
+    uint64_t size;
+} TfSymbol;
+
+/* What the static analysis says an instruction does with a variable. A fact is a
+   possibility seen in the code, not something that happened: the recording says that. */
+typedef enum : uint8_t {
+    TF_FACT_READ = 1,           /* reads the variable's memory */
+    TF_FACT_WRITE = 2,          /* writes it */
+    TF_FACT_INDEX = 4,          /* its value is used as an index (or base) into an array */
+    TF_FACT_POINTER = 8,        /* its value is used as an address */
+    TF_FACT_CONDITION = 16,     /* its value decides a conditional jump */
+    TF_FACT_LOOP = 32,          /* ... and that jump keeps or ends a loop */
+} TfFactFlag;
+
+typedef struct {
+    uint64_t address;           /* of the instruction */
+    Str symbol;
+    uint8_t flags;              /* TfFactFlag bits */
+} TfFact;
+
+typedef struct {
+    Arena *arena;
+    Str machine;                /* "dos" */
+    Str program;                /* the recorded executable, absolute */
+    Str root;                   /* the project's folder */
+    uint64_t ring;              /* journal size asked for when recording */
+    Vec sources;                /* TfSource */
+    Vec lines;                  /* TfLine, by address (lines at one address keep their order) */
+    Vec symbols;                /* TfSymbol, in the order the program defines them */
+    Vec facts;                  /* TfFact, by address */
+    Map symbol_index;           /* name -> index + 1 */
+} TfInfo;
+
+/* An empty info whose contents live in `arena`. */
+void tf_info_init(TfInfo *info, Arena *arena);
+
+/* Adds a source (copied) and returns its index; a path added before keeps its index. */
+uint32_t tf_info_add_source(TfInfo *info, Str path, Str text);
+
+/* Adds a line, a symbol, a fact (texts copied). Lines and facts may come in any order:
+   tf_info_finish sorts them. A symbol added twice keeps its first place and its last
+   address and size. */
+void tf_info_add_line(TfInfo *info, uint64_t address, uint32_t size, uint32_t source,
+                      int32_t line, Str text);
+void tf_info_add_symbol(TfInfo *info, Str name, uint64_t address, uint64_t size);
+void tf_info_add_fact(TfInfo *info, uint64_t address, Str symbol, uint8_t flags);
+
+/* Sorts lines and facts by address (stable). Call after adding them, before asking. */
+void tf_info_finish(TfInfo *info);
+
+/* The line whose bytes include `address`, or nullptr: the last line starting at or before
+   it, if it reaches it (as nasm_srcmap_lookup). */
+const TfLine *tf_info_line_at(const TfInfo *info, uint64_t address);
+
+/* The addresses of `file`:`line`, sorted, without repeats. Paths compare as Windows does. */
+Vec tf_info_addresses_for(const TfInfo *info, Arena *arena, Str file, int line); /* uint64_t */
+
+const TfSymbol *tf_info_symbol(const TfInfo *info, Str name);
+const TfSource *tf_info_source(const TfInfo *info, Str path);
+
+/* Writes the recording and its info to `path` (replacing the file). The recording is read
+   only; a run still open is saved as open. */
+[[nodiscard]] bool tf_file_save(Str path, const TfInfo *info, const TfRecording *recording,
+                                Error *error);
+
+/* Reads a file written by tf_file_save: `info` is filled in (from `arena`, finished) and
+   `recording` becomes a stopped recording with the same records, base and ticks (its
+   journal is sized to what was saved; free it with tf_recording_free). Fails on a file that
+   is not a recording, is cut short, or comes from a newer version. */
+[[nodiscard]] bool tf_file_load(Str path, Arena *arena, TfInfo *info, TfRecording *recording,
+                                Error *error);

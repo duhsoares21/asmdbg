@@ -40,6 +40,7 @@
 #include "base/thread.h"
 #include "dos/cpu.h"
 #include "dos/devices.h"
+#include "dos/flow.h"
 #include "dos/history.h"
 
 constexpr uint16_t DOS_PSP_SEGMENT = 0x0800;
@@ -248,6 +249,8 @@ typedef struct {
     char undo_refusal[256];         /* why the last undo could not happen */
     bool soft_state_noted;          /* in the newest entry */
     bool palette_noted;
+    DosFlow *flow;                  /* the TimeFlow recording (from the arena); nullptr if
+                                       none was started */
 } DosMachine;
 
 /* ------------------------------------------------------------------ life and loading */
@@ -330,6 +333,19 @@ size_t dos_machine_history_count(const DosMachine *machine);
 
 /* The write watch hit by the last instruction's memory writes, or -1. */
 int dos_machine_watch_written_by_last(const DosMachine *machine);
+
+/* Starts a TimeFlow recording from the present (dos/flow.h), replacing an earlier one.
+   `journal_size` 0 = DOS_FLOW_DEFAULT_JOURNAL. Going back in time ends the recording, since
+   the program would then live a different future. */
+void dos_machine_start_flow(DosMachine *machine, size_t journal_size);
+
+/* Ends the recording; it stays readable through dos_machine_flow. */
+void dos_machine_stop_flow(DosMachine *machine);
+
+bool dos_machine_is_recording_flow(const DosMachine *machine);
+
+/* The recording, up to date with the stopped machine, or nullptr if none was started. */
+const TfRecording *dos_machine_flow(DosMachine *machine);
 
 /* ------------------------------------------------------------------ state */
 

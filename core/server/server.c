@@ -114,6 +114,13 @@ void server_free(Server *server) {
     if (server->has_docs) {
         arena_free(&server->docs_arena);
     }
+    if (server->has_flow_info) {
+        arena_free(&server->flow_info_arena);
+    }
+    if (server->has_flow_file) {
+        tf_recording_free(&server->flow_file_recording);
+        arena_free(&server->flow_file_arena);
+    }
     arena_free(&server->registers_arena);
     c_compiler_cache_free(&server->c_compiler_cache);
     arena_free(&server->arena);

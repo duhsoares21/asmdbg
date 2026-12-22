@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.93 (2026-12-22)
+Versão do documento: 1.95 (2026-12-22)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -451,8 +451,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C10a | C com o mesmo valor do asm, parte 1: achados do gcc (`-Wall -Wextra -fanalyzer`) e lista de funções do C | Concluída e aprovada (2026-12-16) |
 | C10b | C, parte 2: painel de variáveis locais e argumentos no depurador e memória com os tipos do C (ambos pelas variáveis do gdb) | Concluída e aprovada (2026-12-16) |
 | C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Concluída e aprovada (2026-12-16) |
-| FX1a | TimeFlow no DOS, parte 1: modelo de gravação no núcleo (blocos, frames, diário de escritas com valor novo, reconstrução de valores, última escrita) e comandos do serve | Planejada (design aprovado em 2026-12-22) |
-| FX1b | TimeFlow no DOS, parte 2: formato `.tflow` autossuficiente (anel, telas, fatos estáticos, cópia das fontes, versão) — salvar e abrir | Planejada |
+| FX1a | TimeFlow no DOS, parte 1: modelo de gravação no núcleo (blocos, frames, diário de escritas com valor novo, reconstrução de valores, última escrita) e comandos do serve | Concluída (aguardando aprovação) |
+| FX1b | TimeFlow no DOS, parte 2: formato `.tflow` autossuficiente (anel, telas, fatos estáticos, cópia das fontes, versão) — salvar e abrir | Concluída (aguardando aprovação) |
 | FX1c | TimeFlow no DOS, parte 3: `TimeFlow.exe` (janela da v3, uma gravação), "◉ Gravar" (F6) no asmdbg e abrir arquivo sozinho | Planejada |
 | FX2 | TimeFlow no DOS: comparar A × B (alinhamento, trechos, marcas, "só um executou") e relatório de divergência filtrado pelos fatos estáticos | Planejada |
 | FX3a | TimeFlow x86-64, parte 1: instrumentador (`build-timeflow/`, blocos + diário + marcador de frame, sem registrador reservado), anel em memória compartilhada e pausa cooperativa | Planejada |
@@ -597,8 +597,13 @@ depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O f
 - FX1a — modelo de gravação no núcleo sobre o histórico do emulador DOS: blocos executados, frames, diário de
   escritas com valor novo, reconstrução de qualquer símbolo em qualquer ponto, última escrita exata; comandos no
   `serve`; testes. Critério: num exemplo DOS, última escrita e valores reconstruídos batem com a execução real.
+  **Feito (diário 1.94)**: motor genérico `core/timeflow/` (anel de trechos + diário de escritas com valor
+  novo; base que absorve o que o anel descarta) usado pelo DOS via `core/dos/flow.c`; comandos `flow_*`.
 - FX1b — formato `.tflow` (salvar/abrir): anel, telas, fatos estáticos, cópia das fontes, versão. Critério:
   salvar, fechar, abrir noutra pasta sem o projeto e obter os mesmos valores.
+  **Feito (diário 1.95)**: `core/timeflow/tflow` (arquivo em pedaços com versão + `TfInfo`: linhas, símbolos,
+  fontes, fatos), fatos estáticos em `core/analysis/facts`, paleta do DOS gravada junto da memória (tela de
+  qualquer tick sai da gravação); comandos `flow_save/open/close/screen/sources/source/symbols/facts`.
 - FX1c — `TimeFlow.exe` com uma gravação (janela da v3: tela, fluxo, código com passagens, estado, última
   escrita, linha do tempo); "◉ Gravar" (F6) para DOS no asmdbg; "Abrir gravação…" sozinho. Critério:
   percorrer uma gravação DOS por passo, frame e reprodução, pelo asmdbg e sozinho.
@@ -3303,3 +3308,100 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   `.tflow` autossuficiente com fatos estáticos; `TimeFlow.exe` usando o mesmo `asmdbg.exe`. Tabela de status e
   "FX — TimeFlow" atualizadas; skill de fases `asmdbg-timeflow-phases` criada. Documento 1.93.
 - Próximo passo: FX1a (sessão nova).
+
+### Sessão FX1a — 2026-12-22 (documento 1.94)
+
+- Feito: **modelo de gravação do TimeFlow no núcleo** (DOS).
+  - `core/timeflow/recording.{h,c}` (biblioteca nova `asmdbg_timeflow`, só depende de `base`): gravação
+    genérica, servirá também ao x86-64 (FX3a). Tempo em ticks (n-ésima instrução desde o início da gravação).
+    Um diário circular (tamanho potência de 2, posições que nunca voltam) com dois tipos de registro,
+    percorrível nos dois sentidos: **trecho** (tick, contagem, segmento, primeira e última instrução = bloco
+    básico como foi executado) e **escrita** (tick e endereço da instrução, endereço, bytes NOVOS, origem
+    programa/sistema/depurador). Ao lado, a **base** = memória no `base_tick`: quando o anel enche, cada
+    escrita descartada é aplicada à base antes, então qualquer tick de `base_tick` a `now_tick` continua
+    reconstruível. Escritas maiores que 1/4 do anel vão em pedaços. O trecho em andamento fica aberto até o
+    próximo desvio.
+  - `core/timeflow/replay.{h,c}`: valor de qualquer faixa (até 4096 B) em qualquer tick (de trás para frente:
+    para quando todos os bytes têm dono; o resto vem da base), última escrita antes de um tick, trechos e
+    escritas de um intervalo, passagens por um endereço (frames quando o endereço é o marcador), com um
+    callback da máquina que diz o índice da instrução dentro do trecho.
+  - `core/dos/flow.{h,c}` + ganchos em `dos/machine.c`: antes/depois de cada instrução, instrução cancelada
+    (falta tecla, falha que volta CS:IP) e antes de cada byte escrito. Os bytes são anotados como faixas e o
+    valor novo é lido da memória quando a instrução termina (byte escrito duas vezes = valor final). Escritas
+    entre instruções (IRQ empilhando) contam para a instrução anterior como "sistema"; as de BIOS/DOS
+    contam para o INT que as pediu, também como "sistema"; `dos_machine_write` = "depurador". Trecho
+    continua quando a instrução começa onde a anterior terminou (CS:IP + tamanho; campo novo
+    `DosCpu.fetched`) no mesmo CS. Os 1 MiB inteiros são gravados (memória de vídeo inclusa). A gravação
+    **termina** quando o programa sai e quando se volta no tempo (o futuro seria outro); fica legível
+    enquanto a sessão existir (start/kill descartam; salvar em arquivo é a FX1b).
+  - `core/server/timeflow.c`: `flow_start {ring_mb}` (1–1024, padrão 64), `flow_stop`, `flow_status`,
+    `flow_runs`, `flow_hits` (passagens por linha; trechos de mesmo formato decodificados uma vez),
+    `flow_frames {file,line | symbol | addr}`, `flow_value {symbol|addr, size?, tick?}`,
+    `flow_last_write` (local, texto da linha, origem, bytes antes/depois só da faixa pedida) e `flow_writes`.
+    Todos respondem pela gravação, nunca pela máquina viva (o mesmo código vai servir ao `.tflow`). Tamanho
+    padrão de um símbolo: o declarado, senão o de um item (`dw` = 2), senão 1; "size" muda.
+- Verificado:
+  - Critério: `core/tests/test_dos_flow.c` compara, para **todo** tick de um programa `.COM` (133 instruções,
+    laços, call/ret, INT 21h escrevendo na tela), os **1 MiB** reconstruídos com uma segunda máquina rodada
+    exatamente até aquele tick: iguais em todos. A última escrita de 3 endereços em cada tick = a última
+    instrução em que um watchpoint de escrita parou numa execução real. Teste de mutação (ignorar escritas do
+    sistema) faz o teste falhar. `tests/test_core_timeflow.py` faz o mesmo pelo protocolo: valores e escritor
+    vistos ao vivo nas paradas do watchpoint (`main.asm:12`) = `flow_value`/`flow_last_write` depois do fim;
+    mais trechos/passagens/frames/escritas e mensagens de erro.
+  - `core/tests/test_timeflow.c`: anel de 64 KB cheio muitas vezes sem mudar nenhum valor coberto (contra
+    cópias da memória a cada tick), escrita de 100 KB em pedaços, trechos e passagens.
+  - ctest debug 38/38 (-Werror); build release ok; pytest test_core_dos_cpu, test_core_dos_machine,
+    test_core_dos_session, test_core_server e test_core_timeflow: 61 passed.
+  - Custo medido (laço de 2,6 milhões de instruções com 1,3 milhão de escritas, mais rápido possível): ~0,75 s
+    sem gravar e ~1,28 s gravando (tempo de parede do servidor inteiro, iniciar incluso); anel de 64 MB
+    guardou os últimos ~1,74 milhão de ticks desse laço (escrita a cada 2 instruções e um trecho por volta).
+- Pendências: nada do critério. Para as próximas: FX1b salva a gravação (anel, base, versão) e os fatos
+  estáticos; consulta de valor é linear no anel (ok nos testes; se a FX1c precisar arrastar a linha do tempo
+  rápido em gravações longas, pontos de controle da base). Tela por frame do DOS fica para a FX1b/FX1c.
+- Próximo passo: o usuário revisa e aprova a FX1a; depois a FX1b (sessão nova).
+
+### Sessão FX1b — 2026-12-22 (documento 1.95)
+
+- Feito: **arquivo `.tflow` e tudo que a gravação precisa para ser lida sem o projeto** (DOS).
+  - `core/timeflow/tflow.{h,c}` (lib `asmdbg_timeflow`, só `base`): `TfInfo` = máquina, programa, raiz, anel,
+    **fontes** (cópia do texto), **linhas** (endereço, tamanho, fonte, linha, texto; busca igual à do
+    `nasm_srcmap_lookup`), **símbolos** (nome, endereço, tamanho padrão) e **fatos estáticos**. Arquivo: cabeçalho
+    `TFLOW\r\n\x1a` + versão (1) e pedaços `tag + tamanho + conteúdo` (INFO, RECD, SRCS, LINE, SYMB, FACT, END);
+    pedaço desconhecido é pulado, versão maior é recusada ("atualize o asmdbg"), arquivo cortado/corrompido dá
+    erro. RECD = cabeçalho da gravação + base + diário em uso do mais antigo ao mais novo (escrito e lido em
+    pedaços de 1 MB direto do/para o anel; ao abrir as posições recomeçam em 0 e o anel tem o tamanho usado).
+  - **Tela**: a paleta VGA passa a ser gravada como memória logo depois de 1 MiB (`DOS_FLOW_PALETTE`, 768 B;
+    `dos_flow_note_palette` nos dois caminhos que a mudam: OUT do programa e BIOS; grava só os bytes que mudaram,
+    contra uma cópia). Modo, tamanho e cursor já estão na área da BIOS e a imagem na memória de vídeo, então a
+    tela de qualquer tick sai da gravação (`flow_screen`, mesmo formato do `dos_screen`). Não há capturas no DOS.
+  - **Fatos estáticos** `core/analysis/facts.{h,c}`: por instrução e variável (rótulo de dados do projeto): lê,
+    escreve, valor usado como índice (`[tabela+bx]`) ou endereço (`[bx]`), decide desvio condicional, e se esse
+    desvio mantém/encerra um laço (volta para trás, ou vai para logo depois de um `jmp` que volta). Valores
+    seguidos por registradores em ordem de fonte dentro de cada função (possibilidade, não prova; desvios não
+    são seguidos — documentado no .h).
+  - Servidor: `flow_start` monta o `TfInfo` da sessão; **todos** os `flow_*` respondem só por gravação + info
+    (nem projeto nem máquina viva), então a gravação aberta de arquivo responde igual. Novos: `flow_save {path}`,
+    `flow_open {path}` (funciona sem projeto nem sessão; fica valendo até `flow_close` ou `flow_start`),
+    `flow_close`, `flow_screen {tick, pixels}`, `flow_sources`, `flow_source {file}`, `flow_symbols`,
+    `flow_facts {symbol?}`. Código dividido em `server/timeflow.c` (gravar/perguntar) e `timeflow_file.c`.
+- Verificado:
+  - Critério: `tests/test_core_tflow.py` grava um `.COM` até o fim (contador zerado só na 1ª entrada, texto,
+    modo 13h com paleta e pixels; 55 ticks), faz 295 perguntas (valores de 3 faixas e última escrita de 2
+    em **todo** tick, trechos, passagens, frames, diário, telas, símbolos, fatos, fontes), salva, **apaga a
+    pasta do projeto**, move o arquivo para outra pasta e um servidor novo que nunca viu o projeto abre e responde **igual** (só o
+    `file` do status muda). A tela refeita da gravação = `dos_screen` ao vivo em dois breakpoints (texto e 13h).
+    Mutação (linha +1 ao ler LINE) faz o teste falhar.
+  - `core/tests/test_tflow.c`: anel de 64 KB que deu muitas voltas, com trecho aberto: todos os valores e últimas
+    escritas em todo tick, trechos e escritas iguais depois de abrir; salvar o que foi aberto dá o mesmo arquivo
+    byte a byte; pedaço desconhecido pulado; cortado, versão 2, não-gravação e inexistente com mensagem. Duas
+    mutações (byte do diário, número de linha) fazem falhar.
+  - `test_dos_flow.c` novo caso: paleta reconstruída = paleta de uma máquina rodada até cada tick (20 ticks) e
+    origem certa (OUT = programa em 0114h, INT 10h/1010h = sistema); tirar o gancho do OUT faz falhar.
+  - ctest debug 39/39 (-Werror); release compila. pytest test_core_timeflow, test_core_tflow, dos_session,
+    dos_machine, dos_cpu: 55 passed. test_core_server + test_core_analysis: 1814 passed, 1 falha em
+    `test_gdb_session` (`libraries` do gdb: o oráculo Python vê `windhawk.dll`, injetada pelo Windhawk desta
+    máquina, e o C não; caminho do gdb não foi tocado, não comparado com o código anterior).
+- Pendências: tamanho padrão de símbolo continua o da FX1a (um item: `speed dw 0,0` = 2; `size` muda). Consulta de
+  valor segue linear no anel (tela 13h = 16 consultas de 4 KB); pontos de controle se a FX1c precisar. Fatos não
+  seguem desvios nem chamadas. A FX1a segue "aguardando aprovação" (não foi commitada); nada commitado.
+- Próximo passo: o usuário revisa e aprova a FX1a e a FX1b; depois a FX1c (sessão nova).
