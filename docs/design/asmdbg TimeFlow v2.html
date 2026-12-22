@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>asmdbg — TimeFlow v2 (mockup, só recursos medidos)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* Tokens = ui/AsmdbgUI/Theme.cs (direção E · Outrun+Vetor) */
+:root{
+  --bg:#0b0418; --panel:#120726; --panel2:#170a31; --ink:#f2e9ff; --mut:#b9a9dc; --dim:#8571b0;
+  --line:#2d1655; --acc:#ff3ea5; --acc2:#22e4ff; --ok:#3dffb0; --warn:#ffb347; --err:#ff4d6d;
+  --num:#ffd166; --lab:#c792ff; --str:#7ee8c7;
+  --cur:rgba(255,62,165,.16); --sel:rgba(34,228,255,.14);
+  --A:#22e4ff; --B:#ff3ea5;
+  --mono:"JetBrains Mono",Consolas,monospace; --orb:"Orbitron",sans-serif;
+  --dock-h:38px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:12.5px/1.35 var(--mono);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--acc2);outline-offset:1px}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--line);border:2px solid var(--panel);border-radius:6px}
+.mut{color:var(--mut)} .dim{color:var(--dim)} .ok{color:var(--ok)} .warn{color:var(--warn)} .err{color:var(--err)}
+.cA{color:var(--A)} .cB{color:var(--B)} .num{color:var(--num)}
+
+/* faixa do mockup (fora da janela do app) */
+#dock{position:fixed;left:0;right:0;top:0;height:var(--dock-h);display:flex;align-items:center;gap:14px;padding:0 12px;
+  background:#07020f;border-bottom:1px dashed var(--line);font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden}
+#dock b{color:var(--mut);font-weight:600}
+.seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{padding:3px 9px;color:var(--mut)}
+.seg button[aria-pressed=true]{background:var(--acc2);color:var(--bg);font-weight:700}
+
+/* janela TimeFlow */
+#app{position:fixed;inset:var(--dock-h) 0 0 0;display:grid;gap:8px;padding:8px;
+  grid-template-columns:minmax(300px,.92fr) minmax(420px,1.3fr) minmax(330px,1fr);
+  grid-template-rows:54px minmax(0,1.05fr) minmax(0,1fr) 196px;
+  grid-template-areas:"top top top" "screen flow state" "screen code state" "time time time"}
+.pane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel);
+  border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.ph{flex:none;display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border-bottom:1px solid var(--line);
+  font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);white-space:nowrap}
+.ph .pt{font-family:var(--orb);font-weight:700;letter-spacing:.14em;color:var(--ink);font-size:10.5px}
+.ph .sp{flex:1;min-width:6px}
+.ph .crumb{text-transform:none;letter-spacing:0;color:var(--mut);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ph .crumb b{color:var(--ink);font-weight:600}
+.pb{flex:1;min-height:0;overflow:auto}
+.chip{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border:1px solid var(--line);border-radius:10px;
+  font-size:10.5px;letter-spacing:.02em;text-transform:none;color:var(--mut)}
+.chip[aria-pressed=true]{border-color:var(--acc2);color:var(--ink);background:var(--sel)}
+.chip i{width:7px;height:7px;border-radius:50%}
+
+/* topo */
+#top{grid-area:top;display:flex;align-items:center;gap:10px;min-width:0;padding:0 4px}
+.logo{font-family:var(--orb);font-weight:900;font-size:24px;letter-spacing:.14em;white-space:nowrap;
+  background:linear-gradient(90deg,var(--acc) 0%,#ff9bd2 48%,var(--acc2) 52%,var(--acc2) 100%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 8px rgba(255,62,165,.35))}
+.rec{display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border:1px solid var(--line);border-radius:17px;
+  font-size:11px;white-space:nowrap}
+.rec .dot{width:9px;height:9px;border-radius:50%;background:var(--err);box-shadow:0 0 10px var(--err);animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.35}}
+body.nomotion .rec .dot{animation:none}
+.rec b{font-family:var(--orb);letter-spacing:.14em;font-size:10px}
+.recs{display:flex;gap:6px;min-width:0;flex:none;align-items:center}
+.recs .chip{white-space:nowrap}
+.recb{display:flex;flex-direction:column;justify-content:center;height:40px;padding:0 10px;border:1px solid var(--line);
+  border-radius:6px;background:var(--panel);text-align:left;min-width:0}
+.recb .t{font-size:11.5px;color:var(--ink);white-space:nowrap}
+.recb .s{font-size:10px;color:var(--dim);white-space:nowrap}
+.recb.A{box-shadow:inset 3px 0 0 var(--A)} .recb.B{box-shadow:inset 3px 0 0 var(--B)}
+body:not(.cmp) .recb.B{opacity:.45}
+.transport{display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:8px;background:var(--panel);margin-left:auto}
+.tb{display:flex;align-items:center;gap:5px;height:32px;padding:0 9px;border-radius:5px;font-size:11px;white-space:nowrap}
+.tb:hover{background:var(--sel)}
+.tb .ic{font-family:"Segoe UI Symbol",sans-serif;font-size:14px;color:var(--acc2)}
+.tb.play .ic{color:var(--ok)}
+.tb kbd{font:9.5px var(--mono);color:var(--dim);border:1px solid var(--line);border-radius:3px;padding:0 3px}
+.pos{display:flex;flex-direction:column;align-items:flex-end;font-size:11px;white-space:nowrap;min-width:150px}
+.pos .big{font-family:var(--orb);font-size:13px;letter-spacing:.06em}
+
+/* tela */
+#p-screen{grid-area:screen}
+.screens{flex:1;min-height:0;display:flex;gap:8px;padding:10px;justify-content:center;align-items:stretch}
+.scr{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;max-width:440px}
+.scr canvas{width:100%;flex:1;min-height:0;object-fit:contain;border:1px solid var(--line);border-radius:4px;background:#000;
+  image-rendering:pixelated}
+.scr .cap{font-size:10.5px;color:var(--mut);display:flex;gap:6px;align-items:center;white-space:nowrap;overflow:hidden}
+.scr .cap .tag{font-family:var(--orb);font-size:10px;font-weight:700;padding:1px 6px;border-radius:3px;color:var(--bg)}
+body:not(.cmp) #scrB{display:none}
+.layers{display:flex;flex-wrap:wrap;gap:5px;padding:0 10px 8px}
+.bind{margin:0 10px 10px;padding:7px 9px;border:1px dashed var(--line);border-radius:5px;font-size:10.5px;color:var(--mut)}
+.bind code{color:var(--lab)}
+
+/* fluxo */
+#p-flow{grid-area:flow}
+#flow{display:block;width:100%;height:100%}
+.legend{display:flex;gap:10px;font-size:10px;text-transform:none;letter-spacing:0}
+.legend span{display:flex;align-items:center;gap:4px}
+.legend i{width:10px;height:8px;border-radius:2px}
+
+/* código */
+#p-code{grid-area:code}
+.code{font:12.5px/19px var(--mono);padding:4px 0;min-width:max-content}
+.ln{display:grid;grid-template-columns:44px 38px 38px 18px 1fr;align-items:center;padding-right:12px;white-space:pre;cursor:pointer}
+.ln:hover{background:rgba(255,255,255,.03)}
+.ln .n{color:var(--dim);text-align:right;padding-right:8px}
+.ln .h{text-align:right;padding-right:6px;font-size:10.5px}
+.ln .h.zero{color:var(--err);opacity:.9}
+body:not(.cmp) .ln .hB{visibility:hidden}
+.ln .mk{text-align:center;color:var(--acc);font-family:"Segoe UI Symbol",sans-serif}
+.ln.cold .tx{opacity:.33}
+.ln.cur{background:var(--cur)}
+.ln.cur .tx{opacity:1}
+.ln.only{background:linear-gradient(90deg,rgba(255,77,109,.13),transparent 70%)}
+body:not(.cmp) .ln.only{background:none}
+.ln.gap .tx{color:var(--dim);font-style:italic}
+.k{color:var(--acc)} .r{color:var(--acc2)} .l{color:var(--lab)} .c{color:var(--dim)} .nn{color:var(--num)}
+
+/* estado */
+#p-state{grid-area:state}
+table.st{width:100%;border-collapse:collapse;font-size:12px}
+.st th{position:sticky;top:0;background:var(--panel);text-align:left;font-weight:600;font-size:10px;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--dim);padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.st td{padding:5px 8px;border-bottom:1px solid rgba(45,22,85,.55);white-space:nowrap}
+.st tr{cursor:pointer}
+.st tr:hover td{background:rgba(255,255,255,.025)}
+.st tr.on td{background:var(--sel)}
+.st td.var{color:var(--lab)}
+.st td.v{color:var(--num);text-align:right}
+.st td.v.chg{color:var(--ink);text-shadow:0 0 8px var(--acc)}
+.st td.v.div{color:var(--err);font-weight:700}
+body:not(.cmp) .st .colB{display:none}
+.st td.sp{width:74px}
+.st canvas{display:block;width:70px;height:16px}
+.sec{padding:9px 10px 4px;font-family:var(--orb);font-size:10px;letter-spacing:.16em;color:var(--mut);display:flex;align-items:center;gap:8px}
+.sec .n{font-family:var(--mono);letter-spacing:0;background:var(--err);color:var(--bg);border-radius:8px;padding:0 6px;font-weight:700}
+.lastw{margin:4px 10px 6px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);font-size:11.5px}
+.lastw .row{display:flex;gap:8px;align-items:baseline}
+.lastw .site{color:var(--acc2);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.lastw .why{color:var(--mut);font-size:10.5px;margin-top:4px}
+.div{margin:4px 10px 8px;border:1px solid rgba(255,77,109,.55);border-radius:6px;background:linear-gradient(180deg,rgba(255,77,109,.08),transparent 60%)}
+.div .hd{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,77,109,.3)}
+.div .hd b{color:var(--ink)}
+.div .bd{padding:8px 10px;font-size:11.5px;color:var(--mut)}
+.div .bd p{margin:0 0 6px}
+.div .vals{display:grid;grid-template-columns:auto 1fr 1fr;gap:2px 12px;margin:6px 0 8px;font-size:12px}
+.div .vals .h{font-size:10px;color:var(--dim);letter-spacing:.08em}
+.div .acts{display:flex;flex-wrap:wrap;gap:6px;padding:0 10px 9px}
+.act{height:24px;padding:0 9px;border:1px solid var(--line);border-radius:5px;font-size:11px;color:var(--ink)}
+.act:hover{border-color:var(--acc2);background:var(--sel)}
+.hidden-note{margin:2px 10px 10px;font-size:10.5px;color:var(--dim)}
+body:not(.cmp) .cmp-only{display:none}
+body.dos .x86-only{display:none} body:not(.dos) .dos-only{display:none}
+.st tr.off td{color:var(--dim)} .st tr.off td.var{color:var(--dim)} .st .add{color:var(--acc2);font-size:10.5px}
+.budget{display:flex;align-items:center;gap:6px;text-transform:none;letter-spacing:0}
+.budget .bar{width:64px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.budget .bar i{display:block;height:100%;background:var(--acc2)}
+.prov{color:var(--dim);font-size:10.5px;margin-top:3px}
+body.cmp .single-only{display:none}
+
+/* linha do tempo */
+#p-time{grid-area:time}
+#time{display:block;width:100%;height:100%;cursor:crosshair}
+#statusbar{display:flex;gap:16px;align-items:center;font-size:10.5px;color:var(--mut);text-transform:none;letter-spacing:0;overflow:hidden}
+#statusbar b{color:var(--ink);font-weight:600}
+</style>
+</head>
+<body class="cmp">
+<div id="dock">
+  <b>MOCKUP v2 · TimeFlow</b>
+  <span>só o que a medição sustenta · valores ilustrativos</span>
+  <span style="margin-left:auto">fonte</span>
+  <div class="seg" id="segSrc"><button aria-pressed="true" data-v="x86">x86-64 · build gravando</button><button aria-pressed="false" data-v="dos">DOS · emulador</button></div>
+  <span>modo</span>
+  <div class="seg" id="segMode"><button aria-pressed="false" data-v="one">Gravação</button><button aria-pressed="true" data-v="cmp">Comparar A × B</button></div>
+  <div class="seg" id="segMotion"><button aria-pressed="true" data-v="on">movimento</button><button aria-pressed="false" data-v="off">parado</button></div>
+</div>
+
+<div id="app">
+  <header id="top">
+    <div class="logo">TIMEFLOW</div>
+    <div class="rec" id="recPill" title="Gravação contínua em anel desde o início do programa"><span class="dot"></span><b>GRAVANDO</b><span class="mut" id="ringInfo"></span></div>
+    <div class="recs">
+      <button class="recb A"><span class="t"><span class="cA">A</span> · 1ª partida</span><span class="s">desde o menu · 2,5 s</span></button>
+      <button class="recb B"><span class="t"><span class="cB">B</span> · depois de perder</span><span class="s">após game over · 2,5 s</span></button>
+      <span class="chip cmp-only" title="Os dois trechos começam no mesmo bloco">alinhado: <b style="color:var(--ink);margin-left:4px">GameStart</b></span>
+    </div>
+    <div class="transport">
+      <button class="tb" id="bPrevB" title="Bloco anterior"><span class="ic">⏮</span><kbd>←</kbd></button>
+      <button class="tb" id="bPrevF" title="Frame anterior"><span class="ic">◀</span><kbd>⇧←</kbd></button>
+      <button class="tb play" id="bPlay" title="Reproduzir a gravação"><span class="ic" id="playIc">▶</span><span id="playTx">Reproduzir</span></button>
+      <button class="tb" id="bNextF" title="Próximo frame"><span class="ic">▶</span><kbd>⇧→</kbd></button>
+      <button class="tb" id="bNextB" title="Próximo bloco"><span class="ic">⏭</span><kbd>→</kbd></button>
+    </div>
+    <div class="pos"><span class="big" id="posBig">FRAME 0</span><span class="mut" id="posSmall">bloco 1/13 · 0,000 s</span></div>
+  </header>
+
+  <section class="pane" id="p-screen">
+    <div class="ph"><span class="pt" id="scrTitle">CENA</span><span class="crumb" id="scrCrumb"></span><span class="sp"></span><span class="chip" id="gran"></span></div>
+    <div class="screens">
+      <div class="scr" id="scrA"><canvas id="cvA" width="270" height="400"></canvas><div class="cap"><span class="tag" style="background:var(--A)">A</span><span id="capA"></span></div></div>
+      <div class="scr" id="scrB"><canvas id="cvB" width="270" height="400"></canvas><div class="cap"><span class="tag" style="background:var(--B)">B</span><span id="capB"></span></div></div>
+    </div>
+    <div class="layers">
+      <button class="chip" aria-pressed="true" data-layer="vals">valores fixados</button>
+      <button class="chip" aria-pressed="true" data-layer="chg">mudanças</button>
+      <button class="chip" aria-pressed="true" data-layer="trail">rastro</button>
+      <button class="chip" aria-pressed="false" data-layer="ghost">fantasma de B</button>
+    </div>
+    <div class="bind x86-only">desenho feito só com valores gravados: bola ← <code>balls[0].x/.y</code>, vetor ← <code>.speed</code> × <code>.direction_x/_y</code>, retângulo ← <code>paddle_rect</code> <span class="dim">(vínculos editáveis · arraste uma variável do Estado para a cena)</span></div>
+    <div class="bind dos-only">tela real do emulador restaurada pelo histórico a cada passo · marcadores ← <code>balls[0].x/.y</code></div>
+  </section>
+
+  <section class="pane" id="p-flow">
+    <div class="ph"><span class="pt">FLUXO</span><span class="crumb" id="crumb"></span><span class="sp"></span>
+      <span class="legend"><span><i style="background:var(--A)"></i>A</span><span class="cmp-only"><i style="background:var(--B)"></i>B</span><span class="cmp-only"><i style="background:var(--err)"></i>só um executou</span></span></div>
+    <div class="pb" style="overflow:hidden"><canvas id="flow"></canvas></div>
+  </section>
+
+  <section class="pane" id="p-code">
+    <div class="ph"><span class="pt">CÓDIGO</span><span class="crumb" id="codeFile"></span><span class="sp"></span><span class="dim" style="text-transform:none;letter-spacing:0">passagens <span class="cA">A</span><span class="cmp-only"> · <span class="cB">B</span></span></span></div>
+    <div class="pb"><div class="code" id="code"></div></div>
+  </section>
+
+  <section class="pane" id="p-state">
+    <div class="ph"><span class="pt">ESTADO</span><span class="crumb" id="stCrumb">gravadas por bloco</span><span class="sp"></span><span class="budget x86-only" title="Valores copiados a cada bloco na build gravando (medido: 64 bytes ≈ 1,2 ns por passagem)"><span class="bar"><i style="width:81%"></i></span>52 / 64 B</span><span class="chip">+ fixar</span></div>
+    <div class="pb">
+      <table class="st"><thead><tr><th>variável</th><th style="text-align:right"><span class="cA">A</span></th><th class="colB" style="text-align:right"><span class="cB">B</span></th><th>no tempo</th></tr></thead><tbody id="stBody"></tbody></table>
+      <div class="sec" id="lwTitle">MUDOU EM</div>
+      <div class="lastw" id="lastw"></div>
+      <div class="sec cmp-only">DIVERGÊNCIAS <span class="n">1</span></div>
+      <div class="div cmp-only" id="divCard">
+        <div class="hd"><span class="err">▲</span><b>ball_counter</b><span class="mut">na entrada de SetupBalls</span></div>
+        <div class="bd">
+          <div class="vals"><span class="h"></span><span class="h cA">A</span><span class="h cB">B</span>
+            <span>ball_counter</span><span class="num">0</span><span class="err">1</span>
+            <span>speed ao sair</span><span class="num">450.0</span><span class="err">0.0</span></div>
+          <p>Usado como índice de <span class="cA">balls</span> e como condição do laço sem ser reescrito antes (análise estática). Em <span class="cB">B</span> o bloco game.asm:112–121 não aparece na gravação: a velocidade da bola nunca é escrita.</p>
+          <p>Efeito: no lançamento a bola passa a BALL_STATE_FREE com speed 0.0 e não se move.</p>
+          <p class="dim">Em B o valor 1 é o da última mudança, no bloco game.asm:290–295 do GameLoop da partida anterior (3,2 s antes de B, ainda no anel).</p>
+        </div>
+        <div class="acts"><button class="act" id="goDiv">Ir ao ponto</button><button class="act" id="goOnly">Trecho que só A executou</button><button class="act" id="goWrite">Onde mudou em B</button></div>
+      </div>
+      <div class="hidden-note cmp-only">3 diferenças sem risco ocultas (paddle_rect, balls[0].x/.y) · <span class="site" style="color:var(--acc2);cursor:pointer">mostrar</span></div>
+      <div class="hidden-note single-only">Divergências aparecem ao comparar duas gravações (ou duas passagens pelo mesmo ponto).</div>
+    </div>
+  </section>
+
+  <section class="pane" id="p-time">
+    <div class="ph"><span class="pt">LINHA DO TEMPO</span><span class="chip x86-only" title="Frame = cada passagem pelo bloco escolhido (o laço principal)">frame = <b style="color:var(--ink);margin-left:4px">window.asm .main_loop</b></span><span class="sp"></span><span id="statusbar"></span></div>
+    <div class="pb" style="overflow:hidden"><canvas id="time"></canvas></div>
+  </section>
+</div>
+
+<script>
+"use strict";
+/* ---------------- dados (ilustrativos; código = cópia do jogo com a linha 107 removida) ---------------- */
+const F = 360, FPS = 144, LAUNCH = {A:120, B:110}, SPEED = {A:450, B:0};
+const FUNCS = ["state_machine","GameStart","LoadLevel","Initialize_Ball","SetupBalls","Set_Ball_State",
+               "GameLoop","Process_Ball","Ball","State_Machine","colisões","(recolhidos)"];
+const FCOL = {state_machine:"#8571b0",GameStart:"#c792ff",LoadLevel:"#c792ff",Initialize_Ball:"#7ee8c7",SetupBalls:"#ffd166",
+  Set_Ball_State:"#7ee8c7",GameLoop:"#22e4ff",Process_Ball:"#22e4ff",Ball:"#7ee8c7",State_Machine:"#7ee8c7","colisões":"#8571b0","(recolhidos)":"#2d1655"};
+// blocos: id -> função, arquivo, linhas
+const BL = {
+  SM:  {f:"state_machine", file:"state_machine.asm", a:66, b:67, name:"call GameStart"},
+  GS0: {f:"GameStart", file:"game.asm", a:92, b:102, name:"GameStart"},
+  LL0: {f:"LoadLevel", file:"game.asm", a:131, b:148, name:"LoadLevel"},
+  IB:  {f:"Initialize_Ball", file:"ball.asm", a:101, b:139, name:"Initialize_Ball"},
+  LL1: {f:"LoadLevel", file:"game.asm", a:149, b:176, name:"LoadLevel → SetupBalls"},
+  SB0: {f:"SetupBalls", file:"game.asm", a:106, b:110, name:"SetupBalls / .count_ball"},
+  SB1: {f:"SetupBalls", file:"game.asm", a:112, b:121, name:"corpo do laço"},
+  SBS: {f:"Set_Ball_State", file:"ball.asm", a:140, b:145, name:"Set_Ball_State"},
+  SB2: {f:"SetupBalls", file:"game.asm", a:122, b:126, name:"inc / jmp"},
+  SB3: {f:"SetupBalls", file:"game.asm", a:127, b:129, name:".end"},
+  LL2: {f:"LoadLevel", file:"game.asm", a:177, b:180, name:"ret"},
+  GS1: {f:"GameStart", file:"game.asm", a:103, b:104, name:"ret"},
+  GL0: {f:"GameLoop", file:"game.asm", a:261, b:267, name:"GameLoop"},
+  GLM: {f:"GameLoop", file:"game.asm", a:277, b:284, name:".main_loop"},
+  COL0:{f:"(recolhidos)", file:"", a:0, b:0, name:"Paddle · Ball_Animation · PowerUps", n:211},
+  GLB: {f:"GameLoop", file:"game.asm", a:286, b:289, name:".ball_loop"},
+  PB:  {f:"Process_Ball", file:"game.asm", a:252, b:254, name:"Process_Ball"},
+  BA:  {f:"Ball", file:"ball.asm", a:83, b:85, name:"Ball"},
+  SMs: {f:"State_Machine", file:"ball.asm", a:147, b:157, name:"State_Machine"},
+  SMst:{f:"State_Machine", file:"ball.asm", a:164, b:186, name:".sticky"},
+  SMf: {f:"State_Machine", file:"ball.asm", a:159, b:160, name:"FREE?"},
+  SMfr:{f:"State_Machine", file:"ball.asm", a:188, b:200, name:".movement"},
+  COL: {f:"colisões", file:"", a:0, b:0, name:"Paddle / Wall / Brick", n:96},
+  GLB2:{f:"GameLoop", file:"game.asm", a:290, b:295, name:"inc / jl"},
+  GLR: {f:"GameLoop", file:"game.asm", a:297, b:297, name:"ret"},
+};
+function seqFor(rec, fr){
+  if (fr === 0) return rec === "A"
+    ? ["SM","GS0","LL0","IB","LL1","SB0","SB1","SBS","SB2","SB0","SB3","LL2","GS1"]
+    : ["SM","GS0","LL0","IB","LL1","SB0","SB3","LL2","GS1"];
+  const free = fr >= LAUNCH[rec];
+  return ["GL0","GLM","COL0","GLB","PB","BA","SMs", ...(free ? ["SMf","SMfr"] : ["SMst"]),"COL","GLB2","GLR"];
+}
+// valores por (rec, frame, índice do bloco) — depois do bloco executar
+function vals(rec, fr, bi){
+  const v = {ball_counter:0, total_balls:1, speed:0, state:"STICKY", x:270, y:736, current_state:2, px:215, dir:"1.0, -1.0", lbc:null};
+  if (fr === 0){
+    const s = seqFor(rec,0);
+    v.ball_counter = rec==="A" ? 0 : 1;
+    for (let i=0;i<=bi;i++){
+      const b=s[i];
+      if (b==="SB1" && rec==="A") v.speed = SPEED.A;
+      if (b==="SB2") v.ball_counter += 1;
+      if (b==="SB3") v.ball_counter = 0;
+    }
+    if (rec==="A" && bi>=s.indexOf("SB2") && bi<s.indexOf("SB3")) {} // já contado
+    return v;
+  }
+  v.speed = SPEED[rec];
+  const s = seqFor(rec,fr), i292 = s.indexOf("GLB2"), iM = s.indexOf("GLM");
+  v.ball_counter = bi >= i292 ? 1 : (bi >= iM ? 0 : 1);
+  if (fr >= LAUNCH[rec]) { v.state = "FREE"; }
+  const p = posAt(rec, fr); v.x = p.x; v.y = p.y;
+  return v;
+}
+function posAt(rec, fr){
+  let x=270, y=736;
+  if (fr < LAUNCH[rec] || SPEED[rec]===0) return {x,y};
+  let dx=1, dy=-1; const st = SPEED[rec]/FPS*1.6;
+  for (let f=LAUNCH[rec]; f<fr; f++){ x+=dx*st; y+=dy*st; if(x<12||x>528){dx=-dx;x=Math.max(12,Math.min(528,x));} if(y<140){dy=-dy;} }
+  return {x,y};
+}
+const VARS = [
+  {k:"ball_counter", label:"ball_counter", fmt:v=>String(v)},
+  {k:"total_balls", label:"total_balls", fmt:v=>String(v)},
+  {k:"speed", label:"balls[0].speed", fmt:v=>v.toFixed(1)},
+  {k:"state", label:"balls[0].state", fmt:v=>v},
+  {k:"x", label:"balls[0].x", fmt:v=>v.toFixed(1)},
+  {k:"y", label:"balls[0].y", fmt:v=>v.toFixed(1)},
+  {k:"dir", label:"balls[0].direction", fmt:v=>v},
+  {k:"px", label:"paddle_rect.x", fmt:v=>v.toFixed(1)},
+  {k:"current_state", label:"current_state", fmt:v=>String(v)},
+  {k:"lbc", label:"level_brick_count", fmt:v=>"—", off:true},
+];
+// código (cópia: linha 107 original removida, o resto sobe uma linha)
+const CODE = {
+"game.asm": {
+ 92:"GameStart:",93:"    movss xmm0, [FontSize]",95:"    sub rsp, 8",96:"        call LoadFont",97:"        call CreateScore",
+ 98:"        call CreateScoreLabel",99:"    add rsp, 8",101:"    sub rsp, 8",102:"    call LoadLevel",103:"    add rsp, 8",104:"    ret",
+ 106:"SetupBalls:",107:"    .count_ball:",108:"        mov eax, [total_balls]",109:"        cmp [ball_counter], eax",110:"        jge .end",
+ 112:"        lea r9, [balls]",113:"        mov eax, [ball_counter]",114:"        imul eax, BallDefinition_size",
+ 116:"        movss [r9 + rax + BallDefinition.speed], xmm0",118:"        sub rsp, 8",119:"        mov edi, BALL_STATE_STICKY",
+ 120:"        mov esi, [ball_counter]",121:"        call Set_Ball_State",122:"        add rsp, 8",124:"        inc dword [ball_counter]",
+ 126:"        jmp .count_ball",127:"    .end:",128:"        mov dword [ball_counter], 0",129:"    ret",
+ 131:"LoadLevel:",132:"    mov edi, 0",134:"    movss xmm0, [ball_x]",135:"    movss xmm1, [ball_y]",136:"    movss xmm2, [ball_radius]",
+ 137:"    movss xmm3, [ball_direction_x]",138:"    movss xmm4, [ball_direction_y]",139:"    movss xmm5, [ball_speed]",
+ 140:"    movss xmm6, [ball_offset]",142:"    mov esi, BALL_STATE_STICKY",143:"    mov edx, [ball_active_collision]",
+ 145:"    lea rcx, [ball_color]",146:"    lea r8, [ball_color_glow]",148:"    mov r9b, 0",
+ 252:"Process_Ball:",253:"    sub rsp, 8",254:"    call Ball",255:"    call Ball_Paddle_Collision",256:"    call Ball_Wall_Collision",
+ 257:"    call Ball_Brick_Collision",258:"    add rsp, 8",259:"    ret",
+ 261:"GameLoop:",262:"    mov eax, [level_brick_count]",263:"    cmp [destroyed_bricks], eax",265:"    je .winner",267:"    jmp .main_loop",
+ 277:"    .main_loop:",278:"        sub rsp, 8",279:"            call Paddle",280:"            call Ball_Animation",281:"            call PowerUps",
+ 282:"        add rsp, 8",284:"        mov dword [ball_counter], 0",286:"        .ball_loop:",287:"            mov edi, [ball_counter]",
+ 288:"            sub rsp, 8",289:"                call Process_Ball",290:"            add rsp, 8",291:"            inc dword [ball_counter]",
+ 293:"            mov eax, [ball_counter]",294:"            cmp eax, [total_balls]",295:"            jl .ball_loop",297:"        ret"},
+"ball.asm": {
+ 83:"Ball:",84:"    mov [index], edi",85:"    jmp State_Machine",140:"Set_Ball_State:",141:"    lea r8, [balls]",142:"    imul esi, BallDefinition_size",
+ 144:"    mov [r8 + rsi + BallDefinition.state], edi",145:"    ret",147:"State_Machine:",149:"    cmp dword [current_state], STATE_GAME_PAUSED",
+ 150:"    je .end",152:"    lea r8, [balls]",153:"    mov ecx, [index]",154:"    imul ecx, BallDefinition_size",
+ 156:"    cmp dword [r8 + rcx + BallDefinition.state], BALL_STATE_STICKY",157:"    je .sticky",
+ 159:"    cmp dword [r8 + rcx + BallDefinition.state], BALL_STATE_FREE",160:"    je .free",162:"    ret",
+ 164:"        .sticky:",165:"            movss xmm0, [paddle_rect + SDL_FRect.x]",179:"            movss [r8 + rcx + BallDefinition.x], xmm0",
+ 184:"            movss [r8 + rcx + BallDefinition.y], xmm0",186:"            ret",188:"        .free:",190:"        .movement:",
+ 191:"            lea r8, [balls]",192:"            mov ecx, [index]",193:"            imul ecx, BallDefinition_size",
+ 195:"            movss xmm0, [r8 + rcx + BallDefinition.speed]",196:"            mulss xmm0, [delta_time]",
+ 197:"            mulss xmm0, [r8 + rcx + BallDefinition.direction_x]"}
+};
+const VIEW = { // trecho mostrado por função
+  GameStart:["game.asm",92,104], LoadLevel:["game.asm",131,148], SetupBalls:["game.asm",106,129], Set_Ball_State:["ball.asm",140,145],
+  GameLoop:["game.asm",261,297], Process_Ball:["game.asm",252,259], Ball:["ball.asm",83,85], State_Machine:["ball.asm",147,197]
+};
+
+/* ---------------- estado da UI ---------------- */
+const S = {fr:0, bi:5, cmp:true, src:"x86", play:false, sel:"ball_counter", layers:{vals:true,chg:true,trail:true,ghost:false}, motion:true};
+const $ = id => document.getElementById(id);
+function store(){ try{ localStorage.setItem("tf-mock", JSON.stringify({cmp:S.cmp,src:S.src,motion:S.motion})); }catch(e){} }
+try{ const o = JSON.parse(localStorage.getItem("tf-mock")||"null"); if(o){ S.cmp=o.cmp; S.src=o.src; S.motion=o.motion; } }catch(e){}
+
+const curSeq = () => seqFor("A", S.fr);
+function bIndexB(){ // bloco de B alinhado ao bloco atual de A (mesmo id mais próximo)
+  const a = curSeq(), b = seqFor("B", S.fr), id = a[S.bi];
+  let j = b.indexOf(id); if (j>=0) return j;
+  // A está num bloco que B não executou: B fica parado no último bloco comum anterior
+  for (let i=S.bi; i>=0; i--){ const k=b.indexOf(a[i]); if(k>=0) return k; }
+  return 0;
+}
+
+/* ---------------- tela (canvas) ---------------- */
+function drawScreen(cv, rec){
+  const g = cv.getContext("2d"), dos = S.src==="dos";
+  const W = dos?135:270, H = dos?200:400; if (cv.width!==W){ cv.width=W; cv.height=H; }
+  const sx = W/540, sy = H/800;
+  g.setTransform(1,0,0,1,0,0); g.fillStyle="#05030c"; g.fillRect(0,0,W,H);
+  g.setTransform(sx,0,0,sy,0,0);
+  if (!dos) { drawScene(g, rec); return; }
+  // tijolos
+  const cols=["#ff3ea5","#ffb347","#ffd166","#3dffb0","#22e4ff"];
+  for(let r=0;r<5;r++) for(let c=0;c<8;c++){ g.fillStyle=cols[r]; g.globalAlpha=.85; g.fillRect(22+c*63,70+r*30,57,22); }
+  g.globalAlpha=1;
+  // HUD
+  g.fillStyle="#b9a9dc"; g.font="bold 22px JetBrains Mono"; g.fillText("SCORE 0", 22, 40);
+  // raquete
+  g.fillStyle="#f2e9ff"; g.fillRect(215,748,110,14);
+  const v = valsNow(rec), p = {x:v.x, y:v.y};
+  // rastro
+  if (S.layers.trail){ for(let k=24;k>=1;k--){ const q=posAt(rec,Math.max(0,S.fr-k*2)); g.fillStyle=`rgba(34,228,255,${0.22*(1-k/25)})`; g.beginPath(); g.arc(q.x,q.y,10,0,7); g.fill(); } }
+  // fantasma de B sobre A
+  if (S.layers.ghost && rec==="A" && S.cmp){ const q = valsNow("B"); g.strokeStyle="#ff3ea5"; g.setLineDash([6,5]); g.lineWidth=3; g.beginPath(); g.arc(q.x,q.y,14,0,7); g.stroke(); g.setLineDash([]); }
+  // bola
+  g.fillStyle="#3ea4db"; g.shadowColor="#93d1f2"; g.shadowBlur=18; g.beginPath(); g.arc(p.x,p.y,12,0,7); g.fill(); g.shadowBlur=0;
+  if (S.layers.vals){
+    // vetor velocidade
+    const len = v.speed/6;
+    g.strokeStyle = v.speed>0 ? "#3dffb0" : "#ff4d6d"; g.lineWidth=4;
+    if (len>0){ g.beginPath(); g.moveTo(p.x,p.y); g.lineTo(p.x+len*.7,p.y-len*.7); g.stroke(); }
+    // etiqueta
+    const lines = ["balls[0]", `x ${v.x.toFixed(0)}  y ${v.y.toFixed(0)}`, `speed ${v.speed.toFixed(1)}`, v.state];
+    const bx = Math.min(p.x+22, 540-250), by = Math.max(p.y-150, 200);
+    const bad = rec==="B" && S.fr>=LAUNCH.B;
+    g.fillStyle="rgba(11,4,24,.88)"; g.strokeStyle = bad?"#ff4d6d":"#22e4ff"; g.lineWidth=3;
+    g.fillRect(bx,by,230,118); g.strokeRect(bx,by,230,118);
+    g.beginPath(); g.moveTo(p.x+8,p.y-8); g.lineTo(bx+10,by+118); g.stroke();
+    g.font="bold 21px JetBrains Mono";
+    lines.forEach((t,i)=>{ g.fillStyle = i===0?"#c792ff":(i===2&&v.speed===0&&v.state==="FREE"?"#ff4d6d":"#ffd166"); g.fillText(t,bx+12,by+28+i*27); });
+  }
+  if (S.layers.chg){
+    const prev = S.fr>0 ? valsAt(rec,S.fr-1,999) : null;
+    if (prev && (prev.state!==v.state)){ g.fillStyle="#f2e9ff"; g.font="bold 22px JetBrains Mono"; g.fillText("state → "+v.state, 22, 720); }
+  }
+  if (dos){ g.setTransform(1,0,0,1,0,0); g.fillStyle="rgba(0,0,0,.18)"; for(let y=0;y<H;y+=2) g.fillRect(0,y,W,1); }
+}
+function drawScene(g, rec){
+  // fundo: grade com as coordenadas dos valores (sem captura de tela)
+  g.fillStyle="#0b0418"; g.fillRect(0,0,540,800);
+  g.strokeStyle="rgba(45,22,85,.9)"; g.lineWidth=1.5; g.font="18px JetBrains Mono"; g.fillStyle="#8571b0";
+  for(let x=0;x<=540;x+=90){ g.beginPath(); g.moveTo(x,0); g.lineTo(x,800); g.stroke(); if(x<540) g.fillText(String(x),x+5,20); }
+  for(let y=0;y<=800;y+=100){ g.beginPath(); g.moveTo(0,y); g.lineTo(540,y); g.stroke(); if(y>0&&y<800) g.fillText(String(y),5,y-6); }
+  const v = valsNow(rec), p={x:v.x,y:v.y};
+  // paddle_rect
+  g.strokeStyle="#c792ff"; g.lineWidth=3; g.setLineDash([]); g.strokeRect(v.px,748,110,14);
+  g.fillStyle="rgba(199,146,255,.18)"; g.fillRect(v.px,748,110,14);
+  g.fillStyle="#c792ff"; g.font="17px JetBrains Mono"; g.fillText("paddle_rect", v.px, 785);
+  if (S.layers.trail){ for(let k=24;k>=1;k--){ const q=posAt(rec,Math.max(0,S.fr-k*2)); g.fillStyle=`rgba(34,228,255,${0.25*(1-k/25)})`; g.beginPath(); g.arc(q.x,q.y,7,0,7); g.fill(); } }
+  if (S.layers.ghost && rec==="A" && S.cmp){ const q=valsNow("B"); g.strokeStyle="#ff3ea5"; g.setLineDash([6,5]); g.lineWidth=3; g.beginPath(); g.arc(q.x,q.y,16,0,7); g.stroke(); g.setLineDash([]); }
+  // bola = marcador (raio de balls[0].radius não está na lista: usa tamanho fixo)
+  const bad = rec==="B" && S.fr>=LAUNCH.B;
+  g.strokeStyle = bad?"#ff4d6d":"#22e4ff"; g.lineWidth=3; g.beginPath(); g.arc(p.x,p.y,12,0,7); g.stroke();
+  g.beginPath(); g.moveTo(p.x-20,p.y); g.lineTo(p.x+20,p.y); g.moveTo(p.x,p.y-20); g.lineTo(p.x,p.y+20); g.stroke();
+  if (S.layers.vals){
+    const len=v.speed/6; g.strokeStyle=v.speed>0?"#3dffb0":"#ff4d6d"; g.lineWidth=4;
+    if(len>0){ g.beginPath(); g.moveTo(p.x,p.y); g.lineTo(p.x+len*.7,p.y-len*.7); g.stroke(); g.beginPath(); g.moveTo(p.x+len*.7,p.y-len*.7); g.lineTo(p.x+len*.7-14,p.y-len*.7+2); g.lineTo(p.x+len*.7-2,p.y-len*.7+14); g.fillStyle="#3dffb0"; g.fill(); }
+    const lines=["balls[0]",`x ${v.x.toFixed(0)}  y ${v.y.toFixed(0)}`,`speed ${v.speed.toFixed(1)}`,v.state];
+    const bx=Math.min(p.x+22,540-250), by=Math.max(p.y-170,60);
+    g.fillStyle="rgba(11,4,24,.92)"; g.strokeStyle=bad?"#ff4d6d":"#22e4ff"; g.lineWidth=3; g.fillRect(bx,by,230,118); g.strokeRect(bx,by,230,118);
+    g.beginPath(); g.moveTo(p.x+8,p.y-8); g.lineTo(bx+10,by+118); g.stroke();
+    g.font="bold 21px JetBrains Mono";
+    lines.forEach((t,i)=>{ g.fillStyle=i===0?"#c792ff":(i===2&&v.speed===0&&v.state==="FREE"?"#ff4d6d":"#ffd166"); g.fillText(t,bx+12,by+28+i*27); });
+  }
+  if (S.layers.chg){ const prev=S.fr>0?valsAt(rec,S.fr-1,999):null; if(prev&&prev.state!==v.state){ g.fillStyle="#f2e9ff"; g.font="bold 22px JetBrains Mono"; g.fillText("state → "+v.state,22,700); } }
+}
+function valsAt(rec,fr,bi){ const s=seqFor(rec,fr); return vals(rec,fr,Math.min(bi,s.length-1)); }
+function valsNow(rec){ return rec==="A" ? valsAt("A",S.fr,S.bi) : valsAt("B",S.fr,bIndexB()); }
+
+/* ---------------- fluxo (raias por função) ---------------- */
+function drawFlow(){
+  const cv=$("flow"), box=cv.parentElement.getBoundingClientRect(), dpr=devicePixelRatio||1;
+  cv.width=box.width*dpr; cv.height=box.height*dpr; const g=cv.getContext("2d"); g.scale(dpr,dpr);
+  const W=box.width, H=box.height, lanes = FUNCS, top=8, laneH=Math.max(16,(H-top-22)/lanes.length), left=118;
+  g.font="11px JetBrains Mono"; g.textBaseline="middle";
+  lanes.forEach((f,i)=>{ const y=top+i*laneH; g.fillStyle=i%2?"rgba(255,255,255,.018)":"transparent"; g.fillRect(0,y,W,laneH);
+    g.fillStyle=FCOL[f]==="#2d1655"?"#8571b0":FCOL[f]; g.globalAlpha=.9; g.fillText(f,8,y+laneH/2); g.globalAlpha=1; });
+  g.strokeStyle="#2d1655"; g.beginPath(); g.moveTo(left-6,top); g.lineTo(left-6,top+lanes.length*laneH); g.stroke();
+  // janela: frame anterior (se houver) + atual + próximo
+  const frames = [S.fr-1,S.fr,S.fr+1].filter(f=>f>=0&&f<F);
+  const colA=[], colB=[];
+  frames.forEach(fr=>{
+    const a=seqFor("A",fr), b=seqFor("B",fr);
+    // alinhamento simples: percorre A e B; blocos que só um tem viram coluna com lacuna no outro
+    let i=0,j=0;
+    while(i<a.length||j<b.length){
+      if(i<a.length&&j<b.length&&a[i]===b[j]){ colA.push({id:a[i],fr,bi:i}); colB.push({id:b[j],fr,bi:j}); i++; j++; }
+      else if(i<a.length&&(j>=b.length||b.indexOf(a[i],j)<0)){ colA.push({id:a[i],fr,bi:i}); colB.push(null); i++; }
+      else { colA.push(null); colB.push({id:b[j],fr,bi:j}); j++; }
+    }
+    colA.push("|"); colB.push("|");
+  });
+  const n=colA.length, cw=Math.max(14,Math.min(46,(W-left-10)/n));
+  // centraliza a coluna atual
+  const curCol = colA.findIndex(c=>c&&c!=="|"&&c.fr===S.fr&&c.bi===S.bi);
+  let off = left + (W-left)/2 - curCol*cw - cw/2; off = Math.min(left, Math.max(off, W-10-n*cw));
+  const yOf = id => top + FUNCS.indexOf(BL[id].f)*laneH;
+  // faixa "só um executou"
+  if (S.cmp){ for(let c=0;c<n;c++){ if((colA[c]&&colA[c]!=="|"&&!colB[c])||(colB[c]&&colB[c]!=="|"&&!colA[c])){ g.fillStyle="rgba(255,77,109,.10)"; g.fillRect(off+c*cw,top,cw,lanes.length*laneH); g.fillStyle="#ff4d6d"; g.fillRect(off+c*cw,top+lanes.length*laneH+2,cw-2,3);} } }
+  // conexões A
+  const pts = (cols, half) => { g.beginPath(); let started=false; cols.forEach((c,k)=>{ if(!c||c==="|"){return;} const x=off+k*cw+cw/2, y=yOf(c.id)+laneH*(half==="B"?.72:(S.cmp?.3:.5)); if(!started){g.moveTo(x,y);started=true;} else g.lineTo(x,y); }); g.stroke(); };
+  g.lineWidth=1.2; g.strokeStyle="rgba(34,228,255,.45)"; pts(colA,"A");
+  if (S.cmp){ g.strokeStyle="rgba(255,62,165,.45)"; pts(colB,"B"); }
+  // separadores de frame
+  colA.forEach((c,k)=>{ if(c==="|"){ const x=off+k*cw+cw/2; g.strokeStyle="#2d1655"; g.setLineDash([3,3]); g.beginPath(); g.moveTo(x,top); g.lineTo(x,top+lanes.length*laneH); g.stroke(); g.setLineDash([]); } });
+  // pílulas
+  const pill=(c,k,rec)=>{ if(!c||c==="|")return; const x=off+k*cw+2, h=S.cmp?laneH*.36:laneH*.62, y=yOf(c.id)+(S.cmp?(rec==="A"?laneH*.12:laneH*.54):laneH*.19);
+    const cur = rec==="A" && c.fr===S.fr && c.bi===S.bi;
+    g.fillStyle = rec==="A"?"#22e4ff":"#ff3ea5"; g.globalAlpha = c.fr===S.fr?(cur?1:.75):.3;
+    if (BL[c.id].n){ g.globalAlpha*=.5; }
+    g.beginPath(); g.roundRect(x,y,cw-4,h,3); g.fill(); g.globalAlpha=1;
+    if (cur){ g.strokeStyle="#f2e9ff"; g.lineWidth=2; g.shadowColor="#ff3ea5"; g.shadowBlur=12; g.strokeRect(x-1.5,y-1.5,cw-1,h+3); g.shadowBlur=0; }
+  };
+  colA.forEach((c,k)=>pill(c,k,"A")); if(S.cmp) colB.forEach((c,k)=>pill(c,k,"B"));
+  // rótulo do bloco atual
+  const c=colA[curCol]; if(c){ const b=BL[c.id]; const x=off+curCol*cw+cw/2;
+    g.fillStyle="#f2e9ff"; g.font="bold 11px JetBrains Mono"; g.textAlign="center";
+    const txt = b.n ? `${b.name} · ${b.n} blocos` : `${b.name}${b.file?` · ${b.file}:${b.a}`:""}`;
+    g.fillText(txt, Math.max(left+120,Math.min(W-130,x)), top+lanes.length*laneH+14); g.textAlign="left"; }
+  $("crumb").innerHTML = `frame <b>${S.fr}</b> › ${crumbPath()}`;
+}
+function crumbPath(){ const b=BL[curSeq()[S.bi]]; const chain = S.fr===0 ? ["state_machine","GameStart","LoadLevel"] : ["GameLoop"];
+  const f=b.f; const parts = chain.includes(f) ? chain.slice(0,chain.indexOf(f)+1) : [...chain, f]; return parts.map((p,i)=>i===parts.length-1?`<b>${p}</b>`:p).join(" › "); }
+
+/* ---------------- código ---------------- */
+function hits(rec, file, ln){ // passagens no frame atual
+  const s=seqFor(rec,S.fr); let n=0; s.forEach(id=>{ const b=BL[id]; if(b.file===file&&ln>=b.a&&ln<=b.b) n++; }); return n; }
+function drawCode(){
+  const b=BL[curSeq()[S.bi]]; const v=VIEW[b.f]; const box=$("code");
+  if(!v){ const msg = b.n ? `${b.name}: ${b.n} blocos recolhidos (funções sem relação com o caso; expanda na raia)` : `${b.file}:${b.a} · ${b.name} (trecho não incluído no mockup)`;
+    box.innerHTML=`<div class="ln gap"><span class="n"></span><span></span><span></span><span></span><span class="tx">  ${msg}</span></div>`; $("codeFile").textContent=""; return; }
+  const [file,a,z]=v, src=CODE[file]; $("codeFile").innerHTML=`<b>${file}</b> · cópia · ${b.f}`;
+  let h="";
+  for(let ln=a; ln<=z; ln++){
+    if(src[ln]===undefined){ if(ln>a&&src[ln-1]===undefined) continue; h+=`<div class="ln gap"><span class="n">${ln}</span><span></span><span></span><span></span><span class="tx"></span></div>`; continue; }
+    const hA=hits("A",file,ln), hB=hits("B",file,ln), cur = b.file===file && ln>=b.a && ln<=b.b;
+    const cold = !(hA||(S.cmp&&hB)), only = S.cmp && ((hA>0)!==(hB>0));
+    const first = cur && ln===b.a;
+    h+=`<div class="ln${cold?" cold":""}${cur?" cur":""}${only?" only":""}"><span class="n">${ln}</span><span class="h hA cA">${hA||"·"}</span><span class="h hB ${hB?"cB":"zero"}">${hB||(hA?"0":"·")}</span><span class="mk">${first?"▶":""}</span><span class="tx">${hl(src[ln])}</span></div>`;
+  }
+  box.innerHTML=h;
+  const c=box.querySelector(".ln.cur"); if(c){ const p=box.parentElement; const t=c.offsetTop-p.clientHeight/3; p.scrollTop=Math.max(0,t); }
+}
+function hl(t){ return t.replace(/&/g,"&amp;").replace(/</g,"&lt;")
+  .replace(/^(\s*)([.\w]+:)/,'$1<span class="l">$2</span>')
+  .replace(/\b(mov|movss|lea|imul|cmp|jge|jmp|je|jl|call|ret|inc|sub|add|mulss|divss|addss|subss)\b/,'<span class="k">$1</span>')
+  .replace(/\b(r[a-z0-9]+|e[a-d]x|e[sd]i|xmm\d+|r\d+[bwd]?)\b/g,'<span class="r">$1</span>')
+  .replace(/\b(\d+)\b/g,'<span class="nn">$1</span>'); }
+
+/* ---------------- estado ---------------- */
+function series(rec,k){ const out=[]; for(let f=0;f<F;f+=4){ const x=valsAt(rec,f,999)[k]; out.push(typeof x==="number"?x:(x==="FREE"?1:0)); } return out; }
+function spark(cv,rec,k){
+  const g=cv.getContext("2d"), dpr=devicePixelRatio||1; cv.width=70*dpr; cv.height=16*dpr; g.scale(dpr,dpr);
+  const draw=(r,col)=>{ const s=series(r,k).map(x=>typeof x==="string"?(x==="FREE"?1:0):x); const mn=Math.min(...s), mx=Math.max(...s);
+    g.strokeStyle=col; g.lineWidth=1.3; g.beginPath(); s.forEach((y,i)=>{ const X=i/(s.length-1)*68+1, Y=mx===mn?8:14-(y-mn)/(mx-mn)*12; i?g.lineTo(X,Y):g.moveTo(X,Y); }); g.stroke(); };
+  draw("A","#22e4ff"); if(S.cmp) draw("B","rgba(255,62,165,.9)");
+  const X=S.fr/(F-1)*68+1; g.fillStyle="#f2e9ff"; g.fillRect(X,0,1,16);
+}
+function drawState(){
+  const a=valsNow("A"), b=valsNow("B");
+  const pa = prevVals("A");
+  $("stBody").innerHTML = VARS.map(v=>{
+    if (v.off && S.src!=="dos") return `<tr class="off"><td class="var" title="não gravada">${v.label}</td><td class="v" style="color:var(--dim)">—</td><td class="v colB" style="color:var(--dim)">—</td><td class="sp"><span class="add">+ gravar (4 B)</span></td></tr>`;
+    if (v.off) return `<tr><td class="var">${v.label}</td><td class="v">40</td><td class="v colB">40</td><td class="sp"></td></tr>`;
+    const va=v.fmt(a[v.k]), vb=v.fmt(b[v.k]), dv = S.cmp && va!==vb && ["ball_counter","speed"].includes(v.k);
+    const chg = pa && v.fmt(pa[v.k])!==va;
+    return `<tr data-k="${v.k}" class="${S.sel===v.k?"on":""}"><td class="var" title="${v.label}">${v.label}</td><td class="v ${chg?"chg":""} ${dv?"div":""}">${va}</td><td class="v colB ${dv?"div":""}">${vb}</td><td class="sp"><canvas data-k="${v.k}"></canvas></td></tr>`;
+  }).join("");
+  $("stBody").querySelectorAll("canvas").forEach(c=>spark(c,"A",c.dataset.k));
+  $("stBody").querySelectorAll("tr[data-k]").forEach(tr=>tr.onclick=()=>{ S.sel=tr.dataset.k; render(); });
+  $("lastw").innerHTML = lastWrite();
+}
+function prevVals(rec){ if(S.bi>0) return valsAt(rec,S.fr,S.bi-1); if(S.fr>0) return valsAt(rec,S.fr-1,999); return null; }
+function lastWrite(){
+  const k=S.sel, dos=S.src==="dos";
+  const site=(t,prov)=>`<span class="site">${t}</span>${prov?`<div class="prov">${prov}</div>`:""}`;
+  const W291 = dos ? site("game.asm:291 · inc dword [ball_counter]","escrita exata (histórico do emulador)")
+                   : site("bloco game.asm:290–295 (inc / jl)","única escrita no bloco: inc dword [ball_counter], linha 291 (análise estática)");
+  const W128 = dos ? site("game.asm:128 · mov dword [ball_counter], 0","escrita exata (histórico do emulador)")
+                   : site("bloco game.asm:127–129 (.end)","única escrita no bloco: mov dword [ball_counter], 0, linha 128 (análise estática)");
+  if(k==="ball_counter"){
+    const aEnd = S.fr===0 && S.bi>=curSeq().indexOf("SB3");
+    const inA = S.fr===0 ? (aEnd?W128:`<span class="mut">sem mudança desde o início do programa (valor da seção .data)</span>`) : W291;
+    const bEnd = S.fr===0 && bIndexB()>=seqFor("B",0).indexOf("SB3");
+    const inB = S.fr===0 ? (bEnd?W128:W291) : W291;
+    return `<div class="row"><span class="cA">A</span><div>${inA}</div></div>`+
+      (S.cmp?`<div class="row" style="margin-top:6px"><span class="cB">B</span><div>${inB}</div></div>`+
+      `<div class="why">${S.fr===0&&!bEnd?"Em B a mudança foi no GameLoop da partida anterior, 3,2 s antes do início de B: "+(dos?"o histórico do emulador":"o anel contínuo")+" ainda a guarda.":"Toda passagem pelo laço das bolas deixa ball_counter = total_balls."}</div>`:"");
+  }
+  if(k==="speed"){
+    const a = dos ? site("game.asm:116 · movss [r9 + rax + BallDefinition.speed], xmm0","escrita exata (histórico do emulador)")
+                  : site("bloco game.asm:112–121 (corpo do laço)","escrita no bloco: movss [r9 + rax + BallDefinition.speed], xmm0, linha 116 (análise estática)");
+    const b = dos ? site("ball.asm · Initialize_Ball","escrita exata (histórico do emulador)")
+                  : site("bloco ball.asm:101–139 (Initialize_Ball)","speed recebe ball_speed = 0.0");
+    return `<div class="row"><span class="cA">A</span><div>${a}</div></div>`+
+     (S.cmp?`<div class="row" style="margin-top:6px"><span class="cB">B</span><div>${b}</div></div><div class="why">O bloco game.asm:112–121 não aparece na gravação de B.</div>`:"");
+  }
+  return `<div class="row"><span class="mut">clique numa variável para ver onde ela mudou pela última vez</span></div>`;
+}
+
+/* ---------------- linha do tempo ---------------- */
+let dragging=false;
+function drawTime(){
+  const cv=$("time"), box=cv.parentElement.getBoundingClientRect(), dpr=devicePixelRatio||1;
+  cv.width=box.width*dpr; cv.height=box.height*dpr; const g=cv.getContext("2d"); g.scale(dpr,dpr);
+  const W=box.width, H=box.height, L=70, R=W-14, x=f=>L+(R-L)*f/(F-1);
+  g.font="10.5px JetBrains Mono"; g.textBaseline="middle";
+  // régua
+  g.fillStyle="#b9a9dc"; for(let f=0;f<=F;f+=36){ const X=x(Math.min(f,F-1)); g.fillRect(X,4,1,6); const t=(f/FPS).toFixed(2).replace(".",",")+" s"; g.fillText(t, f>=F?X-g.measureText(t).width-4:X+4, 9); }
+  // ring antes do início (contexto)
+  const tracks = S.cmp?["A","B"]:["A"]; const th = S.cmp?(H-40)/2:(H-40);
+  tracks.forEach((r,i)=>{
+    const y0=24+i*th, col=r==="A"?"#22e4ff":"#ff3ea5";
+    g.fillStyle=col; g.font="bold 11px Orbitron"; g.fillText(r,10,y0+th/2); g.font="10.5px JetBrains Mono";
+    g.fillStyle="rgba(255,255,255,.03)"; g.fillRect(L,y0+4,R-L,th-8);
+    // densidade de blocos por frame (heat)
+    for(let f=0;f<F;f++){ const n = f===0?361+40:(f>=LAUNCH[r]&&SPEED[r]>0?650+((f*37)%260):361+((f*13)%9));
+      const a=Math.min(1,(n-300)/700); g.fillStyle=`rgba(${r==="A"?"34,228,255":"255,62,165"},${.10+a*.45})`; g.fillRect(x(f),y0+th-14,Math.max(1,(R-L)/F),8); }
+    // eventos
+    const ev=[{f:0,t:"entrou em GameStart",c:"#c792ff"},{f:LAUNCH[r],t:"balls[0].state → FREE",c:"#7ee8c7"}];
+    ev.forEach(e=>{ g.fillStyle=e.c; const X=x(e.f); g.beginPath(); g.moveTo(X,y0+8+(e.dy||0)); g.lineTo(X+5,y0+13+(e.dy||0)); g.lineTo(X,y0+18+(e.dy||0)); g.lineTo(X-5,y0+13+(e.dy||0)); g.fill(); g.fillText(e.t,X+8,y0+13+(e.dy||0)); });
+    if (r==="B" && S.cmp){ g.fillStyle="#ff4d6d"; g.fillText("x/y sem mudança depois de FREE", x(LAUNCH.B)+170, y0+13); }
+  });
+  if (S.cmp){ g.fillStyle="#ff4d6d"; g.font="10.5px JetBrains Mono"; g.fillText("▲ divergência em SetupBalls: ball_counter A 0 · B 1", x(0)+14, 24+th-2); }
+  // âncora de alinhamento
+  if (S.cmp){ g.strokeStyle="rgba(199,146,255,.6)"; g.setLineDash([4,3]); g.beginPath(); g.moveTo(x(0),28); g.lineTo(x(0),H-12); g.stroke(); g.setLineDash([]); }
+  // cabeça de leitura
+  const X=x(S.fr); g.strokeStyle="#ff3ea5"; g.lineWidth=2; g.shadowColor="#ff3ea5"; g.shadowBlur=10; g.beginPath(); g.moveTo(X,18); g.lineTo(X,H-8); g.stroke(); g.shadowBlur=0;
+  g.fillStyle="#ff3ea5"; g.beginPath(); g.moveTo(X-6,14); g.lineTo(X+6,14); g.lineTo(X,22); g.fill();
+  const src = S.src==="dos" ? "<b>DOS</b> · histórico do emulador · cada instrução · qualquer memória e a tela, com escrita exata" : "<b>x86-64</b> · build gravando: id do bloco + 52 B de valores por bloco · medido ~1 µs/frame · granularidade de bloco";
+  $("statusbar").innerHTML = `${src}<span>${S.cmp?"duas gravações alinhadas":"uma gravação"} · clique ou arraste para mover</span>`;
+}
+function timeToFrame(ev){ const cv=$("time"), r=cv.getBoundingClientRect(), L=70, R=r.width-14; return Math.max(0,Math.min(F-1,Math.round((ev.clientX-r.left-L)/(R-L)*(F-1)))); }
+
+/* ---------------- render / controles ---------------- */
+function render(){
+  document.body.classList.toggle("cmp",S.cmp); document.body.classList.toggle("nomotion",!S.motion);
+  const s=curSeq(); S.bi=Math.min(S.bi,s.length-1);
+  $("posBig").textContent=`FRAME ${S.fr}`;
+  $("posSmall").textContent=`${S.src==="dos"?"passo":"bloco"} ${S.bi+1}/${s.length} · ${(S.fr/FPS).toFixed(3).replace(".",",")} s`;
+  const dos=S.src==="dos"; document.body.classList.toggle("dos",dos);
+  $("gran").textContent = dos ? "tela do emulador" : "sem captura de tela";
+  $("scrTitle").textContent = dos ? "TELA" : "CENA";
+  $("scrCrumb").textContent = dos ? "neste passo" : "desenhada com os valores gravados";
+  $("lwTitle").textContent = dos ? "ÚLTIMA ESCRITA" : "MUDOU EM";
+  $("stCrumb").textContent = dos ? "qualquer endereço" : "gravadas por bloco";
+  $("ringInfo").textContent = dos ? "histórico do emulador" : "anel 256 MB · ~42 s em jogo · 56 B por bloco";
+  $("recPill").title = dos ? "Histórico de desfazer do emulador (já existe)" : "Anel contínuo desde o início do programa. ~750 blocos/frame × 144 fps × (4 B id + 52 B valores) ≈ 6 MB/s em jogo (≈ 2,9 MB/s no menu)";
+  const a=valsNow("A"), b=valsNow("B");
+  $("capA").textContent = `speed ${a.speed.toFixed(1)} · ${a.state}`;
+  $("capB").textContent = `speed ${b.speed.toFixed(1)} · ${b.state}`;
+  drawScreen($("cvA"),"A"); if(S.cmp) drawScreen($("cvB"),"B");
+  drawFlow(); drawCode(); drawState(); drawTime();
+}
+function step(d){ const s=curSeq(); S.bi+=d; if(S.bi<0){ if(S.fr>0){S.fr--; S.bi=curSeq().length-1;} else S.bi=0; } else if(S.bi>=s.length){ if(S.fr<F-1){S.fr++; S.bi=0;} else S.bi=s.length-1; } render(); }
+function frame(d){ S.fr=Math.max(0,Math.min(F-1,S.fr+d)); render(); }
+$("bPrevB").onclick=()=>step(-1); $("bNextB").onclick=()=>step(1); $("bPrevF").onclick=()=>frame(-1); $("bNextF").onclick=()=>frame(1);
+let timer=null;
+$("bPlay").onclick=()=>{ S.play=!S.play; $("playIc").textContent=S.play?"⏸":"▶"; $("playTx").textContent=S.play?"Pausar":"Reproduzir";
+  if(S.play){ timer=setInterval(()=>{ if(S.fr>=F-1){ $("bPlay").click(); return;} S.fr++; S.bi=Math.min(S.bi,curSeq().length-1); render(); }, 1000/60); } else clearInterval(timer); };
+document.addEventListener("keydown",e=>{ if(e.key==="ArrowLeft"){ e.shiftKey?frame(-1):step(-1); e.preventDefault(); } if(e.key==="ArrowRight"){ e.shiftKey?frame(1):step(1); e.preventDefault(); } if(e.key===" "){ $("bPlay").click(); e.preventDefault(); } });
+const tcv=$("time"); tcv.onmousedown=e=>{dragging=true; S.fr=timeToFrame(e); render();}; addEventListener("mousemove",e=>{ if(dragging){ S.fr=timeToFrame(e); render(); } }); addEventListener("mouseup",()=>dragging=false);
+function seg(id,fn){ $(id).querySelectorAll("button").forEach(b=>b.onclick=()=>{ $(id).querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",x===b)); fn(b.dataset.v); store(); render(); }); }
+seg("segSrc",v=>S.src=v); seg("segMode",v=>S.cmp=v==="cmp"); seg("segMotion",v=>S.motion=v==="on");
+document.querySelectorAll("[data-layer]").forEach(b=>b.onclick=()=>{ const k=b.dataset.layer; S.layers[k]=!S.layers[k]; b.setAttribute("aria-pressed",S.layers[k]); render(); });
+$("goDiv").onclick=()=>{ S.fr=0; S.bi=curSeq().indexOf("SB0"); S.sel="ball_counter"; render(); };
+$("goOnly").onclick=()=>{ S.fr=0; S.bi=curSeq().indexOf("SB1"); S.sel="speed"; render(); };
+$("goWrite").onclick=()=>{ S.fr=0; S.bi=0; S.sel="ball_counter"; render(); };
+function syncSegs(){ [["segSrc",S.src],["segMode",S.cmp?"cmp":"one"],["segMotion",S.motion?"on":"off"]].forEach(([id,v])=>$(id).querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.v===v))); }
+addEventListener("resize",render);
+syncSegs();
+document.fonts && document.fonts.ready.then(render); render();
+</script>
+</body>
+</html>

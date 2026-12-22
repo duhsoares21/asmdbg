@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>asmdbg — TimeFlow: iniciar a gravação (mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* Tokens = ui/AsmdbgUI/Theme.cs */
+:root{
+  --bg:#0b0418; --panel:#120726; --panel2:#170a31; --ink:#f2e9ff; --mut:#b9a9dc; --dim:#8571b0;
+  --line:#2d1655; --acc:#ff3ea5; --acc2:#22e4ff; --ok:#3dffb0; --warn:#ffb347; --err:#ff4d6d;
+  --num:#ffd166; --lab:#c792ff; --str:#7ee8c7;
+  --cur:rgba(255,62,165,.16); --sel:rgba(34,228,255,.14);
+  --mono:"JetBrains Mono",Consolas,monospace; --orb:"Orbitron",sans-serif; --dock-h:38px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:12.5px/1.35 var(--mono);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible{outline:2px solid var(--acc2);outline-offset:1px}
+.mut{color:var(--mut)} .dim{color:var(--dim)} .ok{color:var(--ok)} .warn{color:var(--warn)} .err{color:var(--err)}
+
+#dock{position:fixed;left:0;right:0;top:0;height:var(--dock-h);display:flex;align-items:center;gap:14px;padding:0 12px;
+  background:#07020f;border-bottom:1px dashed var(--line);font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;z-index:50}
+#dock b{color:var(--ink)}
+.seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{padding:3px 9px;color:var(--mut)}
+.seg button[aria-pressed=true]{background:var(--acc2);color:var(--bg);font-weight:700}
+
+/* janela principal (resumo do layout atual) */
+#main{position:fixed;inset:var(--dock-h) 0 0 0;display:grid;gap:8px;padding:8px;
+  grid-template-columns:230px 1fr 330px;grid-template-rows:auto 1fr 170px 24px;
+  grid-template-areas:"tb tb tb" "side code right" "side bottom right" "status status status"}
+.pane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.ph{flex:none;display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-bottom:1px solid var(--line);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);white-space:nowrap}
+.ph .pt{color:var(--ink);font-weight:700}
+.pb{flex:1;min-height:0;overflow:auto}
+
+#tb{grid-area:tb;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.logo{font-family:var(--orb);font-weight:900;font-size:20px;letter-spacing:.16em;margin:0 10px 0 4px;white-space:nowrap}
+.grp{display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.btn{position:relative;display:flex;align-items:center;gap:6px;height:30px;padding:0 9px;border-radius:5px;white-space:nowrap;font-size:11.5px}
+.btn:hover{background:var(--sel)}
+.btn .ic{font-size:13px;color:var(--acc2);font-family:"Segoe UI Symbol",var(--mono)}
+.btn.prime .ic{color:var(--ok)}
+.btn kbd{font:10px var(--mono);color:var(--mut);border:1px solid var(--line);border-radius:3px;padding:0 3px}
+.btn.new{box-shadow:inset 0 0 0 1px var(--acc);background:rgba(255,62,165,.08)}
+.btn.new .ic{color:var(--acc)}
+.btn.new.on{background:rgba(255,62,165,.22)}
+.btn .caret{margin-left:-2px;padding:0 2px;color:var(--mut);border-left:1px solid var(--line);padding-left:6px}
+.newtag{position:absolute;top:-7px;right:-4px;font-size:8.5px;font-weight:700;letter-spacing:.06em;background:var(--acc);color:var(--bg);border-radius:6px;padding:0 4px}
+.state{margin-left:auto;display:flex;align-items:center;gap:8px;padding:0 12px;height:32px;border-radius:16px;border:1px solid var(--line);font-weight:700;letter-spacing:.1em;font-size:11px;white-space:nowrap}
+.state i{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+body[data-st=build] .state i{background:var(--warn);box-shadow:0 0 10px var(--warn)}
+body[data-st=rec] .state i{background:var(--err);box-shadow:0 0 10px var(--err);animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.35}}
+
+#side{grid-area:side}
+.tree{padding:6px 0;font-size:12px}
+.tree .dir{padding:4px 12px;color:var(--mut);letter-spacing:.06em;text-transform:uppercase;font-size:10.5px;margin-top:6px}
+.tree .f{display:flex;gap:8px;padding:3px 12px 3px 22px;white-space:nowrap}
+.tree .f.on{background:var(--cur)}
+
+#code{grid-area:code}
+.code{font:12.5px/19px var(--mono);padding:4px 0}
+.ln{display:grid;grid-template-columns:46px 22px 1fr;white-space:pre}
+.ln .n{color:var(--dim);text-align:right;padding-right:6px}
+.ln .g{text-align:center;font-family:"Segoe UI Symbol",var(--mono);color:var(--acc)}
+.ln.mark{background:linear-gradient(90deg,rgba(255,62,165,.14),transparent 60%)}
+.ln .tag{margin-left:12px;font-size:10.5px;color:var(--bg);background:var(--acc);border-radius:3px;padding:0 5px}
+.k{color:var(--acc)} .l{color:var(--lab)} .c{color:var(--dim)} .r{color:var(--acc2)}
+
+#right{grid-area:right}
+#bottom{grid-area:bottom}
+.out{padding:6px 10px;font-size:11.5px;line-height:18px;white-space:pre-wrap}
+#status{grid-area:status;display:flex;align-items:center;gap:18px;padding:0 10px;font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden}
+#status b{color:var(--ink)}
+
+/* popover de opções */
+.pop{position:absolute;z-index:20;width:430px;background:var(--panel2);border:1px solid var(--acc);border-radius:8px;
+  box-shadow:0 12px 40px rgba(0,0,0,.6),0 0 24px rgba(255,62,165,.18);padding:0 0 10px;display:none}
+body[data-st=opts] .pop{display:block}
+.pop h3{margin:0;padding:10px 14px;font:700 12px var(--orb);letter-spacing:.16em;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
+.pop h3 .dot{width:9px;height:9px;border-radius:50%;background:var(--err);box-shadow:0 0 8px var(--err)}
+.row{display:grid;grid-template-columns:128px 1fr;gap:10px;align-items:start;padding:8px 14px}
+.row .lb{color:var(--mut);font-size:11px;padding-top:4px}
+.row .help{grid-column:2;color:var(--dim);font-size:10.5px;margin-top:-4px}
+.opt{display:flex;flex-wrap:wrap;gap:4px}
+.opt button{height:24px;padding:0 9px;border:1px solid var(--line);border-radius:5px;font-size:11px;color:var(--mut)}
+.opt button[aria-pressed=true]{border-color:var(--acc2);background:var(--sel);color:var(--ink)}
+.field{display:flex;align-items:center;gap:6px;height:26px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:var(--panel);font-size:11.5px}
+.field .sug{margin-left:auto;font-size:10px;color:var(--bg);background:var(--ok);border-radius:3px;padding:0 4px}
+.est{margin:6px 14px 0;padding:8px 10px;border:1px dashed var(--line);border-radius:6px;font-size:11px;color:var(--mut);line-height:17px}
+.est b{color:var(--ink)}
+.pop .acts{display:flex;gap:8px;justify-content:flex-end;padding:10px 14px 0}
+.act{height:28px;padding:0 12px;border:1px solid var(--line);border-radius:5px;font-size:11.5px}
+.act.go{border-color:var(--acc);background:rgba(255,62,165,.16);color:var(--ink);font-weight:700}
+.dosnote{display:none}
+body.dos .dosnote{display:block} body.dos .x86{display:none}
+
+/* janela TimeFlow ao vivo */
+#tfwin{position:fixed;z-index:30;right:26px;bottom:40px;width:900px;height:520px;display:none;flex-direction:column;
+  background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 18px 60px rgba(0,0,0,.7)}
+body[data-st=rec] #tfwin, body[data-st=review] #tfwin{display:flex}
+.wt{height:30px;display:flex;align-items:center;gap:8px;padding:0 10px;background:#07020f;border-bottom:1px solid var(--line);border-radius:8px 8px 0 0;font-size:11.5px;color:var(--mut)}
+.wt .x{margin-left:auto;display:flex;gap:14px;color:var(--dim)}
+.tfg{flex:1;min-height:0;display:grid;gap:8px;padding:8px;grid-template-columns:300px 1fr;grid-template-rows:auto 1fr 150px;
+  grid-template-areas:"top top" "scr info" "time time"}
+#tfTop{grid-area:top;display:flex;align-items:center;gap:10px}
+.tlogo{font-family:var(--orb);font-weight:900;font-size:18px;letter-spacing:.14em;background:linear-gradient(90deg,var(--acc),#ff9bd2 48%,var(--acc2) 52%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.rec{display:flex;align-items:center;gap:8px;height:30px;padding:0 12px;border:1px solid var(--line);border-radius:15px;font-size:11px;white-space:nowrap}
+.rec .dot{width:9px;height:9px;border-radius:50%;background:var(--err);box-shadow:0 0 10px var(--err);animation:blink 1.2s infinite}
+body[data-st=review] .rec .dot{animation:none;background:var(--warn);box-shadow:0 0 10px var(--warn)}
+.rec b{font-family:var(--orb);letter-spacing:.14em;font-size:10px}
+.live{display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:8px;background:var(--panel);margin-left:auto}
+.tb2{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:5px;font-size:11px;white-space:nowrap}
+.tb2:hover{background:var(--sel)}
+.tb2 .ic{font-family:"Segoe UI Symbol",var(--mono);color:var(--acc2);font-size:13px}
+.tb2 kbd{font:9.5px var(--mono);color:var(--dim);border:1px solid var(--line);border-radius:3px;padding:0 3px}
+.tb2.mk .ic{color:var(--num)}
+#tfScr{grid-area:scr}
+#tfScr canvas{display:block;width:100%;height:100%;object-fit:contain;image-rendering:pixelated;background:#000}
+#tfInfo{grid-area:info}
+.info{padding:10px 12px;font-size:12px;line-height:19px}
+.info .h{font-family:var(--orb);font-size:10px;letter-spacing:.16em;color:var(--mut);margin:4px 0 6px}
+.seglist .it{display:grid;grid-template-columns:16px 1fr auto auto;gap:10px;align-items:center;padding:5px 8px;border:1px solid var(--line);border-radius:5px;margin-bottom:5px}
+.seglist .it .ab{display:flex;gap:4px}
+.seglist .it .ab button{width:22px;height:20px;border:1px solid var(--line);border-radius:4px;font-size:10.5px;font-weight:700;color:var(--mut)}
+.seglist .it .ab button.A[aria-pressed=true]{background:var(--acc2);color:var(--bg);border-color:var(--acc2)}
+.seglist .it .ab button.B[aria-pressed=true]{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+.why{color:var(--dim);font-size:10.5px}
+#tfTime{grid-area:time}
+#tl{display:block;width:100%;height:100%}
+.callout{position:absolute;z-index:40;max-width:260px;padding:8px 10px;background:#07020f;border:1px solid var(--acc2);border-radius:6px;font-size:11px;color:var(--mut);line-height:16px;pointer-events:none}
+.callout b{color:var(--ink)}
+.callout:before{content:attr(data-n);position:absolute;left:-10px;top:-10px;width:20px;height:20px;border-radius:50%;background:var(--acc2);color:var(--bg);font-weight:700;display:flex;align-items:center;justify-content:center}
+</style>
+</head>
+<body data-st="opts">
+<div id="dock">
+  <b>MOCKUP · TimeFlow: antes da janela</b>
+  <span>etapa</span>
+  <div class="seg" id="segSt"><button data-v="opts" aria-pressed="true">1 · botão e opções</button><button data-v="build" aria-pressed="false">2 · compilando</button><button data-v="rec" aria-pressed="false">3 · gravando</button><button data-v="review" aria-pressed="false">4 · pausado</button></div>
+  <span>projeto</span>
+  <div class="seg" id="segSrc"><button data-v="x86" aria-pressed="true">x86-64</button><button data-v="dos" aria-pressed="false">DOS</button></div>
+</div>
+
+<div id="main">
+  <header id="tb">
+    <div class="logo">ASMDBG</div>
+    <div class="grp"><button class="btn"><span class="ic">⌂</span>Projeto</button><button class="btn"><span class="ic">◎</span>Analisar</button><button class="btn"><span class="ic">⟳</span>Compilar</button></div>
+    <div class="grp" id="runGrp">
+      <button class="btn prime"><span class="ic">▶</span>Executar<kbd>F5</kbd></button>
+      <button class="btn"><span class="ic">▷</span>Sem depurar<kbd>^F5</kbd></button>
+      <button class="btn new" id="recBtn" title="Executar gravando: compila a variante gravando (pasta de build própria) e abre o TimeFlow"><span class="ic">◉</span>Gravar<kbd>F6</kbd><span class="caret">▾</span><span class="newtag">NOVO</span></button>
+      <button class="btn"><span class="ic">⚙</span>Execução</button><button class="btn"><span class="ic">◆</span>Debug</button>
+    </div>
+    <div class="grp"><button class="btn"><span class="ic">❚❚</span>Pausar</button><button class="btn"><span class="ic">■</span>Parar</button><button class="btn"><span class="ic">↷</span>Passar</button><button class="btn"><span class="ic">↓</span>Entrar</button></div>
+    <div class="grp"><button class="btn"><span class="ic">▦</span>Registradores</button><button class="btn new" id="tfBtn" title="Abre a janela do TimeFlow (última gravação desta sessão)"><span class="ic">⧗</span>TimeFlow<span class="newtag">NOVO</span></button><button class="btn"><span class="ic">?</span>Docs</button></div>
+    <div class="state"><i></i><span id="stTxt">PARADO</span></div>
+  </header>
+
+  <section class="pane" id="side"><div class="ph"><span class="pt">Projeto</span><span class="mut">Brick Smash (cópia)</span></div>
+    <div class="pb tree"><div class="dir">src</div><div class="f">ball.asm</div><div class="f">game.asm</div><div class="f">main.asm</div><div class="f">state_machine.asm</div><div class="f on">window.asm</div><div class="dir">includes</div><div class="f">ball.inc</div><div class="f">SDL_structs.inc</div></div></section>
+
+  <section class="pane" id="code"><div class="ph"><span class="pt">window.asm</span><span class="mut">laço principal</span></div>
+    <div class="pb"><div class="code" id="codeBox"></div></div></section>
+
+  <section class="pane" id="right"><div class="ph"><span class="pt">Registradores</span></div>
+    <div class="pb out dim" id="regs">rax  —
+rbx  —
+rcx  —
+rdx  —
+rsi  —
+rdi  —
+rsp  —
+rip  —</div></section>
+
+  <section class="pane" id="bottom"><div class="ph"><span class="pt">Saída</span><span class="mut" id="outTitle">build</span></div>
+    <div class="pb out" id="out"></div></section>
+
+  <div id="status"><span id="sb1"></span><span id="sb2"></span></div>
+
+  <div class="pop" id="pop">
+    <h3><span class="dot"></span>GRAVAR COM TIMEFLOW</h3>
+    <div class="x86">
+      <div class="row"><span class="lb">Marcador de frame</span><div><div class="field">window.asm:278 .main_loop<span class="sug">sugerido</span></div></div>
+        <div class="help">Laço que chama SDL_RenderPresent e volta com jmp .main_loop (análise estática). Troque clicando ⧗ na margem de outro rótulo, ou "nenhum" (só tempo).</div></div>
+      <div class="row"><span class="lb">Tela</span><div class="opt" id="optScr"><button data-v="30" aria-pressed="true">30/s</button><button data-v="60" aria-pressed="false">60/s</button><button data-v="0" aria-pressed="false">sem tela</button></div>
+        <div class="help">Captura da janela de fora do processo, independente do fps do programa. Programa de console: sem tela, o TimeFlow mostra dados.</div></div>
+      <div class="row"><span class="lb">Anel</span><div class="opt" id="optRing"><button data-v="128" aria-pressed="false">128 MB</button><button data-v="256" aria-pressed="true">256 MB</button><button data-v="512" aria-pressed="false">512 MB</button><button data-v="1024" aria-pressed="false">1 GB</button></div>
+        <div class="help">Gravação contínua desde o início: o mais antigo é descartado quando enche.</div></div>
+      <div class="est" id="est"></div>
+    </div>
+    <div class="dosnote">
+      <div class="row"><span class="lb">DOS</span><div class="mut" style="font-size:11.5px;line-height:17px">O emulador já grava cada instrução, a memória e a tela (histórico do "Voltar"). Não há variante para compilar: Gravar executa o programa e abre o TimeFlow.</div></div>
+      <div class="row"><span class="lb">Histórico</span><div class="opt"><button aria-pressed="true">capacidade atual</button></div><div class="help">É o mesmo histórico configurado para o Voltar no tempo.</div></div>
+    </div>
+    <div class="acts"><button class="act">Cancelar</button><button class="act go">◉ Gravar  F6</button></div>
+  </div>
+</div>
+
+<!-- janela própria do TimeFlow, modo ao vivo -->
+<div id="tfwin">
+  <div class="wt"><span>⧗</span><span id="wtTitle">TimeFlow · BrickSmash.exe (gravando)</span><span class="dim" style="margin-left:14px">Arquivo: Abrir gravação… · Salvar…</span><span class="x"><span>—</span><span>☐</span><span>✕</span></span></div>
+  <div class="tfg">
+    <div id="tfTop">
+      <div class="tlogo">TIMEFLOW</div>
+      <div class="rec"><span class="dot"></span><b id="recTx">GRAVANDO</b><span class="mut" id="recInfo"></span></div>
+      <div class="live" id="liveBtns"></div>
+    </div>
+    <section class="pane" id="tfScr"><div class="ph"><span class="pt">TELA</span><span class="mut" id="scrInfo">ao vivo</span></div><div class="pb" style="overflow:hidden;padding:8px"><canvas id="cv" width="270" height="400"></canvas></div></section>
+    <section class="pane" id="tfInfo"><div class="ph"><span class="pt">TRECHOS</span><span class="mut" style="text-transform:none;letter-spacing:0">para comparar</span></div><div class="pb info" id="info"></div></section>
+    <section class="pane" id="tfTime"><div class="ph"><span class="pt">LINHA DO TEMPO</span><span class="mut" style="text-transform:none;letter-spacing:0" id="tlInfo"></span></div><div class="pb" style="overflow:hidden"><canvas id="tl"></canvas></div></section>
+  </div>
+</div>
+
+<div id="callouts"></div>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const S={st:"opts", src:"x86", scr:30, ring:256, t:0, timer:null};
+const CODE=[
+ [276,"    ; ---------------------------------------------------------------",""],
+ [277,"    ; laço principal",""],
+ [278,'<span class="l">.main_loop:</span>',"frame"],
+ [279,"    ; -------------------------------------------",""],
+ [306,'        <span class="k">call</span> SDL_PollEvent',""],
+ [323,'        <span class="k">call</span> GameLoop',""],
+ [417,'        <span class="k">call</span> SDL_RenderPresent',""],
+ [453,'        <span class="k">call</span> SDL_DelayPrecise',""],
+ [456,'        <span class="k">jmp</span> .main_loop',""],
+];
+function drawCode(){
+  const showMark = S.src==="x86";
+  $("codeBox").innerHTML = CODE.map(([n,t,m],i)=>{
+    const gap = i>0 && n-CODE[i-1][0]>1 ? `<div class="ln"><span class="n">⋮</span><span class="g"></span><span class="c"></span></div>` : "";
+    const mk = m==="frame" && showMark;
+    return gap+`<div class="ln${mk?" mark":""}"><span class="n">${n}</span><span class="g" title="${mk?"marcador de frame do TimeFlow":""}">${mk?"⧗":""}</span><span>${t}${mk?'<span class="tag">frame</span>':""}</span></div>`;
+  }).join("");
+}
+function rates(){ // MB/s medidos (MEDICAO.md / MEDICAO2.md), Brick Smash em jogo a 144 fps
+  const base=0.82, scr={30:1.08,60:2.16,0:0}[S.scr]; return {base, scr, tot:base+scr};
+}
+const fmtMin=s=>{ const m=s/60; return m>=1?`${m.toFixed(1).replace(".",",")} min`:`${Math.round(s)} s`; };
+function drawEst(){
+  const r=rates(); const secs=S.ring/r.tot;
+  $("est").innerHTML = `Neste projeto (medido no Brick Smash, em jogo a 144 fps): blocos + diário ≈ <b>${r.base.toFixed(2).replace(".",",")} MB/s</b>${S.scr?` + tela ≈ <b>${r.scr.toFixed(2).replace(".",",")} MB/s</b>`:""} → o anel de ${S.ring>=1024?"1 GB":S.ring+" MB"} guarda os últimos <b>${fmtMin(secs)}</b>. Sem perda de fps no programa.<br><span class="dim">Execução normal (F5) continua sem instrumentação; a variante gravando usa a pasta de build própria <b style="color:var(--mut)">build-timeflow/</b>.</span>`;
+}
+function drawOut(){
+  const x86=S.src==="x86";
+  const lines = {
+    opts: x86 ? ["Pronto. Última compilação: Debug (build/debug)."] : ["Pronto. main.com montado."],
+    build: x86 ? ["[TimeFlow] variante gravando → build-timeflow/debug",
+                  "[TimeFlow] instrumentando 20 arquivos .asm: 623 blocos, 221 escritas (159 diretas, 62 indiretas)",
+                  "[TimeFlow] fora do diário: 13 escritas na pilha, 1 rep stosb (só o intervalo)",
+                  "[cmake] [12/24] Building ASM_NASM object src/window.asm.obj",
+                  "[cmake] [13/24] Building ASM_NASM object src/game.asm.obj…"] : ["Executando main.com no emulador (histórico ligado)…"],
+    rec: x86 ? ["[TimeFlow] build ok · BrickSmash.exe iniciado (PID 18244) · gravando desde o início",
+                "[TimeFlow] marcador de frame: window.asm:278 · tela "+(S.scr?S.scr+"/s":"desligada")] : ["main.com executando · histórico gravando"],
+    review: ["[TimeFlow] pausado no topo do frame 6 012 (window.asm:278) · gravação preservada"],
+  }[S.st];
+  $("out").innerHTML = lines.map(l=>l.replace(/^\[(\w+)\]/,'<span style="color:var(--acc2)">[$1]</span>')).join("\n");
+}
+function drawStatus(){
+  const st={opts:"PARADO",build:"COMPILANDO",rec:"GRAVANDO",review:"PAUSADO"}[S.st];
+  $("stTxt").textContent=st;
+  $("sb1").innerHTML = S.src==="x86" ? `Brick Smash · <b>Debug</b> · x86-64` : `main.com · <b>DOS</b>`;
+  $("sb2").innerHTML = S.st==="rec" ? `<span style="color:var(--err)">◉ TimeFlow gravando</span> · ${fmtMin(S.t)} gravados` : S.st==="review" ? `<span class="warn">◉ TimeFlow pausado</span>` : "";
+  $("recBtn").classList.toggle("on", S.st==="rec"||S.st==="review");
+}
+/* janela TimeFlow ao vivo */
+const SEGS=[{n:1,t0:2.1,t1:44.0,label:"1ª partida",why:"entrada em GameStart às 2,1 s"},{n:2,t0:44.0,t1:null,label:"depois de perder",why:"entrada em GameStart às 44,0 s"}];
+function drawTF(){
+  const rev=S.st==="review", r=rates();
+  $("recTx").textContent = rev?"PAUSADO":"GRAVANDO";
+  const held=Math.min(S.t, S.ring/r.tot);
+  $("recInfo").textContent = `${fmtMin(held)} no anel de ${S.ring>=1024?"1 GB":S.ring+" MB"}`;
+  $("liveBtns").innerHTML = rev
+    ? `<button class="tb2"><span class="ic">▶</span>Continuar gravando<kbd>F6</kbd></button><button class="tb2 mk"><span class="ic">⚑</span>Marcar</button><button class="tb2"><span class="ic">■</span>Parar programa</button><button class="tb2" title="Exporta a gravação (anel, capturas, mapa de blocos, símbolos e cópia das fontes) para abrir depois no TimeFlow, com ou sem o asmdbg"><span class="ic">⤓</span>Salvar…</button>`
+    : `<button class="tb2 mk"><span class="ic">⚑</span>Marcar<kbd>Ctrl+Alt+M</kbd></button><button class="tb2"><span class="ic">❚❚</span>Pausar e revisar<kbd>F6</kbd></button><button class="tb2"><span class="ic">■</span>Parar</button>`;
+  $("scrInfo").textContent = rev ? "frame 6 012 · pausado" : (S.scr?`ao vivo · ${S.scr}/s`:"sem tela");
+  const segs = SEGS.filter(s=>s.t0<=S.t);
+  $("info").innerHTML = `<div class="h">ENTRADAS EM GameStart <span class="dim" style="font-family:var(--mono);letter-spacing:0">· função de alinhamento: trocar</span></div>
+   <div class="seglist">${segs.map((s,i)=>`<div class="it"><span class="mut">${s.n}</span><div><div>${s.label}</div><div class="why">${s.why} · ${s.t1?fmtMin(s.t1-s.t0):"em andamento"}</div></div><span class="ab"><button class="A" aria-pressed="${i===0}">A</button><button class="B" aria-pressed="${i===1}">B</button></span></div>`).join("") || '<div class="why">nenhuma ainda</div>'}</div>
+   <div class="h" style="margin-top:10px">MARCAS</div>
+   <div class="seglist">${S.t>40?`<div class="it"><span class="num" style="color:var(--num)">⚑</span><div><div>marca 1</div><div class="why">41,8 s · "perdi a bola aqui"</div></div><span></span><span></span></div>`:'<div class="why">⚑ Marcar (ou Ctrl+Alt+M com o jogo em foco) põe uma marca na linha do tempo.</div>'}</div>
+   <div class="why" style="margin-top:8px">${rev?"Escolha A e B e abra a comparação: a janela passa para a revisão (v3).":"Durante a gravação a janela só acompanha; a revisão completa (fluxo, código, estado) abre ao pausar."}</div>
+   ${rev?'<button class="act go" style="margin-top:8px">Revisar A × B</button> <button class="act" style="margin-top:8px">Revisar neste ponto</button>':""}`;
+  drawScreen(); drawTL();
+}
+function drawScreen(){
+  const g=$("cv").getContext("2d"); g.setTransform(1,0,0,1,0,0); g.fillStyle="#05030c"; g.fillRect(0,0,270,400);
+  if(!S.scr && S.src==="x86"){ g.fillStyle="#8571b0"; g.font="12px JetBrains Mono"; g.fillText("tela desligada",90,200); return; }
+  g.setTransform(.5,0,0,.5,0,0);
+  const cols=["#ff3ea5","#ffb347","#ffd166","#3dffb0","#22e4ff"];
+  for(let r=0;r<5;r++) for(let c=0;c<8;c++){ g.fillStyle=cols[r]; g.globalAlpha=.85; g.fillRect(22+c*63,70+r*30,57,22); } g.globalAlpha=1;
+  g.fillStyle="#b9a9dc"; g.font="bold 22px JetBrains Mono"; g.fillText("SCORE "+(S.t>44?0:Math.floor(S.t*7)*10),22,40);
+  g.fillStyle="#f2e9ff"; g.fillRect(215,748,110,14);
+  const ph=(S.t*1.7)%2; const bx = S.t>44 ? 270 : 60+Math.abs(((S.t*140)%920)-460), by = S.t>44 ? 736 : 300+Math.abs(((S.t*170)%800)-400)*.9;
+  g.fillStyle="#3ea4db"; g.shadowColor="#93d1f2"; g.shadowBlur=18; g.beginPath(); g.arc(bx,Math.min(by,736),12,0,7); g.fill(); g.shadowBlur=0;
+}
+function drawTL(){
+  const cv=$("tl"), b=cv.parentElement.getBoundingClientRect(), d=devicePixelRatio||1; if(!b.width) return;
+  cv.width=b.width*d; cv.height=b.height*d; const g=cv.getContext("2d"); g.scale(d,d);
+  const W=b.width,H=b.height, r=rates(), span=S.ring/r.tot, L=14, R=W-14;
+  const t1=Math.max(S.t,1), t0=Math.max(0,t1-span), x=t=>L+(R-L)*(t-t0)/Math.max(1,(t1-t0));
+  g.font="10.5px JetBrains Mono"; g.textBaseline="middle";
+  g.fillStyle="#b9a9dc"; const step = t1-t0>120?30:10; for(let t=Math.ceil(t0/step)*step;t<=t1;t+=step){ g.fillRect(x(t),4,1,6); g.fillText(fmtMin(t),x(t)+4,9); }
+  g.fillStyle="rgba(255,255,255,.03)"; g.fillRect(L,24,R-L,H-40);
+  for(let t=t0;t<t1;t+=(t1-t0)/240){ const a = t<2.1?.15:(t>44&&t<46?.2:.45); g.fillStyle=`rgba(34,228,255,${a})`; g.fillRect(x(t),H-34,Math.max(1,(R-L)/240),10); }
+  if(S.scr && S.src==="x86"){ g.fillStyle="rgba(34,228,255,.5)"; for(let t=t0;t<t1;t+=0.5){ g.fillRect(x(t),H-20,1,3);} }
+  SEGS.forEach((s,i)=>{ if(s.t0>t1) return; const X=x(s.t0); g.fillStyle=i?"#ff3ea5":"#22e4ff"; g.beginPath(); g.moveTo(X,30); g.lineTo(X+6,36); g.lineTo(X,42); g.lineTo(X-6,36); g.fill(); const tx=`${i?"B":"A"} · GameStart`, tw=g.measureText(tx).width; g.fillText(tx, X+9+tw>R ? X-9-tw : X+9, 36); });
+  if(S.t>41.8){ const X=x(41.8); g.fillStyle="#ffd166"; g.fillRect(X,26,2,H-46); g.fillText("⚑ marca 1",X-70,56); }
+  const X=x(S.t); g.strokeStyle=S.st==="review"?"#ffb347":"#ff4d6d"; g.lineWidth=2; g.beginPath(); g.moveTo(X,18); g.lineTo(X,H-8); g.stroke();
+  $("tlInfo").textContent = `anel: últimos ${fmtMin(span)} · ${S.st==="review"?"pausado":"agora"} = ${fmtMin(S.t)}`;
+}
+/* balões explicativos */
+const NOTES={
+  opts:[["recBtn",1,"<b>Gravar (F6)</b> fica ao lado de Executar. Executar (F5) não muda: sem instrumentação, com gdb, breakpoints e passos de sempre."],
+        ["pop",2,"<b>▾ abre as opções</b> (lembradas por projeto). O clique direto em Gravar usa as últimas."],
+        ["codeBox",3,"<b>⧗ na margem</b>: o marcador de frame sugerido pela análise. Clique em outro rótulo para trocar."],
+        ["tfBtn",4,"<b>TimeFlow</b> abre a janela sem gravar (última gravação da sessão)."]],
+  build:[["bottom",1,"A variante gravando compila em <b>build-timeflow/</b>; o build normal fica intacto. Só os .asm/.c do projeto são instrumentados."]],
+  rec:[["tfwin",1,"A <b>janela própria</b> abre sozinha ao vivo: tela, trechos detectados (cada entrada em GameStart) e marcas."],
+       ["liveBtns",2,"<b>Marcar</b> funciona também com o jogo em foco (atalho global). <b>Pausar</b> para no topo do frame."]],
+  review:[["info",1,"Pausado: escolha <b>A</b> e <b>B</b> e abra a revisão (a tela do mockup v3)."],["liveBtns",2,"<b>Salvar…</b> exporta a gravação para um arquivo .tflow; o TimeFlow (executável próprio) abre o arquivo depois, chamado pelo asmdbg ou sozinho."]],
+};
+function drawNotes(){
+  const box=$("callouts"); box.innerHTML="";
+  (NOTES[S.st]||[]).forEach(([id,n,html])=>{
+    if(S.src==="dos" && (id==="codeBox"||id==="bottom")) return;
+    const el=$(id); if(!el) return; const r=el.getBoundingClientRect(); if(!r.width) return;
+    const c=document.createElement("div"); c.className="callout"; c.dataset.n=n; c.innerHTML=html; box.appendChild(c);
+    let left=r.left+12, top=r.bottom+10;
+    const pr=$("pop").getBoundingClientRect();
+    if(id==="recBtn"){ left=pr.left-290; top=pr.top+20; }
+    if(id==="pop"){ left=pr.right+16; top=pr.top+40; }
+    if(id==="codeBox"){ left=pr.left-290; top=pr.top+190; }
+    if(id==="tfBtn"){ left=r.left-120; top=r.bottom+250; }
+    if(id==="tfwin"){ left=r.left-280; top=r.top+40; }
+    if(id==="liveBtns"){ const w=$("tfwin").getBoundingClientRect(); left=r.left; top=w.top-92; }
+    if(id==="info"){ left=r.left-290; top=r.top+60; }
+    if(id==="bottom"){ left=r.right-280; top=r.top-90; }
+    left=Math.max(8,Math.min(innerWidth-275,left)); top=Math.max(44,Math.min(innerHeight-90,top));
+    c.style.left=left+"px"; c.style.top=top+"px";
+  });
+}
+function placePop(){ const r=$("recBtn").getBoundingClientRect(); const p=$("pop"); p.style.left=(r.left-8)+"px"; p.style.top=(r.bottom+6-38)+"px"; }
+function render(){
+  document.body.dataset.st=S.st; document.body.classList.toggle("dos",S.src==="dos");
+  if(S.st==="rec" && !S.timer){ S.timer=setInterval(()=>{ S.t+=0.25; drawTF(); drawStatus(); },250); }
+  if(S.st!=="rec" && S.timer){ clearInterval(S.timer); S.timer=null; }
+  if(S.st==="rec" && S.t<1) S.t=38;
+  if(S.st==="review" && S.t<46.5) S.t=46.5;
+  placePop(); drawCode(); drawEst(); drawOut(); drawStatus(); if(S.st==="rec"||S.st==="review") drawTF(); drawNotes();
+}
+function seg(id,fn){ $(id).querySelectorAll("button").forEach(b=>b.onclick=()=>{ $(id).querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",x===b)); fn(b.dataset.v); render(); }); }
+seg("segSt",v=>S.st=v); seg("segSrc",v=>S.src=v); seg("optScr",v=>S.scr=+v); seg("optRing",v=>S.ring=+v);
+$("recBtn").onclick=()=>{ S.st = S.st==="opts" ? "build" : "opts"; document.querySelectorAll("#segSt button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.v===S.st)); render(); };
+addEventListener("resize",render);
+document.fonts && document.fonts.ready.then(render); render();
+</script>
+</body>
+</html>

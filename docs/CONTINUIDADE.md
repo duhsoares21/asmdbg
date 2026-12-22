@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 1.91 (2026-12-22)
+Versão do documento: 1.92 (2026-12-22)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -451,7 +451,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | C10a | C com o mesmo valor do asm, parte 1: achados do gcc (`-Wall -Wextra -fanalyzer`) e lista de funções do C | Concluída e aprovada (2026-12-16) |
 | C10b | C, parte 2: painel de variáveis locais e argumentos no depurador e memória com os tipos do C (ambos pelas variáveis do gdb) | Concluída e aprovada (2026-12-16) |
 | C10c | C, parte 3: explicação de crash em C e definição/usos dentro do projeto em C | Concluída e aprovada (2026-12-16) |
-| FX1–FX3 | TimeFlow: visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Técnica de gravação decidida (2026-12-22: blocos + diário de escritas + tela a 30/60 por s); design da tela em andamento, divisão em fases depois do design |
+| FX1–FX3 | TimeFlow: visão de fluxo (gravado e simulado) e previsão de cenários: ver "Depois da migração" | Técnica de gravação decidida (2026-12-22: blocos + diário de escritas + tela a 30/60 por s); design aprovado (2026-12-22: `docs/design/asmdbg TimeFlow v3.html` + `... antes.html`); falta a divisão em fases |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
 
@@ -537,6 +537,26 @@ Objetivo: uma tela no nível da de registradores para **acompanhar o fluxo da ap
   as capturas ficam só no tempo. zlib-1 ~36 KB por frame (≈1,1 MB/s a 30/s; ≈2,2 MB/s a 60/s). Anel de 256 MB em
   jogo (~750 blocos/frame a 144 fps): ids dos blocos ≈ 0,43 MB/s + diário ≈ 0,39 MB/s = 0,82 MB/s ≈ 5 min sem
   tela; + tela a 30/s ≈ 1,9 MB/s ≈ 2,2 min; + tela a 60/s ≈ 3,0 MB/s ≈ 1,4 min (o tamanho do anel é configurável).
+  **Design aprovado (2026-12-22)**: revisão em `docs/design/asmdbg TimeFlow v3.html` (composição da v1: tela/dados
+  à esquerda, fluxo e código no centro, estado + última escrita + divergências à direita, linha do tempo embaixo;
+  fonte x86-64 com janela, x86-64 console e DOS; A × B alinhados por uma função) e início da gravação em
+  `... antes.html`. O TimeFlow é **janela própria**. Início: botão "◉ Gravar" (F6, livre na janela principal)
+  ao lado de Executar, com ▾ para as opções lembradas por projeto (marcador de frame sugerido pela análise —
+  laço que chama SDL_RenderPresent e volta a si — trocável por ⧗ na margem ou "nenhum" = só tempo; tela 30/s,
+  60/s ou sem tela; anel 128 MB–1 GB com estimativa). x86-64: compila a variante gravando em `build-timeflow/`
+  (build normal intacto) e roda **sem gdb** (breakpoints/passos ficam no Executar normal; combinar não foi
+  medido). DOS: não compila, o histórico do emulador já grava. Ao vivo: tela, trechos automáticos (cada entrada
+  na função de alinhamento, trocável), marcas ("⚑ Marcar", atalho global Ctrl+Alt+M com o programa em foco),
+  "Pausar e revisar" (pausa cooperativa no topo do frame) e "Parar"; pausado: escolher A e B → revisão.
+  Botão "⧗ TimeFlow" ao lado de Registradores abre a janela sem gravar.
+  **Arquivo e executável próprio (pedido do usuário, 2026-12-22)**: a gravação pode ser **salva em arquivo**
+  ("⤓ Salvar…"; proposta de extensão `.tflow`) para avaliar depois, e o **TimeFlow é um executável separado**
+  (proposta: `TimeFlow.exe`), chamado pelo asmdbg ou aberto sozinho com um arquivo. Consequência para o formato:
+  o arquivo precisa ser autossuficiente — anel (ids dos blocos + diário), capturas, mapa bloco → linhas,
+  símbolos/structs para traduzir endereços, valores iniciais do `.data`, marcas/trechos e **cópia das fontes
+  gravadas** (o código pode mudar depois) — e as divergências filtradas pela análise estática precisam ou ser
+  calculadas e guardadas ao salvar, ou o TimeFlow sozinho precisa do núcleo de análise do asmdbg (a decidir na
+  divisão das fases).
 - **FX2 — Fluxo simulado (sem executar)**: o usuário indica um ponto de partida (e opcionalmente um estado: valores
   de variáveis/registradores, ou o estado capturado numa pausa real) e o asmdbg mostra o que aconteceria a partir
   dali: caminhos possíveis, condições de cada desvio, o que é lido e escrito em cada símbolo. Reaproveita o
@@ -3230,3 +3250,8 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   (FX1): diário de escritas como regra geral; painel esquerdo com tela real se houver, dados se for console;
   captura a 30 ou 60 por s à escolha, sem quebrar com programas mais rápidos ou mais lentos. Documento 1.91.
 - Próximo passo: mockup v3 com essas decisões; depois de aprovado, divisão das FX.
+- Mockup v3 e mockup "antes" (botão Gravar, opções, compilando, gravando, pausado) feitos; o usuário aprovou
+  tudo: TimeFlow em janela própria, nada a acrescentar na revisão. Acrescentou salvar a gravação em arquivo e
+  o TimeFlow como executável separado (asmdbg chama ou abre sozinho). Registrado em "FX — TimeFlow".
+  Documento 1.92.
+- Próximo passo: propor a divisão das FX (o design pode ter gerado recursos novos).
