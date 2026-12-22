@@ -535,7 +535,8 @@ Objetivo: uma tela no nível da de registradores para **acompanhar o fluxo da ap
   se o programa roda abaixo da taxa, capturas sem frame novo são descartadas (sem duplicata); se roda acima, os
   frames intermediários mostram a captura mais próxima anterior com a defasagem indicada. Sem marcador de frame,
   as capturas ficam só no tempo. zlib-1 ~36 KB por frame (≈1,1 MB/s a 30/s; ≈2,2 MB/s a 60/s). Anel de 256 MB em
-  jogo: diário + blocos + tela a 30/s ≈ 1,5 MB/s ≈ 3 min; só diário ≈ 11–17 min.
+  jogo (~750 blocos/frame a 144 fps): ids dos blocos ≈ 0,43 MB/s + diário ≈ 0,39 MB/s = 0,82 MB/s ≈ 5 min sem
+  tela; + tela a 30/s ≈ 1,9 MB/s ≈ 2,2 min; + tela a 60/s ≈ 3,0 MB/s ≈ 1,4 min (o tamanho do anel é configurável).
 - **FX2 — Fluxo simulado (sem executar)**: o usuário indica um ponto de partida (e opcionalmente um estado: valores
   de variáveis/registradores, ou o estado capturado numa pausa real) e o asmdbg mostra o que aconteceria a partir
   dali: caminhos possíveis, condições de cada desvio, o que é lido e escrito em cada símbolo. Reaproveita o
