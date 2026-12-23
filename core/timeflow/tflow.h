@@ -26,6 +26,8 @@
  *     FACT  count u32, then per fact: address u64, symbol str, flags u8
  *     MARK  count u32, then per mark: tick u64, label str   (FX2; older files have none)
  *     FRAM  frame marker address u64, first frame u64                 (FX3b, x86-64)
+ *           [capture marker address u64, its first frame u64: the marker the SCRN frames
+ *           count, when the frame marker was changed after recording]           (FX4d)
  *     JUMP  count u32, then per jump: address u64                     (FX3b, x86-64)
  *     SCRN  count u32, then per capture: frame u64, milliseconds u32, width u32,
  *           height u32, size u32, the compressed image (size bytes)  (FX3b, x86-64)
@@ -154,6 +156,10 @@ typedef struct {
     Vec hidden;                 /* TfHiddenWriter, by address after finishing (x86-64) */
     uint64_t frame_address;     /* the frame marker's instruction; 0: none */
     uint64_t first_frame;       /* the frame number of its first pass in the recording */
+    /* The marker the window captures are numbered by, when the frame marker was changed
+       after recording (flow_set_frame); 0: the frame marker itself. */
+    uint64_t capture_address;
+    uint64_t capture_first_frame;
     Map symbol_index;           /* name -> index + 1 */
 } TfInfo;
 

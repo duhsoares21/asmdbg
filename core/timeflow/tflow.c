@@ -322,6 +322,10 @@ static void put_info(Writer *writer, Arena *arena, const TfInfo *info) {
     str_builder_init(&out, arena);
     pack(&out, info->frame_address, 8);
     pack(&out, info->first_frame, 8);
+    if (info->capture_address != 0) {   /* older readers stop after the first two */
+        pack(&out, info->capture_address, 8);
+        pack(&out, info->capture_first_frame, 8);
+    }
     put_chunk(writer, "FRAM", &out);
     str_builder_init(&out, arena);
     pack(&out, info->jumps.count, 4);
@@ -586,6 +590,10 @@ static void read_marks(Cursor *cursor, TfInfo *info) {
 static void read_frame(Cursor *cursor, TfInfo *info) {
     info->frame_address = take(cursor, 8);
     info->first_frame = take(cursor, 8);
+    if (cursor->is_ok && cursor->size - cursor->at >= 16) {
+        info->capture_address = take(cursor, 8);
+        info->capture_first_frame = take(cursor, 8);
+    }
 }
 
 static void read_outside(Cursor *cursor, TfInfo *info) {

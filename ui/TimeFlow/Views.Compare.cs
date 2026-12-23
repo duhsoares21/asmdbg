@@ -14,8 +14,12 @@ public sealed class CompareLanes : NeonControl
     private char _side = 'a';
     private readonly List<string> _lanes = [];
     private readonly List<(Rectangle Box, char Side, StepInfo Step)> _hits = [];
+    private float? _anchorX, _clickedX;
 
     public event Action<char, long>? ColumnClicked;
+
+    /// <summary>Os nos pintados (caixa, lado e bloco), para clicar nos testes.</summary>
+    public IReadOnlyList<(Rectangle Box, char Side, StepInfo Step)> Nodes => _hits;
 
     public IReadOnlyList<CompareColumn> Columns => _columns;
     public IReadOnlyList<string> Lanes => _lanes;
@@ -25,6 +29,8 @@ public sealed class CompareLanes : NeonControl
 
     public void SetColumns(List<CompareColumn> columns, int? current, char side)
     {
+        _anchorX = _clickedX;       // o no clicado fica onde estava (ver FlowLanes.SetRuns)
+        _clickedX = null;
         _columns = columns;
         _current = current;
         _side = side;
@@ -46,14 +52,29 @@ public sealed class CompareLanes : NeonControl
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left || HitAt(e.Location) is not var (box, side, step)) return;
+        _clickedX = box.X - Theme.S(2);
+        ColumnClicked?.Invoke(side, step.Tick);
+    }
+
+    /// <summary>O no sob o ponto, o de centro mais proximo (as margens de clique de nos juntos se sobrepoem).</summary>
+    public (Rectangle Box, char Side, StepInfo Step)? HitAt(Point p)
+    {
+        (Rectangle, char, StepInfo)? best = null;
+        double bestD = double.MaxValue;
         foreach (var (box, side, step) in _hits)
-            if (Rectangle.Inflate(box, Theme.S(3), Theme.S(3)).Contains(e.Location)) { ColumnClicked?.Invoke(side, step.Tick); return; }
+        {
+            if (!Rectangle.Inflate(box, Theme.S(3), Theme.S(3)).Contains(p)) continue;
+            double dx = p.X - (box.X + box.Width / 2.0), dy = p.Y - (box.Y + box.Height / 2.0), d = dx * dx + dy * dy;
+            if (d < bestD) { bestD = d; best = (box, side, step); }
+        }
+        return best;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        Cursor = _hits.Any(h => Rectangle.Inflate(h.Box, Theme.S(3), Theme.S(3)).Contains(e.Location)) ? Cursors.Hand : Cursors.Default;
+        Cursor = HitAt(e.Location) != null ? Cursors.Hand : Cursors.Default;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -82,6 +103,7 @@ public sealed class CompareLanes : NeonControl
         float step = Math.Clamp((right - left) / (float)Math.Max(1, _columns.Count), Theme.Sf(10), Theme.Sf(30));
         float total = _columns.Count * step, width = right - left;
         float origin = total <= width ? left : Math.Clamp(left + width / 2f - (cur0 + 0.5f) * step, right - total, left);
+        if (_anchorX is float ax && _current is int ac) origin = ax - ac * step;   // o no clicado fica sob o mouse
         float X(int i) => origin + i * step;
         // faixa "só um executou"
         for (int i = 0; i < _columns.Count; i++)

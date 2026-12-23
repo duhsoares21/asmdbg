@@ -125,6 +125,7 @@ void server_free(Server *server) {
     }
     timeflow_x64_close(server);
     arena_free(&server->flow_frame_arena);
+    arena_free(&server->flow_capture_arena);
     tf_index_free(&server->flow_index);
     tf_compare_free(&server->flow_compare);
     arena_free(&server->registers_arena);

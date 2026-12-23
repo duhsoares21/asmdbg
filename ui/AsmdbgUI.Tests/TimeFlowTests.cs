@@ -259,7 +259,7 @@ internal static partial class Program
         Pump(form.MoveTo(L("pause")));
         if (row.Stale) throw new Exception("desatualizado no ponto pausado");
         var lines = form.StateView.LastWriteLines;
-        Eq($"A  {FlowRecording.OutsideTitle}", lines.FirstOrDefault() ?? "", "ultima escrita no ponto pausado");
+        Eq(FlowRecording.OutsideTitle, lines.FirstOrDefault() ?? "", "ultima escrita no ponto pausado (modo Gravação: sem a letra do lado)");
         if (!lines.Contains(Str("writer"))) throw new Exception("escritor: " + string.Join(" | ", lines));
         if (!lines.Contains(FlowRecording.OutsideExact)) throw new Exception("aviso: " + string.Join(" | ", lines));
         Pump(form.MoveTo(L("inside")));
@@ -323,8 +323,12 @@ internal static partial class Program
         if (form.TickB < cmp.B.From) throw new Exception("bloco anterior saiu do trecho B");
 
         Pump(form.OnDivergence(div, "write"));
-        if (form.Comparison != null) throw new Exception("ultima escrita antes de B deveria voltar ao modo Gravacao");
+        // FX4d: o A × B cobre a gravacao inteira; a escrita antes de B fica fora de A e B, no fluxo normal
+        if (form.Comparison == null) throw new Exception("ultima escrita antes de B saiu do A × B");
         Eq(L("last_b_tick").ToString(), form.CursorTick.ToString(), "Ultima escrita em B");
+        if (form.InPass != (cmp.SideAt(L("last_b_tick")) != null)) throw new Exception("ultima escrita: dentro/fora da parte alinhada");
+        Pump(form.ToggleCompare());
+        if (form.Comparison != null) throw new Exception("⇄ comparando deveria sair do A × B");
         Pump(form.ToggleCompare());
         Eq($"{cmp.A.From} {cmp.B.From}", $"{form.Comparison?.A.From} {form.Comparison?.B.From}", "⇄ volta a mesma comparacao");
 

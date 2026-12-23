@@ -40,6 +40,8 @@ public sealed class StateView : ScrollPainted
     public const string GoWriteB = "Última escrita em B";
     public const string GoMovedB = "Escrita em B";
 
+    public static readonly string TruncatedNote = $"trecho longo: alinhados os primeiros {FlowRecording.Count(500000)} pedaços de cada lado; o resto aparece listrado na linha do tempo e nele o fluxo segue normal";
+
     public static string GoOnly(string side) => $"Trecho que só {side.ToUpperInvariant()} executou";
 
     private CompareResult? _cmp;
@@ -201,7 +203,7 @@ public sealed class StateView : ScrollPainted
             Theme.Text(g, "B", Theme.Badge, Theme.Acc, new Rectangle(pad + nameW + halfV, y, valueW - halfV, Theme.S(20)), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
         }
         else
-            Theme.Text(g, "A", Theme.Badge, Theme.Acc2, new Rectangle(pad + nameW, y, valueW, Theme.S(20)), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            Theme.Spaced(g, "VALOR", Theme.Micro, Theme.Dim, pad + nameW + valueW - Theme.SpacedWidth("VALOR", Theme.Micro, 0.12), y + Theme.S(4), 0.12);
         Theme.Spaced(g, "NO TEMPO", Theme.Micro, Theme.Dim, w - pad - sparkW, y + Theme.S(4), 0.12);
         y = -ScrollY + Theme.S(30);
         if (_rows.Count == 0)
@@ -225,11 +227,12 @@ public sealed class StateView : ScrollPainted
             }
             if (cmp)
             {
-                bool differs = row.HexA != row.HexB;
+                // fora da parte alinhada de A e B (fluxo normal) nao ha valor de B: "—"
+                bool differs = row.HexB.Length > 0 && row.HexA != row.HexB;
                 bool risky = differs && _cmp!.Divergences.Any(d => d.Symbol == row.Variable.Name);
                 Color vc = risky ? Theme.Err : differs ? Theme.Num : Theme.Mut;
                 string a = FlowRecording.Number(row.HexA) is ulong va && row.HexA.Length <= 16 ? va.ToString(CultureInfo.InvariantCulture) : row.Value;
-                string b = FlowRecording.Number(row.HexB) is ulong vb && row.HexB.Length <= 16 ? vb.ToString(CultureInfo.InvariantCulture) : row.ValueB;
+                string b = row.HexB.Length == 0 ? "—" : FlowRecording.Number(row.HexB) is ulong vb && row.HexB.Length <= 16 ? vb.ToString(CultureInfo.InvariantCulture) : row.ValueB;
                 Theme.Text(g, a, Theme.Data, row.ChangedJustBefore ? Theme.Acc2 : vc,
                     new Rectangle(pad + nameW, y, halfV, RowH), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
                 Theme.Text(g, b, Theme.Data, vc,
@@ -373,7 +376,7 @@ public sealed class StateView : ScrollPainted
                     y = Paragraph(g, $"{h.Symbol}  A {FlowRecording.ValueText(h.HexA)} · B {FlowRecording.ValueText(h.HexB)}  ({h.Function} · {h.Src})",
                         Theme.UiTiny, Theme.Dim, x + Theme.S(10), y, width - Theme.S(10));
         }
-        if (cmp.Truncated) y = Paragraph(g, $"trecho longo: comparados os primeiros {FlowRecording.Count(500000)} trechos de cada lado", Theme.UiTiny, Theme.Err, x, y, width);
+        if (cmp.Truncated) y = Paragraph(g, TruncatedNote, Theme.UiTiny, Theme.Err, x, y, width);
         return y;
     }
 }
@@ -390,13 +393,27 @@ public sealed class TimelineView : NeonControl
     private long _cursorB;
     private List<long> _divergences = [];
     private List<MarkInfo> _marks = [];
+    private List<Stretch> _passes = [];
+    private long _alignedA, _alignedB;
 
     public event Action<long>? Seek;
 
-    public const string Hint = "uma gravação · clique ou arraste para mover";
-    public const string CompareHint = "A × B na mesma gravação · clique no trecho A ou B para mover";
+    public const string Hint = "gravação completa · clique ou arraste para mover";
+    public const string CompareHint = "A × B na gravação inteira · dentro de A e B o fluxo alinhado; fora, o normal";
 
-    /// <summary>Modo comparar: os dois trechos, o ponto alinhado de B e as divergencias (ticks de A); a = null desliga.</summary>
+    /// <summary>Passagens pela funcao de alinhamento (ou trechos entre marcas) e ate onde A e B foram alinhados.</summary>
+    public void SetPasses(List<Stretch> passes, long alignedToA, long alignedToB)
+    {
+        _passes = passes;
+        _alignedA = alignedToA;
+        _alignedB = alignedToB;
+        Invalidate();
+    }
+
+    public IReadOnlyList<Stretch> Passes => _passes;
+
+    /// <summary>Modo comparar: os dois trechos, o ponto alinhado de B (-1 = cursor fora de A e B) e as divergencias
+    /// (ticks de A); a = null desliga.</summary>
     public void SetCompare(Stretch? a, Stretch? b, long cursorB, List<long> divergences)
     {
         _a = a;
@@ -482,15 +499,26 @@ public sealed class TimelineView : NeonControl
         using (var b = new SolidBrush(Theme.Mix(Theme.Panel, Theme.Panel2, 0.9f))) g.FillRectangle(b, track);
         if (_a != null && _b != null)
         {
-            foreach (var (s, c, name) in new[] { (_a, Theme.Acc2, "A"), (_b, Theme.Acc, "B") })
+            // as passagens pela funcao de alinhamento: um traco e o numero em cada inicio
+            foreach (var (p, i) in _passes.Select((p, i) => (p, i)))
             {
-                float x0 = XOf(s.From), x1 = Math.Max(x0 + 2, XOf(s.To));
+                float px = XOf(p.From);
+                using (var pp = new Pen(Theme.Alpha(Theme.Mut, 0.6)) { DashStyle = DashStyle.Dot }) g.DrawLine(pp, px, track.Y, px, track.Bottom);
+                // no alto, depois da letra A/B do trecho que comeca ali (embaixo ficam as divergencias)
+                if (_passes.Count <= 40) Theme.Text(g, $"{i + 1}ª", Theme.Micro, Theme.Mut, (int)px + Theme.S(20), track.Y + Theme.S(3));
+            }
+            foreach (var (s, c, name, aligned) in new[] { (_a, Theme.Acc2, "A", _alignedA), (_b, Theme.Acc, "B", _alignedB) })
+            {
+                long end = aligned > s.From && aligned < s.To ? aligned : s.To;
+                float x0 = XOf(s.From), x1 = Math.Max(x0 + 2, XOf(end)), x2 = Math.Max(x1, XOf(s.To));
                 using (var b = new SolidBrush(Theme.Alpha(c, 0.16))) g.FillRectangle(b, x0, track.Y, x1 - x0, track.Height);
                 using (var b = new SolidBrush(c)) g.FillRectangle(b, x0, track.Bottom - Theme.S(3), x1 - x0, Theme.S(3));
+                if (x2 > x1)    // depois da parte alinhada (trecho cortado): listrado, fluxo normal
+                    using (var hb = new HatchBrush(HatchStyle.WideUpwardDiagonal, Theme.Alpha(c, 0.22), Color.Transparent))
+                        g.FillRectangle(hb, x1, track.Y, x2 - x1, track.Height);
                 Theme.Text(g, name, Theme.Badge, c, (int)x0 + Theme.S(4), track.Y + Theme.S(2));
             }
         }
-        else Theme.Text(g, "A", Theme.TitleBig, Theme.Acc2, Theme.S(14), trackY + trackH / 2 - Theme.S(10));
         // frames: um traco por passagem pelo marcador (densidade quando ha mais frames que pixels)
         if (_frames.Count > 0)
         {
@@ -530,7 +558,7 @@ public sealed class TimelineView : NeonControl
             float x = XOf(d);
             Diamond(g, x, track.Bottom - Theme.S(12), Theme.S(5), Theme.Err);
         }
-        if (_a != null && _b != null)
+        if (_a != null && _b != null && _cursorB >= 0)
         {
             float bx = XOf(_cursorB);
             using (var bp = new Pen(Theme.Alpha(Theme.Acc, 0.8), Theme.Sf(2)) { DashStyle = DashStyle.Dash }) g.DrawLine(bp, bx, rulerY + Theme.S(16), bx, track.Bottom);

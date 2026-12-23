@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.05 (2026-12-23)
+Versão do documento: 2.10 (2026-12-23)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -461,9 +461,11 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX3c2 | TimeFlow x86-64, parte 3b: validação nos casos reais do Brick Smash (caso 1 critério; caso 2 investigação) | Concluída e aprovada (2026-12-22) |
 | FX4a | TimeFlow: projetos C (medição curta do caminho gcc → instrumentador, unidades .c no `build-timeflow`, fatos para o A × B, exemplo em C) | Concluída e aprovada (2026-12-22) |
 | FX4b1 | TimeFlow: pendências da FX3c2 — Parar sem marcador lê o anel pelo TEB, relink do runtime novo, MB/s medidos por projeto na estimativa, sugestão do alinhamento pela escrita desviada (e C de biblioteca fora da gravação) | Concluída e aprovada (2026-12-23) |
-| FX4b2 | TimeFlow: escritas externas (diferença real × reconstruída na pausa; "possível escritor" = chamada externa que recebeu o endereço) | Concluída (aguardando aprovação) |
-| FX4c | TimeFlow: instalador com `TimeFlow.exe`, associação `.tflow`, release e falha antiga do teste ao vivo do C# | Concluída (aguardando aprovação) |
-| FX5 | TimeFlow: fluxo simulado (sem executar) e regra preditiva de cenários — manter; conversar depois da FX4 | A decidir após a FX4 |
+| FX4b2 | TimeFlow: escritas externas (diferença real × reconstruída na pausa; "possível escritor" = chamada externa que recebeu o endereço) | Concluída e aprovada (2026-12-23) |
+| FX4c | TimeFlow: instalador com `TimeFlow.exe`, associação `.tflow`, release e falha antiga do teste ao vivo do C# | Concluída e aprovada (2026-12-23) |
+| FX4d | TimeFlow: correções pedidas pelo usuário (sair do A × B volta à gravação inteira; arquivo salvo depois de comparar reabre inteiro; clique nos nós do FLUXO) e A × B na gravação inteira com as duas passagens marcadas | Concluída (aguardando aprovação) |
+| FX4e | TimeFlow: seletor do marcador de frame no ▾ do Gravar (laços da análise + arquivo e linha manual) e overlay da tela (valores fixados e mudanças ao lado da captura, com linhas ligando ao objeto na tela) | Planejada (antes da FX5a) |
+| FX5 | Regra preditiva de estado não restaurado (estática, sem gravar; a simulação foi descartada): FX5a medição, FX5b regra — ver "FX5" em FX — TimeFlow | Proposta (aguardando aprovação da divisão) |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
 
@@ -584,6 +586,12 @@ Objetivo: uma tela no nível da de registradores para **acompanhar o fluxo da ap
   divergências podem causar erro (a variável é usada depois como índice/ponteiro/contador sem ser reescrita no
   caminho, um caminho a inicializa e outro não etc.) e só essas viram relatório. Junta FX1 (valores gravados por
   passagem) + FX2/análise (o que é lido depois) + FX3 (caminhos que diferem: vencer × perder).
+- **Revista em 2026-12-23 (diário 2.06)**: o usuário esclareceu que o propósito desta decisão era evitar falsos
+  positivos e que, sendo o asmdbg um produto comercial, valem as práticas de análise estática, não a regra dele ao
+  pé da letra. Leitura atual: continua valendo que variável em memória não é achado por si só e que o asmdbg não
+  sugere trocar por registrador/pilha/`extern` (estilo); a divergência que justifica um achado pode ser provada
+  pela gravação **ou** por dois caminhos estáticos possíveis com valores diferentes (FX5), desde que o achado
+  mostre os caminhos, os valores e o uso que pode causar dano. Texto original abaixo.
 - **Decisão do usuário (2026-12-16)**: contador/variável em memória (local ao arquivo ou global) NÃO é
   erro nem aviso por si só, e o asmdbg não sugere trocar por registrador/pilha/`extern`. Só vira relatório quando
   há de fato valores divergentes no mesmo ponto do fluxo que levam a um problema (ex.: índice usado com valor
@@ -670,8 +678,83 @@ depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O f
   **FX4c feita (diário 2.05)**: instalador 0.7.0 com o `TimeFlow.exe` na pasta do programa, `.tflow` associado a ele
   (desinstalador remove a associação da própria instalação) e a falha antiga do teste ao vivo resolvida (harness
   fora de um laço de mensagens).
-- FX5 — fluxo simulado sem executar e regra preditiva de cenários (a antiga FX2/FX3): mantida; o usuário
-  conversa sobre ela depois da FX4.
+- FX4d — **pedida pelo usuário em 2026-12-23 (diário 2.07), antes da FX5a**. Relato dele, com o x86-64 ao vivo:
+  gravou, "Pausar e revisar", fechou o programa (a gravação parou sozinha e abriu a revisão), comparou A × B,
+  saiu pelo ⇄ e salvou; fechou o TimeFlow e reabriu o arquivo (mesma sessão do asmdbg).
+  1. Ao sair do A × B pelo ⇄ (sai "tecnicamente"), a janela fica presa na função atual: não volta a mostrar a
+     gravação inteira. Além de corrigir, a saída tem de ser visível ("✕ Gravação completa" no topo, Esc, e
+     "gravação inteira" no menu dos cartões A/B; hoje só o mesmo ⇄ sai, sem dizer).
+  2. O arquivo salvo depois disso reabriu como se estivesse comparando, só com um trecho. Medido nesta conversa: o
+     núcleo não corta (abrir → flow_compare → flow_save → reabrir dá base 0 e o fim original, sem marcas, num .tflow
+     de arquivo); falta reproduzir pelo caminho dele (gravação ao vivo pausada e depois terminada, A × B, sair,
+     salvar) — suspeitas: o que o núcleo salva de uma gravação ao vivo depois de pausar/continuar/terminar, ou
+     estado da janela que vai para o arquivo (marcas/trechos automáticos).
+  3. Clicar nos quadradinhos do FLUXO não faz nada (o código tem `FlowLanes.RunClicked` → `MoveTo(r.Tick)`;
+     descobrir por que não move — tick do nó, alvo do clique ou o painel atualizando por cima).
+  4. A × B pela forma (b), escolhida pelo usuário: **uma faixa com a gravação inteira** e as passagens pela
+     função de alinhamento marcadas nela; dentro de uma passagem, A e B alinhados como hoje; fora delas, o fluxo
+     segue normal (quem joga, perde e reinicia vê a função chamada duas vezes na sequência real). O corte de
+     500 mil pedaços por trecho deixa de esconder o resto (hoje só um aviso no Estado).
+  Critério: cada um dos quatro com teste no harness C# (e no núcleo quando a causa estiver lá), reproduzindo o
+  caminho do usuário com um exemplo x86-64 ao vivo; capturas da janela conferidas.
+  **FX4d feita (diário 2.08)**: exemplo `examples/restartlive64` (o defeito do restartdemo64 em N rodadas com
+  `Sleep` por frame: dá tempo de pausar, continuar e ver o programa terminar). (1) saída visível: botão
+  "✕ Gravação completa" (Esc; nunca perde o rótulo no topo), "✕ Gravação inteira" no menu dos cartões A/B, C
+  comparando sai; a mensagem do A × B não fica mais na linha do tempo depois de sair. (2) núcleo conferido pelo
+  caminho dele (ao vivo → pausa → continua → fim → A × B → sair → salvar → reabrir = mesma base/fim, sem
+  comparação); a causa visível era o modo Gravação rotulado como "A" (cartão "A · programa", "A" grande na linha
+  do tempo, coluna "A" no Estado, "A  " na última escrita, "passagens · A"): parecia um A × B com um lado só.
+  Agora só aparece A/B comparando; o cartão e o título passam ao arquivo depois de Salvar. (3) defeito real: com
+  nós juntos as margens de clique se sobrepõem e o primeiro da lista vencia, então o clique ia ao nó ANTERIOR e
+  o fluxo recentrava (num laço repetido o desenho voltava igual); agora vale o nó de centro mais próximo e o nó
+  clicado vira o atual sob o mouse (também no fluxo do A × B). (4) A × B = uma linha do tempo com a gravação
+  inteira: as passagens pela função de alinhamento (ou trechos entre marcas) marcadas "1ª, 2ª…"; o cursor anda
+  pela gravação toda; dentro da parte alinhada de A ou B o fluxo, as telas e o Estado mostram A e B; fora deles
+  e depois do corte de 500 mil pedaços (listrado), o fluxo normal e B = "—". Núcleo: `flow_compare` devolve
+  `aligned {a,b: {from,to}}` e aceita `max_runs` (testes); `tf_compare_build_with`, `TfSide.aligned_to`.
+- FX4e — **pedida pelo usuário em 2026-12-23 (diário 2.10), antes da FX5a**.
+  1. **Seletor do marcador** no ▾ do Gravar (hoje só ⧗ Sugerido, ↦ Linha do cursor e ∅ Nenhum): lista dos laços
+     que a análise acha (o sugerido primeiro, marcando os que chamam a função que mostra o frame, ex.
+     `SDL_RenderPresent_sysv`) e uma opção manual de **arquivo + linha** (escolher o arquivo do projeto e a
+     linha), além de linha do cursor e nenhum. Núcleo: `flow_x64_suggest` passa a devolver os candidatos
+     (hoje devolve só o melhor de `frame_marker_suggest`).
+  2. **Overlay da tela**: estava no mockup v3 aprovado (`docs/design/asmdbg TimeFlow v3.html`: chips "valores
+     fixados", "mudanças", "rastro", "fantasma de B" sobre a captura) e não foi implementado por nenhuma fase nem
+     registrado como pendência. **Forma escolhida pelo usuário**: genérica, para qualquer projeto — **sem
+     posicionar por coordenadas** (o asmdbg não sabe quais variáveis são x/y); os valores (fixados no Estado e os
+     que mudaram no frame) ficam **ao lado da tela, com linhas ligando ao objeto a que se referem na imagem**
+     ("tudo de bola aponta para a bola"): referência, não posição. A decidir na abertura: como o objeto da
+     imagem é indicado (proposta: o usuário clica no ponto da captura para cada grupo de valores, ex. `balls`;
+     o ponto fica fixo na tela, não segue o objeto), agrupamento (por símbolo/struct), se rastro e fantasma de
+     B continuam (sem coordenadas, rastro vira a série do valor; fantasma = valor de B ao lado do de A), e o
+     que fazer quando a captura é de outro frame (lembrar que valores são do tick exato e a imagem da captura
+     mais próxima).
+  Critério (proposto): seletor com teste no harness (laços, manual, salvo por projeto, Gravar usa a linha
+  escolhida); overlay com teste no harness numa gravação com janela (examples/timeflowgui) e capturas
+  conferidas; nada específico do Brick Smash.
+- FX5 — **redefinida em 2026-12-23 (diário 2.06)**: só a regra preditiva. A simulação sem executar (fluxo
+  simulado e "e se" a partir de um ponto gravado) foi **descartada**: o gravado já responde com valores reais o
+  que ela responderia, e num jogo os desvios dependem de entrada, tempo e bibliotecas, que a simulação teria de
+  tratar como desconhecidos. A regra preditiva é a única parte que nenhuma gravação faz (avisa antes de o erro
+  ser visto) e fica no catálogo estático do asmdbg (REGRAS.md + corpus), não no TimeFlow.
+  **A regra (proposta)**: uma variável global usada como índice, endereço ou condição de laço numa função, cujo
+  valor na entrada dessa função difere entre dois caminhos possíveis do programa que chegam até ela (ex.:
+  inicialização → partida × derrota → reinício → partida), sem ser reescrita no caminho antes do uso. O achado
+  mostra os dois caminhos (cadeia de chamadas e desvios), o valor em cada um, a escrita que define cada valor e o
+  uso. Categoria mais próxima nos catálogos públicos: inicialização imprópria (CWE-665), com o índice como
+  consequência (CWE-129); confirmar na FX5b. Validação: caso 1 do Brick Smash numa cópia sem
+  `mov dword [ball_counter], 0` (achado esperado) e o Brick Smash atual (nenhum achado).
+  **Limite conhecido**: a análise de valores atual (`analysis/values`) é por função, só registradores, sem
+  contexto de chamada; os fatos (`analysis/facts`) já dizem uso como índice/endereço/condição por instrução. Falta
+  saber o valor de uma global na entrada de uma função por caminho de chamada — é o que a FX5a mede.
+  - FX5a — medição curta, só leitura de código + protótipo descartável fora de `core/` (como MEDICAO4): no caso 1,
+    dá para obter, com o grafo de chamadas e as escritas de constantes em globais, "ball_counter = 0 por este
+    caminho, 1 por aquele" na entrada do laço? Quanto custa no Brick Smash inteiro e quantos achados (verdadeiros e
+    falsos) sairiam no fixture `bricksmash_c524549` e no vivo? Como o caminho de reinício aparece no código (chamada
+    direta, máquina de estados por variável, ponteiro de função)? Resultado em `docs/timeflow/MEDICAO5.md` com a
+    decisão: seguir para a FX5b como está, reduzir o escopo, ou parar.
+  - FX5b — a regra no núcleo (ID novo no catálogo, REGRAS.md, corpus bad/good, teste de sincronia, explicação no
+    relatório e na UI), se a FX5a indicar que vale.
 
 Casos reais de teste para FX (Brick Smash vivo, somente leitura; não corrigir nada no Brick Smash, só entender
 a causa e usar como validação):
@@ -725,7 +808,7 @@ oráculo dos testes diferenciais.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.7.0.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.7.2.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -4107,3 +4190,111 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   - Herdadas ainda abertas: desempenho da troca de pedaço num programa que escreve muito (FX4b1); pausas sem marcador
     não comparam a memória (FX4b2).
 - Próximo passo: o usuário revisa e aprova a FX4c; depois a conversa sobre a FX5.
+
+### Conversa sobre a FX5 — 2026-12-23 (documento 2.06), só análise, sem código
+
+- O usuário aprovou e commitou a FX4c (`FX4c`) e perguntou o que seria a FX5 e se ela vale a pena diante do que o
+  TimeFlow já entrega.
+- Avaliação apresentada: o A × B já resolve o caso 1 com valores reais (o critério antigo da FX5 para cenários); a
+  simulação abstrata é a parte mais cara e a mais imprecisa justamente em jogos (entrada, tempo, SDL/Windows
+  viram "desconhecido"); o "e se" a partir de um ponto gravado é respondido mudando a linha e gravando de novo.
+  Só a regra preditiva tem valor próprio (avisa sem gravar) e cabe no catálogo estático.
+- Decisões do usuário: a FX5 fica **só com a regra preditiva**; a decisão de 2026-12-16 pode ser revista quando
+  ferir práticas de código, porque o propósito dela era evitar falsos positivos e o produto será comercial
+  (registrado em "Revista em 2026-12-23" junto da decisão original).
+- Proposta de divisão (aguardando aprovação): FX5a medição (`docs/timeflow/MEDICAO5.md`), FX5b a regra. Detalhes
+  em "FX — TimeFlow", item FX5. Investigar o caso 2 do Brick Smash com o TimeFlow atual continua sugerido (pode
+  revelar outro padrão para a regra), sem ser pré-requisito.
+- Próximo passo: o usuário aprova (ou ajusta) a divisão; depois a FX5a (sessão nova).
+- Na mesma conversa (documento 2.07): o usuário relatou dois defeitos e duas melhorias do TimeFlow, a fazer antes da
+  FX5a — registrados como FX4d em "FX — TimeFlow" (relato, medição do núcleo e forma escolhida para o A × B).
+  Respondido também: o TimeFlow é genérico (DOS pelo emulador; x86-64 NASM e C com CMake no Windows); o Brick
+  Smash é só caso de validação.
+- Próximo passo: FX4d (sessão nova); depois a FX5a.
+
+### Sessão FX4d — 2026-12-23 (documento 2.08)
+
+- Tabela: FX4b2 e FX4c marcadas como aprovadas (commits `FX4b2` e `FX4c`; a aprovação estava só no diário). O
+  usuário pediu a FX4d inteira nesta sessão (a divisão em correções × redesenho foi oferecida e recusada).
+- Feito:
+  - `examples/restartlive64` (novo): o caso do ball_counter em `RODADAS` rodadas (padrão 3) com `Sleep(MS)` por
+    frame (padrão 30), marcador `.frame`; serve para gravar ao vivo e ter três passagens por `setup_round`.
+  - Núcleo: `tf_compare_build_with(..., max_runs)` e `TfSide.aligned_to` (tick depois do último pedaço lido);
+    `flow_compare` devolve `aligned` e aceita `max_runs` (1 a 500 mil).
+  - TimeFlow: A × B na gravação inteira (`CompareResult.AlignedToA/B`, `SideAt`; `InPass`; cursor sem trava no
+    trecho; fluxo/telas/Estado/código alinhados só dentro da parte alinhada; posição "fora de A e B" ou "A depois
+    da parte alinhada"; linha do tempo com as passagens e o resto do trecho cortado listrado; aviso do corte no
+    Estado reescrito). Última escrita em B antes do trecho B: o cursor vai lá sem sair do A × B.
+  - Saída: `_wholeBtn` "✕ Gravação completa" (Esc, `KeepLabel`), item no menu dos cartões (`StretchMenu`), C
+    comparando sai; mensagem "gravação completa · N instruções · C volta à mesma comparação A × B".
+  - Modo Gravação sem a letra A (cartão, linha do tempo, coluna VALOR, última escrita, chip do código);
+    `FlowRecording.SavedPath/WhereText` (título e cartão mostram o arquivo salvo).
+  - FLUXO: `FlowLanes.HitAt`/`CompareLanes.HitAt` (nó de centro mais próximo) e âncora do nó clicado.
+- Verificado:
+  - ctest debug 44/44 (novo caso em `test_timeflow_compare.c`: trecho cortado alinhado até o fim do 1º pedaço);
+    builds debug (-Werror) e release.
+  - `tests/test_core_timeflow_passes.py` (novo, 2): `aligned` == trechos sem corte; com `max_runs=20` termina no
+    fim do 20º pedaço de cada lado; `max_runs=0` recusado.
+  - Harness `TestTimeFlowWholeRecording` (filtro "TimeFlowWhole", via
+    `tests/test_timeflow_ui.py::test_timeflow_whole_recording_after_live`): o caminho do usuário ao vivo, clique
+    real (WM_LBUTTONDOWN/UP) num nó do FLUXO — antes da correção o cursor ia ao nó anterior (681 → 680) —, A × B
+    com 3 passagens, dentro/fora/depois do corte, Esc / menu do cartão / C, salvar e reabrir inteiro.
+    `test_timeflow_ui.py` inteiro + compare/compare_x64/passes: 14 passed (filtro "TimeFlow" = 13 ok); os demais
+    `tests/test_core_timeflow*.py`: 31 passed.
+  - Capturas da janela (DrawToBitmap de cada etapa) conferidas: botão de saída escrito, passagens 1ª–3ª, B "—"
+    fora, listrado depois do corte, modo Gravação sem resto do A × B.
+- Pendências: o item 2 foi reproduzido pelo caminho descrito com um exemplo pequeno, não com o projeto dele; se
+  ainda reabrir "num trecho" com o projeto real, falta o .tflow dele (ou o anel cheio: base > 0 mostra só os
+  últimos instantes, como avisa o painel ao vivo). Mudança de UI = nova versão do instalador quando ele quiser
+  usar (não feita nesta fase).
+- Próximo passo: o usuário revisa e aprova a FX4d; depois a FX5a (sessão nova).
+
+### FX4d — complemento (documento 2.09) — release 0.7.2
+
+- O usuário montou e instalou o 0.7.1 (commit pendente dele) e mandou `Documents\BrickSmash.tflow` (30 s de
+  jogo, "não está tudo aí"). Análise: a gravação estava inteira (ticks 0 a 27.261.752, nada descartado, base 0;
+  o `.main_loop` de `window.asm:278` passa 4.975 vezes), mas o marcador de frame era `LoadLevel:`
+  (`game.asm:132`), que roda 2 vezes: 2 frames e 3 capturas. O marcador veio da sugestão do asmdbg.
+- Pedidos dele: (1) corrigir a sugestão; (2) trocar o marcador no TimeFlow atualizando o arquivo aberto;
+  (3) remover os testes que vazaram para o `ui-settings.json` dele.
+- Feito:
+  1. `analysis/frame_marker.c`: (a) a chamada que mostra o frame vale também com sufixo de wrapper (`_x`/`@n`:
+     o `%define SDL_RenderPresent SDL_RenderPresent_sysv` do Brick Smash escondia a chamada); (b) salto para o
+     começo de outra função (`jmp LoadLevel` no fim do GameLoop) não é laço (`owners` do rótulo e do salto
+     diferentes). Brick Smash agora sugere `window.asm:278` (`create_window.main_loop`, mostra
+     `SDL_RenderPresent_sysv`). As opções do Gravar já salvas dele continuam em `game.asm:132`: trocar no ▾.
+  2. Núcleo: `flow_set_frame {addr | file, line, save?}` (`timeflow_capture.c`): troca o marcador da própria
+     gravação (recusa com o programa rodando); a 1ª passagem vira o frame 1 (voltar ao marcador gravado devolve
+     a numeração dele); as capturas continuam numeradas pelo marcador com que foram tiradas
+     (`TfInfo.capture_address/capture_first_frame`, gravados no fim do chunk `FRAM` — leitores antigos ignoram),
+     então a tela de cada tick não muda; `save` regrava o arquivo aberto por um `.part` + `file_replace`.
+     `timeflow_line_address`: linha de rótulo = a instrução abaixo (também no `flow_frames` por linha).
+     TimeFlow: `FlowRecording.ChangeFrameMarker` (arquivo aberto → núcleo regrava; gravação ao vivo já salva →
+     Salvar de novo no mesmo arquivo; sem arquivo → vale na gravação), usado pelo menu do chip (agora
+     "⧗ marcador de frame: … · trocar ▾") e pelo botão direito no código; "nenhum" e programa rodando ficam só
+     na janela, com aviso. GUIA: parágrafo do marcador na revisão.
+  3. Causa do vazamento: `TestDosDebugTab` punha `ASMDBG_UI_SETTINGS = null` no fim, e os testes seguintes
+     (`TestTimeFlowX64Options`) gravavam no arquivo real. Agora restaura o valor anterior, e o
+     `Program.Main` do harness falha qualquer teste que deixe a variável fora do arquivo temporário. Entrada
+     `...\Temp\asmdbg-tfopt-43364` removida do `ui-settings.json` dele (cópia em
+     `%LOCALAPPDATA%\hermes\cache\scratch\fx4d\ui-settings.backup.json`).
+- Verificado: ctest 44/44 (novo caso de `FRAM` com o marcador das capturas em `test_timeflow_screens.c`);
+  `tests/test_core_timeflow_suggest.py` (novo, 2; os dois falham no código antigo); novo
+  `test_changing_the_frame_marker_keeps_the_captures` (timeflowgui ao vivo: recusa rodando, troca, telas iguais
+  por tick, salva, volta ao gravado com a numeração original, reabre); harness: `TestTimeFlowWholeRecording`
+  estendido (troca no arquivo reaberto → 3 frames, aviso "salvo em", reabrir mostra o mesmo) e o harness inteiro
+  98 ok sem tocar o `ui-settings.json` real; pytest TimeFlow (13 arquivos) 48 passed; base + server 87 passed
+  (sem `test_gdb_session`, falha conhecida do Windhawk). Probe no `BrickSmash.tflow` (cópia): trocar para
+  `window.asm:278` dá 4.975 frames, as mesmas 3 capturas por tick, e reabre assim.
+- Próximo passo: o usuário instala o 0.7.2, revisa e commita; depois a FX5a.
+
+### Conversa — 2026-12-23 (documento 2.10), sem código
+
+- O usuário perguntou que marcador escolher e se dá para gravar sem marcador. Resposta: `window.asm:278`
+  (`.main_loop`, o laço principal; ⧗ Sugerido no 0.7.2 ou ↦ Linha do cursor); sem marcador tudo é gravado,
+  menos as capturas da janela e a pausa no topo do frame. Ele apontou que o ▾ do Gravar não tem seletor (só
+  sugerido / cursor / nenhum) e perguntou pelo overlay da tela do mockup v3, que nunca foi implementado.
+- Registrado como FX4e (tabela e "FX — TimeFlow"): seletor (laços + arquivo e linha manual) e overlay genérico
+  (valores ao lado da tela com linhas ligando ao objeto na imagem, sem coordenadas).
+- Próximo passo: o usuário instala o 0.7.2 e commita o que está pendente (FX4d, complemento); depois a FX4e
+  (sessão nova); depois a FX5a.

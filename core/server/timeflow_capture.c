@@ -18,9 +18,11 @@
 
 #include "base/clock.h"
 #include "base/compress.h"
+#include "base/file.h"
 #include "base/window_capture.h"
 #include "server/protocol.h"
 #include "timeflow/replay.h"
+#include "timeflow/tflow.h"
 
 /* Looks for the window again at most this often while there is none. */
 constexpr double FIND_PERIOD = 0.25;
@@ -120,28 +122,51 @@ void timeflow_capture_stop(Server *server) {
 
 /* ------------------------------------------------------------------ frames */
 
-const Vec *timeflow_frame_ticks(Server *server, const TimeflowView *view) {
+/* The passes through `address` (none for 0), kept in `ticks` (from `arena`) until the
+   recording or the address changes. */
+static const Vec *passes_kept(const TimeflowView *view, uint64_t address, Arena *arena,
+                              Vec *ticks, const TfRecording **kept_for, uint64_t key_kept[3]) {
     const TfRecording *recording = view->recording;
     uint64_t key[3] = { recording->base_tick, recording->now_tick,
-                        recording->run_count + view->info->frame_address };
-    if (server->flow_frame_recording == recording
-        && memcmp(server->flow_frame_key, key, sizeof key) == 0) {
-        return &server->flow_frame_ticks;
+                        recording->run_count + address };
+    if (*kept_for == recording && memcmp(key_kept, key, sizeof key) == 0) {
+        return ticks;
     }
-    arena_free(&server->flow_frame_arena);
-    arena_init(&server->flow_frame_arena, 64 * 1024);
-    if (view->info->frame_address != 0) {
-        tf_replay_passes(recording, &server->flow_frame_arena, view->info->frame_address,
-                         timeflow_index_in_run, (void *)view, &server->flow_frame_ticks);
+    arena_free(arena);
+    arena_init(arena, 64 * 1024);
+    if (address != 0) {
+        tf_replay_passes(recording, arena, address, timeflow_index_in_run, (void *)view, ticks);
     } else {
-        vec_init(&server->flow_frame_ticks, &server->flow_frame_arena, sizeof(uint64_t));
+        vec_init(ticks, arena, sizeof(uint64_t));
     }
-    server->flow_frame_recording = recording;
-    memcpy(server->flow_frame_key, key, sizeof key);
-    return &server->flow_frame_ticks;
+    *kept_for = recording;
+    memcpy(key_kept, key, sizeof key);
+    return ticks;
+}
+
+const Vec *timeflow_frame_ticks(Server *server, const TimeflowView *view) {
+    return passes_kept(view, view->info->frame_address, &server->flow_frame_arena,
+                       &server->flow_frame_ticks, &server->flow_frame_recording,
+                       server->flow_frame_key);
+}
+
+/* The frame the captures count at `tick`: by the marker they were taken with. */
+static uint64_t capture_frame_at(Server *server, const TimeflowView *view, uint64_t tick) {
+    const TfInfo *info = view->info;
+    if (info->capture_address == 0) {
+        return timeflow_frame_at(view, timeflow_frame_ticks(server, view), tick);
+    }
+    const Vec *ticks = passes_kept(view, info->capture_address, &server->flow_capture_arena,
+                                   &server->flow_capture_ticks,
+                                   &server->flow_capture_recording, server->flow_capture_key);
+    return timeflow_frame_number(ticks, info->capture_first_frame, tick);
 }
 
 uint64_t timeflow_frame_at(const TimeflowView *view, const Vec *ticks, uint64_t tick) {
+    return timeflow_frame_number(ticks, view->info->first_frame, tick);
+}
+
+uint64_t timeflow_frame_number(const Vec *ticks, uint64_t first, uint64_t tick) {
     size_t low = 0;
     size_t high = ticks->count;
     while (low < high) {        /* passes at or before `tick` */
@@ -152,7 +177,6 @@ uint64_t timeflow_frame_at(const TimeflowView *view, const Vec *ticks, uint64_t 
             high = middle;
         }
     }
-    uint64_t first = view->info->first_frame;
     if (low == 0) {
         return first > 0 ? first - 1 : 0;
     }
@@ -231,8 +255,7 @@ bool timeflow_screen_capture(Server *server, Arena *arena, const TimeflowView *v
         || !protocol_optional_integer(args, "max_height", &has_size, &max_height, error)) {
         return false;
     }
-    const Vec *ticks = timeflow_frame_ticks(server, view);
-    uint64_t frame = timeflow_frame_at(view, ticks, tick);
+    uint64_t frame = capture_frame_at(server, view, tick);
     *result = nullptr;
     if (view->screens_lock != nullptr) {
         mutex_lock(view->screens_lock);
@@ -259,6 +282,102 @@ bool timeflow_screen_capture(Server *server, Arena *arena, const TimeflowView *v
         protocol_set_string(*result, arena, "kind", STR_LIT("capture"));
     }
     protocol_set_unsigned(*result, arena, "tick", tick);
-    protocol_set_unsigned(*result, arena, "frame", frame);
+    /* the frame by the marker shown (the lag above counts the captures' marker) */
+    protocol_set_unsigned(*result, arena, "frame",
+                          view->info->capture_address == 0
+                              ? frame
+                              : timeflow_frame_at(view, timeflow_frame_ticks(server, view), tick));
+    return true;
+}
+
+/* ------------------------------------------------------------------ changing the marker */
+
+/* The info and captures the view reads, to change them (the view gives them read-only). */
+static TfInfo *view_info(Server *server) {
+    if (server->has_flow_file) {
+        return &server->flow_file_info;
+    }
+    return server->has_flow_x64_recording ? &server->flow_x64_info : &server->flow_info;
+}
+
+/* Writes the open file again, through a ".part" beside it: a failure leaves it as it was. */
+static bool save_over(Arena *arena, const TimeflowView *view, Error *error) {
+    Str part = str_format(arena, "%.*s.part", STR_PRINT(view->file));
+    if (!tf_file_save_with(part, view->info, view->recording, view->screens, error)) {
+        FileProblem ignored;
+        (void)file_delete(part, &ignored);
+        return false;
+    }
+    return file_replace(part, view->file, error);
+}
+
+bool timeflow_set_frame(Server *server, Arena *arena, const Value *args, Value **result,
+                        Error *error) {
+    TimeflowView view;
+    if (!timeflow_view(server, &view, error)) {
+        return false;
+    }
+    int exit_code;
+    if (view.file.length == 0 && server->has_flow_x64
+        && !process_has_exited(&server->flow_x64_process, &exit_code)) {
+        error_set(error, "o programa ainda roda: o marcador de frame so muda depois de parar "
+                         "(o gravador conta os frames pelo marcador compilado)");
+        return false;
+    }
+    if (view.is_recording) {
+        error_set(error, "a gravacao ainda cresce: pare antes de trocar o marcador de frame");
+        return false;
+    }
+    Str file = protocol_optional_string(args, "file", (Str){ 0 });
+    uint64_t address;
+    if (file.length > 0) {
+        int64_t line;
+        if (!protocol_integer(args, "line", &line, error)
+            || !timeflow_line_address(&view, arena, file, line, &address, error)) {
+            return false;
+        }
+    } else if (!timeflow_code_address(&view, args, &address, error)) {
+        return false;
+    }
+    bool wants_save = protocol_optional_bool(args, "save", false);
+
+    /* the captures stay numbered by the marker they were taken with (kept aside the first
+       time the marker changes); going back to it restores its numbering */
+    TfInfo *info = view_info(server);
+    if (view.screens_lock != nullptr) {
+        mutex_lock(view.screens_lock);
+    }
+    if (info->capture_address == 0 && info->frame_address != 0) {
+        info->capture_address = info->frame_address;
+        info->capture_first_frame = info->first_frame;
+    }
+    if (address == info->capture_address) {
+        info->first_frame = info->capture_first_frame;
+        info->capture_address = 0;
+        info->capture_first_frame = 0;
+    } else {
+        /* its first pass in the recording is frame 1: the program's own count when the
+           recording starts with the program (base 0), else counted from what was kept */
+        info->first_frame = 1;
+    }
+    info->frame_address = address;
+    if (view.screens_lock != nullptr) {
+        mutex_unlock(view.screens_lock);
+    }
+    const Vec *ticks = timeflow_frame_ticks(server, &view);
+    bool is_saved = false;
+    if (wants_save && view.file.length > 0) {
+        if (!save_over(arena, &view, error)) {
+            return false;
+        }
+        is_saved = true;
+    }
+    *result = timeflow_status_of(arena, &view);
+    protocol_set_unsigned(*result, arena, "frames", ticks->count);
+    if (is_saved) {
+        protocol_set_string(*result, arena, "saved", view.file);
+    } else {
+        protocol_set_null(*result, arena, "saved");
+    }
     return true;
 }

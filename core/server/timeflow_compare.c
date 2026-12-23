@@ -487,9 +487,16 @@ bool timeflow_compare(Server *server, Arena *arena, const Value *args, Value **r
                       Error *error) {
     TimeflowView view;
     TfSpan spans[2];
+    bool has_max_runs;
+    int64_t max_runs = (int64_t)TF_COMPARE_MAX_RUNS;
     if (!timeflow_view(server, &view, error)
         || !span_of(view.recording, args, "a", &spans[TF_SIDE_A], error)
-        || !span_of(view.recording, args, "b", &spans[TF_SIDE_B], error)) {
+        || !span_of(view.recording, args, "b", &spans[TF_SIDE_B], error)
+        || !protocol_optional_integer(args, "max_runs", &has_max_runs, &max_runs, error)) {
+        return false;
+    }
+    if (max_runs < 1 || max_runs > (int64_t)TF_COMPARE_MAX_RUNS) {
+        error_set(error, "'max_runs' invalido: de 1 a %zu", TF_COMPARE_MAX_RUNS);
         return false;
     }
     if (view.is_recording) {
@@ -498,8 +505,8 @@ bool timeflow_compare(Server *server, Arena *arena, const Value *args, Value **r
     }
     TfMachine machine = timeflow_machine(&view);
     TfCompare *compare = &server->flow_compare;
-    tf_compare_build(compare, view.recording, view.info, &machine, spans[TF_SIDE_A],
-                     spans[TF_SIDE_B]);
+    tf_compare_build_with(compare, view.recording, view.info, &machine, spans[TF_SIDE_A],
+                          spans[TF_SIDE_B], (size_t)max_runs);
     const TfIndex *index = timeflow_index(server, &view);
 
     *result = value_new_object(arena);
@@ -510,6 +517,15 @@ bool timeflow_compare(Server *server, Arena *arena, const Value *args, Value **r
     protocol_set_unsigned(*result, arena, "columns", compare->columns.count);
     protocol_set_bool(*result, arena, "truncated", compare->side[TF_SIDE_A].is_truncated
                                                        || compare->side[TF_SIDE_B].is_truncated);
+    /* how far each stretch was lined up: past it (a cut stretch) the window shows plain flow */
+    Value *aligned = value_new_object(arena);
+    for (int s = 0; s < 2; s++) {
+        Value *span = value_new_object(arena);
+        protocol_set_unsigned(span, arena, "from", compare->side[s].span.from);
+        protocol_set_unsigned(span, arena, "to", compare->side[s].aligned_to);
+        protocol_set(aligned, side_name(s), span);
+    }
+    protocol_set(*result, "aligned", aligned);
     /* the stretches the divergences lead to come with their writes */
     bool *is_linked = arena_alloc(arena, compare->only.count + 1);
     memset(is_linked, 0, compare->only.count + 1);

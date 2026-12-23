@@ -11,9 +11,15 @@ static const char *const SHOWS_FRAME[] = {
     "wglSwapBuffers",    "glfwSwapBuffers",   "eglSwapBuffers",
 };
 
+/* One of SHOWS_FRAME, also under a wrapper's name made by adding a suffix after '_' or '@'
+   (a `%define SDL_RenderPresent SDL_RenderPresent_sysv` turns every call into the
+   wrapper's; stdcall decorations end in "@8"). */
 static Str shown_by(Str name) {
     for (size_t i = 0; i < sizeof SHOWS_FRAME / sizeof SHOWS_FRAME[0]; i++) {
-        if (str_equal(name, str_from_cstr(SHOWS_FRAME[i]))) {
+        Str shows = str_from_cstr(SHOWS_FRAME[i]);
+        if (str_equal(name, shows)
+            || (name.length > shows.length + 1 && str_starts_with(name, shows)
+                && (name.data[shows.length] == '_' || name.data[shows.length] == '@'))) {
             return name;
         }
     }
@@ -42,6 +48,11 @@ FrameMarker frame_marker_suggest(const Program *program) {
                                                : PROGRAM_NONE;
                 if (label == PROGRAM_NONE || unit->places[label].section != s
                     || unit->places[label].position >= p) {
+                    continue;
+                }
+                /* a jump back to the start of another function (`jmp LoadLevel` at the end of
+                   GameLoop) restarts that function; it is not a loop of the code between */
+                if (unit->owners[label] != unit->owners[statement]) {
                     continue;
                 }
                 size_t from = unit->places[label].position;

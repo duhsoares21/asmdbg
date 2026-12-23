@@ -90,6 +90,7 @@ typedef struct {
     Vec steps;                  /* TfStep */
     size_t *column_of;          /* the column of each step */
     bool is_truncated;          /* more than TF_COMPARE_MAX_RUNS runs: the rest is left out */
+    uint64_t aligned_to;        /* tick after the last run read (span.to unless truncated) */
 } TfSide;
 
 /* Consecutive columns where only one stretch executed something. */
@@ -145,6 +146,10 @@ typedef struct {
    first). `info` gives the project lines, symbols and facts. */
 void tf_compare_build(TfCompare *compare, const TfRecording *recording, const TfInfo *info,
                       const TfMachine *machine, TfSpan a, TfSpan b);
+
+/* The same, reading at most `max_runs` runs per stretch (0 = TF_COMPARE_MAX_RUNS). */
+void tf_compare_build_with(TfCompare *compare, const TfRecording *recording, const TfInfo *info,
+                           const TfMachine *machine, TfSpan a, TfSpan b, size_t max_runs);
 void tf_compare_free(TfCompare *compare);
 
 /* Whether the comparison was built for `recording` in its present state. */

@@ -496,6 +496,21 @@ bool timeflow_hits(Server *server, Arena *arena, const Value *args, Value **resu
     return true;
 }
 
+bool timeflow_line_address(const TimeflowView *view, Arena *arena, Str file, int64_t line,
+                           uint64_t *address, Error *error) {
+    /* a label's line has no instruction: the next line that has one (a few lines down) */
+    for (int64_t at = line; at < line + LINE_ADDRESS_LOOKAHEAD; at++) {
+        Vec found = tf_info_addresses_for(view->info, arena, file, (int)at);
+        if (found.count > 0) {
+            *address = *(uint64_t *)vec_at(&found, 0);
+            return true;
+        }
+    }
+    error_set(error, "nenhuma instrucao em %.*s:%lld", STR_PRINT(file_name_of(file)),
+              (long long)line);
+    return false;
+}
+
 bool timeflow_frames(Server *server, Arena *arena, const Value *args, Value **result,
                      Error *error) {
     TimeflowView view;
@@ -506,16 +521,10 @@ bool timeflow_frames(Server *server, Arena *arena, const Value *args, Value **re
     uint64_t address;
     if (file.length > 0) {
         int64_t line;
-        if (!protocol_integer(args, "line", &line, error)) {
+        if (!protocol_integer(args, "line", &line, error)
+            || !timeflow_line_address(&view, arena, file, line, &address, error)) {
             return false;
         }
-        Vec found = tf_info_addresses_for(view.info, arena, file, (int)line);
-        if (found.count == 0) {
-            error_set(error, "nenhuma instrucao em %.*s:%lld", STR_PRINT(file_name_of(file)),
-                      (long long)line);
-            return false;
-        }
-        address = *(uint64_t *)vec_at(&found, 0);
     } else if (!timeflow_code_address(&view, args, &address, error)) {
         return false;
     }

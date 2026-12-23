@@ -31,7 +31,11 @@ public sealed partial class TimeFlowForm : Form
     private readonly TfButton _nextB = new("⏭", "", "→", "Próximo bloco");
     private readonly TfButton _compareBtn = new("⇄", "A × B", "C", CompareTip);
     private readonly TfButton _markBtn = new("⚑", "Marcar", "M", MarkTip);
+    private readonly TfButton _wholeBtn = new("✕", "Gravação completa", "Esc", WholeTip, Theme.Warn);
     public const string CompareTip = "Comparar dois trechos desta gravação (A × B), alinhados por uma função: cada entrada nela começa um trecho; as marcas (⚑) também dividem trechos";
+    public const string CompareExitTip = "Sair do A × B (C): volta à gravação completa, no mesmo ponto; C de novo volta à mesma comparação";
+    public const string WholeTip = "Sair do A × B (Esc): volta à gravação completa, no mesmo ponto (os cartões A e B também têm \"gravação inteira\" no menu)";
+    public const string WholeItem = "✕ Gravação inteira (sair do A × B)";
     public const string MarkTip = "Marcar este ponto (M): as marcas dividem a gravação em trechos para comparar; num ponto marcado, desmarca. Salvar… guarda as marcas no arquivo";
     private CompareResult? _cmp;
     private CompareAtInfo? _cmpAt;
@@ -81,13 +85,18 @@ public sealed partial class TimeFlowForm : Form
     public CompareResult? Comparison => _cmp;
     public CompareAtInfo? CompareAtNow => _cmpAt;
     public char Side => _side;
-    public long TickA => _side == 'a' ? _cursor : _other;
-    public long TickB => _side == 'b' ? _cursor : _other;
+    /// <summary>Comparando, o cursor esta na parte alinhada de A ou de B (fora delas o fluxo e o normal).</summary>
+    public bool InPass => _cmp != null && _cmpAt != null;
+    public long TickA => InPass && _side == 'b' ? _other : _cursor;
+    public long TickB => InPass ? (_side == 'b' ? _cursor : _other) : _cursor;
+    public TfButton WholeButton => _wholeBtn;
     public CompareLanes CompareLanesView => _cmpLanes;
     public DosScreenView ScreenViewB => _screenB;
     public TimelineView TimeView => _time;
     public TopStrip TopView => _top;
     public string Status => _paneTime.Crumb;
+    /// <summary>O chip do marcador de frame na linha do tempo ("⧗ marcador de frame: … · trocar ▾").</summary>
+    public string FrameChip => _paneTime.Chip;
 
     public TimeFlowForm(string? file, LiveStart? live = null)
     {
@@ -107,7 +116,9 @@ public sealed partial class TimeFlowForm : Form
             if (s != null) Icon = new Icon(s);
         }
         catch (ArgumentException) { }
-        _top = new TopStrip([_livePause, _liveStop, _open, _save, _compareBtn, _markBtn], [_prevB, _prevF, _play, _nextF, _nextB]);
+        _top = new TopStrip([_livePause, _liveStop, _wholeBtn, _open, _save, _compareBtn, _markBtn], [_prevB, _prevF, _play, _nextF, _nextB]);
+        ShowButton(_wholeBtn, false);
+        _wholeBtn.KeepLabel = true;
         ShowButton(_livePause, false);
         ShowButton(_liveStop, false);
         // ordem de encaixe: legenda embaixo, B a direita, o vao entre as duas telas, A no resto
@@ -141,6 +152,7 @@ public sealed partial class TimeFlowForm : Form
         _playTimer.Tick += async (_, _) => await Guard(PlayTick);
         _time.Seek += t => _ = Guard(() => SeekTimeline(t));
         _compareBtn.Click += async (_, _) => await Guard(ToggleCompare);
+        _wholeBtn.Click += async (_, _) => await Guard(ExitCompare);
         _markBtn.Click += async (_, _) => await Guard(ToggleMark);
         _cmpLanes.ColumnClicked += (side, tick) => _ = Guard(() => MoveTo(side, tick));
         _state.DivergenceAction += (d, act) => _ = Guard(() => OnDivergence(d, act));
@@ -224,7 +236,7 @@ public sealed partial class TimeFlowForm : Form
     private void UpdateEnabled()
     {
         bool has = _rec != null && !_live.Visible;
-        foreach (var b in new[] { _save, _prevB, _nextB, _play, _compareBtn, _markBtn }) b.Enabled = has;
+        foreach (var b in new[] { _save, _prevB, _nextB, _play, _compareBtn, _markBtn, _wholeBtn }) b.Enabled = has;
         _prevF.Enabled = _nextF.Enabled = has && _rec!.Frames.Count > 0;
         _markBtn.Enabled = has || _live.Visible;
         _open.Enabled = !_live.Visible;
@@ -248,7 +260,10 @@ public sealed partial class TimeFlowForm : Form
         };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         await _rec.Save(dlg.FileName);
-        _paneTime.Crumb = "salvo em " + dlg.FileName;
+        Text = $"TimeFlow · {Path.GetFileName(_rec.Program)} · {_rec.WhereText}";
+        if (_cmp == null) _top.CardSub = $"{FlowRecording.Count(_rec.NowTick - _rec.BaseTick)} instruções · {_rec.WhereText}";
+        _top.Changed();
+        _paneTime.Crumb = "salvo em " + dlg.FileName + " (a gravação inteira" + (_rec.Marks.Count > 0 ? " e as marcas" : "") + ")";
     }
 
     /// <summary>Abre um .tflow (no mesmo nucleo: flow_open troca a gravacao) e vai ao inicio.</summary>
@@ -271,12 +286,12 @@ public sealed partial class TimeFlowForm : Form
         _capture.Visible = _data.Visible = false;
         _pinned.Clear();
         _time.SetMarks(_rec.Marks.ToList());
-        string where = _rec.IsLive ? "não salva" : Path.GetFileName(_rec.FilePathOpened);
+        string where = _rec.WhereText;
         Text = $"TimeFlow · {Path.GetFileName(_rec.Program)} · {where}";
         _top.HasRecording = true;
         _top.PillText = "GRAVAÇÃO";
         _top.PillSub = MachineText(_rec);
-        _top.CardTitle = "A · " + Path.GetFileName(_rec.Program);
+        _top.CardTitle = Path.GetFileName(_rec.Program);
         long n = _rec.NowTick - _rec.BaseTick;
         _top.CardSub = $"{n.ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))} instruções · {where}";
         _paneTime.Crumb = _rec.IsX64
@@ -359,13 +374,9 @@ public sealed partial class TimeFlowForm : Form
         finally { _moving = false; }
     }
 
-    /// <summary>No modo comparar o cursor fica dentro do trecho do lado ativo; senao, na gravacao.</summary>
-    private long ClampTick(long tick)
-    {
-        if (_cmp == null) return _rec!.Clamp(tick);
-        var s = _cmp.Of(_side);
-        return Math.Clamp(tick, s.From, Math.Max(s.From, s.To - 1));
-    }
+    /// <summary>O cursor anda pela gravacao inteira, tambem comparando (FX4d): dentro da parte alinhada de A ou B o fluxo
+    /// mostra os dois lados; fora delas, o fluxo normal.</summary>
+    private long ClampTick(long tick) => _rec!.Clamp(tick);
 
     public async Task MoveTo(char side, long tick)
     {
@@ -373,11 +384,7 @@ public sealed partial class TimeFlowForm : Form
         await MoveTo(tick);
     }
 
-    private async Task SeekTimeline(long tick)
-    {
-        if (_cmp != null && tick >= _cmp.B.From && tick < _cmp.B.To) await MoveTo('b', tick);
-        else await MoveTo('a', tick);
-    }
+    private Task SeekTimeline(long tick) => MoveTo(tick);
 
     public async Task Step(int dir, bool frame)
     {
@@ -449,6 +456,7 @@ public sealed partial class TimeFlowForm : Form
             Keys.Control | Keys.S => SaveDialog,
             Keys.C => ToggleCompare,
             Keys.M => ToggleMark,
+            Keys.Escape when _cmp != null => ExitCompare,
             _ => null,
         };
         if (act == null || ActiveControl is TextBox) return base.ProcessCmdKey(ref msg, keyData);
@@ -465,9 +473,9 @@ public sealed partial class TimeFlowForm : Form
         if (_rec.FrameAddr is long a)
         {
             var loop = _rec.Loops.FirstOrDefault(l => l.Addr == a);
-            what = loop != null ? $"{loop.Label} · {loop.Src}" : $"0x{a:X}";
+            what = loop != null ? $"{loop.Label} · {loop.Src}" : _rec.NameOf(a);
         }
-        _paneTime.Chip = $"frame = {what} · {_rec.Frames.Count} frames ▾";
+        _paneTime.Chip = $"⧗ marcador de frame: {what} · {_rec.Frames.Count} frames · trocar ▾";
     }
 
     private void ShowFrameMenu()
@@ -486,16 +494,41 @@ public sealed partial class TimeFlowForm : Form
         var none = new ToolStripMenuItem("nenhum (só instruções)") { Checked = _rec.FrameAddr == null };
         none.Click += async (_, _) => await Guard(() => SetFrame(null));
         menu.Items.Add(none);
-        menu.Items.Add(new ToolStripMenuItem("outra linha: botão direito no código") { Enabled = false });
+        menu.Items.Add(new ToolStripMenuItem("outra linha: botão direito nela no código → ⧗ Usar como marcador de frame") { Enabled = false });
+        menu.Items.Add(new ToolStripMenuItem(_rec.FileOnDisk is string f ? $"a troca é salva em {Path.GetFileName(f)}" : "a troca vale para esta gravação (Salvar… guarda com ela)") { Enabled = false });
         menu.Show(_paneTime, new Point(_paneTime.ChipBounds.Left, _paneTime.ChipBounds.Bottom));
     }
 
-    public async Task SetFrame(long? addr)
+    /// <summary>Troca o marcador de frame: na propria gravacao e no arquivo dela (reabrir mostra o mesmo); "nenhum" e,
+    /// com o programa ainda rodando, so nesta janela.</summary>
+    public async Task SetFrame(long? addr) => await ChangeFrame(addr, null, 0);
+
+    public async Task ChangeFrame(long? addr, string? file, int line)
     {
         if (_rec == null) return;
-        await _rec.SetFrameMarker(addr);
+        string note;
+        if (addr == null && file == null)
+        {
+            await _rec.SetFrameMarker((long?)null);
+            note = "sem marcador: só nesta janela (o arquivo guarda o marcador anterior)";
+        }
+        else
+        {
+            try
+            {
+                string? saved = await _rec.ChangeFrameMarker(addr, file, line);
+                note = saved != null ? $"marcador de frame trocado e salvo em {Path.GetFileName(saved)} · reabrir mostra o mesmo"
+                                     : "marcador de frame trocado na gravação (Salvar… guarda com ele)";
+            }
+            catch (BackendException ex)
+            {
+                if (file != null) await _rec.SetFrameMarker(file, line); else await _rec.SetFrameMarker(addr);
+                note = "marcador trocado só nesta janela: " + ex.Message;
+            }
+        }
         AfterFrameChange();
         await Show(_cursor);
+        _paneTime.Crumb = note;
     }
 
     private void AfterFrameChange()
@@ -515,12 +548,7 @@ public sealed partial class TimeFlowForm : Form
         var prev = new ToolStripMenuItem("Passagem anterior por esta linha");
         prev.Click += async (_, _) => await Guard(() => GoToPass(file, line, false));
         var mark = new ToolStripMenuItem("⧗ Usar como marcador de frame");
-        mark.Click += async (_, _) => await Guard(async () =>
-        {
-            await _rec.SetFrameMarker(file, line);
-            AfterFrameChange();
-            await Show(_cursor);
-        });
+        mark.Click += async (_, _) => await Guard(() => ChangeFrame(null, file, line));
         menu.Items.AddRange([next, prev, new ToolStripSeparator(), mark]);
         menu.Show(_code, pt);
     }
@@ -570,13 +598,11 @@ public sealed partial class TimeFlowForm : Form
         _side = 'a';
         _codeKey = "";
         _state.SetCompare(_cmp);
-        // DOS: as duas telas do emulador; x86-64: as duas capturas da janela (console: so o painel de dados)
-        _screenB.Visible = !_rec.IsX64;
-        _captureB.Visible = _rec.IsX64 && _rec.Captures > 0;
-        _screenGap.Visible = _screenB.Visible || _captureB.Visible;
-        _cmpLanes.Visible = true;
-        _lanes.Visible = false;
         _screenB.Width = _captureB.Width = (_paneScreen.ClientSize.Width - _screenGap.Width) / 2;
+        ShowButton(_wholeBtn, true);
+        _compareBtn.SetTip(CompareExitTip);
+        _time.SetPasses(_alignAddr != null && _entries.Count >= 2 ? _entries : FlowRecording.MarkStretches(_rec.Marks, _rec.NowTick),
+            _cmp.AlignedToA, _cmp.AlignedToB);
         _top.CardTitle = "A · " + a.Name;
         _top.CardSub = $"{FlowRecording.Count(a.To - a.From)} instr. · desde {FlowRecording.Count(a.From - _rec.BaseTick)}";
         _top.CardBTitle = "B · " + b.Name;
@@ -603,14 +629,17 @@ public sealed partial class TimeFlowForm : Form
         _screenB.Visible = _captureB.Visible = _screenGap.Visible = _cmpLanes.Visible = false;
         _lanes.Visible = true;
         _time.SetCompare(null, null, 0, []);
+        _time.SetPasses([], 0, 0);
+        ShowButton(_wholeBtn, false);
+        _compareBtn.SetTip(CompareTip);
         _top.CardBTitle = null;
         Compact(false);
         _top.PillText = "GRAVAÇÃO";
         _top.PillSub = _rec != null ? MachineText(_rec) : "";
         if (_rec != null)
         {
-            _top.CardTitle = "A · " + Path.GetFileName(_rec.Program);
-            _top.CardSub = $"{FlowRecording.Count(_rec.NowTick - _rec.BaseTick)} instruções · {Path.GetFileName(_rec.FilePathOpened)}";
+            _top.CardTitle = Path.GetFileName(_rec.Program);
+            _top.CardSub = $"{FlowRecording.Count(_rec.NowTick - _rec.BaseTick)} instruções · {_rec.WhereText}";
         }
         _top.Changed();
     }
@@ -626,17 +655,34 @@ public sealed partial class TimeFlowForm : Form
         foreach (var b in new[] { _open, _save }) b.Width = b.Measure();
     }
 
+    /// <summary>Sai do A × B (✕ Gravação completa, Esc, C, ou "gravação inteira" nos cartões): a gravação inteira, no mesmo
+    /// ponto; C volta à mesma comparação.</summary>
     public async Task ExitCompare()
     {
+        if (_cmp == null) return;
         long tick = _cursor;
         LeaveCompare();
         await MoveTo(tick);
+        _paneTime.Crumb = $"gravação completa · {FlowRecording.Count(_rec!.NowTick - _rec.BaseTick)} instruções · C volta à mesma comparação A × B";
     }
 
     private void ShowStretchMenu(char side)
     {
-        if (_rec == null || _cmp == null) return;
+        if (StretchMenu(side) is not { } menu) return;
+        var r = side == 'a' ? _top.CardABounds : _top.CardBBounds;
+        menu.Show(_top, new Point(r.Left, r.Bottom));
+    }
+
+    /// <summary>Menu do cartao A ou B: sair para a gravacao inteira, as entradas da funcao de alinhamento e os trechos entre
+    /// marcas.</summary>
+    public ContextMenuStrip? StretchMenu(char side)
+    {
+        if (_rec == null || _cmp == null) return null;
         var menu = Theme.MakeMenu();
+        var whole = new ToolStripMenuItem(WholeItem);
+        whole.Click += async (_, _) => await Guard(ExitCompare);
+        menu.Items.Add(whole);
+        menu.Items.Add(new ToolStripSeparator());
         var current = _cmp.Of(side);
         void Add(Stretch s)
         {
@@ -648,9 +694,8 @@ public sealed partial class TimeFlowForm : Form
         var marks = FlowRecording.MarkStretches(_rec.Marks, _rec.NowTick);
         if (marks.Count > 0 && _entries.Count > 0) menu.Items.Add(new ToolStripSeparator());
         foreach (var s in marks.Take(30)) Add(s);
-        if (menu.Items.Count == 0) menu.Items.Add(new ToolStripMenuItem("nenhum trecho: marque pontos (⚑)") { Enabled = false });
-        var r = side == 'a' ? _top.CardABounds : _top.CardBBounds;
-        menu.Show(_top, new Point(r.Left, r.Bottom));
+        if (menu.Items.Count == 2) menu.Items.Add(new ToolStripMenuItem("nenhum trecho: marque pontos (⚑)") { Enabled = false });
+        return menu;
     }
 
     private void ShowAlignMenu()
@@ -669,8 +714,7 @@ public sealed partial class TimeFlowForm : Form
     }
 
     /// <summary>Botoes do cartao de divergencia: o ponto (A), a escrita que foi para outro lugar (B), o trecho que so
-    /// um lado executou e a ultima escrita
-    /// em B (se for antes do trecho B, volta ao modo Gravacao naquele ponto).</summary>
+    /// um lado executou e a ultima escrita em B (antes do trecho B: o cursor vai la, fora de A e B, no fluxo normal).</summary>
     public async Task OnDivergence(DivergenceInfo d, string action)
     {
         if (_cmp == null) return;
@@ -686,10 +730,9 @@ public sealed partial class TimeFlowForm : Form
                 await MoveTo(_cmp.Only[o].Side[0], _cmp.Only[o].From);
                 break;
             case "write" when d.B.LastWrite is WriteInfo w:
-                if (w.Tick >= _cmp.B.From && w.Tick < _cmp.B.To) { await MoveTo('b', w.Tick); break; }
-                LeaveCompare();
                 await MoveTo(w.Tick);
-                _paneTime.Crumb = $"modo Gravação: a última escrita de {d.Symbol} em B ({w.Src}) é anterior ao trecho B · ⇄ volta a A × B";
+                if (!InPass)
+                    _paneTime.Crumb = $"a última escrita de {d.Symbol} em B ({w.Src}) é anterior ao trecho B: fora de A e B o fluxo é o normal";
                 break;
         }
     }
@@ -726,33 +769,42 @@ public sealed partial class TimeFlowForm : Form
         var at = await _rec.At(tick, Around);
         _at = at;
         _cursor = tick;
-        if (_cmp != null)
+        _cmpAt = null;
+        if (_cmp != null && _cmp.SideAt(tick) is char side)
         {
+            _side = side;
             _cmpAt = await _rec.CompareAt(_side, tick, Around);
             _other = _cmpAt.OtherTick;
         }
+        bool pass = InPass;
+        // na parte alinhada: as duas telas (DOS) ou as duas capturas (x86-64 com janela); fora dela, uma so
+        _screenB.Visible = pass && !_rec.IsX64;
+        _captureB.Visible = pass && _rec.IsX64 && _rec.Captures > 0;
+        _screenGap.Visible = _screenB.Visible || _captureB.Visible;
+        _cmpLanes.Visible = pass;
+        _lanes.Visible = !pass;
         if (_rec.IsX64) await ShowX64Screen(tick);
         else
         {
             if (await _rec.Screen(TickA) is JsonObject scr) ApplyScreen(_screen, scr);
-            if (_cmp != null && await _rec.Screen(TickB) is JsonObject scrB) ApplyScreen(_screenB, scrB);
+            if (pass && await _rec.Screen(TickB) is JsonObject scrB) ApplyScreen(_screenB, scrB);
         }
         foreach (var row in _state.Rows)
         {
             row.HexA = await _rec.Value(row.Variable, TickA);
             row.Value = FlowRecording.ValueText(row.HexA);
-            row.HexB = _cmp != null ? await _rec.Value(row.Variable, TickB) : "";
-            row.ValueB = FlowRecording.ValueText(row.HexB);
+            row.HexB = pass ? await _rec.Value(row.Variable, TickB) : "";
+            row.ValueB = pass ? FlowRecording.ValueText(row.HexB) : "";
             row.ChangedJustBefore = row.Changes?.Any(c => c.Tick == tick - 1) == true;
             row.Stale = _rec.StaleAt(row.Variable, TickA) != null;
         }
         _state.SetTime(_rec.BaseTick, _rec.NowTick, tick);
         await ShowLastWrite();
-        if (_cmp != null && _cmpAt != null) _cmpLanes.SetColumns(_cmpAt.Columns, _cmpAt.Current, _side);
+        if (pass) _cmpLanes.SetColumns(_cmpAt!.Columns, _cmpAt.Current, _side);
         else _lanes.SetRuns(at.Runs, at.Current);
         await ShowCode(at);
         _time.SetCursor(tick);
-        if (_cmp != null) _time.SetCompare(_cmp.A, _cmp.B, _other, _cmp.Divergences.Select(d => d.A.Tick).ToList());
+        if (_cmp != null) _time.SetCompare(_cmp.A, _cmp.B, pass ? _other : -1, _cmp.Divergences.Select(d => d.A.Tick).ToList());
         long frame = _rec.DisplayFrame(tick);
         string fn = _rec.FrameAddr == null ? "SEM FRAME" : $"FRAME {frame}";
         _paneFlow.Crumb = string.Join(" › ", new[] { _rec.FrameAddr == null ? "" : $"frame {frame}", at.Function, at.Label != at.Function ? AtInfo.ShortLabel(at.Function, at.Label) : "" }.Where(s => s.Length > 0));
@@ -760,18 +812,33 @@ public sealed partial class TimeFlowForm : Form
         _top.PosBig = at.End ? "FIM" : fn;
         string block = at.RunIndex is long ri ? $"bloco {(ri + 1).ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))}/{_rec.Runs.ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))} · " : "";
         _top.PosSmall = $"{block}instr. {(tick - _rec.BaseTick).ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))}/{(_rec.NowTick - _rec.BaseTick).ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))}";
-        if (_cmp != null)
+        if (pass)
         {
             _top.PosBig = $"{char.ToUpperInvariant(_side)} · {(at.End ? "FIM" : fn)}";
-            _top.PosSmall = $"instr. A {FlowRecording.Count(TickA - _cmp.A.From)}/{FlowRecording.Count(_cmp.A.To - _cmp.A.From)} · " +
+            _top.PosSmall = $"instr. A {FlowRecording.Count(TickA - _cmp!.A.From)}/{FlowRecording.Count(_cmp.A.To - _cmp.A.From)} · " +
                             $"B {FlowRecording.Count(TickB - _cmp.B.From)}/{FlowRecording.Count(_cmp.B.To - _cmp.B.From)}";
         }
+        else if (_cmp != null)
+        {
+            string where = InStretchCut(tick) is char c ? $"{char.ToUpperInvariant(c)} depois da parte alinhada" : "fora de A e B";
+            _top.PosSmall = $"{where} · instr. {FlowRecording.Count(tick - _rec.BaseTick)}/{FlowRecording.Count(_rec.NowTick - _rec.BaseTick)}";
+        }
+        if (_cmp != null) _paneFlow.Chip = (pass ? $"{char.ToUpperInvariant(_side)} × {(_side == 'a' ? 'B' : 'A')} alinhados · " : "fluxo normal · ") + _paneFlow.Chip;
         _top.Changed();
         if (!_rec.IsX64)
-            _screenCaption.Text = _cmp != null
+            _screenCaption.Text = pass
                 ? $"A (esquerda) e B (direita) no mesmo ponto do fluxo · antes de {at.Src} em {char.ToUpperInvariant(_side)} · telas refeitas da gravação"
                 : (at.End ? "fim da gravação · " : $"antes de {at.Src} · ") +
                   "tela do emulador refeita da gravação (memória de vídeo, modo e paleta gravados)";
+    }
+
+    /// <summary>O lado cujo trecho contem o tick depois da parte alinhada (trecho cortado no limite de pedacos), ou null.</summary>
+    private char? InStretchCut(long tick)
+    {
+        if (_cmp == null) return null;
+        if (tick >= _cmp.AlignedToA && tick < _cmp.A.To) return 'a';
+        if (tick >= _cmp.AlignedToB && tick < _cmp.B.To) return 'b';
+        return null;
     }
 
     private void ApplyScreen(DosScreenView view, JsonObject res) => ApplyScreenTo(view, res);
@@ -788,20 +855,20 @@ public sealed partial class TimeFlowForm : Form
         else if (res["cells"] is { } cells)
             view.SetText(mode, res["cols"]?.GetValue<int>() ?? 80, res["rows"]?.GetValue<int>() ?? 25,
                 Convert.FromBase64String(cells.GetValue<string>()), cur?[0]?.GetValue<int>() ?? 0, cur?[1]?.GetValue<int>() ?? 0);
-        if (view == _screen) _paneScreen.Chip = (_cmp != null ? "A e B · " : "") + (mode == 0x13 ? "tela do emulador · 13h" : $"tela do emulador · texto {view.Columns}×{view.Rows}");
+        if (view == _screen) _paneScreen.Chip = (InPass ? "A e B · " : "") + (mode == 0x13 ? "tela do emulador · 13h" : $"tela do emulador · texto {view.Columns}×{view.Rows}");
     }
 
     private async Task ShowCode(AtInfo at)
     {
         if (_rec == null) return;
         string? file = at.File ?? at.Run?.File ?? at.Runs.LastOrDefault()?.File;
-        string key = file + (_cmp != null ? $"|{_cmp.A.From}:{_cmp.B.From}" : "");
+        string key = file + (InPass ? $"|{_cmp!.A.From}:{_cmp.B.From}" : "");
         if (file != null && key != _codeKey)
         {
             _codeKey = key;
             static Dictionary<int, long> Of(Dictionary<(string File, int Line), long> all, string f) =>
                 all.Where(h => string.Equals(h.Key.File, f, StringComparison.OrdinalIgnoreCase)).ToDictionary(h => h.Key.Line, h => h.Value);
-            if (_cmp != null) _code.SetSource(file, await _rec.Source(file), Of(_cmp.HitsA, file), Of(_cmp.HitsB, file));
+            if (InPass) _code.SetSource(file, await _rec.Source(file), Of(_cmp!.HitsA, file), Of(_cmp.HitsB, file));
             else _code.SetSource(file, await _rec.Source(file), Of(_rec.Hits, file));
         }
         int bandFrom = 0, bandTo = 0;
@@ -815,7 +882,7 @@ public sealed partial class TimeFlowForm : Form
             frameLine = loop.Line ?? 0;
         _code.SetCurrent(at.End ? 0 : at.Line ?? 0, bandFrom, bandTo, frameLine);
         _paneCode.Crumb = file == null ? "" : Path.GetFileName(file) + " · cópia gravada" + (at.Function.Length > 0 ? " · " + at.Function : "");
-        _paneCode.Chip = _cmp != null ? "passagens · A · B" : "passagens · A";
+        _paneCode.Chip = InPass ? "passagens · A · B" : "passagens";
     }
 
     private async Task ShowSelected()
@@ -846,7 +913,7 @@ public sealed partial class TimeFlowForm : Form
             };
             bool isOutside = lw["origin"]?.GetValue<string>() == "outside";
             string place = isOutside ? FlowRecording.OutsideTitle : $"{lw["src"]?.GetValue<string>()}  {lw["text"]?.GetValue<string>()}";
-            lines.Add(($"{char.ToUpperInvariant(_cmp != null ? _side : 'a')}  {place}", isOutside ? Theme.Warn : Theme.Ink, Theme.Data));
+            lines.Add(((InPass ? $"{char.ToUpperInvariant(_side)}  " : "") + place, isOutside ? Theme.Warn : Theme.Ink, Theme.Data));
             string old = lw["old_hex"]?.GetValue<string>() ?? "";
             lines.Add(($"{(old.Length > 0 ? FlowRecording.ValueText(old) : "?")} → {FlowRecording.ValueText(lw["new_hex"]?.GetValue<string>() ?? "")}  ({origin})", Theme.Mut, Theme.UiSmall));
             lines.Add(($"instrução {(t - _rec.BaseTick).ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))} · {(_cursor - t).ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))} instruções antes deste ponto", Theme.Dim, Theme.UiTiny));
@@ -856,7 +923,8 @@ public sealed partial class TimeFlowForm : Form
         else
         {
             long since = lw?["since"]?.GetValue<long>() ?? 0;
-            lines.Add((since == 0 ? "A  nunca escrita desde o início da gravação" : "A  nenhuma escrita guardada no anel", Theme.Mut, Theme.UiSmall));
+            string sidePrefix = InPass ? $"{char.ToUpperInvariant(_side)}  " : "";
+            lines.Add((sidePrefix + (since == 0 ? "nunca escrita desde o início da gravação" : "nenhuma escrita guardada no anel"), Theme.Mut, Theme.UiSmall));
             lines.Add((since == 0 ? "(valor que a memória tinha ao começar a gravar)" : $"(o anel guarda desde a instrução {since.ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))})", Theme.Dim, Theme.UiTiny));
             AddOutsideLines(lw, lines);
             _state.SetLastWrite(lines, false);

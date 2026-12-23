@@ -124,7 +124,7 @@ def test_timeflow_walks_a_dos_recording(tmp_path):
                        timeout=600, env=env)
     out = r.stdout + r.stderr
     assert r.returncode == 0, out[-4000:]
-    assert "12 ok, 0 falharam" in out, out[-4000:]      # every test named TimeFlow (FX1c-FX4b2)
+    assert "13 ok, 0 falharam" in out, out[-4000:]      # every test named TimeFlow (FX1c-FX4d)
 
 
 def record_compare(tmp_path: Path) -> tuple[Path, dict]:
@@ -338,6 +338,23 @@ def test_timeflow_shows_outside_writes(tmp_path):
     env = dict(os.environ, ASMDBG_TFLOW_OUTSIDE=str(tflow), ASMDBG_TFLOW_OUTSIDE_EXPECT=str(expect_file))
     r = subprocess.run(["dotnet", "run", "--project", str(HARNESS), "-c", "Release", "--",
                         "TimeFlowOutside"], cwd=REPO, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=600, env=env)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out[-4000:]
+    assert "1 ok, 0 falharam" in out, out[-4000:]
+
+
+@pytest.mark.skipif(shutil.which("dotnet") is None, reason="SDK .NET nao instalado")
+def test_timeflow_whole_recording_after_live(tmp_path):
+    """FX4d: the user's path on an x86-64 program recorded live (examples/restartlive64): pause
+    and review, go on until the program ends (the review opens by itself), click a FLUXO node,
+    A x B over the whole recording (passes marked, aligned inside A and B, plain flow outside and
+    past a cut), leave by Esc / card menu / C, save and reopen whole."""
+    from tests.test_core_timeflow_passes import build_restartlive
+    program = build_restartlive(tmp_path / "restartlive64")
+    env = dict(os.environ, ASMDBG_TFLOW_LIVE_PROGRAM=str(program))
+    r = subprocess.run(["dotnet", "run", "--project", str(HARNESS), "-c", "Release", "--",
+                        "TimeFlowWhole"], cwd=REPO, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=600, env=env)
     out = r.stdout + r.stderr
     assert r.returncode == 0, out[-4000:]

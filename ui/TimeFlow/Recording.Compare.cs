@@ -52,6 +52,10 @@ public sealed class CompareResult
     public required Stretch A { get; init; }
     public required Stretch B { get; init; }
     public required string Align { get; init; }
+    /// <summary>Ate onde o nucleo alinhou cada trecho (o To do trecho, ou antes dele se o trecho foi cortado no limite de
+    /// pedacos): dentro disso o fluxo mostra A e B lado a lado; depois, e fora dos trechos, o fluxo normal.</summary>
+    public long AlignedToA { get; init; }
+    public long AlignedToB { get; init; }
     public long StepsA { get; init; }
     public long StepsB { get; init; }
     public bool Truncated { get; init; }
@@ -64,6 +68,12 @@ public sealed class CompareResult
     public Dictionary<(string File, int Line), long> HitsB { get; set; } = [];
 
     public Stretch Of(char side) => side == 'b' ? B : A;
+
+    public long AlignedTo(char side) => side == 'b' ? AlignedToB : AlignedToA;
+
+    /// <summary>O lado cuja parte alinhada contem o tick ('a' ou 'b'), ou null fora de A e B (fluxo normal).</summary>
+    public char? SideAt(long tick) =>
+        tick >= A.From && tick < AlignedToA ? 'a' : tick >= B.From && tick < AlignedToB ? 'b' : null;
 }
 
 public sealed partial class FlowRecording
@@ -165,13 +175,20 @@ public sealed partial class FlowRecording
     private static DivergenceSide Side(JsonNode? n) =>
         new(L(n?["tick"]), S(n?["hex"]), n?["written"]?.GetValue<bool>() == true, Write(n?["last_write"]));
 
+    /// <summary>Maximo de pedacos lidos por trecho no flow_compare (null = o do nucleo; os testes baixam para cortar).</summary>
+    public int? CompareMaxRuns { get; set; }
+
     public async Task<CompareResult> Compare(Stretch a, Stretch b, string align)
     {
-        var o = await _backend.Call("flow_compare", new { a = new { from = a.From, to = a.To }, b = new { from = b.From, to = b.To } }) as JsonObject
-                ?? throw new InvalidOperationException("flow_compare sem resposta");
+        object args = CompareMaxRuns is int max
+            ? new { a = new { from = a.From, to = a.To }, b = new { from = b.From, to = b.To }, max_runs = max }
+            : new { a = new { from = a.From, to = a.To }, b = new { from = b.From, to = b.To } };
+        var o = await _backend.Call("flow_compare", args) as JsonObject ?? throw new InvalidOperationException("flow_compare sem resposta");
+        long AlignedTo(string side, Stretch s) => o["aligned"]?[side]?["to"] is JsonNode t ? Math.Clamp(t.GetValue<long>(), s.From, s.To) : s.To;
         var res = new CompareResult
         {
             A = a, B = b, Align = align, StepsA = L(o["steps"]?["a"]), StepsB = L(o["steps"]?["b"]),
+            AlignedToA = AlignedTo("a", a), AlignedToB = AlignedTo("b", b),
             Truncated = o["truncated"]?.GetValue<bool>() == true,
             OnlyCount = (int)L(o["only_count"]), HiddenCount = (int)L(o["hidden_count"]),
         };

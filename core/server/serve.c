@@ -90,6 +90,7 @@ static const CommandEntry COMMANDS[] = {
     { "flow_runs", timeflow_runs, false },
     { "flow_hits", timeflow_hits, false },
     { "flow_frames", timeflow_frames, false },
+    { "flow_set_frame", timeflow_set_frame, false },
     { "flow_value", timeflow_value, false },
     { "flow_last_write", timeflow_last_write, false },
     { "flow_writes", timeflow_writes, false },

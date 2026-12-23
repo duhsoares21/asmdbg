@@ -15,7 +15,8 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         // preferencias num arquivo temporario: os testes nao mexem no ui-settings.json do usuario
-        Environment.SetEnvironmentVariable("ASMDBG_UI_SETTINGS", Path.Combine(Path.GetTempPath(), $"asmdbg-ui-test-{Environment.ProcessId}.json"));
+        string testSettings = Path.Combine(Path.GetTempPath(), $"asmdbg-ui-test-{Environment.ProcessId}.json");
+        Environment.SetEnvironmentVariable("ASMDBG_UI_SETTINGS", testSettings);
         using (var g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Init(g.DpiX);
         // argumento opcional: so os testes cujo nome contem o texto (ex.: "TimeFlow")
         string filter = args.Length > 0 ? args[0] : "";
@@ -27,6 +28,13 @@ internal static partial class Program
             {
                 try { m.Invoke(null, null); _passed++; }
                 catch (TargetInvocationException ex) { _failed++; Console.WriteLine($"FALHOU {m.Name}: {ex.InnerException?.Message}"); }
+                // nenhum teste pode deixar as preferencias apontando para fora do arquivo temporario
+                if (Environment.GetEnvironmentVariable("ASMDBG_UI_SETTINGS") != testSettings)
+                {
+                    _failed++;
+                    Console.WriteLine($"FALHOU {m.Name}: deixou ASMDBG_UI_SETTINGS fora do arquivo temporario (os seguintes gravariam no do usuario)");
+                    Environment.SetEnvironmentVariable("ASMDBG_UI_SETTINGS", testSettings);
+                }
             }
         });
         Console.WriteLine($"{_passed} ok, {_failed} falharam");

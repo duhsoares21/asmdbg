@@ -182,6 +182,26 @@ public sealed partial class FlowRecording
             foreach (var t in res["ticks"]?.AsArray() ?? []) Frames.Add(t!.GetValue<long>());
     }
 
+    /// <summary>O arquivo onde a gravacao esta guardada (o aberto, ou o ultimo Salvar…), ou null.</summary>
+    public string? FileOnDisk => SavedPath ?? (IsLive || FilePathOpened.Length == 0 ? null : FilePathOpened);
+
+    /// <summary>Troca o marcador de frame da propria gravacao (flow_set_frame): frames, numeros e o arquivo aberto (ou o
+    /// salvo por ultimo) passam a usa-lo — reabrir mostra o mesmo; as capturas da janela continuam nos mesmos pontos.
+    /// `addr` ou `file`+`line` (linha de rotulo = a instrucao abaixo). Devolve o arquivo atualizado (null = so nesta
+    /// janela: gravacao ainda nao salva). Com o programa ainda rodando (pausado) o nucleo recusa: a troca fica so na
+    /// janela, como antes (BackendException).</summary>
+    public async Task<string?> ChangeFrameMarker(long? addr, string? file = null, int line = 0)
+    {
+        string? disk = FileOnDisk;
+        bool inOpenFile = disk != null && SavedPath == null;   // o nucleo regrava o arquivo aberto
+        object args = file != null ? new { file, line, save = inOpenFile } : new { addr, save = inOpenFile };
+        var st = await _backend.Call("flow_set_frame", args) as JsonObject ?? throw new InvalidOperationException("flow_set_frame sem resposta");
+        ReadStatus(st);
+        await SetFrameMarker(RecordedFrame);
+        if (disk != null && !inOpenFile) await Save(disk);   // gravacao ao vivo salva antes: o mesmo arquivo
+        return disk;
+    }
+
     /// <summary>Marcador de frame numa linha do fonte (a 1a instrucao dela).</summary>
     public async Task SetFrameMarker(string file, int line)
     {
@@ -332,7 +352,17 @@ public sealed partial class FlowRecording
         return text;
     }
 
-    public async Task Save(string path) => await _backend.Call("flow_save", new { path });
+    /// <summary>O ultimo arquivo em que esta gravacao foi salva (Salvar…), ou null.</summary>
+    public string? SavedPath { get; private set; }
+
+    /// <summary>Onde a gravacao esta, para o titulo e o cartao: o arquivo (o salvo por ultimo) ou "não salva".</summary>
+    public string WhereText => SavedPath != null ? Path.GetFileName(SavedPath) : IsLive ? "não salva" : Path.GetFileName(FilePathOpened);
+
+    public async Task Save(string path)
+    {
+        await _backend.Call("flow_save", new { path });
+        SavedPath = path;
+    }
 
     // ───────────── navegacao (sem servidor) ─────────────
 

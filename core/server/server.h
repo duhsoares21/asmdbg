@@ -189,6 +189,11 @@ typedef struct Server {
     Vec flow_frame_ticks;
     const TfRecording *flow_frame_recording;
     uint64_t flow_frame_key[3];
+    /* The same for the marker the captures are numbered by, when it is another one. */
+    Arena flow_capture_arena;
+    Vec flow_capture_ticks;
+    const TfRecording *flow_capture_recording;
+    uint64_t flow_capture_key[3];
     TfIndex flow_index;         /* of the recording the questions go to (timeflow_index) */
     TfCompare flow_compare;     /* the last flow_compare, for flow_compare_at */
 

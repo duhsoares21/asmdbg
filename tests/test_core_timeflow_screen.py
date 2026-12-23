@@ -150,6 +150,65 @@ def test_program_slower_than_the_rate(gui):
         serve.close()
 
 
+def test_changing_the_frame_marker_keeps_the_captures(gui, tmp_path):
+    """FX4d: the frame marker of a recording can change after it (flow_set_frame); the
+    captures stay numbered by the marker they were taken with, so the screen of any tick
+    stays the same; going back to the recorded marker gets its numbering back; with save the
+    open .tflow is written again and opens with the marker chosen."""
+    root, program = gui
+    source = root / "src" / "frames.asm"
+    serve = Serve()
+    try:
+        record(program, 30, 30, 1.5, serve)
+        running = serve.call("flow_set_frame", file=str(source), line=line_of(source, "call pump_messages"))
+        assert not running["ok"] and "ainda roda" in running["error"]
+        serve.ok("flow_x64_stop")
+        status = serve.ok("flow_status")
+        old = serve.ok("flow_frames", addr=status["frame_addr"])["ticks"]
+        before = [serve.ok("flow_screen", tick=t).get("ms") for t in old]
+        assert status["captures"] > 5 and any(ms is not None for ms in before)
+        changed = serve.ok("flow_set_frame", file=str(source), line=line_of(source, "call pump_messages"))
+        assert changed["frame_addr"] != status["frame_addr"] and changed["first_frame"] == 1
+        assert changed["frames"] == len(old) and changed["saved"] is None   # one per frame too
+        assert [serve.ok("flow_screen", tick=t).get("ms") for t in old] == before
+        saved = tmp_path / "gui.tflow"
+        serve.ok("flow_save", path=str(saved))
+    finally:
+        serve.close()
+    serve = Serve()
+    try:
+        serve.ok("flow_open", path=str(saved))
+        # a label's line: the instruction under it (as `asmdbg timeflow build --frame` does)
+        back = serve.ok("flow_set_frame", file=str(source), line=line_of(source, ".frame:"), save=True)
+        assert back["frame_addr"] == status["frame_addr"] and Path(back["saved"]) == saved
+        assert back["first_frame"] == status["first_frame"]
+        assert not saved.with_name(saved.name + ".part").exists()
+    finally:
+        serve.close()
+    serve = Serve()
+    try:
+        reopened = serve.ok("flow_open", path=str(saved))
+        assert reopened["frame_addr"] == status["frame_addr"]
+        assert reopened["first_frame"] == status["first_frame"]
+        assert [serve.ok("flow_screen", tick=t).get("ms") for t in old] == before
+        # the other marker, saved: the file keeps the captures' marker beside it
+        other = serve.ok("flow_set_frame", file=str(source), line=line_of(source, "call pump_messages"),
+                         save=True)
+        assert other["first_frame"] == 1
+    finally:
+        serve.close()
+    serve = Serve()
+    try:
+        reopened = serve.ok("flow_open", path=str(saved))
+        assert reopened["frame_addr"] == other["frame_addr"] and reopened["first_frame"] == 1
+        screens = [serve.ok("flow_screen", tick=t) for t in old]
+        assert [s.get("ms") for s in screens] == before
+        new = serve.ok("flow_frames", addr=other["frame_addr"])["ticks"]
+        assert [s["frame"] for s in screens] == [sum(1 for n in new if n <= t) for t in old]
+    finally:
+        serve.close()
+
+
 def test_saved_screens_open_elsewhere(gui, tmp_path):
     root, program = gui
     serve = Serve()

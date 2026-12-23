@@ -255,6 +255,17 @@ static void test_compare(void) {
     CHECK(tf_compare_other_tick(&compare, TF_SIDE_A, 8) == 20);
     CHECK(tf_compare_other_tick(&compare, TF_SIDE_B, 21) == 10);
     CHECK(tf_compare_other_tick(&compare, TF_SIDE_B, 16) == 3);
+    /* whole stretches read: lined up to their ends */
+    CHECK(!compare.side[0].is_truncated && compare.side[0].aligned_to == 12);
+    CHECK(!compare.side[1].is_truncated && compare.side[1].aligned_to == 23);
+
+    /* one run per stretch: A is one run (whole), B is cut after its first run (13-20) and is
+       lined up only to there (the window shows the rest as plain flow) */
+    tf_compare_build_with(&compare, &recording, &info, &machine, (TfSpan){ 0, 12 },
+                          (TfSpan){ 13, 23 }, 1);
+    CHECK(!compare.side[0].is_truncated && compare.side[0].aligned_to == 12);
+    CHECK(compare.side[1].is_truncated && compare.side[1].runs.count == 1);
+    CHECK(compare.side[1].aligned_to == 21);
 
     tf_compare_free(&compare);
     CHECK(!tf_compare_is_current(&compare, &recording));

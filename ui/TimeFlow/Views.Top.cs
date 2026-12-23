@@ -116,6 +116,11 @@ public sealed class TfButton : NeonControl
     }
     private bool _compact, _noKeys;
 
+    /// <summary>O topo nao tira o rotulo deste botao quando falta espaco (so a tecla, no ultimo passo): a saida do A × B
+    /// tem de ficar escrita.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool KeepLabel { get; set; }
+
     /// <summary>Sem a tecla tambem (o ultimo passo quando nem o compacto cabe).</summary>
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool NoKeys
@@ -139,6 +144,8 @@ public sealed class TfButton : NeonControl
         if (Kbd.Length > 0 && !noKeys) w += Theme.S(6) + Theme.Measure(Kbd, Theme.Micro).Width + Theme.S(6);
         return w;
     }
+
+    public void SetTip(string tip) => _tip.SetToolTip(this, tip);
 
     public void SetLabel(string icon, string text)
     {
@@ -192,7 +199,7 @@ public sealed class TopStrip : NeonControl
     private readonly Panel _transport = new() { BackColor = Theme.Panel };
 
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public string CardTitle { get; set; } = "A · sem gravação";
+    public string CardTitle { get; set; } = "sem gravação";
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string CardSub { get; set; } = "Abrir gravação… (Ctrl+O)";
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -306,7 +313,7 @@ public sealed class TopStrip : NeonControl
             if (missing <= 0) break;
         }
         level = Math.Min(level, 5);
-        foreach (var b in _buttons.OfType<TfButton>()) { b.Compact = level >= 1; b.NoKeys = level >= 5; }
+        foreach (var b in _buttons.OfType<TfButton>()) { b.Compact = level >= 1 && !b.KeepLabel; b.NoKeys = level >= 5; }
         foreach (var b in _transport.Controls.OfType<TfButton>()) { b.Compact = level >= 4; b.NoKeys = level >= 5; }
         _transport.Size = new Size(TransportWidth(level >= 4, level >= 5), Theme.S(40));
         _transport.Location = new Point(Math.Max(end + Theme.S(8), _pos.X - Theme.S(12) - _transport.Width), cy - Theme.S(20));
@@ -338,7 +345,7 @@ public sealed class TopStrip : NeonControl
         {
             if (b.Tag is "hidden") continue;
             b.Location = new Point(x, cy - b.Height / 2);
-            x += (b is TfButton t ? t.Measure(compact, noKeys) : b.Width) + Theme.S(4);
+            x += (b is TfButton t ? t.Measure(compact && !t.KeepLabel, noKeys) : b.Width) + Theme.S(4);
         }
         return x;
     }

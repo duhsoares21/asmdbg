@@ -14,8 +14,14 @@ public sealed class FlowLanes : NeonControl
     private int? _current;
     private readonly List<string> _lanes = [];
     private readonly List<(Rectangle Box, RunInfo Run)> _hits = [];
+    private float? _anchorX, _clickedX;
 
     public event Action<RunInfo>? RunClicked;
+
+    /// <summary>Os nos pintados (caixa e trecho), para clicar nos testes.</summary>
+    public IReadOnlyList<(Rectangle Box, RunInfo Run)> Nodes => _hits;
+    /// <summary>A caixa do no atual na ultima pintura (vazia sem trecho atual).</summary>
+    public Rectangle CurrentBox { get; private set; }
 
     public FlowLanes() { Cursor = Cursors.Default; }
 
@@ -25,6 +31,10 @@ public sealed class FlowLanes : NeonControl
 
     public void SetRuns(List<RunInfo> runs, int? current)
     {
+        // depois de um clique o no clicado vira o atual no mesmo lugar (o resto anda em volta): recentrar levaria um laco
+        // repetido de volta ao mesmo desenho e o clique pareceria nao fazer nada
+        _anchorX = _clickedX;
+        _clickedX = null;
         _runs = runs;
         _current = current;
         _lanes.Clear();
@@ -46,14 +56,30 @@ public sealed class FlowLanes : NeonControl
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left || HitAt(e.Location) is not var (box, run)) return;
+        _clickedX = box.X + box.Width / 2f;
+        RunClicked?.Invoke(run);
+    }
+
+    /// <summary>O no sob o ponto: com nos juntos as margens de clique se sobrepoem, entao vale o de centro mais proximo
+    /// (pegar o primeiro da lista levava ao no anterior ao clicado).</summary>
+    public (Rectangle Box, RunInfo Run)? HitAt(Point p)
+    {
+        (Rectangle, RunInfo)? best = null;
+        double bestD = double.MaxValue;
         foreach (var (box, run) in _hits)
-            if (Rectangle.Inflate(box, Theme.S(4), Theme.S(4)).Contains(e.Location)) { RunClicked?.Invoke(run); return; }
+        {
+            if (!Rectangle.Inflate(box, Theme.S(4), Theme.S(4)).Contains(p)) continue;
+            double dx = p.X - (box.X + box.Width / 2.0), dy = p.Y - (box.Y + box.Height / 2.0), d = dx * dx + dy * dy;
+            if (d < bestD) { bestD = d; best = (box, run); }
+        }
+        return best;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        bool on = _hits.Any(h => Rectangle.Inflate(h.Box, Theme.S(4), Theme.S(4)).Contains(e.Location));
+        bool on = HitAt(e.Location) != null;
         Cursor = on ? Cursors.Hand : Cursors.Default;
     }
 
@@ -86,6 +112,8 @@ public sealed class FlowLanes : NeonControl
         // cabe tudo: da esquerda; senao o atual no centro, sem deixar sobra nas pontas
         float total = (_runs.Count - 1) * step, width = right - left;
         float origin = total <= width ? left : Math.Clamp(left + width / 2f - cur0 * step, right - total, left);
+        // depois de um clique: o no clicado (agora o atual) fica sob o mouse, mesmo que sobre espaco numa ponta
+        if (_anchorX is float ax && _current is int ac) origin = ax - ac * step;
         float X(int i) => origin + i * step;
         float Y(int i) => top + LaneIndex(_runs[i]) * laneH + laneH / 2f;
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -97,6 +125,7 @@ public sealed class FlowLanes : NeonControl
                 g.DrawLine(pen, Math.Max(left, x0), Y(i - 1), Math.Min(right, x1), Y(i));
             }
         float node = Math.Min(Theme.Sf(11), Math.Max(Theme.Sf(6), laneH * 0.55f));
+        CurrentBox = Rectangle.Empty;
         for (int i = 0; i < _runs.Count; i++)
         {
             float x = X(i);
@@ -112,6 +141,7 @@ public sealed class FlowLanes : NeonControl
                 Theme.DrawRound(g, Theme.Acc, box, Theme.S(3), Theme.Sf(2));
             }
             _hits.Add((Rectangle.Round(box), _runs[i]));
+            if (isCur) CurrentBox = Rectangle.Round(box);
         }
         g.SmoothingMode = SmoothingMode.None;
         if (_current is int k && k < _runs.Count)

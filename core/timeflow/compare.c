@@ -554,6 +554,14 @@ bool tf_compare_is_current(const TfCompare *compare, const TfRecording *recordin
 
 void tf_compare_build(TfCompare *compare, const TfRecording *recording, const TfInfo *info,
                       const TfMachine *machine, TfSpan a, TfSpan b) {
+    tf_compare_build_with(compare, recording, info, machine, a, b, TF_COMPARE_MAX_RUNS);
+}
+
+void tf_compare_build_with(TfCompare *compare, const TfRecording *recording, const TfInfo *info,
+                           const TfMachine *machine, TfSpan a, TfSpan b, size_t max_runs) {
+    if (max_runs == 0) {
+        max_runs = TF_COMPARE_MAX_RUNS;
+    }
     tf_compare_free(compare);
     arena_init(&compare->arena, 1u << 20);
     compare->is_built = true;
@@ -566,7 +574,13 @@ void tf_compare_build(TfCompare *compare, const TfRecording *recording, const Tf
         TfSide *side = &compare->side[s];
         side->span = spans[s];
         side->is_truncated = tf_replay_runs(recording, &compare->arena, spans[s].from,
-                                            spans[s].to, TF_COMPARE_MAX_RUNS, &side->runs);
+                                            spans[s].to, max_runs, &side->runs);
+        side->aligned_to = spans[s].to;
+        if (side->is_truncated && side->runs.count > 0) {
+            const TfRun *last = vec_at(&side->runs, side->runs.count - 1);
+            uint64_t end = last->tick + last->count;
+            side->aligned_to = end < spans[s].to ? end : spans[s].to;
+        }
     }
     size_t start_count;
     uint64_t *starts = run_starts(&compare->arena, compare->side, &start_count);

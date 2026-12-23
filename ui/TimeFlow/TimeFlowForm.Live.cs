@@ -71,7 +71,7 @@ public sealed partial class TimeFlowForm
         _top.PillText = "GRAVANDO";
         _top.PillSub = st["screen"]?.GetValue<int>() is int s and > 0 ? $"tela {s}/s" : "sem tela";
         _top.HasRecording = true;
-        _top.CardTitle = "A · " + Path.GetFileName(start.Program);
+        _top.CardTitle = Path.GetFileName(start.Program);
         _top.CardSub = "gravando desde o início · sem depurador";
         _top.PosBig = "";
         _top.PosSmall = "";
@@ -279,8 +279,8 @@ public sealed partial class TimeFlowForm
         {
             _data.Visible = false;
             _capture.Visible = true;
-            var (frame, of, lag, has) = await ApplyCapture(_capture, _cmp != null ? TickA : tick);
-            if (_cmp != null)
+            var (frame, of, lag, has) = await ApplyCapture(_capture, InPass ? TickA : tick);
+            if (InPass)
             {
                 var (frameB, ofB, lagB, hasB) = await ApplyCapture(_captureB, TickB);
                 _paneScreen.Chip = "A e B · janela";
@@ -307,8 +307,8 @@ public sealed partial class TimeFlowForm
         var (before, after) = await _rec.WritesAround(tick, 9);
         var rows = before.Select(w => (w, _rec.NameOf(w.Addr), false)).Concat(after.Select(w => (w, _rec.NameOf(w.Addr), true))).ToList();
         _data.SetRows(rows, "nenhuma escrita do código do projeto perto deste ponto");
-        _paneScreen.Chip = _cmp != null ? $"dados de {char.ToUpperInvariant(_side)} · diário de escritas" : "dados · diário de escritas";
-        _screenCaption.Text = _cmp != null
+        _paneScreen.Chip = InPass ? $"dados de {char.ToUpperInvariant(_side)} · diário de escritas" : "dados · diário de escritas";
+        _screenCaption.Text = InPass
             ? $"console (sem janela): escritas do projeto em volta deste ponto de {char.ToUpperInvariant(_side)}"
             : "programa de console (sem janela): as escritas do código do projeto logo antes e logo depois deste ponto · clique leva à escrita";
     }

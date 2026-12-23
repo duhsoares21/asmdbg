@@ -144,6 +144,19 @@ static void test_file(void) {
     /* A reader that does not ask for the captures skips them. */
     CHECK(tf_file_load(path, &arena, &read_info, &read, &error));
     CHECK(read_info.frame_address == 0x140001000ull && read.now_tick == recording.now_tick);
+    CHECK(read_info.capture_address == 0);
+    tf_recording_free(&read);
+
+    /* The frame marker changed after recording (FX4d): the captures' marker goes too. */
+    info.frame_address = 0x140001010ull;
+    info.first_frame = 1;
+    info.capture_address = 0x140001000ull;
+    info.capture_first_frame = 3;
+    CHECK(tf_file_save_with(path, &info, &recording, &screens, &error));
+    CHECK(tf_file_load(path, &arena, &read_info, &read, &error));
+    CHECK(read_info.frame_address == 0x140001010ull && read_info.first_frame == 1);
+    CHECK(read_info.capture_address == 0x140001000ull && read_info.capture_first_frame == 3);
+    CHECK(read_info.jumps.count == 2);
     tf_recording_free(&read);
 
     tf_screens_free(&screens);

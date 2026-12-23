@@ -22,7 +22,10 @@ internal static partial class Program
 
     private static void TestDosDebugTab()
     {
-        string settings = Path.Combine(Path.GetTempPath(), $"asmdbg-ui-test-{Environment.ProcessId}.json");
+        // um arquivo so deste teste; depois volta o do Program.Main (nunca null: os testes seguintes gravariam no
+        // ui-settings.json real do usuario — era como as opcoes do Gravar de TimeFlowX64Options iam parar la)
+        string? previous = Environment.GetEnvironmentVariable("ASMDBG_UI_SETTINGS");
+        string settings = Path.Combine(Path.GetTempPath(), $"asmdbg-ui-test-dos-{Environment.ProcessId}.json");
         Environment.SetEnvironmentVariable("ASMDBG_UI_SETTINGS", settings);
         try
         {
@@ -58,7 +61,7 @@ internal static partial class Program
         }
         finally
         {
-            Environment.SetEnvironmentVariable("ASMDBG_UI_SETTINGS", null);
+            Environment.SetEnvironmentVariable("ASMDBG_UI_SETTINGS", previous);
             if (File.Exists(settings)) File.Delete(settings);
         }
     }

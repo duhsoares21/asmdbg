@@ -155,6 +155,13 @@ const TfIndex *timeflow_index(Server *server, const TimeflowView *view);
 [[nodiscard]] bool timeflow_code_address(const TimeflowView *view, const Value *args,
                                          uint64_t *address, Error *error);
 
+/* The first instruction of `file`:`line`, or of the next line with one, at most
+   LINE_ADDRESS_LOOKAHEAD lines on (a label's line has none: `.main_loop:` is the frame
+   marker of the instruction under it). */
+constexpr int64_t LINE_ADDRESS_LOOKAHEAD = 16;
+[[nodiscard]] bool timeflow_line_address(const TimeflowView *view, Arena *arena, Str file,
+                                         int64_t line, uint64_t *address, Error *error);
+
 /* The memory a question is about: "symbol" (its recorded size unless "size" says otherwise)
    or "addr" ("size" or 1 byte), inside the program's memory. */
 [[nodiscard]] bool timeflow_memory_range(const TimeflowView *view, const Value *args,
@@ -240,9 +247,20 @@ const Vec *timeflow_frame_ticks(Server *server, const TimeflowView *view);
 
 /* The frame running at `tick`: the info's first_frame for the first pass, and so on. */
 uint64_t timeflow_frame_at(const TimeflowView *view, const Vec *ticks, uint64_t tick);
+/* The same with the passes `ticks` whose first is frame `first`. */
+uint64_t timeflow_frame_number(const Vec *ticks, uint64_t first, uint64_t tick);
 
 /* "frame_addr" (null without a marker), "first_frame" and "captures". */
 void timeflow_set_frame_info(Value *object, Arena *arena, const TimeflowView *view);
+
+/* flow_set_frame {addr | file, line, save?}: makes that instruction the recording's frame
+   marker (not while the program still runs: its recorder counts frames by the compiled
+   one). Its first pass becomes frame 1 (the recorded marker gets its own numbering back);
+   the captures stay numbered by the marker they were taken with (TfInfo.capture_address),
+   so the screen of every tick stays the same. With save, an open file is written again
+   (through a ".part"). The status, "frames" and "saved" (the path, or null). */
+bool timeflow_set_frame(Server *server, Arena *arena, const Value *args, Value **result,
+                        Error *error);
 
 /* A capture as the protocol shows it: capture_frame, ms, width, height, shown_width and
    shown_height (scaled down to fit max_width x max_height; 0 = no limit) and, with
