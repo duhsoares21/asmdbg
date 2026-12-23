@@ -15,6 +15,7 @@ import shutil
 import stat
 import subprocess
 import time
+import winreg
 from pathlib import Path
 
 import pytest
@@ -36,7 +37,8 @@ def registry_entry() -> str:
 def fake_install(tmp_path: Path) -> tuple[Path, dict]:
     inst = tmp_path / "Programas" / "asmdbg com espaço"
     (inst / "_internal" / "sub").mkdir(parents=True)
-    for name in ("AsmdbgUI.exe", "asmdbg.exe", "asmdbg-console-host.exe", "LICENSE.md"):
+    for name in ("AsmdbgUI.exe", "TimeFlow.exe", "asmdbg.exe", "asmdbg-console-host.exe",
+                 "LICENSE.md"):
         (inst / name).write_bytes(b"x")
     (inst / "_internal" / "sub" / "a.dll").write_bytes(b"x")
     shutil.copyfile(UNINSTALL, inst / "uninstall.exe")
@@ -113,3 +115,71 @@ def test_refuses_while_asmdbg_runs(tmp_path):
         ctypes.windll.kernel32.CloseHandle(handle)
     assert result.returncode == 2 and "feche-o" in result.stderr
     assert (inst / "AsmdbgUI.exe").exists() and (tmp_path / "local" / "asmdbg").exists()
+
+
+REPO = Path(__file__).resolve().parents[1]
+HARNESS = REPO / "ui" / "AsmdbgUI.Tests"
+
+
+def key_exists(key: str) -> bool:
+    try:
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, key))
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def delete_tree(key: str) -> None:
+    subprocess.run(["reg", "delete", "HKCU\\" + key, "/f"], capture_output=True)
+
+
+def register_like_the_installer(classes: str, inst: Path) -> None:
+    """Installer.RegisterTflow itself (ui/AsmdbgSetup), through the C# harness, into a test key."""
+    env = dict(os.environ, ASMDBG_TEST_CLASSES=classes, ASMDBG_TEST_INSTALL=str(inst))
+    r = subprocess.run(["dotnet", "run", "--project", str(HARNESS), "-c", "Release", "--",
+                        "TestSetupTflowAssociation"], cwd=REPO, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=280, env=env)
+    assert r.returncode == 0 and "1 ok, 0 falharam" in r.stdout, (r.stdout + r.stderr)[-3000:]
+
+
+@pytest.mark.skipif(shutil.which("dotnet") is None, reason="SDK .NET nao instalado")
+def test_removes_the_tflow_association_it_registered(tmp_path):
+    """FX4c: the installer's .tflow association (in a test key, never Software\\Classes) goes
+    with the installation it opens; the one of another installation stays."""
+    test_root = f"Software\\asmdbg-test-uninstall-{os.getpid()}"
+    try:
+        for name, gone in (("Other", False), ("Ours", True)):
+            classes = f"{test_root}\\{name}"
+            inst, env = fake_install(tmp_path / name)
+            register_like_the_installer(classes, inst if gone else tmp_path / "outra instalacao")
+            assert key_exists(classes + "\\asmdbg.tflow") and key_exists(classes + "\\.tflow")
+            result = subprocess.run([inst / "uninstall.exe", "/S"],
+                                    env=dict(env, ASMDBG_REGISTRY_CLASSES=classes),
+                                    capture_output=True, text=True, errors="replace", timeout=60)
+            assert result.returncode == 0, result.stderr
+            assert wait_gone(inst)
+            assert key_exists(classes + "\\asmdbg.tflow") != gone, name
+            assert key_exists(classes + "\\.tflow") != gone, name
+    finally:
+        delete_tree(test_root)
+    assert not key_exists(test_root)
+
+
+def test_keeps_the_extension_when_it_points_elsewhere(tmp_path):
+    """Our ProgId goes, but .tflow re-pointed by the user to another program stays."""
+    inst, env = fake_install(tmp_path)
+    classes = f"Software\\asmdbg-test-uninstall-{os.getpid()}-ext"
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                              classes + "\\asmdbg.tflow\\shell\\open\\command") as k:
+            winreg.SetValue(k, "", winreg.REG_SZ, f'"{inst / "TimeFlow.exe"}" "%1"')
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, classes + "\\.tflow") as k:
+            winreg.SetValue(k, "", winreg.REG_SZ, "outro.programa")
+        result = subprocess.run([inst / "uninstall.exe", "/S"],
+                                env=dict(env, ASMDBG_REGISTRY_CLASSES=classes),
+                                capture_output=True, text=True, errors="replace", timeout=60)
+        assert result.returncode == 0, result.stderr
+        assert not key_exists(classes + "\\asmdbg.tflow")
+        assert key_exists(classes + "\\.tflow")
+    finally:
+        delete_tree(classes)

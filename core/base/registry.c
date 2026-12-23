@@ -5,6 +5,8 @@
 
 #include <windows.h>
 
+#include <shlobj.h>
+
 #include "base/win32.h"
 
 bool registry_user_string(Arena *arena, Str key, Str name, Str *value) {
@@ -35,4 +37,8 @@ bool registry_user_delete_key(Str key, Error *error) {
         return false;
     }
     return true;
+}
+
+void registry_notify_associations(void) {
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
 }

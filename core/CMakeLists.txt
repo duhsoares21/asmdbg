@@ -3,7 +3,7 @@
 # The executable is asmdbg.exe (asmdbg-core.exe until phase C8c retired the Python version).
 # The version is the asmdbg release: the server says hello with it and the UI shows it.
 cmake_minimum_required(VERSION 3.28)
-project(asmdbg_core VERSION 0.6.0 LANGUAGES C)
+project(asmdbg_core VERSION 0.7.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -44,8 +44,9 @@ add_library(asmdbg_base STATIC
 )
 target_include_directories(asmdbg_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # WinHTTP for downloads, CNG (bcrypt) for SHA-256, the registry and message boxes, the
-# compression API (cabinet) and window captures (gdi32): all ship with Windows.
-target_link_libraries(asmdbg_base PUBLIC winhttp bcrypt advapi32 user32 gdi32 cabinet)
+# compression API (cabinet), window captures (gdi32) and the shell notice after a file
+# association changes (shell32): all ship with Windows.
+target_link_libraries(asmdbg_base PUBLIC winhttp bcrypt advapi32 user32 gdi32 cabinet shell32)
 
 # timeflow: TimeFlow recordings and the questions asked of them, for any machine (phase FX1a).
 add_library(asmdbg_timeflow STATIC

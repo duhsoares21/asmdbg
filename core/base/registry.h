@@ -17,3 +17,6 @@ bool registry_user_string(Arena *arena, Str key, Str name, Str *value);
 
 /* Deletes the key with everything under it. A key that does not exist is fine. */
 [[nodiscard]] bool registry_user_delete_key(Str key, Error *error);
+
+/* Tells the Explorer that file associations changed (after adding or removing one). */
+void registry_notify_associations(void);

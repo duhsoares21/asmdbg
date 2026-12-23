@@ -27,6 +27,7 @@ def test_package_is_the_c_core_without_python():
     assert build_dist.CORE_FILES == {"asmdbg.exe": "asmdbg.exe",
                                      "asmdbg-console-host.exe": "asmdbg-console-host.exe",
                                      "asmdbg-uninstall.exe": "uninstall.exe"}
+    assert build_dist.UI_PROJECTS == ("AsmdbgUI", "TimeFlow")      # FX4c: TimeFlow.exe no pacote
     assert "python" not in (REPO / "tools" / "build_dist.py").read_text(encoding="utf-8").split(
         "def build(", 1)[1].lower()
 
@@ -40,6 +41,7 @@ def test_silent_install_run_uninstall(tmp_path):
     inst = tmp_path / "inst"
     assert subprocess.run([str(setups[-1]), "/S", f"/D={inst}", "/noshortcut"], timeout=600).returncode == 0
     assert (inst / "AsmdbgUI.exe").is_file() and (inst / "asmdbg.exe").is_file()
+    assert (inst / "TimeFlow.exe").is_file()
     assert (inst / "uninstall.exe").stat().st_size < 1_000_000 and not (inst / "python").exists()
     r = subprocess.run([str(inst / "asmdbg.exe"), "--version"], capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.strip() == f"asmdbg {build_dist.VERSION}"

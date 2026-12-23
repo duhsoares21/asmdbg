@@ -5,8 +5,9 @@
  *
  * Removes everything asmdbg installed for this user: the program's folder (the one this
  * executable is in), the tools, documentation and settings it downloaded or wrote
- * (%LOCALAPPDATA%\asmdbg), the Start menu shortcut, the entry in the Apps list and the files
- * the .NET installer unpacks into %TEMP%\.net. The user's projects are never touched. Without
+ * (%LOCALAPPDATA%\asmdbg), the Start menu shortcut, the entry in the Apps list, the .tflow
+ * association (when it opens this installation's TimeFlow.exe) and the files the .NET
+ * installer unpacks into %TEMP%\.net. The user's projects are never touched. Without
  * /S it asks first and tells how it went; with /S it only reports problems on standard error.
  * The exit code is 0 when everything went, 1 when something is left (named in the message)
  * and 2 when it refused to start (not inside an installation, or asmdbg still running).
@@ -14,7 +15,8 @@
  * A running program cannot delete its own file, so the last step hands the folder to a small
  * batch file in %TEMP% that waits for this process to end, removes the folder and deletes
  * itself. The folders come from the environment (LOCALAPPDATA, APPDATA, TEMP), which also
- * lets the tests point them at a scratch folder.
+ * lets the tests point them at a scratch folder; ASMDBG_REGISTRY_CLASSES does the same for
+ * the HKCU key that holds the association (Software\Classes).
  */
 #include <stdio.h>
 #include <string.h>
@@ -29,6 +31,10 @@
 static const char TITLE[] = "Desinstalar o asmdbg";
 static const char UNINSTALL_KEY[] =
     "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\asmdbg";
+/* What the installer registers (ui/AsmdbgSetup/Installer.cs RegisterTflow). */
+static const char CLASSES_KEY[] = "Software\\Classes";
+static const char TFLOW_EXTENSION[] = ".tflow";
+static const char TFLOW_PROGID[] = "asmdbg.tflow";
 
 typedef struct {
     Str install;                /* the folder of uninstall.exe */
@@ -36,6 +42,7 @@ typedef struct {
     Str shortcut;               /* the .lnk in the Start menu */
     Str installer_files;        /* %TEMP%\.net\AsmdbgSetup */
     Str temp;
+    Str classes;                /* HKCU key with the file associations */
     bool is_silent;
 } Uninstall;
 
@@ -53,6 +60,10 @@ static Uninstall locate(Arena *arena, int argc, char **argv) {
     Str local = environment_folder(arena, "LOCALAPPDATA");
     Str roaming = environment_folder(arena, "APPDATA");
     uninstall.temp = environment_folder(arena, "TEMP");
+    uninstall.classes = environment_folder(arena, "ASMDBG_REGISTRY_CLASSES");
+    if (uninstall.classes.length == 0) {
+        uninstall.classes = STR_LIT(CLASSES_KEY);
+    }
     if (local.length > 0) {
         uninstall.data = file_join(arena, local, STR_LIT("asmdbg"));
     }
@@ -95,8 +106,9 @@ static bool confirm(Arena *arena, const Uninstall *uninstall) {
         str_builder_append_format(&text, "• as ferramentas baixadas, a documentação e as "
                                          "configurações: %.*s\n", STR_PRINT(uninstall->data));
     }
-    str_builder_append(&text, STR_LIT("• o atalho do Menu Iniciar e a entrada em Aplicativos\n\n"
-                                      "Os seus projetos não são tocados."));
+    str_builder_append(&text, STR_LIT("• o atalho do Menu Iniciar, a entrada em Aplicativos e a "
+                                      "abertura dos arquivos .tflow pelo TimeFlow\n\n"
+                                      "Os seus projetos e gravações não são tocados."));
     return dialog_ask(STR_LIT(TITLE), str_builder_result(&text));
 }
 
@@ -110,6 +122,43 @@ static void remove_registration(Arena *arena, const Uninstall *uninstall, StrBui
     if (is_ours && !registry_user_delete_key(STR_LIT(UNINSTALL_KEY), &error)) {
         str_builder_append_format(problems, "%s\n", error.message);
     }
+}
+
+/* The program in a "\"PROGRAM\" \"%1\"" command, or empty. */
+static Str command_program(Str command) {
+    size_t end;
+    if (!str_starts_with(command, STR_LIT("\""))
+        || !str_find(str_slice(command, 1, command.length), STR_LIT("\""), &end)) {
+        return (Str){ 0 };
+    }
+    return str_slice(command, 1, 1 + end);
+}
+
+/* The .tflow association goes only when it opens this installation's TimeFlow.exe; the
+   extension key goes only when it still points at our ProgId. */
+static void remove_association(Arena *arena, const Uninstall *uninstall, StrBuilder *problems) {
+    Str progid = str_format(arena, "%.*s\\%s", STR_PRINT(uninstall->classes), TFLOW_PROGID);
+    Str extension = str_format(arena, "%.*s\\%s", STR_PRINT(uninstall->classes),
+                               TFLOW_EXTENSION);
+    Str command;
+    Str timeflow = file_join(arena, uninstall->install, STR_LIT("TimeFlow.exe"));
+    if (!registry_user_string(arena, file_join(arena, progid, STR_LIT("shell\\open\\command")),
+                              STR_LIT(""), &command)
+        || command_program(command).length == 0
+        || !file_same_path(file_full_path(arena, command_program(command)), timeflow)) {
+        return;
+    }
+    Error error;
+    if (!registry_user_delete_key(progid, &error)) {
+        str_builder_append_format(problems, "%s\n", error.message);
+    }
+    Str current;
+    if (registry_user_string(arena, extension, STR_LIT(""), &current)
+        && str_equal(current, STR_LIT(TFLOW_PROGID))
+        && !registry_user_delete_key(extension, &error)) {
+        str_builder_append_format(problems, "%s\n", error.message);
+    }
+    registry_notify_associations();
 }
 
 static void remove_folder(Str folder, StrBuilder *problems) {
@@ -193,6 +242,7 @@ static int run(Arena *arena, const Uninstall *uninstall) {
         (void)file_delete(uninstall->shortcut, &ignored);
     }
     remove_registration(arena, uninstall, &problems);
+    remove_association(arena, uninstall, &problems);
     remove_folder(uninstall->data, &problems);
     remove_folder(uninstall->installer_files, &problems);
     empty_install_folder(arena, uninstall, &problems);

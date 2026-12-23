@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.04 (2026-12-23)
+Versão do documento: 2.05 (2026-12-23)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -462,7 +462,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX4a | TimeFlow: projetos C (medição curta do caminho gcc → instrumentador, unidades .c no `build-timeflow`, fatos para o A × B, exemplo em C) | Concluída e aprovada (2026-12-22) |
 | FX4b1 | TimeFlow: pendências da FX3c2 — Parar sem marcador lê o anel pelo TEB, relink do runtime novo, MB/s medidos por projeto na estimativa, sugestão do alinhamento pela escrita desviada (e C de biblioteca fora da gravação) | Concluída e aprovada (2026-12-23) |
 | FX4b2 | TimeFlow: escritas externas (diferença real × reconstruída na pausa; "possível escritor" = chamada externa que recebeu o endereço) | Concluída (aguardando aprovação) |
-| FX4c | TimeFlow: instalador com `TimeFlow.exe`, associação `.tflow`, release e falha antiga do teste ao vivo do C# | Planejada |
+| FX4c | TimeFlow: instalador com `TimeFlow.exe`, associação `.tflow`, release e falha antiga do teste ao vivo do C# | Concluída (aguardando aprovação) |
 | FX5 | TimeFlow: fluxo simulado (sem executar) e regra preditiva de cenários — manter; conversar depois da FX4 | A decidir após a FX4 |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
@@ -667,6 +667,9 @@ depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O f
   escritor" = chamadas para fora do projeto que receberam o endereço (fato estático PASSED, também através de
   funções do projeto que repassam o endereço, como os wrappers SysV) e instruções que o diário não vê, executadas
   no intervalo, com a DLL pelo import do executável.
+  **FX4c feita (diário 2.05)**: instalador 0.7.0 com o `TimeFlow.exe` na pasta do programa, `.tflow` associado a ele
+  (desinstalador remove a associação da própria instalação) e a falha antiga do teste ao vivo resolvida (harness
+  fora de um laço de mensagens).
 - FX5 — fluxo simulado sem executar e regra preditiva de cenários (a antiga FX2/FX3): mantida; o usuário
   conversa sobre ela depois da FX4.
 
@@ -722,7 +725,7 @@ oráculo dos testes diferenciais.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.6.0.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.7.0.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -4031,3 +4034,76 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
     travaram uma vez rodando logo depois da suíte inteira e passaram sozinhos (já anotado antes).
   - Herdadas: `test_timeflow_x64_screen_data_and_live` (lado C#, FX4c); Gravar (F6) do AsmdbgUI num projeto C.
 - Próximo passo: o usuário revisa e aprova a FX4b2; depois a FX4c (sessão nova).
+
+### Sessão FX4c — 2026-12-23 (documento 2.05) — release 0.7.0
+
+- O usuário aprovou e commitou a FX4b2 (`FX4b2`). Critério desta fase (linha da tabela): o instalador leva o
+  `TimeFlow.exe`, associa os `.tflow` a ele, release nova, e a falha antiga do teste ao vivo do C# resolvida.
+- Feito:
+  - **Falha antiga do teste ao vivo** (`test_timeflow_x64_screen_data_and_live`, desde a FX3b): a causa estava no
+    harness, não no TimeFlow. Fora de um `Application.Run`, cada `Application.DoEvents` abre e fecha o seu próprio
+    laço de mensagens e, ao fechar o último, o WinForms troca o `WindowsFormsSynchronizationContext` por um
+    `SynchronizationContext` simples (`WindowsFormsSynchronizationContext.Uninstall`). Medido com sondas: o contexto
+    instalado à mão pelo teste já era o simples logo depois do primeiro `DoEvents`; daí em diante as continuações dos
+    `await` iam para o pool de threads (a revisão inteira da pausa rodou fora da thread da janela) e o relógio ao vivo,
+    religado depois do `await flow_x64_resume`, nascia num thread sem mensagens e nunca tocava (segundos parados). No
+    TimeFlow.exe o `Application.Run` mantém o laço aberto, então o defeito não existe lá. A mesma causa explica os
+    travamentos intermitentes do harness (A × B x86-64, `MoveTo` do `TestTimeFlowX64Recording`): uma pilha tirada com
+    `dotnet-stack` num travamento mostrou a thread principal parada em `SetWindowPos` (`LeaveCompare` →
+    `SetVisibleCore`) esperando um controle cujo handle nasceu num thread do pool, que não processa mensagens.
+    Correção: o harness inteiro roda dentro de um `Application.Run` (`InMessageLoop` em
+    `ui/AsmdbgUI.Tests/Program.cs`); o teste ao vivo confere que o contexto do WinForms está lá. Medido: A × B x86-64
+    sozinho 5/5 em 3,8 s (antes ~30 s quando passava, e travava em ~1 de 3); `test_timeflow_ui.py` 52 s (antes 10 min
+    com 2 falhas).
+  - **Instalador com o TimeFlow**: `tools/build_dist.py` publica `AsmdbgUI` e `TimeFlow` (`UI_PROJECTS`) na mesma
+    pasta (mesmo runtime self-contained, o mesmo `AsmdbgUI.dll`); falha se um `.exe` não sair. O `TimeFlow.exe`
+    instalado acha o `asmdbg.exe` ao lado dele; o asmdbg acha o `TimeFlow.exe` ao lado do `AsmdbgUI.exe` (já era
+    assim, `FindTimeFlow`).
+  - **Associação `.tflow`** (`ui/AsmdbgSetup/Installer.cs` `RegisterTflow`, por usuário em HKCU\Software\Classes):
+    `.tflow` → `asmdbg.tflow` (+ `OpenWithProgids`), ProgId "Gravação do TimeFlow", ícone do `AsmdbgUI.exe` (o
+    TimeFlow.exe continua sem ícone próprio por causa do Malwarebytes, diário da FX1c), `shell\open\command` =
+    `"<pasta>\TimeFlow.exe" "%1"`, e `SHChangeNotify(SHCNE_ASSOCCHANGED)`. O desinstalador (`core/uninstall.c`)
+    apaga o ProgId só quando o comando abre o `TimeFlow.exe` da pasta que está sendo desinstalada, e o `.tflow` só
+    quando ainda aponta para o nosso ProgId; avisa o Explorer (`registry_notify_associations` em `base/registry`,
+    shell32). A raiz das classes vem de `ASMDBG_REGISTRY_CLASSES` nos testes (como LOCALAPPDATA/APPDATA/TEMP).
+    A confirmação do desinstalador menciona a abertura dos `.tflow`.
+  - **Topo do TimeFlow sem sobreposição** (achado ao conferir a janela instalada a 1600 px: os controles de
+    reprodução cobriam o começo de "bloco … · instr. …"; já era assim antes): `TopStrip` (`ui/TimeFlow/Views.Top.cs`)
+    agora encolhe um passo de cada vez até caber — botões de arquivo só com ícone e tecla, cartões A/B com reticências,
+    pílula sem o subtítulo, transporte só com ícones, botões sem a tecla — decidindo pelas larguras medidas (não oscila).
+  - Release **0.7.0** (pyproject, `asmdbg/__init__`, `core/CMakeLists.txt`, hello do test_core_base, csproj da UI,
+    do TimeFlow e do instalador, `Installer.Version`, GUIA). `docs/GUIA.md`: instalação cita o TimeFlow e a
+    associação; seção nova "TimeFlow (gravar e rever a execução)".
+- Verificado:
+  - Teste ao vivo: antes da correção falhava igual ao diário da FX3b ("continuou", s = 0,16); depois, harness
+    `TimeFlowX64` 3 ok; `test_timeflow_ui.py` inteiro 5 passed (duas rodadas, a segunda com `test_ui_editor`: 6 passed).
+  - Associação: harness `TestSetupTflowAssociation` (chave de teste no HKCU, nunca a raiz real) confere os valores
+    gravados pelo `RegisterTflow`; `tests/test_core_uninstall.py` novo: o desinstalador apaga a associação gravada
+    pelo próprio `RegisterTflow` (pelo harness) quando aponta para a pasta dele, deixa a de outra instalação e deixa
+    o `.tflow` que o usuário apontou para outro programa (5 passed). No pacote montado: cópia de `build/dist/app`
+    numa pasta de rascunho, associação gravada numa chave de teste, `uninstall.exe /S` com LOCALAPPDATA/APPDATA/TEMP e
+    `ASMDBG_REGISTRY_CLASSES` de rascunho: pasta e chaves removidas. A raiz real (`Software\Classes\.tflow`) segue sem
+    nada nesta máquina.
+  - `dist/asmdbg-setup-0.7.0.exe` (100 MB) montado; no pacote: `TimeFlow.exe/.dll/.deps.json/.runtimeconfig.json`
+    ao lado do `AsmdbgUI.exe`, `asmdbg --version` = 0.7.0. Cópia do pacote numa pasta com espaço, `TimeFlow.exe
+    janela.tflow` sem `ASMDBG_CORE` (como o duplo clique): abriu a gravação com o `asmdbg.exe` da própria pasta
+    (título e janela conferidos por PrintWindow + vision_analyze). O instalador não foi executado nesta máquina (o
+    asmdbg está instalado: a entrada em Aplicativos passaria a apontar para a cópia).
+  - Topo da janela conferido por captura a 1920/1600/1280/1100 px, gravação simples e A × B: nada se sobrepõe.
+  - ctest debug 44/44 (-Werror), release compila; harness C# completo 97 ok; pytest test_dist, test_core_base,
+    test_core_server (sem `test_gdb_session`): 87 passed, 1 skipped.
+  - **Gravar (F6) num projeto C** (pendência herdada da FX4b1): AsmdbgUI Release com `ASMDBG_UI_SETTINGS` de
+    rascunho (opções do Gravar já escolhidas: marcador `src/main.c:56` `hud_update();`, sem tela, anel 64 MB), cópia de
+    `examples/restartdemoc`, F6 por PostMessage: `build-timeflow/restartdemoc.exe` compilado, TimeFlow aberto com
+    `--live ... --ring 64 --screen 0`, o programa terminou e a revisão abriu ("o programa terminou": 24 frames, 1.398
+    instruções, fonte `main.c` gravado, `ball_counter@main` no Estado, painel de dados do console). Observação: o chip
+    do marcador mostra só o endereço (`frame = 0x7FF6…`) num marcador em C; no NASM mostra o rótulo e a linha.
+- Pendências:
+  - O usuário instala o 0.7.0 (fechar o asmdbg antes; o instalador apaga os arquivos antigos) e confere o duplo
+    clique num `.tflow`. `dist/asmdbg-setup-0.6.0.exe` pode ser apagado.
+  - Marcador de frame em linha C: o chip da linha do tempo mostra o endereço em vez de `main.c:56` (cosmético).
+  - O Windows pode manter uma escolha do usuário para `.tflow` (UserChoice) por cima da associação; não há como o
+    instalador por usuário mudar isso, e não foi preciso aqui.
+  - Herdadas ainda abertas: desempenho da troca de pedaço num programa que escreve muito (FX4b1); pausas sem marcador
+    não comparam a memória (FX4b2).
+- Próximo passo: o usuário revisa e aprova a FX4c; depois a conversa sobre a FX5.

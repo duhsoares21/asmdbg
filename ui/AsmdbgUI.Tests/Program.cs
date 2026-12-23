@@ -19,14 +19,40 @@ internal static partial class Program
         using (var g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Init(g.DpiX);
         // argumento opcional: so os testes cujo nome contem o texto (ex.: "TimeFlow")
         string filter = args.Length > 0 ? args[0] : "";
-        foreach (var m in typeof(Program).GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
-                     .Where(m => m.Name.StartsWith("Test", StringComparison.Ordinal) && m.Name.Contains(filter, StringComparison.Ordinal)))
+        var tests = typeof(Program).GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
+            .Where(m => m.Name.StartsWith("Test", StringComparison.Ordinal) && m.Name.Contains(filter, StringComparison.Ordinal)).ToList();
+        InMessageLoop(() =>
         {
-            try { m.Invoke(null, null); _passed++; }
-            catch (TargetInvocationException ex) { _failed++; Console.WriteLine($"FALHOU {m.Name}: {ex.InnerException?.Message}"); }
-        }
+            foreach (var m in tests)
+            {
+                try { m.Invoke(null, null); _passed++; }
+                catch (TargetInvocationException ex) { _failed++; Console.WriteLine($"FALHOU {m.Name}: {ex.InnerException?.Message}"); }
+            }
+        });
         Console.WriteLine($"{_passed} ok, {_failed} falharam");
         return _failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>Roda `body` dentro de um Application.Run, como o AsmdbgUI.exe e o TimeFlow.exe. Fora de um laco de
+    /// mensagens, cada Application.DoEvents (o Pump dos testes) fecha o seu proprio laco e o WinForms troca o
+    /// WindowsFormsSynchronizationContext por um SynchronizationContext simples: as continuacoes dos awaits iam para o
+    /// pool de threads, controles ganhavam handle em threads sem mensagens e o teste travava (SetWindowPos esperando
+    /// esse thread) ou o relogio ao vivo nunca tocava.</summary>
+    private static void InMessageLoop(Action body)
+    {
+        var loop = new ApplicationContext();
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
+        using var start = new System.Windows.Forms.Timer { Interval = 1 };
+        start.Tick += (_, _) =>
+        {
+            start.Stop();
+            try { body(); }
+            catch (Exception ex) { failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex); }
+            finally { loop.ExitThread(); }
+        };
+        start.Start();
+        Application.Run(loop);
+        failure?.Throw();
     }
 
     // ───────────── utilitarios ─────────────

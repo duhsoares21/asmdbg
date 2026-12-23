@@ -16,7 +16,7 @@
     <Copyright>asmdbg</Copyright>
     <AssemblyName>TimeFlow</AssemblyName>
     <RootNamespace>TimeFlow</RootNamespace>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

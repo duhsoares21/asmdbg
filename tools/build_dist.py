@@ -2,6 +2,8 @@
 
 Conteudo instalado (por usuario, em %LOCALAPPDATA%\\Programs\\asmdbg):
   AsmdbgUI.exe + runtime .NET (dotnet publish self-contained)
+  TimeFlow.exe   a janela das gravacoes (FX4c), publicada na mesma pasta (mesmo runtime, mesmo AsmdbgUI.dll);
+                 o instalador associa os arquivos .tflow a ele
   asmdbg.exe, asmdbg-console-host.exe  o nucleo em C (servidor da UI e linha de comando)
   uninstall.exe  o desinstalador (core/uninstall.c): apaga a pasta, %LOCALAPPDATA%\\asmdbg, o atalho
                  e a entrada em Aplicativos
@@ -27,6 +29,8 @@ VERSION = "0.7.0"
 # o que o build do nucleo em C poe no pacote: nome no build -> nome instalado
 CORE_FILES = {"asmdbg.exe": "asmdbg.exe", "asmdbg-console-host.exe": "asmdbg-console-host.exe",
               "asmdbg-uninstall.exe": "uninstall.exe"}
+# as janelas .NET publicadas na pasta do programa (a primeira e a principal)
+UI_PROJECTS = ("AsmdbgUI", "TimeFlow")
 
 
 def run(cmd: list[str]) -> None:
@@ -54,8 +58,11 @@ def build(out: Path) -> Path:
     if work.exists():
         shutil.rmtree(work)
     app = work / "app"
-    run(["dotnet", "publish", str(REPO / "ui" / "AsmdbgUI"), "-c", "Release", "-r", "win-x64", "--self-contained", "true",
-         "-p:DebugType=none", "-o", str(app)])
+    for project in UI_PROJECTS:
+        run(["dotnet", "publish", str(REPO / "ui" / project), "-c", "Release", "-r", "win-x64", "--self-contained", "true",
+             "-p:DebugType=none", "-o", str(app)])
+        if not (app / f"{project}.exe").is_file():
+            raise SystemExit(f"o publish nao gerou {project}.exe")
     build_core(app)
     for name in ("LICENSE.md", "TRADEMARK.md"):    # licenca do asmdbg e politica do nome
         shutil.copyfile(REPO / name, app / name)

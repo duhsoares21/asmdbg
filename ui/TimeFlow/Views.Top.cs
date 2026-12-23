@@ -101,11 +101,42 @@ public sealed class TfButton : NeonControl
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Color IconColor { get; set; }
 
-    public int Measure()
+    /// <summary>So o icone e a tecla (o texto fica na dica): o topo da janela sem espaco para tudo.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Compact
+    {
+        get => _compact;
+        set
+        {
+            if (_compact == value) return;
+            _compact = value;
+            Width = Measure();
+            Invalidate();
+        }
+    }
+    private bool _compact, _noKeys;
+
+    /// <summary>Sem a tecla tambem (o ultimo passo quando nem o compacto cabe).</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool NoKeys
+    {
+        get => _noKeys;
+        set
+        {
+            if (_noKeys == value) return;
+            _noKeys = value;
+            Width = Measure();
+            Invalidate();
+        }
+    }
+
+    public int Measure() => Measure(_compact, _noKeys);
+
+    public int Measure(bool compact, bool noKeys = false)
     {
         int w = Theme.S(18) + Theme.Measure(Icon, Theme.Icon).Width;
-        if (Text.Length > 0) w += Theme.S(6) + Theme.Measure(Text, Theme.UiSmall).Width;
-        if (Kbd.Length > 0) w += Theme.S(6) + Theme.Measure(Kbd, Theme.Micro).Width + Theme.S(6);
+        if (Text.Length > 0 && !compact) w += Theme.S(6) + Theme.Measure(Text, Theme.UiSmall).Width;
+        if (Kbd.Length > 0 && !noKeys) w += Theme.S(6) + Theme.Measure(Kbd, Theme.Micro).Width + Theme.S(6);
         return w;
     }
 
@@ -134,13 +165,13 @@ public sealed class TfButton : NeonControl
         var isz = Theme.Measure(Icon, Theme.Icon);
         Theme.Text(g, Icon, Theme.Icon, Enabled ? IconColor : Theme.Dim, x, cy - isz.Height / 2);
         x += isz.Width + Theme.S(6);
-        if (Text.Length > 0)
+        if (Text.Length > 0 && !_compact)
         {
             var tsz = Theme.Measure(Text, Theme.UiSmall);
             Theme.Text(g, Text, Theme.UiSmall, Enabled ? Theme.Ink : Theme.Dim, x, cy - tsz.Height / 2);
             x += tsz.Width + Theme.S(6);
         }
-        if (Kbd.Length > 0)
+        if (Kbd.Length > 0 && !_noKeys)
         {
             var ksz = Theme.Measure(Kbd, Theme.Micro);
             var kr = new Rectangle(x, cy - ksz.Height / 2 - Theme.S(1), ksz.Width + Theme.S(6), ksz.Height + Theme.S(2));
@@ -156,6 +187,7 @@ public sealed class TopStrip : NeonControl
 {
     private GraphicsPath? _logo;
     private Rectangle _pill, _card, _cardB, _align, _pos;
+    private bool _pillSub = true;
     private readonly List<Control> _buttons = [];
     private readonly Panel _transport = new() { BackColor = Theme.Panel };
 
@@ -242,15 +274,59 @@ public sealed class TopStrip : NeonControl
         var lb = _logo.GetBounds();
         using (var m = new Matrix()) { m.Translate(0, cy - (lb.Top + lb.Height / 2)); _logo.Transform(m); }
         int x = (int)lb.Right + Theme.S(16);
-        int pw = Math.Max(Theme.SpacedWidth(PillText, Theme.TitleSmall, 0.14), 0) + Theme.Measure(PillSub, Theme.UiTiny).Width + Theme.S(46);
-        _pill = new Rectangle(x, cy - Theme.S(17), pw, Theme.S(34));
-        x = _pill.Right + Theme.S(10);
+        int fullPill = Math.Max(Theme.SpacedWidth(PillText, Theme.TitleSmall, 0.14), 0) + Theme.S(46);
         int cw = Math.Max(Theme.Measure(CardTitle, Theme.UiSmall).Width, Theme.Measure(CardSub, Theme.UiTiny).Width) + Theme.S(24);
+        int posW = Math.Max(Theme.S(150), Math.Max(Theme.SpacedWidth(PosBig, Theme.State, 0.06), Theme.Measure(PosSmall, Theme.UiTiny).Width) + Theme.S(8));
+        _pos = new Rectangle(Width - posW - Theme.S(6), cy - Theme.S(20), posW, Theme.S(40));
+        int TransportWidth(bool compactTransport, bool noKeys = false)
+        {
+            int tw = Theme.S(6);
+            foreach (Control c in _transport.Controls) tw += (c is TfButton t ? t.Measure(compactTransport, noKeys) : c.Width) + Theme.S(2);
+            return tw + Theme.S(4);
+        }
+        // sem espaco (nome longo da gravacao, janela estreita), um passo de cada vez ate caber: botoes de arquivo so com
+        // o icone, cartao A com reticencias, pilula sem o subtitulo, transporte so com os icones e, por ultimo, a linha
+        // pequena da posicao cortada; no fim, os botoes tambem sem a tecla. A decisao usa as larguras medidas (nao as atuais): o layout nao oscila.
+        int level = 0, end = 0, missing = 0;
+        for (; level <= 5; level++)
+        {
+            _pillSub = level < 3;
+            bool noKeys = level >= 5;
+            int pw = fullPill + (_pillSub ? Theme.Measure(PillSub, Theme.UiTiny).Width : 0);
+            _pill = new Rectangle(x, cy - Theme.S(17), pw, Theme.S(34));
+            int cardX = _pill.Right + Theme.S(10);
+            end = PlaceCards(cardX, cw, cy, level >= 1, noKeys: noKeys);
+            missing = end + Theme.S(8) + TransportWidth(level >= 4, noKeys) + Theme.S(12) - _pos.X;
+            if (missing > 0 && level >= 2)
+            {
+                int a = Math.Max(Theme.S(64), cw - missing);
+                end = PlaceCards(cardX, a, cy, true, Math.Max(Theme.S(64), CardBWidth() - (missing - (cw - a))), noKeys);
+            }
+            missing = end + Theme.S(8) + TransportWidth(level >= 4, noKeys) + Theme.S(12) - _pos.X;
+            if (missing <= 0) break;
+        }
+        level = Math.Min(level, 5);
+        foreach (var b in _buttons.OfType<TfButton>()) { b.Compact = level >= 1; b.NoKeys = level >= 5; }
+        foreach (var b in _transport.Controls.OfType<TfButton>()) { b.Compact = level >= 4; b.NoKeys = level >= 5; }
+        _transport.Size = new Size(TransportWidth(level >= 4, level >= 5), Theme.S(40));
+        _transport.Location = new Point(Math.Max(end + Theme.S(8), _pos.X - Theme.S(12) - _transport.Width), cy - Theme.S(20));
+        if (missing > 0) _pos = Rectangle.FromLTRB(Math.Min(_pos.Right, _transport.Right + Theme.S(8)), _pos.Y, _pos.Right, _pos.Bottom);
+        int bx = Theme.S(4);
+        foreach (Control c in _transport.Controls) { c.Location = new Point(bx, Theme.S(4)); bx += c.Width + Theme.S(2); }
+    }
+
+    /// <summary>Cartao A (largura cw), cartao B, alinhamento e botoes (compactos ou nao) a partir de x; devolve onde
+    /// terminam.</summary>
+    private int CardBWidth() => CardBTitle == null ? 0
+        : Math.Max(Theme.Measure(CardBTitle, Theme.UiSmall).Width, Theme.Measure(CardBSub, Theme.UiTiny).Width) + Theme.S(24);
+
+    private int PlaceCards(int x, int cw, int cy, bool compact, int bw = -1, bool noKeys = false)
+    {
         _card = new Rectangle(x, cy - Theme.S(20), cw, Theme.S(40));
         x = _card.Right + Theme.S(10);
         if (CardBTitle != null)
         {
-            int bw = Math.Max(Theme.Measure(CardBTitle, Theme.UiSmall).Width, Theme.Measure(CardBSub, Theme.UiTiny).Width) + Theme.S(24);
+            if (bw < 0) bw = CardBWidth();
             _cardB = new Rectangle(x, cy - Theme.S(20), bw, Theme.S(40));
             x = _cardB.Right + Theme.S(8);
             int aw = Theme.Measure(AlignText, Theme.UiTiny).Width + Theme.S(18);
@@ -262,16 +338,9 @@ public sealed class TopStrip : NeonControl
         {
             if (b.Tag is "hidden") continue;
             b.Location = new Point(x, cy - b.Height / 2);
-            x = b.Right + Theme.S(4);
+            x += (b is TfButton t ? t.Measure(compact, noKeys) : b.Width) + Theme.S(4);
         }
-        int posW = Math.Max(Theme.S(150), Math.Max(Theme.SpacedWidth(PosBig, Theme.State, 0.06), Theme.Measure(PosSmall, Theme.UiTiny).Width) + Theme.S(8));
-        _pos = new Rectangle(Width - posW - Theme.S(6), cy - Theme.S(20), posW, Theme.S(40));
-        int tw = Theme.S(6);
-        foreach (Control c in _transport.Controls) tw += c.Width + Theme.S(2);
-        _transport.Size = new Size(tw + Theme.S(4), Theme.S(40));
-        _transport.Location = new Point(Math.Max(x + Theme.S(8), _pos.X - Theme.S(12) - _transport.Width), cy - Theme.S(20));
-        int bx = Theme.S(4);
-        foreach (Control c in _transport.Controls) { c.Location = new Point(bx, Theme.S(4)); bx += c.Width + Theme.S(2); }
+        return x;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -305,20 +374,23 @@ public sealed class TopStrip : NeonControl
         if (HasRecording) Theme.Glow(g, dc, dot, Theme.S(5), Theme.S(4), 0.5);
         using (var b = new SolidBrush(dc)) g.FillEllipse(b, dot);
         int tx = Theme.Spaced(g, PillText, Theme.TitleSmall, Theme.Ink, dx + Theme.S(16), cy - Theme.Measure("A", Theme.TitleSmall).Height / 2, 0.14);
-        Theme.Text(g, PillSub, Theme.UiTiny, Theme.Mut, tx + Theme.S(8), cy - Theme.Measure("A", Theme.UiTiny).Height / 2);
+        if (_pillSub) Theme.Text(g, PillSub, Theme.UiTiny, Theme.Mut, tx + Theme.S(8), cy - Theme.Measure("A", Theme.UiTiny).Height / 2);
         // cartao A
         Theme.FillRound(g, Theme.Panel, _card, Theme.S(6));
         Theme.DrawRound(g, Theme.Line, _card, Theme.S(6));
         using (var b = new SolidBrush(Theme.Acc2)) g.FillRectangle(b, _card.X + 1, _card.Y + Theme.S(4), Theme.S(3), _card.Height - Theme.S(8));
-        Theme.Text(g, CardTitle, Theme.UiSmall, Theme.Ink, _card.X + Theme.S(12), _card.Y + Theme.S(5));
-        Theme.Text(g, CardSub, Theme.UiTiny, Theme.Dim, _card.X + Theme.S(12), _card.Y + Theme.S(22));
+        const TextFormatFlags Clip = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        int textW = _card.Width - Theme.S(16);
+        Theme.Text(g, CardTitle, Theme.UiSmall, Theme.Ink, new Rectangle(_card.X + Theme.S(12), _card.Y + Theme.S(5), textW, Theme.Measure("Ag", Theme.UiSmall).Height + 2), Clip);
+        Theme.Text(g, CardSub, Theme.UiTiny, Theme.Dim, new Rectangle(_card.X + Theme.S(12), _card.Y + Theme.S(22), textW, Theme.Measure("Ag", Theme.UiTiny).Height + 2), Clip);
         if (CardBTitle != null)
         {
             Theme.FillRound(g, Theme.Panel, _cardB, Theme.S(6));
             Theme.DrawRound(g, Theme.Line, _cardB, Theme.S(6));
             using (var b = new SolidBrush(Theme.Acc)) g.FillRectangle(b, _cardB.X + 1, _cardB.Y + Theme.S(4), Theme.S(3), _cardB.Height - Theme.S(8));
-            Theme.Text(g, CardBTitle, Theme.UiSmall, Theme.Ink, _cardB.X + Theme.S(12), _cardB.Y + Theme.S(5));
-            Theme.Text(g, CardBSub, Theme.UiTiny, Theme.Dim, _cardB.X + Theme.S(12), _cardB.Y + Theme.S(22));
+            int textB = _cardB.Width - Theme.S(16);
+            Theme.Text(g, CardBTitle, Theme.UiSmall, Theme.Ink, new Rectangle(_cardB.X + Theme.S(12), _cardB.Y + Theme.S(5), textB, Theme.Measure("Ag", Theme.UiSmall).Height + 2), Clip);
+            Theme.Text(g, CardBSub, Theme.UiTiny, Theme.Dim, new Rectangle(_cardB.X + Theme.S(12), _cardB.Y + Theme.S(22), textB, Theme.Measure("Ag", Theme.UiTiny).Height + 2), Clip);
             Theme.DrawRound(g, Theme.Alpha(Theme.Acc2, 0.7), _align, Theme.S(11));
             Theme.Text(g, AlignText, Theme.UiTiny, Theme.Mut, _align, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
         }
@@ -326,6 +398,8 @@ public sealed class TopStrip : NeonControl
         var bsz = Theme.SpacedWidth(PosBig, Theme.State, 0.06);
         Theme.Spaced(g, PosBig, Theme.State, Theme.Ink, _pos.Right - bsz, _pos.Y + Theme.S(3), 0.06);
         var ssz = Theme.Measure(PosSmall, Theme.UiTiny);
-        Theme.Text(g, PosSmall, Theme.UiTiny, Theme.Mut, _pos.Right - ssz.Width, _pos.Y + Theme.S(23));
+        if (ssz.Width <= _pos.Width) Theme.Text(g, PosSmall, Theme.UiTiny, Theme.Mut, _pos.Right - ssz.Width, _pos.Y + Theme.S(23));
+        else Theme.Text(g, PosSmall, Theme.UiTiny, Theme.Mut, new Rectangle(_pos.X, _pos.Y + Theme.S(23), _pos.Width, ssz.Height + 2),
+            TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
     }
 }

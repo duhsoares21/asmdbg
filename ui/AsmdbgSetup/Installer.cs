@@ -10,8 +10,14 @@ namespace AsmdbgSetup;
 public static class Installer
 {
     public const string AppName = "asmdbg";
-    public const string Version = "0.6.0";
+    public const string Version = "0.7.0";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\asmdbg";
+    /// <summary>Associacao das gravacoes do TimeFlow (FX4c): .tflow -> ProgId -> TimeFlow.exe "%1". O desinstalador
+    /// (core/uninstall.c) apaga as duas chaves quando o comando aponta para a pasta instalada.</summary>
+    public const string ClassesKey = @"Software\Classes";
+    public const string TflowExtension = ".tflow";
+    public const string TflowProgId = "asmdbg.tflow";
+    public const string TflowTypeName = "Gravação do TimeFlow";
 
     public static string DefaultDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "asmdbg");
     public static string ShortcutPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "asmdbg.lnk");
@@ -45,6 +51,7 @@ public static class Installer
         string uninstall = Path.Combine(dir, "uninstall.exe");
         string exe = Path.Combine(dir, "AsmdbgUI.exe");
         if (shortcut) CreateShortcut(ShortcutPath, exe, dir, "asmdbg - depurador NASM + C");
+        RegisterTflow(dir);
         using var key = Registry.CurrentUser.CreateSubKey(UninstallKey);
         key.SetValue("DisplayName", "asmdbg");
         key.SetValue("DisplayVersion", Version);
@@ -58,6 +65,30 @@ public static class Installer
         key.SetValue("EstimatedSize", (int)(DirSize(dir) / 1024), RegistryValueKind.DWord);
         progress?.Invoke(100, "pronto");
     }
+
+    /// <summary>Duplo clique num .tflow abre o TimeFlow.exe da pasta instalada (por usuario, em HKCU\Software\Classes;
+    /// `classes` muda a raiz so nos testes). O icone e o do asmdbg (o TimeFlow.exe nao tem icone proprio).</summary>
+    public static void RegisterTflow(string dir, string classes = ClassesKey)
+    {
+        string timeflow = Path.Combine(dir, "TimeFlow.exe");
+        using (var prog = Registry.CurrentUser.CreateSubKey($@"{classes}\{TflowProgId}"))
+        {
+            prog.SetValue("", TflowTypeName);
+            prog.SetValue("FriendlyTypeName", TflowTypeName);
+            using (var icon = prog.CreateSubKey("DefaultIcon")) icon.SetValue("", $"\"{Path.Combine(dir, "AsmdbgUI.exe")}\",0");
+            using (var open = prog.CreateSubKey(@"shell\open\command")) open.SetValue("", $"\"{timeflow}\" \"%1\"");
+        }
+        using (var ext = Registry.CurrentUser.CreateSubKey($@"{classes}\{TflowExtension}"))
+        {
+            ext.SetValue("", TflowProgId);
+            using var progids = ext.CreateSubKey("OpenWithProgids");
+            progids.SetValue(TflowProgId, "");
+        }
+        if (classes == ClassesKey) SHChangeNotify(ShcneAssocChanged, 0, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    private const int ShcneAssocChanged = 0x08000000;
+    [DllImport("shell32.dll")] private static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
 
     public static string? InstalledDir()
     {

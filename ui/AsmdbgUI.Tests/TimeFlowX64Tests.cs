@@ -116,9 +116,9 @@ internal static partial class Program
     {
         string? program = Environment.GetEnvironmentVariable("ASMDBG_TFLOW64_PROGRAM");
         if (program == null || !File.Exists(program)) { Console.WriteLine("  (sem programa: ASMDBG_TFLOW64_PROGRAM)"); return; }
-        // as continuacoes dos awaits voltam a esta thread (como no TimeFlow.exe, que roda Application.Run): o relogio
-        // ao vivo religado depois de um await precisa ser desta thread para tocar
-        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+        // o harness roda dentro de um Application.Run (InMessageLoop): as continuacoes dos awaits voltam a esta thread,
+        // como no TimeFlow.exe, e o relogio ao vivo religado depois de um await toca
+        if (SynchronizationContext.Current is not WindowsFormsSynchronizationContext) throw new Exception("fora do laco de mensagens");
         var form = ShowForm(new TimeFlowForm(null, new LiveStart(program, ["60", "0"], 64, 30)));
         try
         {
@@ -132,6 +132,7 @@ internal static partial class Program
             long first = rec.NowTick;
             Pump(form.ToggleLivePause());
             if (!form.IsLive) throw new Exception("continuar gravando");
+            if (SynchronizationContext.Current is not WindowsFormsSynchronizationContext) throw new Exception("o contexto do WinForms se perdeu na pausa");
             double before = form.LiveStatus?["seconds"]?.GetValue<double>() ?? 0;
             PumpUntil(() => (form.LiveStatus?["seconds"]?.GetValue<double>() ?? 0) > before + 0.5,
                 "continuou", 20, () => $"(polling={form.LivePolling}, timer={form.LiveTimerOn}, visible={form.IsLive}, status={form.Status}, s={form.LiveStatus?["seconds"]})");

@@ -30,19 +30,21 @@ Três peças:
 
 ### Instalador (Windows, sem pré-requisitos)
 
-`asmdbg-setup-0.6.0.exe` instala só para o usuário (sem administrador) em
+`asmdbg-setup-0.7.0.exe` instala só para o usuário (sem administrador) em
 `%LOCALAPPDATA%\Programs\asmdbg`, com atalho no Menu Iniciar e entrada em Aplicativos. Leva a UI
-com o runtime do .NET e o núcleo em C (`asmdbg.exe`, que também é a linha de comando); compilador,
+com o runtime do .NET, o TimeFlow (`TimeFlow.exe`, a janela das gravações; um duplo clique num arquivo
+`.tflow` abre nele) e o núcleo em C (`asmdbg.exe`, que também é a linha de comando); compilador,
 depurador, CMake, Ninja e NASM são baixados na primeira compilação e a documentação pelo botão da aba
-Docs. Modo silencioso: `asmdbg-setup-0.6.0.exe /S [/D=pasta] [/noshortcut]`.
+Docs. Modo silencioso: `asmdbg-setup-0.7.0.exe /S [/D=pasta] [/noshortcut]`.
 
 Desinstalar: pela entrada em Aplicativos ou pelo `uninstall.exe` da pasta instalada (`/S` = sem
 perguntar). Ele apaga tudo o que o asmdbg pôs no computador: a pasta do programa,
-`%LOCALAPPDATA%\asmdbg` (ferramentas, documentação e configurações), o atalho e a entrada em
-Aplicativos. Os seus projetos não são tocados.
+`%LOCALAPPDATA%\asmdbg` (ferramentas, documentação, configurações e as gravações temporárias), o
+atalho, a entrada em Aplicativos e a associação dos arquivos `.tflow`. Os seus projetos e as gravações
+salvas por você não são tocados.
 
 Montar o instalador a partir do repositório (precisa do SDK .NET 10 e do toolchain do asmdbg para
-compilar o núcleo): `python tools/build_dist.py` -> `dist/asmdbg-setup-0.6.0.exe`.
+compilar o núcleo): `python tools/build_dist.py` -> `dist/asmdbg-setup-0.7.0.exe`.
 
 ### A partir do repositório
 
@@ -501,6 +503,31 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   instrução de 486+ (bswap, cpuid…), de sistema/modo protegido ou de ponto flutuante e função do DOS não
   implementada param o programa na linha,
   com a explicação na aba "Explicação do crash".
+
+### TimeFlow (gravar e rever a execução)
+
+**◉ Gravar** (F6), ao lado de Executar, grava o programa inteiro para rever depois, sem depurador:
+
+- DOS (.COM/.EXE): executa no emulador gravando cada instrução, as escritas e a tela; ao terminar (ou F6 /
+  Parar) abre a gravação no TimeFlow.
+- x86-64 (projeto CMake, NASM e C): compila uma variante gravando em `build-timeflow/` (o build normal fica
+  intacto) e a executa com a janela do TimeFlow ao vivo. **▾** abre as opções, lembradas por projeto:
+  marcador de frame (a linha do laço principal; o TimeFlow sugere uma), tela capturada 30 ou 60 vezes por
+  segundo e tamanho do anel (a estimativa de quantos segundos cabem usa a taxa medida na última gravação do
+  projeto). Ao vivo: **❚❚ Pausar e revisar** (F6) para o programa no topo do próximo frame e abre o que foi
+  gravado até ali (F6 de novo continua gravando), **⚑** (M, ou Ctrl+Alt+M com o programa em foco) marca o
+  frame, **■ Parar** encerra o programa e abre tudo.
+
+Na revisão: o fluxo por bloco e por frame, o código de cada ponto, o Estado (valor das variáveis naquele
+ponto e a última escrita de cada uma), a tela do frame (ou, num programa de console, as escritas em volta
+do ponto). **⚑ Marcar** (M) divide a gravação em trechos; **⇄ A × B** (C) compara dois trechos da mesma
+gravação (por exemplo, a primeira partida e a reiniciada) e mostra onde um valor lido diverge e de onde ele
+veio. Escritas que o código do projeto não faz (DLLs, sistema) aparecem como "escrita fora do código do
+projeto", com os possíveis escritores; o valor delas é exato no ponto pausado ao vivo.
+
+**⤓ Salvar…** guarda a gravação num `.tflow`: o arquivo leva tudo o que a revisão usa (fontes, símbolos,
+telas) e abre em outro computador ou pasta sem o projeto (duplo clique, ou TimeFlow → Abrir gravação…).
+Sem salvar, o asmdbg guarda só as gravações mais recentes em `%LOCALAPPDATA%\asmdbg\timeflow`.
 
 ### Abrir de fora e anexar
 
