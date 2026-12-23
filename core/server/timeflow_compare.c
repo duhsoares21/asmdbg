@@ -73,9 +73,10 @@ static Entry *entry_for(Entry *entries, size_t count, uint64_t address) {
     return low < count && entries[low].symbol->address == address ? &entries[low] : nullptr;
 }
 
-/* The functions entered more than once, as candidates to split the recording. */
-static void candidates(const TimeflowView *view, Arena *arena, const Vec *runs, int64_t limit,
-                       Value **result) {
+/* The functions entered more than once, as candidates to split the recording, best first
+   (into `*ranked`); returns how many. */
+static size_t rank_candidates(const TimeflowView *view, Arena *arena, const Vec *runs,
+                              Entry ***ranked) {
     const TfInfo *info = view->info;
     Entry *entries = arena_alloc(arena, sizeof *entries * (info->symbols.count + 1));
     size_t count = 0;
@@ -103,6 +104,14 @@ static void candidates(const TimeflowView *view, Arena *arena, const Vec *runs, 
         }
     }
     qsort(chosen, chosen_count, sizeof *chosen, compare_candidates);
+    *ranked = chosen;
+    return chosen_count;
+}
+
+static void candidates(const TimeflowView *view, Arena *arena, const Vec *runs, int64_t limit,
+                       Value **result) {
+    Entry **chosen;
+    size_t chosen_count = rank_candidates(view, arena, runs, &chosen);
     Value *list = value_new_array(arena);
     for (size_t i = 0; i < chosen_count && (limit <= 0 || (int64_t)i < limit); i++) {
         Value *item = value_new_object(arena);
@@ -166,6 +175,112 @@ bool timeflow_segments(Server *server, Arena *arena, const Value *args, Value **
     set_function(&view, *result, arena, address);
     timeflow_set_place(&view, *result, arena, address);
     protocol_set(*result, "segments", list);
+    return true;
+}
+
+/* ------------------------------------------------------------------ alignment (FX4b1) */
+
+constexpr size_t MAX_ALIGN_CHECKED = 6;     /* comparisons tried at most */
+constexpr uint64_t SAME_MOMENT = 2000;      /* entries this close are one moment (a function
+                                               and what it calls right away) */
+constexpr uint64_t ALIGN_PROBE_TICKS = 300000;  /* of each stretch compared */
+
+/* The first three entries into `address` (the third: the end of the recording when there
+   are only two). */
+static void entries_of(const Vec *runs, uint64_t address, uint64_t now, uint64_t ticks[3]) {
+    size_t found = 0;
+    ticks[2] = now;
+    for (size_t r = 0; r < runs->count && found < 3; r++) {
+        const TfRun *run = vec_at(runs, r);
+        if (run->start == address) {
+            ticks[found++] = run->tick;
+        }
+    }
+}
+
+static uint64_t distance(uint64_t a, uint64_t b) {
+    return a > b ? a - b : b - a;
+}
+
+/* Whether A x B over the beginning of the first two entries shows a divergence that sent a
+   write elsewhere: the mark of a real problem (a value inherited from the other pass used as
+   an index or a pointer), unlike timers and frame counters that differ between any two
+   passes. */
+static bool shows_moved_write(const TimeflowView *view, const TfMachine *machine,
+                              const uint64_t ticks[3]) {
+    TfSpan a = { ticks[0], ticks[1] };
+    TfSpan b = { ticks[1], ticks[2] };
+    a.to = a.to - a.from > ALIGN_PROBE_TICKS ? a.from + ALIGN_PROBE_TICKS : a.to;
+    b.to = b.to - b.from > ALIGN_PROBE_TICKS ? b.from + ALIGN_PROBE_TICKS : b.to;
+    if (b.to <= b.from) {
+        return false;
+    }
+    TfCompare compare;
+    memset(&compare, 0, sizeof compare);
+    tf_compare_build(&compare, view->recording, view->info, machine, a, b);
+    bool is_moved = false;
+    for (size_t d = 0; d < compare.divergences.count && !is_moved; d++) {
+        const TfDivergence *divergence = vec_at(&compare.divergences, d);
+        is_moved = divergence->moved.is_found;
+    }
+    tf_compare_free(&compare);
+    return is_moved;
+}
+
+bool timeflow_suggest_align(Server *server, Arena *arena, const Value *args, Value **result,
+                            Error *error) {
+    TimeflowView view;
+    bool has_limit;
+    int64_t limit = (int64_t)MAX_ALIGN_CHECKED;
+    if (!timeflow_view(server, &view, error)
+        || !protocol_optional_integer(args, "limit", &has_limit, &limit, error)) {
+        return false;
+    }
+    if (view.is_recording) {
+        error_set(error, "pare a gravacao antes de comparar (flow_stop)");
+        return false;
+    }
+    limit = limit < 1 ? 1 : limit;
+    Vec runs;
+    (void)tf_replay_runs(view.recording, arena, 0, UINT64_MAX, 0, &runs);
+    Entry **chosen;
+    size_t count = rank_candidates(&view, arena, &runs, &chosen);
+    *result = value_new_object(arena);
+    if (count == 0) {
+        protocol_set_null(*result, arena, "addr");
+        return true;
+    }
+    TfMachine machine = timeflow_machine(&view);
+    uint64_t (*checked)[3] = arena_alloc(arena, sizeof *checked * (size_t)(limit + 1));
+    int64_t checked_count = 0;
+    Value *list = value_new_array(arena);
+    const Entry *best = nullptr;
+    for (size_t i = 0; i < count && checked_count < limit && best == nullptr; i++) {
+        uint64_t ticks[3];
+        entries_of(&runs, chosen[i]->symbol->address, view.recording->now_tick, ticks);
+        bool is_same = false;
+        for (int64_t c = 0; c < checked_count && !is_same; c++) {
+            is_same = distance(ticks[0], checked[c][0]) < SAME_MOMENT
+                      && distance(ticks[1], checked[c][1]) < SAME_MOMENT;
+        }
+        if (is_same) {
+            continue;
+        }
+        memcpy(checked[checked_count++], ticks, sizeof ticks);
+        bool is_moved = shows_moved_write(&view, &machine, ticks);
+        Value *item = value_new_object(arena);
+        protocol_set_string(item, arena, "function", chosen[i]->symbol->name);
+        protocol_set_unsigned(item, arena, "addr", chosen[i]->symbol->address);
+        protocol_set_bool(item, arena, "moved", is_moved);
+        value_array_push(list, item);
+        best = is_moved ? chosen[i] : nullptr;
+    }
+    const char *reason = best != nullptr ? "moved" : "entries";
+    best = best != nullptr ? best : chosen[0];
+    protocol_set_unsigned(*result, arena, "addr", best->symbol->address);
+    protocol_set_string(*result, arena, "function", best->symbol->name);
+    protocol_set_string(*result, arena, "reason", str_from_cstr(reason));
+    protocol_set(*result, "checked", list);
     return true;
 }
 

@@ -64,11 +64,26 @@
  *                                                          capture?}   (phase FX3b)
  *     flow_x64_mark   {label?}                         -> {frame, pending}
  *     flow_x64_suggest                                 -> {file, line, label, reason} | null
+ *     flow_x64_rates  {root?}                          -> {ring, screen_30, screen_60: {mb_s,
+ *                                                          measured, seconds}}  (FX4b1)
+ *     flow_suggest_align {limit?}                      -> {addr, function, reason, checked}
+ *                                                          | {addr: null}       (FX4b1)
  *
  * ring_mb is everything the recording may keep: with screen (30 or 60 captures a second,
- * only with a frame marker) part of it goes to the captures, in the proportion measured
- * (docs/timeflow/MEDICAO2.md). flow_x64_suggest proposes the frame marker of the open
- * project from its code (analysis/frame_marker).
+ * only with a frame marker) part of it goes to the captures, in the proportion of the rates
+ * the project's last recording measured (server/timeflow_rates.c; flow_x64_rates gives them,
+ * with the defaults when there is none yet). flow_x64_suggest proposes the frame marker of
+ * the open project from its code (analysis/frame_marker).
+ *
+ * flow_x64_stop reads the recording at the frame marker when the program gets there within
+ * a second; otherwise (no marker, or the program does not come back to it) it suspends the
+ * program's main thread and takes the record pointer from its TLS slot, so what was
+ * recorded up to the last complete record is kept (FX4b1), and only then ends the program.
+ *
+ * flow_suggest_align (FX4b1) chooses the function to line A and B up with: among the
+ * candidates of flow_segments (fewest entries first), the first whose first two entries,
+ * compared over their beginning, show a divergence that sent a write elsewhere (`moved`);
+ * else the first candidate (reason "moved" or "entries").
  *
  * The questions that move through the recording (flow_at, flow_changes, flow_value,
  * flow_last_write, flow_screen) go through an index of it (timeflow/index.h), built on the
@@ -197,6 +212,8 @@ bool timeflow_unmark(Server *server, Arena *arena, const Value *args, Value **re
                      Error *error);
 bool timeflow_marks(Server *server, Arena *arena, const Value *args, Value **result,
                     Error *error);
+bool timeflow_suggest_align(Server *server, Arena *arena, const Value *args, Value **result,
+                            Error *error);
 
 /* server/timeflow_capture.c: the window of an x86-64 program. */
 
@@ -266,9 +283,43 @@ typedef struct {
 
 Vec timeflow_x64_facts(Server *server, Arena *arena, const TfxMap *map);   /* TimeflowX64Fact */
 
+/* The project folder of a program built in ROOT/build-timeflow (empty: none). */
+Str timeflow_x64_project_root(Str program);
+
+/* The C sources of the project at `root` (Str, absolute), as asmdbg reads it (asmdbg.toml or
+   what the folder shows): the C units `asmdbg timeflow build` records (phase FX4b1). False
+   when the project cannot be read. */
+bool timeflow_project_c_units(Arena *arena, Str root, Vec *units);
+
 /* Adds `facts` (TimeflowX64Fact) to an info of the same program loaded at `image_base`, and
    finishes it again. */
 void timeflow_x64_add_facts(TfInfo *info, const Vec *facts, uint64_t image_base);
+
+/* server/timeflow_rates.c: MB/s each stream of an x86-64 recording takes (phase FX4b1). */
+enum {
+    TIMEFLOW_RATE_RING = 0,         /* block ids + write journal */
+    TIMEFLOW_RATE_SCREEN_30 = 1,    /* captures at 30 a second */
+    TIMEFLOW_RATE_SCREEN_60 = 2,
+    TIMEFLOW_RATE_STREAMS = 3,
+};
+
+typedef struct {
+    double mb_s[TIMEFLOW_RATE_STREAMS];
+    double seconds[TIMEFLOW_RATE_STREAMS];      /* of the recording that measured it */
+    bool is_measured[TIMEFLOW_RATE_STREAMS];    /* false: the default rate */
+} TimeflowRates;
+
+/* The rates the last recording of the project at `root` measured, defaults for the rest. */
+TimeflowRates timeflow_rates_load(Arena *arena, Str root);
+
+/* Measures the recording read now (the program waits at a pause, was stopped, or `end` is
+   when it stopped running) and keeps the rates for the project. */
+void timeflow_rates_measure(Server *server, Arena *arena, double end);
+
+Value *timeflow_rates_value(Arena *arena, const TimeflowRates *rates);
+
+bool timeflow_x64_rates(Server *server, Arena *arena, const Value *args, Value **result,
+                        Error *error);
 
 /* server/timeflow_file.c */
 bool timeflow_save(Server *server, Arena *arena, const Value *args, Value **result,

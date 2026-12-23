@@ -535,11 +535,17 @@ public sealed partial class TimeFlowForm : Form
         await EnterCompare(null);
     }
 
-    /// <summary>Entra no modo comparar alinhando pela funcao (null = a sugerida: a que entrou menos vezes, 2 ou
-    /// mais): A = 1a entrada, B = 2a. Sem funcao que repita, usa os trechos entre marcas.</summary>
+    /// <summary>Entra no modo comparar alinhando pela funcao (null = a sugerida pelo nucleo: entre as que entraram menos
+    /// vezes, 2 ou mais, a primeira cuja comparacao mostra uma escrita desviada): A = 1a entrada, B = 2a. Sem funcao que
+    /// repita, usa os trechos entre marcas.</summary>
     public async Task EnterCompare(long? align)
     {
         if (_rec == null) return;
+        if (align == null && _alignAddr == null)
+        {
+            _paneTime.Crumb = "procurando a função para alinhar A × B…";
+            await _rec.SuggestAlign();
+        }
         _alignAddr = align ?? _alignAddr ?? _rec.SuggestedAlign;
         _entries = _alignAddr is long addr ? await _rec.Entries(addr) : [];
         var choices = _entries.Count >= 2 ? _entries : FlowRecording.MarkStretches(_rec.Marks, _rec.NowTick);

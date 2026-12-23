@@ -53,6 +53,7 @@
 #include "dos/omf.h"
 #include "gdb/runner.h"
 #include "server/serve.h"
+#include "server/timeflow.h"
 #include "toolchain/cli.h"
 #include "toolchain/toolset.h"
 
@@ -474,7 +475,7 @@ int main(int argc, char **argv) {
         return toolchain_cli_tf_gcc(argc, argv);
     }
     if (argc >= 2 && strcmp(argv[1], "timeflow") == 0) {
-        int status = toolchain_cli_timeflow(argc, argv);
+        int status = toolchain_cli_timeflow(argc, argv, timeflow_project_c_units);
         if (status >= 0) {
             return status;
         }

@@ -28,21 +28,29 @@ internal static partial class Program
 
     private static void TestTimeFlowX64Options()
     {
-        Eq("≈ 1,90 MB/s → o anel de 256 MB guarda os últimos ~2,2 min (medido num jogo SDL a 144 fps; varia com o programa)",
+        Eq("≈ 2,98 MB/s → o anel de 256 MB guarda os últimos ~86 s (estimado de um jogo SDL a 144 fps; a primeira gravação deste projeto mede o dele)",
             TimeFlowOptionsDialog.Estimate(256, 30), "estimativa 256 MB a 30/s");
-        Eq("≈ 2,98 MB/s → o anel de 1 GB guarda os últimos ~5,7 min (medido num jogo SDL a 144 fps; varia com o programa)",
+        Eq("≈ 4,06 MB/s → o anel de 1 GB guarda os últimos ~4,2 min (estimado de um jogo SDL a 144 fps; a primeira gravação deste projeto mede o dele)",
             TimeFlowOptionsDialog.Estimate(1024, 60), "estimativa 1 GB a 60/s");
-        Eq("≈ 0,82 MB/s → o anel de 128 MB guarda os últimos ~2,6 min (medido num jogo SDL a 144 fps; varia com o programa)",
+        Eq("≈ 1,90 MB/s → o anel de 128 MB guarda os últimos ~67 s (estimado de um jogo SDL a 144 fps; a primeira gravação deste projeto mede o dele)",
             TimeFlowOptionsDialog.Estimate(128, 0), "estimativa sem tela");
+        // FX4b1: as taxas medidas na ultima gravacao do projeto (flow_x64_rates)
+        var measured = TimeFlowRates.FromJson((JsonObject)JsonNode.Parse(
+            "{\"ring\": {\"mb_s\": 1.0, \"measured\": true, \"seconds\": 12.5}, \"screen_30\": {\"mb_s\": 1.5, \"measured\": true, \"seconds\": 12.5}, "
+            + "\"screen_60\": {\"mb_s\": 3.0, \"measured\": false, \"seconds\": 0}}")!);
+        Eq("≈ 2,50 MB/s → o anel de 100 MB guarda os últimos ~40 s (medido na última gravação deste projeto)",
+            TimeFlowOptionsDialog.Estimate(100, 30, measured), "estimativa medida");
+        Eq("≈ 4,00 MB/s → o anel de 100 MB guarda os últimos ~25 s (blocos e escritas medidos na última gravação deste projeto; tela estimada de um jogo SDL)",
+            TimeFlowOptionsDialog.Estimate(100, 60, measured), "estimativa com a tela sem medida");
         var suggested = (@"C:\p\src\frames.asm", 23, "run_frames.frame", (string?)null);
         using var dlg = new TimeFlowOptionsDialog(new TimeFlowRecordOptions(), suggested, (@"C:\p\src\outro.asm", 7));
         Eq("frames.asm:23 .frame  (sugerido)", dlg.FrameText, "marcador sugerido por padrao");
         dlg.ChooseRing(512);
         dlg.ChooseScreen(60);
-        if (!dlg.EstimateText.StartsWith("≈ 2,98 MB/s → o anel de 512 MB", StringComparison.Ordinal)) throw new Exception(dlg.EstimateText);
+        if (!dlg.EstimateText.StartsWith("≈ 4,06 MB/s → o anel de 512 MB", StringComparison.Ordinal)) throw new Exception(dlg.EstimateText);
         dlg.ChooseNone();
         Eq("nenhum (só tempo)", dlg.FrameText, "nenhum");
-        if (!dlg.EstimateText.StartsWith("≈ 0,82 MB/s", StringComparison.Ordinal)) throw new Exception("sem marcador = sem tela: " + dlg.EstimateText);
+        if (!dlg.EstimateText.StartsWith("≈ 1,90 MB/s", StringComparison.Ordinal)) throw new Exception("sem marcador = sem tela: " + dlg.EstimateText);
         dlg.ChooseCursor();
         Eq("outro.asm:7", dlg.FrameText, "linha do cursor");
         var o = dlg.Options;

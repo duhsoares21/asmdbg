@@ -82,6 +82,7 @@ static void capture_loop(void *argument) {
             (void)tf_screens_add(&server->flow_x64_screens, frame, milliseconds,
                                  (uint32_t)capture.width, (uint32_t)capture.height, packed);
             server->flow_x64_captures_taken += 1;
+            server->flow_x64_screen_bytes += packed.length;
             has_frame = true;
             last_frame = frame;
         } else {

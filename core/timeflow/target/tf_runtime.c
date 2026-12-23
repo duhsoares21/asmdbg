@@ -310,6 +310,8 @@ static LONG CALLBACK on_exception(EXCEPTION_POINTERS *exception) {
     copy_bytes(bytes, partial, kept);
     uint8_t *next;
     if (is_ring) {
+        runtime.header->switching = 1;
+        MemoryBarrier();
         next = next_chunk((uint64_t)(partial - start));
     } else {
         next = start;
@@ -319,6 +321,10 @@ static LONG CALLBACK on_exception(EXCEPTION_POINTERS *exception) {
     }
     copy_bytes(next, bytes, kept);
     registers[which] = (DWORD64)next;
+    if (is_ring) {
+        MemoryBarrier();
+        runtime.header->switching = 0;
+    }
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 

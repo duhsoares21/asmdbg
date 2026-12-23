@@ -22,6 +22,11 @@
  * analysis as OBJECT.tf.nasm (the TimeFlow facts read it) and assembles OBJECT.tf.s. A unit
  * that cannot be recorded (AT&T inline asm, -flto, text the assembler refuses) is compiled
  * as the rule asked, with a warning: the program still builds and its writes are unseen.
+ * With --units=FILE (phase FX4b1) only the units FILE lists (the project's C sources, as
+ * asmdbg reads the project) are recorded; any other C the build compiles, such as a library
+ * built from source in the same tree (often into a DLL, which has no recorder to link),
+ * is compiled as the rule asked, without a warning. The file is named after its content,
+ * so a change of the list changes the rule and Ninja compiles the C units again.
  */
 #pragma once
 
@@ -33,6 +38,10 @@
 #include "timeflow/x64_instrument.h"
 #include "toolchain/cmake_build.h"
 #include "toolchain/toolset.h"
+
+/* Lists the project's C units at `root` (main.c gives the server's: the project as asmdbg
+   reads it). */
+typedef bool TimeflowUnitsFn(Arena *arena, Str root, Vec *units);
 
 /* Runs the rule above; `arguments` are what follows `tf-nasm`. What the tools printed goes
    to `output` and `problems`, nasm's exit code to `exit_code`; the counts of what was
@@ -51,6 +60,10 @@ typedef struct {
     Str frame_file;             /* the frame marker (absolute); empty: none */
     int frame_line;
     Str asmdbg;                 /* the asmdbg executable the rule calls */
+    /* The project's C units (Str, absolute): only these are recorded, the other C of the
+       build (a library built from source with it) is compiled as it is. nullptr: every C
+       unit (the project could not be read). */
+    const Vec *c_units;
     ToolchainOutput *output;
     void *context;
 } TimeflowBuild;

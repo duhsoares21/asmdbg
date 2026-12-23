@@ -218,6 +218,10 @@ def test_case1_restart_without_speed(copy, tmp_path):
         assert other["speed"] == first["speed"]
         serve.ok("flow_x64_stop")
         serve.ok("flow_save", path=str(tflow))
+        # Phase FX4b1: the recording measured its own MB/s, kept for the next estimate
+        rates = json.loads((copy / "build-timeflow" / "timeflow-rates.json").read_text())
+        print("taxas medidas:", rates)
+        assert rates["ring"]["mb_s"] > 0 and rates["ring"]["seconds"] >= 2
     finally:
         if game is not None:
             game.close()
@@ -229,6 +233,10 @@ def test_case1_restart_without_speed(copy, tmp_path):
         serve.ok("flow_open", path=str(tflow))
         candidates = {c["function"]: c for c in serve.ok("flow_segments")["candidates"]}
         assert candidates["GameStart"]["entries"] == 2
+        # Phase FX4b1: the alignment proposed is GameStart (MainMenu, entered first as often,
+        # only differs in timers between its passes)
+        suggested = serve.ok("flow_suggest_align")
+        assert suggested["function"] == "GameStart" and suggested["reason"] == "moved", suggested
         stretches = serve.ok("flow_segments", addr=candidates["GameStart"]["addr"])
         a, b = stretches["segments"][:2]
         result = serve.ok("flow_compare", a=a, b=b)

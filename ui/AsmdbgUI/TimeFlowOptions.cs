@@ -16,21 +16,39 @@ public sealed class TimeFlowRecordOptions
     public bool HasFrame => !NoFrame && FrameFile != null && FrameLine > 0;
 }
 
+/// <summary>MB/s de cada fluxo da gravacao (blocos + diario, tela a 30/s e a 60/s) e se cada um foi medido na ultima
+/// gravacao do projeto (flow_x64_rates) ou e o padrao.</summary>
+public sealed record TimeFlowRates(double Ring, double Screen30, double Screen60, bool RingMeasured = false, bool Screen30Measured = false,
+    bool Screen60Measured = false)
+{
+    /// <summary>Padrao sem medicao do projeto: blocos + diario de um jogo SDL sendo jogado (o maior medido) e as capturas
+    /// comprimidas a 30 e a 60 por segundo (docs/timeflow/MEDICAO2.md). O mesmo do nucleo (server/timeflow_rates.c).</summary>
+    public static readonly TimeFlowRates Default = new(1.9, 1.08, 2.16);
+
+    public static TimeFlowRates FromJson(System.Text.Json.Nodes.JsonObject o)
+    {
+        (double, bool) Read(string key) => o[key] is System.Text.Json.Nodes.JsonObject s
+            ? (s["mb_s"]?.GetValue<double>() ?? 0, s["measured"]?.GetValue<bool>() == true) : (0, false);
+        var (r, rm) = Read("ring");
+        var (s30, m30) = Read("screen_30");
+        var (s60, m60) = Read("screen_60");
+        return r > 0 && s30 > 0 && s60 > 0 ? new(r, s30, s60, rm, m30, m60) : Default;
+    }
+}
+
 /// <summary>Janela das opcoes do Gravar (mockup \"antes\", etapa 1).</summary>
 public sealed class TimeFlowOptionsDialog : Form
 {
-    /// <summary>O que cada fluxo gasta em MB/s, medido num jogo SDL a 144 fps (docs/timeflow/MEDICAO2.md): blocos +
-    /// diario de escritas, e as capturas comprimidas a 30 e a 60 por segundo. O nucleo divide o anel assim.</summary>
-    public const double RingRate = 0.82, ScreenRate30 = 1.08, ScreenRate60 = 2.16;
     public static readonly int[] RingSizes = [128, 256, 512, 1024];
     public const string FrameInfo = "O TimeFlow conta frames pelas passagens por uma linha do programa (o marcador) e liga a elas as capturas da janela; "
         + "Pausar e revisar espera o programa nessa linha. O sugerido é um laço do código que volta ao início chamando uma função que mostra o frame "
-        + "(ou o laço mais externo com chamadas). \"Nenhum\" = só tempo: sem tela, e a gravação só abre quando o programa termina.";
+        + "(ou o laço mais externo com chamadas). \"Nenhum\" = só tempo: sem tela e sem pausar no meio: a gravação abre ao Parar ou quando o programa termina.";
     public const string ScreenInfo = "Captura da janela de fora do processo (PrintWindow), independente do fps do programa; cada captura fica ligada ao frame em que foi feita. "
         + "Programa de console: sem janela, o TimeFlow mostra os dados (o diário de escritas em volta de cada ponto).";
     public const string RingInfo = "Gravação contínua desde o início: o mais antigo é descartado quando enche. O tamanho vale para tudo o que é guardado (blocos, escritas e capturas).";
 
     private readonly TimeFlowRecordOptions _opt;
+    private readonly TimeFlowRates _rates;
     private readonly (string File, int Line, string Label, string? Shows)? _suggested;
     private readonly (string File, int Line)? _cursor;
     private readonly NeonButton _useSuggested = new("⧗", "Sugerido"), _useCursor = new("↦", "Linha do cursor"), _none = new("∅", "Nenhum");
@@ -40,8 +58,10 @@ public sealed class TimeFlowOptionsDialog : Form
     private readonly Label _frameText = new() { AutoSize = false }, _frameNote = new() { AutoSize = false }, _estimate = new() { AutoSize = false };
     private readonly Label _screenNote = new() { AutoSize = false, Text = ScreenInfo }, _ringNote = new() { AutoSize = false, Text = RingInfo };
 
-    public TimeFlowOptionsDialog(TimeFlowRecordOptions current, (string File, int Line, string Label, string? Shows)? suggested, (string File, int Line)? cursor)
+    public TimeFlowOptionsDialog(TimeFlowRecordOptions current, (string File, int Line, string Label, string? Shows)? suggested, (string File, int Line)? cursor,
+        TimeFlowRates? rates = null)
     {
+        _rates = rates ?? TimeFlowRates.Default;
         _opt = new TimeFlowRecordOptions
         {
             FrameFile = current.FrameFile, FrameLine = current.FrameLine, NoFrame = current.NoFrame,
@@ -95,15 +115,21 @@ public sealed class TimeFlowOptionsDialog : Form
     public void ChooseScreen(int rate) => (rate == 30 ? _s30 : rate == 60 ? _s60 : _s0).PerformClick2();
     public void ChooseRing(int mb) => _rings[Array.IndexOf(RingSizes, mb)].PerformClick2();
 
-    /// <summary>\"≈ X MB/s → o anel de N guarda os ultimos ~T\", com as taxas medidas (todas as correntes somadas).</summary>
-    public static string Estimate(int ringMb, int screen)
+    /// <summary>\"≈ X MB/s → o anel de N guarda os ultimos ~T\" (todas as correntes somadas), com as taxas medidas na ultima
+    /// gravacao do projeto ou, sem ela, as padrao (e o texto diz qual).</summary>
+    public static string Estimate(int ringMb, int screen, TimeFlowRates? rates = null)
     {
+        var r = rates ?? TimeFlowRates.Default;
         var pt = CultureInfo.GetCultureInfo("pt-BR");
-        double rate = RingRate + (screen == 30 ? ScreenRate30 : screen == 60 ? ScreenRate60 : 0);
+        double rate = r.Ring + (screen == 30 ? r.Screen30 : screen == 60 ? r.Screen60 : 0);
         double secs = ringMb / rate;
         string held = secs >= 90 ? $"{(secs / 60).ToString("0.0", pt)} min" : $"{secs.ToString("0", pt)} s";
         string ring = ringMb >= 1024 ? $"{ringMb / 1024} GB" : $"{ringMb} MB";
-        return $"≈ {rate.ToString("0.00", pt)} MB/s → o anel de {ring} guarda os últimos ~{held} (medido num jogo SDL a 144 fps; varia com o programa)";
+        bool screenMeasured = screen == 0 || (screen == 30 ? r.Screen30Measured : r.Screen60Measured);
+        string source = r.RingMeasured && screenMeasured ? "medido na última gravação deste projeto"
+            : r.RingMeasured ? "blocos e escritas medidos na última gravação deste projeto; tela estimada de um jogo SDL"
+            : "estimado de um jogo SDL a 144 fps; a primeira gravação deste projeto mede o dele";
+        return $"≈ {rate.ToString("0.00", pt)} MB/s → o anel de {ring} guarda os últimos ~{held} ({source})";
     }
 
     private void Refresh2()
@@ -124,7 +150,7 @@ public sealed class TimeFlowOptionsDialog : Form
             _frameText.Text = "nenhum (só tempo)";
             _frameNote.Text = _suggested == null && !_opt.NoFrame
                 ? "A análise não achou um laço com chamadas: escolha uma linha no editor (Linha do cursor) ou grave só no tempo."
-                : "Sem marcador: sem tela e sem pausar no meio; a gravação abre quando o programa termina.";
+                : "Sem marcador: sem tela e sem pausar no meio; a gravação abre ao Parar ou quando o programa termina.";
         }
         _useSuggested.Active = frame && _suggested is { } a && string.Equals(a.File, _opt.FrameFile, StringComparison.OrdinalIgnoreCase) && a.Line == _opt.FrameLine;
         _useCursor.Active = frame && !_useSuggested.Active;
@@ -135,7 +161,7 @@ public sealed class TimeFlowOptionsDialog : Form
         _s60.Active = screen == 60;
         _s0.Active = screen == 0;
         for (int i = 0; i < _rings.Length; i++) _rings[i].Active = RingSizes[i] == _opt.RingMb;
-        _estimate.Text = Estimate(_opt.RingMb, screen);
+        _estimate.Text = Estimate(_opt.RingMb, screen, _rates);
         PerformLayout();
     }
 

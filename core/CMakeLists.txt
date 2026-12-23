@@ -30,6 +30,7 @@ add_library(asmdbg_base STATIC
     base/map.c
     base/process.c
     base/registry.c
+    base/remote_thread.c
     base/shared_memory.c
     base/sha256.c
     base/str.c
@@ -227,6 +228,7 @@ add_library(asmdbg_server STATIC
     server/timeflow_capture.c
     server/timeflow_compare.c
     server/timeflow_file.c
+    server/timeflow_rates.c
     server/timeflow_x64.c
     server/timeflow_x64_facts.c
     server/variables.c

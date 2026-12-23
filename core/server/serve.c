@@ -118,6 +118,8 @@ static const CommandEntry COMMANDS[] = {
     { "flow_x64_live", timeflow_x64_live, false },
     { "flow_x64_mark", timeflow_x64_mark, false },
     { "flow_x64_suggest", timeflow_x64_suggest, false },
+    { "flow_x64_rates", timeflow_x64_rates, false },
+    { "flow_suggest_align", timeflow_suggest_align, false },
 };
 
 static const CommandEntry *find_command(Str name) {

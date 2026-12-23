@@ -172,6 +172,9 @@ typedef struct Server {
     uint64_t flow_x64_captures_skipped; /* no new frame since the last one */
     uint64_t flow_x64_capture_failures;
     double flow_x64_capture_seconds;    /* spent capturing and compressing */
+    uint64_t flow_x64_screen_bytes;     /* of every capture taken (also the ones dropped) */
+    double flow_x64_paused_seconds;     /* the program waited at a pause (phase FX4b1) */
+    double flow_x64_paused_at;          /* clock_seconds() of the pause it waits at; 0: none */
     Vec flow_x64_pending_marks;     /* TimeflowLiveMark: marked while running */
     /* The ticks of the passes through the frame marker of the recording asked last
        (timeflow_frame_ticks), and what they were computed for. */

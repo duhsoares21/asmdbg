@@ -150,6 +150,18 @@ public sealed partial class MainForm
         return null;
     }
 
+    /// <summary>MB/s que a ultima gravacao deste projeto mediu (flow_x64_rates; padrao sem gravacao).</summary>
+    private async Task<TimeFlowRates> ProjectRates()
+    {
+        if (_backend == null || _root == null) return TimeFlowRates.Default;
+        try
+        {
+            if (await _backend.Call("flow_x64_rates", new { root = _root }) is JsonObject r) return TimeFlowRates.FromJson(r);
+        }
+        catch (BackendException ex) { Log("[TimeFlow] sem taxas medidas: " + ex.Message); }
+        return TimeFlowRates.Default;
+    }
+
     /// <summary>▾: as opcoes do Gravar deste projeto (sem gravar). Devolve as escolhidas, ou null se cancelou.</summary>
     private async Task<TimeFlowRecordOptions?> EditRecordOptions()
     {
@@ -158,7 +170,8 @@ public sealed partial class MainForm
         var suggested = await SuggestFrame();
         (string, int)? cursor = CurrentView is CodeView v && v.FilePath.Length > 0
             && (v.IsAsm || v.FilePath.EndsWith(".c", StringComparison.OrdinalIgnoreCase)) ? (v.FilePath, v.CaretLine) : null;
-        using var dlg = new TimeFlowOptionsDialog(current, suggested, cursor);
+        var rates = await ProjectRates();
+        using var dlg = new TimeFlowOptionsDialog(current, suggested, cursor, rates);
         if (dlg.ShowDialog(this) != DialogResult.OK) return null;
         Theme.SetTimeFlowOptions(_root, dlg.Options);
         ApplyFrameMarkers();

@@ -325,7 +325,7 @@ int toolchain_cli_tf_gcc(int argc, char **argv) {
     return run_tf_rule(argc, argv, toolchain_tf_gcc, "tf-gcc");
 }
 
-int toolchain_cli_timeflow(int argc, char **argv) {
+int toolchain_cli_timeflow(int argc, char **argv, TimeflowUnitsFn *units) {
     if (argc < 3 || strcmp(argv[2], "build") != 0) {
         return -1;
     }
@@ -363,6 +363,10 @@ int toolchain_cli_timeflow(int argc, char **argv) {
             build.frame_file = file_full_path(&arena, build.frame_file);
         }
         build.asmdbg = process_own_path(&arena);
+        Vec c_units;
+        if (units != nullptr && units(&arena, build.root, &c_units)) {
+            build.c_units = &c_units;
+        }
         Str program;
         Error error;
         if (toolchain_timeflow_build(&arena, &toolset, &build, &program, &error)) {

@@ -35,8 +35,7 @@
 
 constexpr int MAX_LEVELS = 8;
 
-/* The project folder of a program built in ROOT/build-timeflow (empty: none). */
-static Str project_root(Str program) {
+Str timeflow_x64_project_root(Str program) {
     Str folder = file_folder_of(program);
     for (int level = 0; level < MAX_LEVELS && folder.length > 0; level++) {
         if (str_equal(file_name_of(folder), STR_LIT("build-timeflow"))) {
@@ -62,6 +61,20 @@ static bool load_project(Arena *arena, Str root, Project *project) {
         return true;
     }
     return project_load(arena, found.config, found.root, project, &ignored);
+}
+
+bool timeflow_project_c_units(Arena *arena, Str root, Vec *units) {
+    Project project;
+    if (!load_project(arena, root, &project)) {
+        return false;
+    }
+    vec_init(units, arena, sizeof(Str));
+    for (size_t i = 0; i < project.c_sources.count; i++) {
+        Str source = *(Str *)vec_at(&project.c_sources, i);
+        source = file_is_absolute(source) ? source : file_join(arena, project.root, source);
+        *(Str *)vec_push(units) = file_full_path(arena, source);
+    }
+    return true;
 }
 
 /* The OBJECT.tf.nasm files under `folder` (the C units of the recording build). */
@@ -184,7 +197,7 @@ static Map instruction_rvas(Arena *arena, const Program *program, const TfxMap *
 Vec timeflow_x64_facts(Server *server, Arena *arena, const TfxMap *map) {
     Vec facts;
     vec_init(&facts, arena, sizeof(TimeflowX64Fact));
-    Str root = project_root(map->program);
+    Str root = timeflow_x64_project_root(map->program);
     if (root.length == 0) {
         return facts;
     }

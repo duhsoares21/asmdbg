@@ -27,6 +27,8 @@
  */
 #pragma once
 
+#include "toolchain/timeflow_build.h"
+
 /* Runs `tools ...`; argv[2] is the subcommand. Returns the exit code, or -1 when the
    arguments are wrong (main prints the usage). */
 int toolchain_cli_tools(int argc, char **argv);
@@ -40,8 +42,9 @@ int toolchain_cli_tf_nasm(int argc, char **argv);
 /* Runs `tf-gcc ...`; returns gcc's exit code, 2 when it could not run. */
 int toolchain_cli_tf_gcc(int argc, char **argv);
 
-/* Runs `timeflow build ...`; returns the exit code, or -1 when the arguments are wrong. */
-int toolchain_cli_timeflow(int argc, char **argv);
+/* Runs `timeflow build ...`; returns the exit code, or -1 when the arguments are wrong.
+   `units` lists the project's C units (only those are recorded); nullptr: all of them. */
+int toolchain_cli_timeflow(int argc, char **argv, TimeflowUnitsFn *units);
 
 /* Runs `new NAME ...`; returns the exit code, or -1 when the arguments are wrong. */
 int toolchain_cli_new(int argc, char **argv);

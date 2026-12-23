@@ -99,6 +99,24 @@ public sealed partial class FlowRecording
         if (await _backend.Call("flow_unmark", new { tick }) is JsonObject res) ReadMarks(res);
     }
 
+    private bool _alignAsked;
+
+    /// <summary>Pergunta ao nucleo a funcao de alinhamento (flow_suggest_align): entre as que entraram menos vezes, a primeira
+    /// cuja comparacao das duas primeiras entradas mostra uma escrita desviada; senao, a primeira. Pergunta uma vez por gravacao
+    /// (custa uma comparacao curta por candidata).</summary>
+    public async Task<long?> SuggestAlign()
+    {
+        if (_alignAsked) return SuggestedAlign;
+        _alignAsked = true;
+        try
+        {
+            if (await _backend.Call("flow_suggest_align") is JsonObject res && res["addr"] is JsonValue v && v.TryGetValue<long>(out long addr))
+                SuggestedAlign = addr;
+        }
+        catch (BackendException) { }     // fica a sugestao do flow_segments (menos entradas)
+        return SuggestedAlign;
+    }
+
     /// <summary>Os trechos de uma funcao de alinhamento: cada entrada nela ate a proxima (a ultima, ate o fim).</summary>
     public async Task<List<Stretch>> Entries(long addr)
     {

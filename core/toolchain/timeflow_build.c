@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "base/file.h"
+#include "base/glob.h"
 #include "base/process.h"
 #include "nasm/directives.h"
 #include "nasm/preprocess.h"
@@ -47,10 +48,20 @@ static bool parse_frame(Str value, Str *file, int *line) {
     return number > 0;
 }
 
-/* The --frame=FILE:LINE options in front of the tool; `first` = the tool's index. */
+/* The --frame=FILE:LINE and --units=FILE options in front of the tool; `first` = the tool's
+   index. `units` (may be nullptr) gets the list of the project's units, empty without one. */
 static bool read_frame_options(Arena *arena, const Str *arguments, size_t argument_count,
-                               size_t *first, TfxOptions *options, Error *error) {
-    while (*first < argument_count && str_starts_with(arguments[*first], STR_LIT("--frame="))) {
+                               size_t *first, TfxOptions *options, Str *units, Error *error) {
+    for (; *first < argument_count; *first += 1) {
+        if (str_starts_with(arguments[*first], STR_LIT("--units="))) {
+            if (units != nullptr) {
+                *units = str_slice(arguments[*first], 8, arguments[*first].length);
+            }
+            continue;
+        }
+        if (!str_starts_with(arguments[*first], STR_LIT("--frame="))) {
+            break;
+        }
         Str value = str_slice(arguments[*first], 8, arguments[*first].length);
         if (!parse_frame(value, &options->frame_file, &options->frame_line)) {
             error_set(error, "marcador de frame invalido: %.*s (use ARQUIVO:LINHA)",
@@ -58,7 +69,6 @@ static bool read_frame_options(Arena *arena, const Str *arguments, size_t argume
             return false;
         }
         options->frame_file = file_full_path(arena, options->frame_file);
-        *first += 1;
     }
     return true;
 }
@@ -107,7 +117,8 @@ bool toolchain_tf_nasm(Arena *arena, const Str *arguments, size_t argument_count
     *exit_code = 2;
     TfxOptions options = { 0 };
     size_t first = 0;
-    if (!read_frame_options(arena, arguments, argument_count, &first, &options, error)) {
+    if (!read_frame_options(arena, arguments, argument_count, &first, &options, nullptr,
+                            error)) {
         return false;
     }
     if (first >= argument_count) {
@@ -231,7 +242,8 @@ static bool run_tool(Arena *arena, Str program, const Vec *arguments, Str cwd,
 
 /* The unit compiled as the rule asked, without recording (inline asm in AT&T syntax, LTO, or
    instrumented text the assembler refused): the program still builds, and the unit's writes
-   are unseen. */
+   are unseen. An empty `reason` = not a unit of the project (a library built from source in
+   the same build): compiled as it is, without a warning. */
 static bool compile_unrecorded(Arena *arena, Str gcc, const Vec *original, Str cwd, Str source,
                                Str object, Str reason, Str *output, Str *problems,
                                int *exit_code, Error *error) {
@@ -250,10 +262,43 @@ static bool compile_unrecorded(Arena *arena, Str gcc, const Vec *original, Str c
         return false;
     }
     *output = result.standard_output;
-    *problems = str_format(arena, "tf-gcc: aviso: %.*s compilado sem gravacao do TimeFlow (%.*s)\n"
-                           "%.*s", STR_PRINT(file_name_of(source)), STR_PRINT(reason),
-                           STR_PRINT(result.standard_error));
+    *problems = reason.length == 0
+                    ? result.standard_error
+                    : str_format(arena,
+                                 "tf-gcc: aviso: %.*s compilado sem gravacao do TimeFlow (%.*s)\n"
+                                 "%.*s", STR_PRINT(file_name_of(source)), STR_PRINT(reason),
+                                 STR_PRINT(result.standard_error));
     *exit_code = result.exit_code;
+    return true;
+}
+
+/* A path as the list of units writes it: absolute, '/' and lower case (Windows). */
+static Str unit_key(Arena *arena, Str path) {
+    Str full = str_lower(arena, file_full_path(arena, path));
+    char *copy = arena_alloc(arena, full.length + 1);
+    for (size_t i = 0; i < full.length; i++) {
+        copy[i] = full.data[i] == '\\' ? '/' : full.data[i];
+    }
+    return (Str){ copy, full.length };
+}
+
+/* Whether `source` is in the list of the project's C units (`units`: one key per line). */
+static bool is_project_unit(Arena *arena, Str units, Str cwd, Str source, bool *is_listed,
+                            Error *error) {
+    Str text;
+    if (!file_read_all(arena, units, &text, error)) {
+        return false;
+    }
+    Str key = unit_key(arena, file_is_absolute(source) ? source : file_join(arena, cwd, source));
+    *is_listed = false;
+    for (size_t start = 0; start < text.length && !*is_listed;) {
+        size_t end = start;
+        while (end < text.length && text.data[end] != '\n') {
+            end++;
+        }
+        *is_listed = str_equal(str_trim(str_slice(text, start, end)), key);
+        start = end + 1;
+    }
     return true;
 }
 
@@ -276,7 +321,9 @@ bool toolchain_tf_gcc(Arena *arena, const Str *arguments, size_t argument_count,
     *exit_code = 2;
     TfxOptions options = { 0 };
     size_t first = 0;
-    if (!read_frame_options(arena, arguments, argument_count, &first, &options, error)) {
+    Str units = { 0 };
+    if (!read_frame_options(arena, arguments, argument_count, &first, &options, &units,
+                            error)) {
         return false;
     }
     if (first >= argument_count) {
@@ -315,6 +362,14 @@ bool toolchain_tf_gcc(Arena *arena, const Str *arguments, size_t argument_count,
     if (!has_compile || object.length == 0 || source.length == 0) {
         error_set(error, "tf-gcc precisa de -c, -o OBJETO e da fonte .c");
         return false;
+    }
+    bool is_listed;
+    if (units.length > 0 && !is_project_unit(arena, units, cwd, source, &is_listed, error)) {
+        return false;
+    }
+    if (units.length > 0 && !is_listed) {
+        return compile_unrecorded(arena, gcc, &original, cwd, source, object, (Str){ 0 },
+                                  output, problems, exit_code, error);
     }
     if (has_lto) {
         return compile_unrecorded(arena, gcc, &original, cwd, source, object, STR_LIT("-flto"),
@@ -419,15 +474,33 @@ static Str command_path(Arena *arena, Str path) {
                : slashed;
 }
 
+/* Whether the file at `path` holds exactly `text`. */
+static bool holds(Arena *arena, Str path, Str text) {
+    Str current;
+    Error ignored;
+    return file_read_all(arena, path, &current, &ignored) && str_equal(current, text);
+}
+
+/* Compiles the runtime into build-timeflow/timeflow-runtime/tf_runtime.o, unless the object
+   there was compiled from this same runtime (`is_new` false): the object then keeps its
+   date, and the programs linked with it are left alone. */
 static bool compile_runtime(Arena *arena, const Toolset *toolset, Str folder, Str *object,
-                            Error *error) {
+                            bool *is_new, Error *error) {
     Str runtime = file_join(arena, folder, str_from_cstr(RUNTIME_FOLDER));
     Str source = file_join(arena, runtime, STR_LIT("tf_runtime.c"));
+    Str layout = file_join(arena, runtime, STR_LIT("x64_layout.h"));
+    Str source_text = { RUNTIME_SOURCE, sizeof RUNTIME_SOURCE };
+    Str layout_text = { RUNTIME_LAYOUT, sizeof RUNTIME_LAYOUT };
     *object = file_join(arena, runtime, STR_LIT("tf_runtime.o"));
-    if (!file_make_folders(runtime, error)
-        || !file_write_all(source, (Str){ RUNTIME_SOURCE, sizeof RUNTIME_SOURCE }, error)
-        || !file_write_all(file_join(arena, runtime, STR_LIT("x64_layout.h")),
-                           (Str){ RUNTIME_LAYOUT, sizeof RUNTIME_LAYOUT }, error)) {
+    *is_new = !file_exists(*object) || !holds(arena, source, source_text)
+              || !holds(arena, layout, layout_text);
+    if (!*is_new) {
+        return true;
+    }
+    FileProblem problem;
+    (void)file_delete(*object, &problem);
+    if (!file_make_folders(runtime, error) || !file_write_all(source, source_text, error)
+        || !file_write_all(layout, layout_text, error)) {
         return false;
     }
     toolset_put_on_path(arena, toolset);
@@ -448,6 +521,26 @@ static bool compile_runtime(Arena *arena, const Toolset *toolset, Str folder, St
         return false;
     }
     return true;
+}
+
+/* Deletes the programs (.exe) under `folder` (CMakeFiles and the runtime's folder left out):
+   the runtime object comes in through the linker options, which the build does not track,
+   so a new runtime only gets into a program that has to be linked again. */
+static void forget_programs(Arena *arena, Str folder, int depth) {
+    Vec entries = file_list_folder(arena, folder);
+    for (size_t i = 0; i < entries.count; i++) {
+        FileEntry *entry = vec_at(&entries, i);
+        Str path = file_join(arena, folder, entry->name);
+        if (entry->is_folder) {
+            if (depth < 4 && !str_equal(entry->name, STR_LIT("CMakeFiles"))
+                && !str_equal(entry->name, str_from_cstr(RUNTIME_FOLDER))) {
+                forget_programs(arena, path, depth + 1);
+            }
+        } else if (str_ends_with(entry->name, STR_LIT(".exe"))) {
+            FileProblem problem;
+            (void)file_delete(path, &problem);
+        }
+    }
 }
 
 /* The newest .exe in the folder or one level below it (CMakeFiles left out). */
@@ -497,6 +590,37 @@ static bool find_frame_marker(Arena *arena, Str program, bool *found, Error *err
     return true;
 }
 
+/* Writes the list of the project's C units (unit_key per line, sorted) into the runtime
+   folder, in a file named after its content; returns the "--units=FILE " part of the rule. */
+static bool write_units(Arena *arena, Str folder, const Vec *units, Str *option, Error *error) {
+    Vec keys;
+    vec_init(&keys, arena, sizeof(Str));
+    for (size_t i = 0; i < units->count; i++) {
+        push(&keys, unit_key(arena, *(Str *)vec_at(units, i)));
+    }
+    glob_sort_paths(&keys);
+    StrBuilder text;
+    str_builder_init(&text, arena);
+    uint64_t hash = 14695981039346656037ull;      /* FNV-1a */
+    for (size_t i = 0; i < keys.count; i++) {
+        Str key = *(Str *)vec_at(&keys, i);
+        str_builder_append(&text, key);
+        str_builder_append_char(&text, '\n');
+    }
+    Str content = str_builder_result(&text);
+    for (size_t i = 0; i < content.length; i++) {
+        hash = (hash ^ (uint8_t)content.data[i]) * 1099511628211ull;
+    }
+    Str path = file_join(arena, file_join(arena, folder, str_from_cstr(RUNTIME_FOLDER)),
+                         str_format(arena, "c-units-%016llx.txt", (unsigned long long)hash));
+    if (!holds(arena, path, content) && !file_write_all(path, content, error)) {
+        return false;
+    }
+    Str value = str_format(arena, "--units=%.*s", STR_PRINT(forward_slashes(arena, path)));
+    *option = str_format(arena, "%.*s ", STR_PRINT(command_path(arena, value)));
+    return true;
+}
+
 bool toolchain_timeflow_build(Arena *arena, const Toolset *toolset, const TimeflowBuild *build,
                               Str *program, Error *error) {
     if (!toolset_is_ready(toolset)) {
@@ -511,7 +635,16 @@ bool toolchain_timeflow_build(Arena *arena, const Toolset *toolset, const Timefl
     }
     Str folder = toolchain_timeflow_folder(arena, build->root);
     Str runtime_object;
-    if (!compile_runtime(arena, toolset, folder, &runtime_object, error)) {
+    bool is_new_runtime;
+    if (!compile_runtime(arena, toolset, folder, &runtime_object, &is_new_runtime, error)) {
+        return false;
+    }
+    if (is_new_runtime) {
+        forget_programs(arena, folder, 0);
+    }
+    Str units = { 0 };
+    if (build->c_units != nullptr
+        && !write_units(arena, folder, build->c_units, &units, error)) {
         return false;
     }
     Str frame = { 0 };
@@ -527,9 +660,10 @@ bool toolchain_timeflow_build(Arena *arena, const Toolset *toolset, const Timefl
                    "<DEFINES> <INCLUDES> -f win64 <FLAGS> -o <OBJECT> <SOURCE>",
                    STR_PRINT(command_path(arena, build->asmdbg)), STR_PRINT(frame)),
         str_format(arena,
-                   "-DCMAKE_C_COMPILE_OBJECT=%.*s tf-gcc %.*s<CMAKE_C_COMPILER> <DEFINES> "
+                   "-DCMAKE_C_COMPILE_OBJECT=%.*s tf-gcc %.*s%.*s<CMAKE_C_COMPILER> <DEFINES> "
                    "<INCLUDES> <FLAGS> -o <OBJECT> -c <SOURCE>",
-                   STR_PRINT(command_path(arena, build->asmdbg)), STR_PRINT(frame)),
+                   STR_PRINT(command_path(arena, build->asmdbg)), STR_PRINT(units),
+                   STR_PRINT(frame)),
         str_format(arena, "-DCMAKE_EXE_LINKER_FLAGS=%.*s",
                    STR_PRINT(command_path(arena, runtime_object))),
     };

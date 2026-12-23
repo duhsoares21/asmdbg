@@ -17,6 +17,7 @@
 #include "analysis/program.h"
 #include "base/clock.h"
 #include "base/file.h"
+#include "base/remote_thread.h"
 #include "nasm/symbols.h"
 #include "server/protocol.h"
 #include "server/workspace.h"
@@ -25,13 +26,10 @@ constexpr int64_t DEFAULT_RING_MB = 256;
 constexpr int64_t MAX_RING_MB = 4096;
 constexpr double START_TIMEOUT = 10.0;
 constexpr int64_t DEFAULT_PAUSE_MS = 5000;
-/* What each stream takes, in MB/s (docs/timeflow/MEDICAO2.md, a game at 144 fps): block ids
-   + write journal, and the captures compressed at 30 and at 60 a second. ring_mb is shared
-   in this proportion when the screen is captured. */
-constexpr double RING_RATE = 0.82;
-constexpr double SCREEN_RATE_30 = 1.08;
-constexpr double SCREEN_RATE_60 = 2.16;
 constexpr int64_t MIN_RING_PART_MB = 8;
+constexpr double STOP_WAIT_MS = 1000;
+constexpr int STOP_ATTEMPTS = 200;
+constexpr double RESUME_WAIT_S = 2.0;
 
 static void forget_recording(Server *server) {
     if (server->has_flow_x64_recording) {
@@ -117,10 +115,15 @@ bool timeflow_x64_start(Server *server, Arena *arena, const Value *args, Value *
     if (!has_frame_marker(&server->flow_x64_map)) {
         rate = 0;
     }
+    /* ring_mb is shared between the streams in the proportion of their rates */
+    Str root = timeflow_x64_project_root(server->flow_x64_map.program);
+    TimeflowRates rates = timeflow_rates_load(arena, root);
     int64_t ring_part = megabytes;
     if (rate > 0) {
-        double screen = rate == 30 ? SCREEN_RATE_30 : SCREEN_RATE_60;
-        ring_part = (int64_t)((double)megabytes * RING_RATE / (RING_RATE + screen));
+        double ring_rate = rates.mb_s[TIMEFLOW_RATE_RING];
+        int stream = rate == 30 ? TIMEFLOW_RATE_SCREEN_30 : TIMEFLOW_RATE_SCREEN_60;
+        double screen = rates.mb_s[stream];
+        ring_part = (int64_t)((double)megabytes * ring_rate / (ring_rate + screen));
         ring_part = ring_part < MIN_RING_PART_MB ? MIN_RING_PART_MB : ring_part;
         if (ring_part >= megabytes) {
             rate = 0;
@@ -181,6 +184,9 @@ bool timeflow_x64_start(Server *server, Arena *arena, const Value *args, Value *
     timeflow_x64_add_facts(&server->flow_x64_info, &facts, header->image_base);
     vec_init(&server->flow_x64_pending_marks, own, sizeof(TimeflowLiveMark));
     server->flow_x64_started = clock_seconds();
+    server->flow_x64_paused_seconds = 0;
+    server->flow_x64_paused_at = 0;
+    server->flow_x64_screen_bytes = 0;
     timeflow_capture_start(server, (int)rate, screen_budget);
 
     const TfxMap *map = &server->flow_x64_map;
@@ -197,6 +203,8 @@ bool timeflow_x64_start(Server *server, Arena *arena, const Value *args, Value *
     protocol_set_integer(*result, arena, "screen", rate);
     protocol_set_unsigned(*result, arena, "screen_budget", screen_budget);
     protocol_set_string(*result, arena, "program", program);
+    protocol_set_unsigned(*result, arena, "thread", header->main_thread);
+    protocol_set(*result, "rates", timeflow_rates_value(arena, &rates));
     return true;
 }
 
@@ -325,8 +333,15 @@ bool timeflow_x64_pause(Server *server, Arena *arena, const Value *args, Value *
                   (long long)timeout_ms);
         return false;
     }
+    bool is_waiting = server->flow_x64_ring.header->paused != 0;
+    if (is_waiting && server->flow_x64_paused_at == 0) {
+        server->flow_x64_paused_at = clock_seconds();
+    }
     if (!read_recording(server, error)) {
         return false;
+    }
+    if (is_waiting) {
+        timeflow_rates_measure(server, arena, server->flow_x64_paused_at);
     }
     TimeflowView view;
     if (!timeflow_view(server, &view, error)) {
@@ -344,10 +359,60 @@ bool timeflow_x64_resume(Server *server, Arena *arena, [[maybe_unused]] const Va
     if (!require_program(server, error)) {
         return false;
     }
-    server->flow_x64_ring.header->pause_request = 0;
+    TfxHeader *header = server->flow_x64_ring.header;
+    header->pause_request = 0;
+    /* Waits until the program left the marker: a pause asked right after would otherwise
+       see it still waiting there (the runtime looks at the request once a millisecond or
+       so) and read the same frame again. */
+    double deadline = clock_seconds() + RESUME_WAIT_S;
+    int exit_code;
+    while (header->paused != 0 && clock_seconds() < deadline
+           && !process_has_exited(&server->flow_x64_process, &exit_code)) {
+        clock_sleep(0.001);
+    }
+    if (server->flow_x64_paused_at != 0) {
+        server->flow_x64_paused_seconds += clock_seconds() - server->flow_x64_paused_at;
+        server->flow_x64_paused_at = 0;
+    }
     *result = value_new_object(arena);
     protocol_set_bool(*result, arena, "resumed", true);
     return true;
+}
+
+/* Reads the recording of a program that is still running away from its frame marker: its
+   main thread is suspended where it is and the record pointer comes from its TLS slot, so
+   everything up to the last complete record is read. The pointer is taken only while the
+   runtime is not moving to the next chunk and it points into the current chunk (after the
+   move, until the instrumentation stores it back, it still points into the old one);
+   otherwise the thread runs a moment and is stopped again. The thread stays suspended in
+   `thread` (the caller ends the program, then resumes it to close the handles). */
+static bool read_suspended(Server *server, RemoteThread *thread, Error *error) {
+    TfxHeader *header = server->flow_x64_ring.header;
+    uint32_t pid = process_id(&server->flow_x64_process);
+    uint64_t pointer = 0;
+    uint64_t start = 0;
+    for (int attempt = 0; attempt < STOP_ATTEMPTS; attempt++) {
+        if (!remote_thread_suspend(pid, header->main_thread, thread, error)) {
+            return false;
+        }
+        if (!remote_thread_tls_slot(thread, TFX_SLOT_POINTER, &pointer, error)) {
+            remote_thread_resume(thread);
+            return false;
+        }
+        start = header->view + header->chunk_offset
+                         + header->current * (header->chunk_size + TFX_GUARD_BYTES);
+        if (header->switching == 0 && pointer >= start
+            && pointer <= start + header->chunk_size) {
+            header->position = pointer;
+            return read_recording(server, error);
+        }
+        remote_thread_resume(thread);
+        clock_sleep(0.001);
+    }
+    error_set(error, "a gravacao nao ficou estavel para ler (o programa trocava de pedaco: "
+              "registro em 0x%llx, pedaco atual em 0x%llx, troca %u)",
+              (unsigned long long)pointer, (unsigned long long)start, header->switching);
+    return false;
 }
 
 bool timeflow_x64_stop(Server *server, Arena *arena, [[maybe_unused]] const Value *args,
@@ -355,20 +420,48 @@ bool timeflow_x64_stop(Server *server, Arena *arena, [[maybe_unused]] const Valu
     if (!require_program(server, error)) {
         return false;
     }
-    /* Read at the frame marker if it gets there soon, so the recording ends exactly. */
-    if (wait_for_pause(server, 1000) && !read_recording(server, error)) {
-        return false;
-    }
+    /* Read at the frame marker if it gets there soon, so the recording ends exactly;
+       without one (or when it does not come back to it), where the main thread is. */
+    TfxHeader *header = server->flow_x64_ring.header;
+    bool has_marker = server->flow_x64_info.frame_address != 0;
     int exit_code;
+    RemoteThread thread = { 0 };
+    bool is_read = false;
+    bool is_waiting = false;
+    if (has_marker && wait_for_pause(server, (int64_t)STOP_WAIT_MS)) {
+        is_waiting = header->paused != 0;
+        if (is_waiting && server->flow_x64_paused_at == 0) {
+            server->flow_x64_paused_at = clock_seconds();
+        }
+        if (!read_recording(server, error)) {
+            return false;
+        }
+        is_read = true;
+    } else if (process_has_exited(&server->flow_x64_process, &exit_code)) {
+        if (!read_recording(server, error)) {
+            return false;
+        }
+        is_read = true;
+    } else if (!read_suspended(server, &thread, error)) {
+        remote_thread_resume(&thread);
+        return false;
+    } else {
+        is_read = true;
+        timeflow_rates_measure(server, arena, clock_seconds());
+    }
+    if (is_waiting) {
+        timeflow_rates_measure(server, arena, server->flow_x64_paused_at);
+    }
     if (!process_has_exited(&server->flow_x64_process, &exit_code)) {
         process_kill(&server->flow_x64_process);
         Error ignored;
         (void)process_wait(&server->flow_x64_process, &exit_code, &ignored);
     }
+    remote_thread_resume(&thread);
     /* After the end: a capture in progress waits for the window, which is gone now. */
     timeflow_capture_stop(server);
     *result = program_status(server, arena);
-    if (server->has_flow_x64_recording) {
+    if (is_read && server->has_flow_x64_recording) {
         protocol_set(*result, "read", read_value(server, arena));
     }
     return true;

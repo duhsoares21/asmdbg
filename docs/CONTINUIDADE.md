@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.02 (2026-12-22)
+Versão do documento: 2.03 (2026-12-22)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -459,8 +459,9 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX3b | TimeFlow x86-64, parte 2: tela por PrintWindow a 30/60 por s, painel de dados para console, Gravar com opções, janela ao vivo e salvar | Concluída e aprovada (2026-12-22) |
 | FX3c1 | TimeFlow x86-64, parte 3a: A × B e divergência em gravações x86-64 (fatos estáticos no `.tflow`, trechos pelo mapa de instruções, modo A × B do TimeFlow), testado no exemplo `restartdemo64` | Concluída e aprovada (2026-12-22) |
 | FX3c2 | TimeFlow x86-64, parte 3b: validação nos casos reais do Brick Smash (caso 1 critério; caso 2 investigação) | Concluída e aprovada (2026-12-22) |
-| FX4a | TimeFlow: projetos C (medição curta do caminho gcc → instrumentador, unidades .c no `build-timeflow`, fatos para o A × B, exemplo em C) | Concluída (aguardando aprovação) |
-| FX4b | TimeFlow: escritas externas ("possível escritor"; valor exato na pausa) + pendências da FX3c2 (Parar sem marcador, relink do runtime, estimativa de MB/s, sugestão do alinhamento) | Planejada |
+| FX4a | TimeFlow: projetos C (medição curta do caminho gcc → instrumentador, unidades .c no `build-timeflow`, fatos para o A × B, exemplo em C) | Concluída e aprovada (2026-12-22) |
+| FX4b1 | TimeFlow: pendências da FX3c2 — Parar sem marcador lê o anel pelo TEB, relink do runtime novo, MB/s medidos por projeto na estimativa, sugestão do alinhamento pela escrita desviada (e C de biblioteca fora da gravação) | Concluída (aguardando aprovação) |
+| FX4b2 | TimeFlow: escritas externas (diferença real × reconstruída na pausa; "possível escritor" = chamada externa que recebeu o endereço) | Planejada |
 | FX4c | TimeFlow: instalador com `TimeFlow.exe`, associação `.tflow`, release e falha antiga do teste ao vivo do C# | Planejada |
 | FX5 | TimeFlow: fluxo simulado (sem executar) e regra preditiva de cenários — manter; conversar depois da FX4 | A decidir após a FX4 |
 
@@ -3887,3 +3888,66 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   - Herdadas: `test_timeflow_x64_screen_data_and_live` (lado C#); `build-timeflow` antigo não refaz o link quando o
     runtime muda; as pendências da FX3c2 estão na FX4b.
 - Próximo passo: o usuário revisa e aprova a FX4a; depois a FX4b (sessão nova).
+
+### Sessão FX4b1 — 2026-12-22 (documento 2.03)
+
+- O usuário aprovou a FX4a (commit `FX4a` feito no início desta sessão, a pedido dele) e dividiu a FX4b em FX4b1
+  (as quatro pendências da FX3c2) e FX4b2 (escritas externas).
+- Feito:
+  - **Parar sem marcador** (`server/timeflow_x64.c`, `base/remote_thread.{h,c}` novo): `flow_x64_stop` lê no
+    marcador se o programa chegar lá em 1 s; senão (sem marcador, ou laço que não volta a ele) suspende a thread
+    principal, pega o TEB por `NtQueryInformationThread`, lê o ponteiro de registro do slot TLS 60 por
+    `ReadProcessMemory` e só então encerra o programa — a gravação vai até o último registro completo, em vez de se
+    perder. O runtime marca `switching` no cabeçalho (campo novo no lugar de `unused`, `x64_layout.h`) enquanto troca
+    de pedaço; o núcleo só aceita o ponteiro com `switching = 0` e dentro do pedaço atual, senão solta a thread 1 ms e
+    tenta de novo (até 200 vezes). Textos da UI ("a gravação abre ao Parar ou quando o programa termina").
+  - **Relink do runtime** (`toolchain/timeflow_build.c`): `tf_runtime.o` só é recompilado quando o fonte/cabeçalho
+    embutidos mudam (antes: a cada build); quando muda, os `.exe` do `build-timeflow` são apagados para o link ser
+    refeito (o objeto entra pelas opções do linker, que o Ninja não acompanha). Mesmo runtime: programa intacto.
+  - **MB/s medidos por projeto** (`server/timeflow_rates.c` novo, `flow_x64_rates {root?}`): cada gravação mede
+    blocos + diário e as capturas (bytes comprimidos, também as descartadas pelo orçamento) sobre os segundos em que
+    o programa rodou gravando (pausas descontadas), na pausa ou no Parar, a partir de 2 s; grava em
+    `ROOT/build-timeflow/timeflow-rates.json`. `flow_x64_start` divide o anel pelas taxas do projeto e devolve
+    `rates` e `thread`. Padrão sem medição: 1,9 MB/s (o jogo sendo jogado, FX3c2), tela 1,08/2,16 (MEDICAO2).
+    AsmdbgUI: `TimeFlowRates` + `Estimate(ring, screen, rates)`; o texto diz se é "medido na última gravação deste
+    projeto" ou "estimado de um jogo SDL a 144 fps; a primeira gravação deste projeto mede o dele".
+  - **Sugestão do alinhamento** (`server/timeflow_compare.c`, `flow_suggest_align {limit?}`): entre as candidatas do
+    `flow_segments` (menos entradas primeiro), compara o começo (300 mil ticks) das duas primeiras entradas e escolhe
+    a primeira com divergência que **desviou uma escrita** (`moved`); candidatas cujas entradas caem no mesmo momento
+    de outra já testada (< 2.000 ticks: a função e o que ela chama logo) são puladas; no máximo 6 comparações; sem
+    nenhuma, a de menos entradas (`reason` "entries"). TimeFlow: "Comparar" sem função escolhida pergunta isso uma vez
+    por gravação ("procurando a função para alinhar A × B…"); erro do núcleo = fica a sugestão antiga.
+  - **C de biblioteca fora da gravação** (achado ao rodar o caso 1 do Brick Smash: a FX4a quebrou o build dele — o
+    SDL compilado do fonte em `external/` passou a ser instrumentado e a DLL não linka sem `__tf_frame`):
+    `asmdbg timeflow build` escreve a lista das unidades C do projeto (`timeflow_project_c_units`: o projeto como o
+    asmdbg o lê, asmdbg.toml ou detecção, que já deixa `external/` de fora) em
+    `build-timeflow/timeflow-runtime/c-units-<hash>.txt` e passa `--units=` ao `tf-gcc`; C fora da lista compila como
+    a regra pedia, sem aviso. O nome muda com o conteúdo, então mudar a lista refaz a regra.
+  - Corrigida corrida antiga no `flow_x64_resume`: ele agora espera o programa sair do marcador (até 2 s); uma pausa
+    pedida logo depois via `paused` ainda 1 e devolvia o mesmo frame (`test_frame_marker_on_a_c_line` falhava ~1 em
+    10; 40 repetições limpas depois).
+- Verificado:
+  - `tests/test_core_timeflow_stop.py` (novo): timeflow64 sem marcador num laço sem fim, parado de fora — memória
+    real lida com a thread suspensa = reconstruída pela gravação em todas as variáveis do projeto (no máximo a escrita
+    da instrução onde a thread parou); taxas gravadas e devolvidas por `flow_x64_rates`/`flow_x64_start`; relink só
+    quando o runtime muda. 5 repetições verdes.
+  - `tests/test_core_timeflow_align.py` (novo): programa com menu (temporizador diferente a cada passagem, espera mais
+    longa que o trecho comparado) e início de jogo que herda `ball_counter`: `flow_segments` sugere `show_menu`,
+    `flow_suggest_align` escolhe `game_start` ("moved"), conferidas `show_menu` (sem desvio) e `game_start`.
+  - `test_core_timeflow_c.py`: novo `test_c_library_built_from_source_is_not_recorded` (DLL de `external/` no mesmo
+    CMake): build sem aviso, DLL sem `.tf.s`, `main.c` gravado, programa roda; sem a lista o mesmo teste falha com
+    `undefined reference to __tf_frame` (conferido).
+  - Brick Smash caso 1 (`tests/test_timeflow_bricksmash.py`, cópia; o original intacto): passou de novo com a lista
+    de unidades; `flow_suggest_align` = GameStart ("moved", MainMenu conferida sem desvio, 1,7 s na gravação de 112 MB
+    da FX3c2); taxas medidas no jogo automatizado: anel 0,80 MB/s, tela a 30/s 0,22 MB/s em 23,9 s.
+  - ctest debug 44/44 (-Werror); release compila; AsmdbgUI e TimeFlow Release compilam; harness C# 95 ok
+    (`TimeFlowX64Options` com as estimativas novas). pytest timeflow (todos os arquivos `test_core_timeflow*`,
+    `test_core_tflow`) verdes; test_core_server sem `test_gdb_session` verde; test_timeflow_ui sem o live 3 passed.
+- Pendências / observações:
+  - Achado de desempenho (de antes, FX3a): num programa que escreve muito (timeflow64, ~440 MB/s de registros) o
+    programa passa 66–78% do tempo trocando de pedaço (`ticks_in` + `apply_to_base` varrem o pedaço inteiro); num
+    jogo (~0,8 MB/s) é desprezível. Não mexido; candidato a fase própria se aparecer num caso real.
+  - A janela do TimeFlow com a sugestão nova não foi conferida por captura (coberta pelo test_timeflow_ui do A × B).
+  - Herdadas: `test_timeflow_x64_screen_data_and_live` (lado C#, FX4c); Gravar (F6) do AsmdbgUI num projeto C não
+    dirigido.
+- Próximo passo: o usuário revisa e aprova a FX4b1; depois a FX4b2 (sessão nova).

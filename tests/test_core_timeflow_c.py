@@ -203,6 +203,37 @@ def test_unit_that_cannot_be_recorded_still_builds(tmp_path, built_core):  # noq
     assert run.returncode == 0 and "rodada 2: ball_counter = 1" in run.stdout
 
 
+def test_c_library_built_from_source_is_not_recorded(tmp_path, built_core):  # noqa: F811
+    """Phase FX4b1: C that the build compiles for a library (here a DLL from external/, like a
+    game that builds its libraries from source in the same tree) is not the project's code:
+    it is compiled as the rule asked, without a warning, and the DLL links (the recorder
+    runtime only goes into the program). The project is the one asmdbg reads (no asmdbg.toml
+    here: what the folder shows, which leaves external/ out); its own C is recorded."""
+    root = tmp_path / "restartdemoc"
+    shutil.copytree(EXAMPLE, root)
+    (root / "asmdbg.toml").unlink()
+    library = root / "external" / "counterlib"
+    library.mkdir(parents=True)
+    (library / "counterlib.c").write_text(
+        "__declspec(dllexport) int counterlib_value;\n"
+        "__declspec(dllexport) void counterlib_touch(int v) { counterlib_value = v; }\n",
+        encoding="utf-8")
+    cmake = root / "CMakeLists.txt"
+    cmake.write_text(cmake.read_text(encoding="utf-8")
+                     + "\nadd_library(counterlib SHARED external/counterlib/counterlib.c)\n"
+                     "target_link_libraries(restartdemoc PRIVATE counterlib)\n", encoding="utf-8")
+    program, output = timeflow_build(root)
+    assert "compilado sem gravacao" not in output
+    build = root / "build-timeflow"
+    library_object = next(build.rglob("counterlib.c.obj"))
+    assert not Path(f"{library_object}.tf.s").exists()
+    assert next(build.rglob("main.c.obj.tf.s")).is_file()
+    units = next(build.rglob("c-units-*.txt")).read_text(encoding="utf-8").splitlines()
+    assert [Path(u).name for u in units] == ["main.c"]
+    run = subprocess.run([str(program)], capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0 and "rodada 2: ball_counter = 1" in run.stdout
+
+
 STRESS = """#include <stdlib.h>
 
 typedef struct {

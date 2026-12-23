@@ -122,7 +122,7 @@ public sealed partial class TimeFlowForm
                 _liveFrame = cap["capture_frame"]!.GetValue<long>();
             }
             else if (_liveFrame < 0 && st["screen"]?.GetValue<int>() == 0)
-                _live.Screen.Clear("sem tela: gravação sem marcador de frame ou com a tela desligada\n(os valores ficam no diário de escritas; a revisão abre ao pausar ou ao terminar)");
+                _live.Screen.Clear("sem tela: gravação sem marcador de frame ou com a tela desligada\n(os valores ficam no diário de escritas; a revisão abre ao pausar, ao Parar ou quando o programa termina)");
             else if (_liveFrame < 0 && (st["seconds"]?.GetValue<double>() ?? 0) > 1.5)
                 _live.Screen.Clear("programa sem janela própria (console): o TimeFlow mostra os dados — o diário de escritas em volta de cada ponto — na revisão");
             ShowLiveStatus(st);
@@ -190,7 +190,8 @@ public sealed partial class TimeFlowForm
         EnterLive();
     }
 
-    /// <summary>Parar: encerra o programa (lendo a gravacao no marcador, se ele chegar la logo) e abre a revisao.</summary>
+    /// <summary>Parar: encerra o programa e abre a revisao (o nucleo le a gravacao no marcador, se ele chegar la logo;
+    /// senao, onde a thread principal estava).</summary>
     public async Task StopLive()
     {
         if (_backend == null || _liveStart == null || _liveEnded) return;
