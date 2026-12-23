@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.01 (2026-12-22)
+Versão do documento: 2.02 (2026-12-22)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -458,8 +458,10 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX3a | TimeFlow x86-64, parte 1: instrumentador (`build-timeflow/`, blocos + diário + marcador de frame, sem registrador reservado), anel em memória compartilhada e pausa cooperativa | Concluída e aprovada (2026-12-22) |
 | FX3b | TimeFlow x86-64, parte 2: tela por PrintWindow a 30/60 por s, painel de dados para console, Gravar com opções, janela ao vivo e salvar | Concluída e aprovada (2026-12-22) |
 | FX3c1 | TimeFlow x86-64, parte 3a: A × B e divergência em gravações x86-64 (fatos estáticos no `.tflow`, trechos pelo mapa de instruções, modo A × B do TimeFlow), testado no exemplo `restartdemo64` | Concluída e aprovada (2026-12-22) |
-| FX3c2 | TimeFlow x86-64, parte 3b: validação nos casos reais do Brick Smash (caso 1 critério; caso 2 investigação) | Concluída (aguardando aprovação) |
-| FX4 | TimeFlow: projetos C (gcc -S + mesmo instrumentador), escritas externas (possível escritor), instalador/associação `.tflow` e release | Planejada |
+| FX3c2 | TimeFlow x86-64, parte 3b: validação nos casos reais do Brick Smash (caso 1 critério; caso 2 investigação) | Concluída e aprovada (2026-12-22) |
+| FX4a | TimeFlow: projetos C (medição curta do caminho gcc → instrumentador, unidades .c no `build-timeflow`, fatos para o A × B, exemplo em C) | Concluída (aguardando aprovação) |
+| FX4b | TimeFlow: escritas externas ("possível escritor"; valor exato na pausa) + pendências da FX3c2 (Parar sem marcador, relink do runtime, estimativa de MB/s, sugestão do alinhamento) | Planejada |
+| FX4c | TimeFlow: instalador com `TimeFlow.exe`, associação `.tflow`, release e falha antiga do teste ao vivo do C# | Planejada |
 | FX5 | TimeFlow: fluxo simulado (sem executar) e regra preditiva de cenários — manter; conversar depois da FX4 | A decidir após a FX4 |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
@@ -652,7 +654,12 @@ depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O f
   confirmado numa gravação (vitória com 5 tijolos de pé).
 - FX4 — projetos C (gcc -S → mesmo instrumentador; medição curta antes, alternativa registrada se não der),
   escritas de DLLs ("possível escritor" pelas chamadas que recebem o endereço; leitura exata na pausa),
-  instalador com `TimeFlow.exe`, associação `.tflow` e release.
+  instalador com `TimeFlow.exe`, associação `.tflow` e release. **Dividida pelo usuário em 2026-12-22**: FX4a =
+  projetos C; FX4b = escritas externas + pendências da FX3c2; FX4c = instalador, associação, release.
+  **FX4a feita (diário 2.02)**: medição `docs/timeflow/MEDICAO4.md`; regra `asmdbg tf-gcc` no `build-timeflow`
+  (`gcc -S -masm=intel -g`, texto do gcc instrumentado no lugar e montado pelo GNU as, mesmos registros e mesmo
+  `.tfmap` do NASM via `timeflow/x64_emit`), texto NASM de cada unidade C para os fatos, exemplo
+  `examples/restartdemoc` (C + NASM).
 - FX5 — fluxo simulado sem executar e regra preditiva de cenários (a antiga FX2/FX3): mantida; o usuário
   conversa sobre ela depois da FX4.
 
@@ -3813,3 +3820,70 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   - Herdadas: `test_timeflow_x64_screen_data_and_live` (falha desde a FX3b, lado C#); `build-timeflow` antigo não
     refaz o link quando o runtime muda.
 - Próximo passo: o usuário revisa e aprova a FX3c2; depois a FX4 (sessão nova).
+
+### Sessão FX4a — 2026-12-22 (documento 2.02)
+
+- O usuário aprovou a FX3c2 e dividiu a FX4 em FX4a (projetos C), FX4b (escritas externas + pendências da FX3c2)
+  e FX4c (instalador, associação `.tflow`, release).
+- Feito: **TimeFlow grava unidades C** (projetos C + asm e só C), com A × B e divergência nelas.
+  - Medição curta antes (`docs/timeflow/MEDICAO4.md`): `gcc -S -masm=intel -g` sai em sintaxe GNU as com `.loc`
+    por linha; decidido instrumentar esse texto no lugar (unwind `.seh_*`, DWARF e COMDAT `.refptr` intactos) em
+    vez de traduzir o arquivo para NASM. O id do bloco vai como `.byte 0xC7, 0x00` + `.rva` (o `OFFSET x@IMGREL`
+    do GNU as vira um símbolo inexistente, conferido no objdump). `-fsanitize=thread`/`trace-pc` descartados (sem
+    valor novo, sem mapa por instrução).
+  - `core/timeflow/x64_emit.{h,c}` (novo): o que os dois instrumentadores partilham — classificação das
+    instruções, código dos registros (bloco, escrita, preenchimento, marcador) e o `.tfmap`, em sintaxe NASM ou GAS.
+    `x64_instrument.c` passou a usá-lo (saída NASM idêntica: `test_timeflow_x64` sem mudança).
+  - `core/timeflow/gas_text.{h,c}` (novo): linhas do gcc (rótulo, diretiva, instrução, comentário) e cada instrução
+    reescrita em NASM (`DWORD PTR -4[rbp]` → `dword [rbp-4]`, `"x"[rip+8]` → `[rel x+8]`, `.L3` → `..@L3`,
+    `rep stosq ... es:[rdi], rax` → `rep stosq`, `st(1)`, `OFFSET`, `movabs`, nome reservado com `$`).
+  - `core/timeflow/gas_instrument.{h,c}` (novo): instrumenta o texto do gcc (blocos em função, `.L<número>`, depois
+    de desvio/chamada; rótulos `.LBB`/`.LFB`/`.LVL` só de depuração não abrem bloco), lê `.file`/`.loc` para a linha
+    de cada instrução, deixa o asm em linha (`/APP`…`/NO_APP`) como está, e escreve a unidade em NASM para a
+    análise (mesmas instruções na mesma ordem sob `%line` da linha do C, rótulos, dados com tamanho, `.lcomm`).
+  - `asmdbg tf-gcc` (`toolchain/timeflow_build.c`, `cli.c`, `main.c`) e `-DCMAKE_C_COMPILE_OBJECT=... tf-gcc ...` no
+    configure do `build-timeflow`: `gcc -S` com as opções da regra (o `.d` continua saindo) → `OBJ.tf.gcc.s`,
+    instrumentado → `OBJ.tf.s` (montado em `OBJ`) e `OBJ.tf.nasm` (análise). Unidade que não dá para gravar (asm em
+    linha AT&T sem `-masm=intel` do projeto, `-flto`, texto recusado pelo montador) compila como a regra pedia,
+    com aviso "compilado sem gravacao do TimeFlow (motivo)", e apaga os textos de uma gravação anterior.
+  - Fatos (`server/timeflow_x64_facts.c`): os `*.tf.nasm` do `build-timeflow` entram no mesmo programa das unidades
+    NASM do projeto (valores seguidos entre C e asm); nomes `@unidade` de uma unidade C saem do arquivo C.
+  - `analysis/facts.c` (corrigido, vale também para asm): `lea` não é mais uso de índice/endereço (só calcula; o
+    resultado carrega os registros — o `lea edx, [rax+1]` do gcc para `x + 1` dava um falso "endereço"); `[rdx + rax]`
+    com `rax` = `lea` de uma tabela conta como índice (como `[tabela + rdx]`); `x++` em três instruções (carga, soma,
+    gravação de volta) marca a carga como parte de uma atualização (leitura + escrita, como `inc [x]`), a não ser que
+    o valor carregado seja usado como endereço ou condição antes. Sem isso o laço `round_number` do exemplo virava
+    uma segunda divergência. `div`/`idiv`/`mul`/`imul` com memória deixaram de ser "invisíveis" (só leem).
+  - `examples/restartdemoc` (C + NASM, console): o padrão do contador do `restartdemo64` em C (`main.c`), com o
+    placar em `hud.asm` e um `ball_counter` estático em cada unidade.
+  - AsmdbgUI: "Linha do cursor" nas opções do Gravar aceita também linha de `.c` (antes só `.asm`).
+- Verificado:
+  - Critério (`tests/test_core_timeflow_c.py`, oráculo = saída do programa: rodada 1 `ball_counter = 0`, x = 56;
+    rodada 2 `= 1`, x = 20): gravado pelo `serve`, A × B sugerido por `setup_round` (2 entradas) aponta **só**
+    `ball_counter@main` em `setup_balls`, main.c:36 `while (ball_counter < total_balls) {`, A = 0 e B = 1, usos
+    índice + condição, última escrita em A = main.c:66 `ball_counter = 0;`, em B = main.c:53 (o `for` do
+    `play_round`) antes do início de B; trecho que só A executou = main.c:37 com `ball_speed = 3`. Salvo, movido,
+    projeto apagado: mesmas respostas, fontes `main.c` e `hud.asm` no arquivo. Fatos de `ball_counter@main` só em
+    main.c e de `ball_counter@hud` só em hud.asm; `unseen` 0.
+  - Memória: programa C com campos, bit-fields, float/double, 64 bits, cópia de struct, ponteiro e heap, marcador de
+    frame numa linha do C, anel de 1 MB dando a volta: em 4 pausas a memória reconstruída = a do processo em todas as
+    variáveis do programa. Marcador de frame numa linha do C: 24 frames contados (12 × 2 rodadas). Unidade com asm em
+    linha AT&T: build passa com o aviso e o programa roda.
+  - Cobertura (MEDICAO4): 40 arquivos .c do próprio núcleo, -O0 e -O2, 80/80 montados instrumentados; 143.222
+    instruções, 3.848 escritas, 27 invisíveis (`xchg`, `rep movsd`, `lock`).
+  - Janela real (TimeFlow.exe + PrintWindow + vision_analyze) com a gravação C em A × B: cartão com
+    `ball_counter@main` 0 × 1 em main.c:36, código `main.c` da cópia gravada, painel de dados com as escritas do C.
+  - ctest debug 44/44 (-Werror, `timeflow_gas` novo); release compila; AsmdbgUI Release compila. pytest timeflow (8
+    arquivos, com o novo) 33 passed; test_core_server sem `test_gdb_session` 8 passed; test_timeflow_ui sem o live 3
+    passed.
+- Pendências:
+  - Custo num laço C apertado sem teto de frames: ~8–14 ns por registro (MEDICAO4), acima dos ~2 ns da MEDICAO3; é
+    do gravador (o mesmo código do NASM), não investigado. Num programa com teto de frames não aparece.
+  - Limites: cópias de struct grandes que o gcc faz com `rep movsd` ficam invisíveis (como no NASM); a sugestão
+    automática de marcador de frame continua só para asm (em C, escolher a linha pelo cursor); unidade só com asm em
+    linha AT&T fica sem gravação; um projeto só C sem asmdbg.toml que a detecção não reconheça fica sem fatos.
+    `static inline` de um .h incluído por várias unidades: lugar compartilhado, sem fatos.
+  - O Gravar (F6) do AsmdbgUI num projeto C não foi dirigido nesta sessão (o caminho é o mesmo `timeflow build`).
+  - Herdadas: `test_timeflow_x64_screen_data_and_live` (lado C#); `build-timeflow` antigo não refaz o link quando o
+    runtime muda; as pendências da FX3c2 estão na FX4b.
+- Próximo passo: o usuário revisa e aprova a FX4a; depois a FX4b (sessão nova).

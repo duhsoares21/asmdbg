@@ -40,11 +40,21 @@ typedef struct {
     Str names[TRACKED];                 /* the variables of the current function */
     int name_count;
     SymbolSet carried[GPR_COUNT];       /* where each register's value comes from */
+    RegSet tables;                      /* registers holding a variable's address (lea) */
+    /* A register loaded from one variable and only changed by itself since (x + 1): the
+       statement of the load and the variable's bit, or -1. Storing it back to the same
+       variable makes that load half of an update (x++ compiled as load, add, store). */
+    size_t load_statement[GPR_COUNT];
+    int load_bit[GPR_COUNT];
 } Collector;
 
 static void reset_function(Collector *collector) {
     collector->name_count = 0;
     memset(collector->carried, 0, sizeof collector->carried);
+    collector->tables = 0;
+    for (int i = 0; i < GPR_COUNT; i++) {
+        collector->load_bit[i] = -1;
+    }
 }
 
 static int symbol_bit(Collector *collector, Str name) {
@@ -166,6 +176,9 @@ static void visit(Collector *collector, size_t unit, size_t statement,
     SymbolSet addressed = 0;        /* what its address registers carry */
     RegSet address_registers = 0;
     RegSet operand_registers = 0;
+    bool takes_table = false;       /* lea of a variable's address, nothing carried */
+    SymbolSet stored = 0;           /* variables a plain store (mov) writes */
+    bool sets_condition = false;    /* its flags decide the next conditional jump */
     for (size_t i = 0; i < instruction->operand_count; i++) {
         const NasmOperand *operand = &instruction->operands[i];
         if (operand->kind == NASM_OPERAND_REGISTER) {
@@ -181,19 +194,32 @@ static void visit(Collector *collector, size_t unit, size_t statement,
         uint8_t flags = (uint8_t)((reads ? FACT_READ : 0) | (writes ? FACT_WRITE : 0));
         SymbolSet named = operand_symbols(collector, unit, statement, operand, flags);
         loaded |= reads ? named : 0;
+        stored |= writes && !reads ? named : 0;
         int index = gpr_family(operand->memory.index);
         int base = gpr_family(operand->memory.base);
+        /* lea only computes the address: its registers go into the result (an index or
+           a pointer use comes where the result reaches memory), not a use here */
         if (index != REG_NONE) {
-            add_facts(collector, unit, statement, collector->carried[index], FACT_INDEX);
+            if (!is_lea) {
+                add_facts(collector, unit, statement, collector->carried[index], FACT_INDEX);
+            }
             addressed |= collector->carried[index];
             address_registers |= regset_of(index);
         }
+        /* [rdx + rax] with rax = lea of a table (how compiled C indexes an array): rdx is
+           an index, as in [table + rdx] */
+        bool beside_table = named != 0
+                            || (index != REG_NONE && regset_has(collector->tables, index));
         if (base != REG_NONE) {
-            add_facts(collector, unit, statement, collector->carried[base],
-                      named != 0 ? FACT_INDEX : FACT_POINTER);
+            if (!is_lea) {
+                add_facts(collector, unit, statement, collector->carried[base],
+                          beside_table ? FACT_INDEX : FACT_POINTER);
+            }
             addressed |= collector->carried[base];
             address_registers |= regset_of(base);
         }
+        takes_table = is_lea && named != 0 && index == REG_NONE
+                      && (base == REG_NONE || collector->carried[base] == 0);
     }
 
     /* Where the result comes from: the memory read, the registers read as values. */
@@ -218,14 +244,48 @@ static void visit(Collector *collector, size_t unit, size_t statement,
             && !is_cx_jump(jump->word)) {
             uint8_t flags = FACT_CONDITION | (is_loop_jump(program, unit, next) ? FACT_LOOP : 0);
             add_facts(collector, unit, statement, value, flags);
+            sets_condition = true;
         }
     }
 
+    /* a loaded value used as an address or a condition is more than half of an update */
+    for (int family = 0; family < GPR_COUNT; family++) {
+        if (regset_has(address_registers, family)
+            || (sets_condition && regset_has(value_registers, family))) {
+            collector->load_bit[family] = -1;
+        }
+    }
+    /* x = x + 1 in three instructions: the load is part of an update, like inc [x] */
+    for (int family = 0; family < GPR_COUNT && stored != 0; family++) {
+        int bit = collector->load_bit[family];
+        if (regset_has(value_registers, family) && bit >= 0 && stored == (SymbolSet)1 << bit) {
+            add_fact(collector, unit, collector->load_statement[family], collector->names[bit],
+                     FACT_WRITE);
+        }
+    }
+    int load_bit = -1;              /* a plain load of one variable */
+    size_t load_from = statement;
+    if (loaded != 0 && (loaded & (loaded - 1)) == 0 && value == loaded && !is_lea) {
+        load_bit = __builtin_ctzll(loaded);
+    }
+    for (int family = 0; family < GPR_COUNT && load_bit < 0 && loaded == 0; family++) {
+        /* the register changed only by itself and constants keeps its load */
+        int bit = collector->load_bit[family];
+        if (bit >= 0 && regset_has(value_registers, family)
+            && value == (SymbolSet)1 << bit) {
+            load_bit = bit;
+            load_from = collector->load_statement[family];
+        }
+    }
     for (int i = 0; i < effects.write_count; i++) {
         int family = effects.writes[i];
         if (family >= 0 && family < GPR_COUNT) {
+            collector->load_bit[family] = load_bit;
+            collector->load_statement[family] = load_from;
             SymbolSet kept = regset_has(effects.partial, family) ? collector->carried[family] : 0;
             collector->carried[family] = kept | value;
+            collector->tables = takes_table ? collector->tables | regset_of(family)
+                                            : collector->tables & ~regset_of(family);
         }
     }
 }

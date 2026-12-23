@@ -12,6 +12,16 @@
  * is still written), instruments the preprocessed text, writes it next to the object as
  * OBJECT.tf.asm and assembles that into OBJECT. The frame marker is part of the rule, so
  * changing it rebuilds every unit (Ninja sees a new command).
+ *
+ * C units (phase FX4a) go through the same kind of rule:
+ *
+ *     asmdbg tf-gcc [--frame=FILE:LINE] GCC [gcc options] -o OBJECT -c SOURCE
+ *
+ * which runs the same gcc command with -S -masm=intel (and -g) into OBJECT.tf.gcc.s,
+ * instruments it (timeflow/gas_instrument) into OBJECT.tf.s, writes the unit for the static
+ * analysis as OBJECT.tf.nasm (the TimeFlow facts read it) and assembles OBJECT.tf.s. A unit
+ * that cannot be recorded (AT&T inline asm, -flto, text the assembler refuses) is compiled
+ * as the rule asked, with a warning: the program still builds and its writes are unseen.
  */
 #pragma once
 
@@ -30,6 +40,11 @@
 [[nodiscard]] bool toolchain_tf_nasm(Arena *arena, const Str *arguments, size_t argument_count,
                                      Str *output, Str *problems, int *exit_code,
                                      TfxStats *stats, Error *error);
+
+/* The C rule above; `arguments` are what follows `tf-gcc`. Same results as tf-nasm. */
+[[nodiscard]] bool toolchain_tf_gcc(Arena *arena, const Str *arguments, size_t argument_count,
+                                    Str *output, Str *problems, int *exit_code,
+                                    TfxStats *stats, Error *error);
 
 typedef struct {
     Str root;                   /* the project folder, absolute */

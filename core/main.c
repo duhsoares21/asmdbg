@@ -470,6 +470,9 @@ int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "tf-nasm") == 0) {
         return toolchain_cli_tf_nasm(argc, argv);
     }
+    if (argc >= 2 && strcmp(argv[1], "tf-gcc") == 0) {
+        return toolchain_cli_tf_gcc(argc, argv);
+    }
     if (argc >= 2 && strcmp(argv[1], "timeflow") == 0) {
         int status = toolchain_cli_timeflow(argc, argv);
         if (status >= 0) {

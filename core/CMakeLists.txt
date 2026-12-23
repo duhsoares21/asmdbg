@@ -81,6 +81,9 @@ target_link_libraries(asmdbg_nasm PUBLIC asmdbg_base)
 # timeflow x64: the instrumentation of x86-64 NASM units and the reading of what the
 # instrumented program records (phase FX3a). It reads NASM, so it sits above nasm.
 add_library(asmdbg_timeflow_x64 STATIC
+    timeflow/gas_instrument.c
+    timeflow/gas_text.c
+    timeflow/x64_emit.c
     timeflow/x64_instrument.c
     timeflow/x64_ring.c
 )

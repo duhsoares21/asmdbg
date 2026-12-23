@@ -1,5 +1,6 @@
 /*
- * toolchain/cli.c — the `tools`, `rcwrap`, `new`, `tf-nasm` and `timeflow` commands. See cli.h.
+ * toolchain/cli.c — the `tools`, `rcwrap`, `new`, `tf-nasm`, `tf-gcc` and `timeflow`
+ * commands. See cli.h.
  */
 #include "toolchain/cli.h"
 
@@ -289,7 +290,10 @@ int toolchain_cli_rc_wrap(int argc, char **argv) {
 
 /* ------------------------------------------------------------------ timeflow */
 
-int toolchain_cli_tf_nasm(int argc, char **argv) {
+typedef bool TfRule(Arena *arena, const Str *arguments, size_t argument_count, Str *output,
+                    Str *problems, int *exit_code, TfxStats *stats, Error *error);
+
+static int run_tf_rule(int argc, char **argv, TfRule *rule, const char *name) {
     Arena arena;
     arena_init(&arena, ARENA_BLOCK);
     size_t count = argc > 2 ? (size_t)(argc - 2) : 0;
@@ -302,16 +306,23 @@ int toolchain_cli_tf_nasm(int argc, char **argv) {
     int exit_code = 2;
     TfxStats stats;
     Error error;
-    if (toolchain_tf_nasm(&arena, arguments, count, &output, &problems, &exit_code, &stats,
-                          &error)) {
+    if (rule(&arena, arguments, count, &output, &problems, &exit_code, &stats, &error)) {
         fwrite(output.data, 1, output.length, stdout);
         fwrite(problems.data, 1, problems.length, stderr);
     } else {
-        fprintf(stderr, "tf-nasm: %s\n", error.message);
+        fprintf(stderr, "%s: %s\n", name, error.message);
         exit_code = 2;
     }
     arena_free(&arena);
     return exit_code;
+}
+
+int toolchain_cli_tf_nasm(int argc, char **argv) {
+    return run_tf_rule(argc, argv, toolchain_tf_nasm, "tf-nasm");
+}
+
+int toolchain_cli_tf_gcc(int argc, char **argv) {
+    return run_tf_rule(argc, argv, toolchain_tf_gcc, "tf-gcc");
 }
 
 int toolchain_cli_timeflow(int argc, char **argv) {

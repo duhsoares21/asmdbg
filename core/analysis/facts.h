@@ -13,7 +13,8 @@
  * order inside each function: a register loaded from a variable (mov bx, [count]), or
  * computed from one that was, carries the variable until it is written with something else.
  * A use of such a register as base or index of a memory operand is an index use (a base
- * next to a symbol, [table + bx], also counts as one) or, alone ([bx]), an address use;
+ * next to a symbol, [table + bx], also counts as one) or, alone ([bx]), an address use
+ * (lea computes an address without using it: its result carries the registers instead);
  * the instruction that sets the flags for a conditional jump, and loop/jcxz through cx, make
  * a condition use. Jumps are not followed, so a value that reaches a use only through a jump
  * from further down can be missed, and one that a jump skips can be counted.

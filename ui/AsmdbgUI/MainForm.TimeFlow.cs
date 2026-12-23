@@ -156,7 +156,8 @@ public sealed partial class MainForm
         if (_root == null || !IsCMakeProject) { SetState("Opções do Gravar: só para projetos x86-64 com CMake"); return null; }
         var current = Theme.TimeFlowOptions(_root) ?? new TimeFlowRecordOptions();
         var suggested = await SuggestFrame();
-        (string, int)? cursor = CurrentView is CodeView v && v.IsAsm && v.FilePath.Length > 0 ? (v.FilePath, v.CaretLine) : null;
+        (string, int)? cursor = CurrentView is CodeView v && v.FilePath.Length > 0
+            && (v.IsAsm || v.FilePath.EndsWith(".c", StringComparison.OrdinalIgnoreCase)) ? (v.FilePath, v.CaretLine) : null;
         using var dlg = new TimeFlowOptionsDialog(current, suggested, cursor);
         if (dlg.ShowDialog(this) != DialogResult.OK) return null;
         Theme.SetTimeFlowOptions(_root, dlg.Options);

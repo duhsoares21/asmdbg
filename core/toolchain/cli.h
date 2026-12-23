@@ -15,10 +15,11 @@
  * CMake with the toolchain on the project in ROOT (the current folder by default), or the
  * NASM build of a DOS project. `rcwrap` is the resource rule the configure gives CMake
  * (toolchain/rc_wrap). `new` creates a project in DIR\NAME (toolchain/new_project) and lists
- * its files. `tf-nasm` is the NASM rule of the TimeFlow recording build and `timeflow build`
- * makes that build in ROOT/build-timeflow (toolchain/timeflow_build):
+ * its files. `tf-nasm` and `tf-gcc` are the NASM and C rules of the TimeFlow recording
+ * build and `timeflow build` makes that build in ROOT/build-timeflow (toolchain/timeflow_build):
  *
  *     asmdbg tf-nasm [--frame=FILE:LINE] NASM [nasm options] -o OBJECT SOURCE
+ *     asmdbg tf-gcc [--frame=FILE:LINE] GCC [gcc options] -o OBJECT -c SOURCE
  *     asmdbg timeflow build [ROOT] [--frame FILE:LINE]
  *
  * Lines and exit codes are the Python version's (`asmdbg tools`, `asmdbg new`), the
@@ -35,6 +36,9 @@ int toolchain_cli_rc_wrap(int argc, char **argv);
 
 /* Runs `tf-nasm ...`; returns nasm's exit code, 2 when it could not run. */
 int toolchain_cli_tf_nasm(int argc, char **argv);
+
+/* Runs `tf-gcc ...`; returns gcc's exit code, 2 when it could not run. */
+int toolchain_cli_tf_gcc(int argc, char **argv);
 
 /* Runs `timeflow build ...`; returns the exit code, or -1 when the arguments are wrong. */
 int toolchain_cli_timeflow(int argc, char **argv);

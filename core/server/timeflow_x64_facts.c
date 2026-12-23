@@ -15,6 +15,11 @@
  * A place with several instructions (a macro call) pairs them in order, and only when one
  * unit has that place and both sides count the same instructions there; anything else is
  * left without facts rather than guessed.
+ *
+ * C units (phase FX4a) are read from the recording build itself: tf-gcc wrote each one as
+ * NASM text next to its object (OBJECT.tf.nasm, toolchain/timeflow_build.h), with every
+ * instruction under its C line, and those texts join the project's NASM units in one
+ * program, so the facts follow values across C and asm alike.
  */
 #include "server/timeflow.h"
 
@@ -23,6 +28,8 @@
 #include "base/file.h"
 #include "base/map.h"
 #include "nasm/preprocess.h"
+#include "nasm/symbols.h"
+#include "nasm/unit.h"
 #include "server/autodetect.h"
 #include "server/workspace.h"
 
@@ -55,6 +62,55 @@ static bool load_project(Arena *arena, Str root, Project *project) {
         return true;
     }
     return project_load(arena, found.config, found.root, project, &ignored);
+}
+
+/* The OBJECT.tf.nasm files under `folder` (the C units of the recording build). */
+static void find_c_units(Arena *arena, Str folder, int depth, Vec *found) {
+    Vec entries = file_list_folder(arena, folder);
+    for (size_t i = 0; i < entries.count; i++) {
+        const FileEntry *entry = vec_at(&entries, i);
+        Str path = file_join(arena, folder, entry->name);
+        if (entry->is_folder && depth < MAX_LEVELS) {
+            find_c_units(arena, path, depth + 1, found);
+        } else if (!entry->is_folder && str_ends_with(entry->name, STR_LIT(".tf.nasm"))) {
+            *(Str *)vec_push(found) = path;
+        }
+    }
+}
+
+/* The project's NASM units and the C units of the build in `folder`, as one program. A C
+   unit that cannot be read is left out (its instructions get no facts). */
+static bool load_program(Arena *arena, const Project *project, Str nasm, Str folder,
+                         Program *program) {
+    NasmProjectSources sources = project_sources(project, nasm);
+    Vec units;
+    Error ignored;
+    if (!nasm_load_units(arena, &sources, &units, &ignored)) {
+        return false;
+    }
+    Vec tables;
+    vec_init(&tables, arena, sizeof(NasmSymbolTable));
+    for (size_t u = 0; u < units.count; u++) {
+        if (!nasm_load_unit(arena, vec_at(&units, u), vec_push(&tables), &ignored)) {
+            return false;
+        }
+    }
+    Vec c_units;
+    vec_init(&c_units, arena, sizeof(Str));
+    find_c_units(arena, folder, 0, &c_units);
+    for (size_t i = 0; i < c_units.count; i++) {
+        NasmUnit *unit = arena_alloc(arena, sizeof *unit);
+        nasm_unit_init(unit, arena);
+        unit->source = *(Str *)vec_at(&c_units, i);
+        unit->cwd = file_folder_of(unit->source);
+        unit->format = STR_LIT("win64");
+        unit->nasm = nasm;
+        if (!nasm_load_unit(arena, unit, vec_push(&tables), &ignored)) {
+            tables.count -= 1;
+        }
+    }
+    program_init(program, arena, project, &tables);
+    return true;
 }
 
 static Str place_key(Arena *arena, Str file, int line) {
@@ -136,10 +192,9 @@ Vec timeflow_x64_facts(Server *server, Arena *arena, const TfxMap *map) {
     arena_init(&scratch, 1024 * 1024);
     Project project;
     Program program;
-    Error ignored;
     if (!load_project(&scratch, root, &project)
-        || !program_load(&program, &scratch, &project, workspace_toolchain_nasm(server, &scratch),
-                         &ignored)) {
+        || !load_program(&scratch, &project, workspace_toolchain_nasm(server, &scratch),
+                         file_folder_of(map->program), &program)) {
         arena_free(&scratch);
         return facts;
     }
@@ -155,6 +210,10 @@ Vec timeflow_x64_facts(Server *server, Arena *arena, const TfxMap *map) {
         const NasmSymbolTable *table = program_unit(&program, fact->unit)->table;
         Str source = table->preprocessed != nullptr ? table->preprocessed->unit->source
                                                     : (Str){ 0 };
+        if (str_ends_with(source, STR_LIT(".tf.nasm"))) {
+            /* a C unit: named after its C source, as the reader names the object's symbols */
+            source = program_site(&program, fact->unit, fact->statement).file;
+        }
         *(TimeflowX64Fact *)vec_push(&facts) = (TimeflowX64Fact){
             .rva = *rva,
             .symbol = str_copy(arena, fact->symbol),

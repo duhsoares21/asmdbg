@@ -10,6 +10,7 @@
 #include "nasm/directives.h"
 #include "nasm/preprocess.h"
 #include "nasm/unit.h"
+#include "timeflow/gas_instrument.h"
 #include "timeflow/x64_ring.h"
 
 static const char RUNTIME_SOURCE[] = {
@@ -44,6 +45,22 @@ static bool parse_frame(Str value, Str *file, int *line) {
     *file = str_slice(value, 0, colon - 1);
     *line = number;
     return number > 0;
+}
+
+/* The --frame=FILE:LINE options in front of the tool; `first` = the tool's index. */
+static bool read_frame_options(Arena *arena, const Str *arguments, size_t argument_count,
+                               size_t *first, TfxOptions *options, Error *error) {
+    while (*first < argument_count && str_starts_with(arguments[*first], STR_LIT("--frame="))) {
+        Str value = str_slice(arguments[*first], 8, arguments[*first].length);
+        if (!parse_frame(value, &options->frame_file, &options->frame_line)) {
+            error_set(error, "marcador de frame invalido: %.*s (use ARQUIVO:LINHA)",
+                      STR_PRINT(value));
+            return false;
+        }
+        options->frame_file = file_full_path(arena, options->frame_file);
+        *first += 1;
+    }
+    return true;
 }
 
 /* nasm options whose value may come as the next argument. */
@@ -90,15 +107,8 @@ bool toolchain_tf_nasm(Arena *arena, const Str *arguments, size_t argument_count
     *exit_code = 2;
     TfxOptions options = { 0 };
     size_t first = 0;
-    while (first < argument_count && str_starts_with(arguments[first], STR_LIT("--frame="))) {
-        Str value = str_slice(arguments[first], 8, arguments[first].length);
-        if (!parse_frame(value, &options.frame_file, &options.frame_line)) {
-            error_set(error, "marcador de frame invalido: %.*s (use ARQUIVO:LINHA)",
-                      STR_PRINT(value));
-            return false;
-        }
-        options.frame_file = file_full_path(arena, options.frame_file);
-        first++;
+    if (!read_frame_options(arena, arguments, argument_count, &first, &options, error)) {
+        return false;
     }
     if (first >= argument_count) {
         error_set(error, "falta o nasm");
@@ -204,6 +214,186 @@ bool toolchain_tf_nasm(Arena *arena, const Str *arguments, size_t argument_count
     push(&arguments_a, object);
     push(&arguments_a, instrumented_path);
     return run_nasm(arena, nasm, &arguments_a, cwd, output, problems, exit_code, error);
+}
+
+/* ------------------------------------------------------------------ tf-gcc */
+
+static bool run_tool(Arena *arena, Str program, const Vec *arguments, Str cwd,
+                     ProcessOutput *result, Error *error) {
+    ProcessCommand command = {
+        .program = program,
+        .arguments = arguments->items,
+        .argument_count = arguments->count,
+        .working_directory = cwd,
+    };
+    return process_run(arena, &command, result, error);
+}
+
+/* The unit compiled as the rule asked, without recording (inline asm in AT&T syntax, LTO, or
+   instrumented text the assembler refused): the program still builds, and the unit's writes
+   are unseen. */
+static bool compile_unrecorded(Arena *arena, Str gcc, const Vec *original, Str cwd, Str source,
+                               Str object, Str reason, Str *output, Str *problems,
+                               int *exit_code, Error *error) {
+    /* an earlier recorded build's texts would give the analysis code that is not there */
+    const char *const OLD[] = { "%.*s.tf.s", "%.*s.tf.nasm" };
+    for (size_t i = 0; i < 2; i++) {
+        Str path = file_join(arena, cwd, str_format(arena, OLD[i], STR_PRINT(object)));
+        FileProblem ignored;
+        if (file_exists(path) && !file_delete(path, &ignored)) {
+            error_set(error, "nao consegui apagar %.*s", STR_PRINT(path));
+            return false;
+        }
+    }
+    ProcessOutput result;
+    if (!run_tool(arena, gcc, original, cwd, &result, error)) {
+        return false;
+    }
+    *output = result.standard_output;
+    *problems = str_format(arena, "tf-gcc: aviso: %.*s compilado sem gravacao do TimeFlow (%.*s)\n"
+                           "%.*s", STR_PRINT(file_name_of(source)), STR_PRINT(reason),
+                           STR_PRINT(result.standard_error));
+    *exit_code = result.exit_code;
+    return true;
+}
+
+static Str first_lines(Arena *arena, Str text, int count) {
+    size_t end = 0;
+    for (int line = 0; line < count && end < text.length; line++) {
+        while (end < text.length && text.data[end] != '\n') {
+            end++;
+        }
+        end += end < text.length;
+    }
+    return str_trim(str_copy(arena, str_slice(text, 0, end)));
+}
+
+bool toolchain_tf_gcc(Arena *arena, const Str *arguments, size_t argument_count, Str *output,
+                      Str *problems, int *exit_code, TfxStats *stats, Error *error) {
+    memset(stats, 0, sizeof *stats);
+    *output = (Str){ 0 };
+    *problems = (Str){ 0 };
+    *exit_code = 2;
+    TfxOptions options = { 0 };
+    size_t first = 0;
+    if (!read_frame_options(arena, arguments, argument_count, &first, &options, error)) {
+        return false;
+    }
+    if (first >= argument_count) {
+        error_set(error, "falta o gcc");
+        return false;
+    }
+    Str gcc = arguments[first];
+    Str cwd = file_full_path(arena, STR_LIT("."));
+    Vec original;
+    vec_init(&original, arena, sizeof(Str));
+    Str object = { 0 };
+    Str source = { 0 };
+    bool has_compile = false;
+    bool has_debug = false;
+    bool has_intel = false;
+    bool has_lto = false;
+    for (size_t i = first + 1; i < argument_count; i++) {
+        Str argument = arguments[i];
+        push(&original, argument);
+        if (str_equal(argument, STR_LIT("-o")) && i + 1 < argument_count) {
+            object = arguments[++i];
+            push(&original, object);
+            continue;
+        }
+        has_compile = has_compile || str_equal(argument, STR_LIT("-c"));
+        has_debug = has_debug || (str_starts_with(argument, STR_LIT("-g"))
+                                  && !str_equal(argument, STR_LIT("-g0")));
+        if (str_starts_with(argument, STR_LIT("-masm="))) {
+            has_intel = str_equal(argument, STR_LIT("-masm=intel"));
+        }
+        has_lto = has_lto || str_starts_with(argument, STR_LIT("-flto"));
+        if (str_ends_with(str_lower(arena, argument), STR_LIT(".c"))) {
+            source = argument;
+        }
+    }
+    if (!has_compile || object.length == 0 || source.length == 0) {
+        error_set(error, "tf-gcc precisa de -c, -o OBJETO e da fonte .c");
+        return false;
+    }
+    if (has_lto) {
+        return compile_unrecorded(arena, gcc, &original, cwd, source, object, STR_LIT("-flto"),
+                                  output, problems, exit_code, error);
+    }
+
+    /* gcc -S with every option of the rule (the dependency file is written here) */
+    Str assembly_path = str_format(arena, "%.*s.tf.gcc.s", STR_PRINT(object));
+    Vec arguments_s;
+    vec_init(&arguments_s, arena, sizeof(Str));
+    for (size_t i = 0; i < original.count; i++) {
+        Str argument = *(Str *)vec_at(&original, i);
+        if (str_equal(argument, STR_LIT("-c"))) {
+            push(&arguments_s, STR_LIT("-S"));
+        } else if (str_equal(argument, STR_LIT("-o")) && i + 1 < original.count) {
+            push(&arguments_s, argument);
+            push(&arguments_s, assembly_path);
+            i++;
+        } else {
+            push(&arguments_s, argument);
+        }
+    }
+    push(&arguments_s, STR_LIT("-masm=intel"));
+    if (!has_debug) {
+        push(&arguments_s, STR_LIT("-g"));     /* the .loc lines give each instruction its line */
+    }
+    ProcessOutput compiled;
+    if (!run_tool(arena, gcc, &arguments_s, cwd, &compiled, error)) {
+        return false;
+    }
+    *output = compiled.standard_output;
+    *problems = compiled.standard_error;
+    *exit_code = compiled.exit_code;
+    if (compiled.exit_code != 0) {
+        return true;
+    }
+    Str text;
+    if (!file_read_all(arena, file_join(arena, cwd, assembly_path), &text, error)) {
+        return false;
+    }
+    size_t at;
+    bool has_inline_asm = str_find(text, STR_LIT("\n#APP"), &at)
+                          || str_find(text, STR_LIT("\n/APP"), &at);
+    if (!has_intel && has_inline_asm) {
+        return compile_unrecorded(arena, gcc, &original, cwd, source, object,
+                                  STR_LIT("asm em linha na sintaxe AT&T"), output, problems,
+                                  exit_code, error);
+    }
+    Str source_path = file_is_absolute(source) ? source : file_join(arena, cwd, source);
+    TfxGasOutput instrumented = tfx_instrument_gas(arena, text, source_path, &options, stats);
+    Str instrumented_path = str_format(arena, "%.*s.tf.s", STR_PRINT(object));
+    Str analysis_path = str_format(arena, "%.*s.tf.nasm", STR_PRINT(object));
+    if (!file_write_all(file_join(arena, cwd, instrumented_path), instrumented.assembly, error)
+        || !file_write_all(file_join(arena, cwd, analysis_path), instrumented.analysis, error)) {
+        return false;
+    }
+
+    Vec arguments_a;
+    vec_init(&arguments_a, arena, sizeof(Str));
+    push(&arguments_a, STR_LIT("-c"));
+    push(&arguments_a, instrumented_path);
+    push(&arguments_a, STR_LIT("-o"));
+    push(&arguments_a, object);
+    ProcessOutput assembled;
+    if (!run_tool(arena, gcc, &arguments_a, cwd, &assembled, error)) {
+        return false;
+    }
+    if (assembled.exit_code != 0) {
+        Str reason = str_format(arena, "o montador recusou o texto instrumentado: %.*s",
+                                STR_PRINT(first_lines(arena, assembled.standard_error, 3)));
+        return compile_unrecorded(arena, gcc, &original, cwd, source, object, reason, output,
+                                  problems, exit_code, error);
+    }
+    *output = str_format(arena, "%.*s%.*s", STR_PRINT(*output),
+                         STR_PRINT(assembled.standard_output));
+    *problems = str_format(arena, "%.*s%.*s", STR_PRINT(*problems),
+                           STR_PRINT(assembled.standard_error));
+    *exit_code = 0;
+    return true;
 }
 
 /* ------------------------------------------------------------------ the build */
@@ -335,6 +525,10 @@ bool toolchain_timeflow_build(Arena *arena, const Toolset *toolset, const Timefl
         str_format(arena,
                    "-DCMAKE_ASM_NASM_COMPILE_OBJECT=%.*s tf-nasm %.*s<CMAKE_ASM_NASM_COMPILER> "
                    "<DEFINES> <INCLUDES> -f win64 <FLAGS> -o <OBJECT> <SOURCE>",
+                   STR_PRINT(command_path(arena, build->asmdbg)), STR_PRINT(frame)),
+        str_format(arena,
+                   "-DCMAKE_C_COMPILE_OBJECT=%.*s tf-gcc %.*s<CMAKE_C_COMPILER> <DEFINES> "
+                   "<INCLUDES> <FLAGS> -o <OBJECT> -c <SOURCE>",
                    STR_PRINT(command_path(arena, build->asmdbg)), STR_PRINT(frame)),
         str_format(arena, "-DCMAKE_EXE_LINKER_FLAGS=%.*s",
                    STR_PRINT(command_path(arena, runtime_object))),
