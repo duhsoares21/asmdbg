@@ -163,8 +163,9 @@ public sealed class DataView : Control
             Color ink = after ? Theme.Mut : Theme.Ink;
             string value = FlowRecording.ValueText(wr.Hex);
             Theme.Text(g, $"{name} = {value}", Theme.Data, ink, new Rectangle(x, y, w, Theme.S(18)), TextFormatFlags.EndEllipsis);
-            string where = $"{wr.Src}  {wr.Text}";
-            Theme.Text(g, where, Theme.UiTiny, Theme.Dim, new Rectangle(x, y + Theme.S(17), w - Theme.S(70), Theme.S(14)), TextFormatFlags.EndEllipsis);
+            bool outside = wr.Origin == "outside";
+            string where = outside ? $"⚠ {FlowRecording.OutsideTitle} (achada na pausa)" : $"{wr.Src}  {wr.Text}";
+            Theme.Text(g, where, Theme.UiTiny, outside ? Theme.Warn : Theme.Dim, new Rectangle(x, y + Theme.S(17), w - Theme.S(70), Theme.S(14)), TextFormatFlags.EndEllipsis);
             Theme.Text(g, $"instr. {wr.Tick.ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))}", Theme.UiTiny, Theme.Dim,
                 new Rectangle(x, y + Theme.S(17), w, Theme.S(14)), TextFormatFlags.Right);
             y += RowH;

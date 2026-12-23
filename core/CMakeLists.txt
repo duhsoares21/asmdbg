@@ -228,6 +228,7 @@ add_library(asmdbg_server STATIC
     server/timeflow_capture.c
     server/timeflow_compare.c
     server/timeflow_file.c
+    server/timeflow_outside.c
     server/timeflow_rates.c
     server/timeflow_x64.c
     server/timeflow_x64_facts.c

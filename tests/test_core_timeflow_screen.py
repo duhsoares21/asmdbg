@@ -206,7 +206,11 @@ def test_console_program_shows_data(console):
         assert screen["kind"] == "none" and screen["reason"] == "sem capturas da janela"
         # The data panel: the writes around the tick, each with its instruction's place.
         writes = serve.ok("flow_writes", **{"from": tick - 200, "to": tick + 200, "limit": 100})
-        assert writes["writes"] and all(w["src"].startswith("main.asm:") for w in writes["writes"])
+        assert writes["writes"] and all(w["src"].startswith("main.asm:") for w in writes["writes"]
+                                        if w["origin"] == "program")
+        # what the pause found changed outside the recording (the other thread): no place
+        assert all(w["origin"] in ("program", "outside") for w in writes["writes"])
+        assert all(not w["src"] for w in writes["writes"] if w["origin"] == "outside")
         names = {s["name"] for s in serve.ok("flow_symbols")["symbols"]}
         assert {"counter", "total", "main", "main.frame"} <= names
         serve.ok("flow_x64_stop")

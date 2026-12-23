@@ -18,6 +18,10 @@ public sealed class StateRow(SymbolInfo variable)
     public List<ChangeInfo>? Changes { get; set; }
     public bool Truncated { get; set; }
     public bool ChangedJustBefore { get; set; }
+    /// <summary>Alguma pausa achou a variavel escrita fora do codigo do projeto (x86-64).</summary>
+    public bool Outside { get; set; }
+    /// <summary>O cursor esta no intervalo de uma dessas escritas: o valor mostrado pode ser o antigo.</summary>
+    public bool Stale { get; set; }
 }
 
 /// <summary>Painel ESTADO: variaveis com o valor no cursor e o grafico ao longo da gravacao; abaixo a ULTIMA
@@ -86,6 +90,8 @@ public sealed class StateView : ScrollPainted
     }
 
     public StateRow? Selected => _selected >= 0 && _selected < _rows.Count ? _rows[_selected] : null;
+    /// <summary>Textos do cartao ULTIMA ESCRITA (para os testes).</summary>
+    public IReadOnlyList<string> LastWriteLines => _write.Select(l => l.Text).ToList();
     public IReadOnlyList<StateRow> Rows => _rows;
     public int RowH => Theme.S(27);
 
@@ -210,7 +216,13 @@ public sealed class StateView : ScrollPainted
             var rr = new Rectangle(0, y, w, RowH);
             if (i == _selected) using (var b = new SolidBrush(Theme.Sel)) g.FillRectangle(b, rr);
             using (var pen = new Pen(Theme.RowLine)) g.DrawLine(pen, pad, rr.Bottom - 1, w - pad, rr.Bottom - 1);
-            Theme.Text(g, row.Variable.Name, Theme.Data, i == _selected ? Theme.Ink : Theme.Lab, new Rectangle(pad, y, nameW, RowH));
+            Color nameColor = row.Outside ? Theme.Warn : i == _selected ? Theme.Ink : Theme.Lab;
+            Theme.Text(g, row.Variable.Name, Theme.Data, nameColor, new Rectangle(pad, y, nameW - Theme.S(18), RowH));
+            if (row.Outside)
+            {
+                int nx = pad + Math.Min(nameW - Theme.S(18), Theme.Measure(row.Variable.Name, Theme.Data).Width);
+                Theme.Text(g, "⚠", Theme.Icon, Theme.Warn, new Rectangle(nx, y, Theme.S(18), RowH));
+            }
             if (cmp)
             {
                 bool differs = row.HexA != row.HexB;
@@ -224,7 +236,7 @@ public sealed class StateView : ScrollPainted
                     new Rectangle(pad + nameW + halfV, y, valueW - halfV, RowH), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
             }
             else
-                Theme.Text(g, row.Value, Theme.Data, row.ChangedJustBefore ? Theme.Acc : Theme.Num,
+                Theme.Text(g, row.Value, Theme.Data, row.Stale ? Theme.Warn : row.ChangedJustBefore ? Theme.Acc : Theme.Num,
                     new Rectangle(pad + nameW, y, valueW, RowH), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Sparkline(g, new Rectangle(w - pad - sparkW, y + Theme.S(7), sparkW, RowH - Theme.S(14)), row);
@@ -233,7 +245,11 @@ public sealed class StateView : ScrollPainted
         y += Theme.S(14);
         Theme.Spaced(g, "ÚLTIMA ESCRITA", Theme.TitleSmall, Theme.Mut, pad, y, 0.14);
         y += Theme.S(22);
-        int boxH = Theme.S(14) + _write.Sum(l => Theme.Measure("A", l.Font).Height + Theme.S(3)) + (_canGo ? Theme.S(24) : 0);
+        const TextFormatFlags wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+        int textW = Math.Max(Theme.S(40), w - pad * 2 - Theme.S(20));
+        int LineH(string text, Font font) =>
+            Math.Max(Theme.Measure("A", font).Height, TextRenderer.MeasureText(g, text, font, new Size(textW, 0), wrap).Height);
+        int boxH = Theme.S(14) + _write.Sum(l => LineH(l.Text, l.Font) + Theme.S(3)) + (_canGo ? Theme.S(24) : 0);
         var box = new Rectangle(pad, y, w - pad * 2, Math.Max(Theme.S(40), boxH));
         g.SmoothingMode = SmoothingMode.AntiAlias;
         Theme.DrawRound(g, Theme.Line, box, Theme.S(6));
@@ -241,8 +257,8 @@ public sealed class StateView : ScrollPainted
         int ty = box.Y + Theme.S(7);
         foreach (var (text, color, font) in _write)
         {
-            int h = Theme.Measure("A", font).Height;
-            Theme.Text(g, text, font, color, new Rectangle(box.X + Theme.S(10), ty, box.Width - Theme.S(20), h + Theme.S(2)));
+            int h = LineH(text, font);
+            TextRenderer.DrawText(g, text, font, new Rectangle(box.X + Theme.S(10), ty, textW, h + Theme.S(2)), color, wrap);
             ty += h + Theme.S(3);
         }
         if (_canGo)

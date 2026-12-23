@@ -183,6 +183,48 @@ static void test_round_trip(void) {
     arena_free(&arena);
 }
 
+/* x86-64 parts (phase FX4b2): memory changed outside the recording and hidden writers. */
+static void test_outside_round_trip(void) {
+    Arena arena;
+    arena_init(&arena, 64 * 1024);
+    TfRecording recording;
+    record(&recording);
+    TfInfo info;
+    tf_info_init(&info, &arena);
+    fill_info(&info);
+    tf_info_add_jump(&info, 0x18);
+    TfOutside outside = { .tick = 40, .address = 0x521, .size = 3, .since = 12,
+                          .since_start = true };
+    tf_info_add_outside(&info, &outside);
+    tf_info_add_hidden(&info, 0x18, TF_HIDDEN_UNSEEN, (Str){ 0 }, (Str){ 0 });
+    tf_info_add_hidden(&info, 0x10, TF_HIDDEN_CALL, STR_LIT("SDL_PollEvent"),
+                       STR_LIT("SDL3.dll"));
+    tf_info_finish(&info);
+    CHECK(((TfHiddenWriter *)vec_at(&info.hidden, 0))->address == 0x10);    /* by address */
+
+    Str path = temp_path(&arena, "outside.tflow");
+    Error error;
+    CHECK(tf_file_save(path, &info, &recording, &error));
+    TfInfo loaded_info;
+    TfRecording loaded;
+    CHECK(tf_file_load(path, &arena, &loaded_info, &loaded, &error));
+    CHECK(loaded_info.outside.count == 1);
+    const TfOutside *back = vec_at(&loaded_info.outside, 0);
+    CHECK(back->tick == 40 && back->address == 0x521 && back->size == 3 && back->since == 12
+          && back->since_start);
+    CHECK(loaded_info.hidden.count == 2);
+    const TfHiddenWriter *call = vec_at(&loaded_info.hidden, 0);
+    CHECK(call->address == 0x10 && call->kind == TF_HIDDEN_CALL);
+    CHECK_STR(call->callee, STR_LIT("SDL_PollEvent"));
+    CHECK_STR(call->library, STR_LIT("SDL3.dll"));
+    const TfHiddenWriter *unseen = vec_at(&loaded_info.hidden, 1);
+    CHECK(unseen->address == 0x18 && unseen->kind == TF_HIDDEN_UNSEEN
+          && unseen->callee.length == 0 && unseen->library.length == 0);
+    tf_recording_free(&loaded);
+    tf_recording_free(&recording);
+    arena_free(&arena);
+}
+
 static void put_u64(char *out, uint64_t value) {
     for (int i = 0; i < 8; i++) {
         out[i] = (char)(value >> (8 * i));
@@ -250,6 +292,7 @@ static void test_damaged_files(void) {
 
 int main(void) {
     test_round_trip();
+    test_outside_round_trip();
     test_damaged_files();
     return check_exit_code();
 }

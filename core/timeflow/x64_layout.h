@@ -116,7 +116,9 @@ typedef struct {
     volatile uint32_t switching;        /* the runtime is moving to the next chunk: the
                                            header and the base are being changed (a reader
                                            that stopped the thread from outside waits) */
-    uint64_t reserved[7];
+    uint64_t own_address;           /* the runtime's own variables, in the program's writable */
+    uint64_t own_size;              /* memory: only it writes them (phase FX4b2) */
+    uint64_t reserved[5];
     TfxChunk chunks[TFX_MAX_CHUNKS];
 } TfxHeader;
 

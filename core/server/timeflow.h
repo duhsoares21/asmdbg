@@ -25,7 +25,8 @@
  *     flow_frames     {file, line} | {symbol} | {addr} -> {addr, ticks: [...]}
  *     flow_value      {symbol | addr, size?, tick?}    -> {addr, size, tick, hex}
  *     flow_last_write {symbol | addr, size?, tick?}    -> {found, tick, at, file, line, text,
- *                                                          origin, old_hex, new_hex, ...}
+ *                                                          origin, old_hex, new_hex, ...,
+ *                                                          outside?}
  *     flow_writes     {from?, to?, limit?}             -> {writes: [...], truncated}
  *     flow_screen     {tick?, pixels?}                 -> the `screen` shape at that tick
  *     flow_sources                                     -> {sources: [path]}
@@ -68,6 +69,8 @@
  *                                                          measured, seconds}}  (FX4b1)
  *     flow_suggest_align {limit?}                      -> {addr, function, reason, checked}
  *                                                          | {addr: null}       (FX4b1)
+ *     flow_outside                                     -> {outside: [{addr, size, tick, since,
+ *                                                          since_start, symbol}]} (FX4b2)
  *
  * ring_mb is everything the recording may keep: with screen (30 or 60 captures a second,
  * only with a frame marker) part of it goes to the captures, in the proportion of the rates
@@ -85,6 +88,15 @@
  * compared over their beginning, show a divergence that sent a write elsewhere (`moved`);
  * else the first candidate (reason "moved" or "entries").
  *
+ * Writes the journal does not see (FX4b2, server/timeflow_outside.c): at every pause at the
+ * frame marker the program's memory is compared with the recording; each difference becomes a
+ * write of origin "outside" at the pause and an entry of flow_outside (between `since` and
+ * `tick`). flow_last_write adds "outside" {written, since, tick, since_start, writers} when its
+ * value comes from such a write, or when `tick` falls in such a stretch (the value shown may
+ * still be the old one); writers = calls outside the project that got the address and
+ * instructions whose writes are not journaled that ran in the stretch, latest first ({kind
+ * "call"|"unseen", addr, file, line, text, callee, library, symbol, passes, last_tick}).
+ *
  * The questions that move through the recording (flow_at, flow_changes, flow_value,
  * flow_last_write, flow_screen) go through an index of it (timeflow/index.h), built on the
  * first question after the recording changed (server/timeflow_browse.c).
@@ -99,6 +111,7 @@
 #include "timeflow/index.h"
 #include "timeflow/recording.h"
 #include "timeflow/tflow.h"
+#include "timeflow/x64_ring.h"
 
 /* The recording the questions go to: the open file, else the x86-64 recording read at the
    last pause, else the live DOS recording. */
@@ -279,6 +292,7 @@ typedef struct {
     Str symbol;
     Str in_unit;
     uint8_t flags;              /* TfFactFlag bits */
+    Str callee;                 /* PASSED: the function outside the project it calls */
 } TimeflowX64Fact;
 
 Vec timeflow_x64_facts(Server *server, Arena *arena, const TfxMap *map);   /* TimeflowX64Fact */
@@ -291,9 +305,36 @@ Str timeflow_x64_project_root(Str program);
    when the project cannot be read. */
 bool timeflow_project_c_units(Arena *arena, Str root, Vec *units);
 
-/* Adds `facts` (TimeflowX64Fact) to an info of the same program loaded at `image_base`, and
-   finishes it again. */
-void timeflow_x64_add_facts(TfInfo *info, const Vec *facts, uint64_t image_base);
+/* Adds `facts` (TimeflowX64Fact) to an info of the same program loaded at `image_base`, with
+   the hidden writers (phase FX4b2): the calls outside the project that get a variable's
+   address (PASSED facts, with the DLL from the map's imports) and the instructions whose
+   writes the journal does not see (TFX_INSTRUCTION_UNSEEN); then finishes it again. */
+void timeflow_x64_add_facts(TfInfo *info, const Vec *facts, const TfxMap *map,
+                            uint64_t image_base);
+
+/* server/timeflow_outside.c: writes the journal does not see (phase FX4b2). */
+
+/* Before the ring is read again with base tick `base_tick`: the memory changes found at
+   earlier pauses that the base now covers leave server->flow_x64_outside for
+   server->flow_x64_patched, and every patched range comes back as the bytes the last
+   recording had at `base_tick` there (TfxOutside, from `arena`), for the caller to put into
+   the new base (the runtime's own base never has them). */
+Vec timeflow_outside_rebase(Server *server, Arena *arena, uint64_t base_tick);
+
+/* The program waits at the frame marker and its recording was just read: compares its real
+   memory with the rebuilt one, and puts every difference into the recording (a
+   TF_ORIGIN_OUTSIDE write seen from the pause), into the info (TfOutside, with the ticks
+   between which it was written) and into server->flow_x64_outside. */
+void timeflow_outside_verify(Server *server);
+
+/* For flow_last_write of [address, address + size) at `tick`: when the value there comes
+   from a write outside the recording, or may be stale because one came later before a
+   pause, sets "outside" {written, since, tick, since_start, writers: [...]} in `result`. */
+void timeflow_outside_explain(const TimeflowView *view, const TfIndex *index, Arena *arena,
+                              uint64_t address, size_t size, uint64_t tick, Value *result);
+
+bool timeflow_outside(Server *server, Arena *arena, const Value *args, Value **result,
+                      Error *error);
 
 /* server/timeflow_rates.c: MB/s each stream of an x86-64 recording takes (phase FX4b1). */
 enum {

@@ -31,7 +31,19 @@ void tf_info_init(TfInfo *info, Arena *arena) {
     vec_init(&info->facts, arena, sizeof(TfFact));
     vec_init(&info->marks, arena, sizeof(TfMark));
     vec_init(&info->jumps, arena, sizeof(uint64_t));
+    vec_init(&info->outside, arena, sizeof(TfOutside));
+    vec_init(&info->hidden, arena, sizeof(TfHiddenWriter));
     map_init(&info->symbol_index, arena);
+}
+
+void tf_info_add_outside(TfInfo *info, const TfOutside *outside) {
+    *(TfOutside *)vec_push(&info->outside) = *outside;
+}
+
+void tf_info_add_hidden(TfInfo *info, uint64_t address, TfHiddenKind kind, Str callee,
+                        Str library) {
+    *(TfHiddenWriter *)vec_push(&info->hidden) = (TfHiddenWriter){
+        address, kind, str_copy(info->arena, callee), str_copy(info->arena, library) };
 }
 
 uint32_t tf_info_add_source(TfInfo *info, Str path, Str text) {
@@ -150,6 +162,7 @@ void tf_info_finish(TfInfo *info) {
     sort_by_address(&info->lines);
     sort_by_address(&info->facts);
     sort_by_address(&info->jumps);
+    sort_by_address(&info->hidden);
 }
 
 const TfLine *tf_info_line_at(const TfInfo *info, uint64_t address) {
@@ -316,6 +329,27 @@ static void put_info(Writer *writer, Arena *arena, const TfInfo *info) {
         pack(&out, *(uint64_t *)vec_at(&info->jumps, i), 8);
     }
     put_chunk(writer, "JUMP", &out);
+    str_builder_init(&out, arena);
+    pack(&out, info->outside.count, 4);
+    for (size_t i = 0; i < info->outside.count; i++) {
+        const TfOutside *outside = vec_at(&info->outside, i);
+        pack(&out, outside->tick, 8);
+        pack(&out, outside->address, 8);
+        pack(&out, outside->size, 4);
+        pack(&out, outside->since, 8);
+        pack(&out, outside->since_start ? 1 : 0, 1);
+    }
+    put_chunk(writer, "OUTS", &out);
+    str_builder_init(&out, arena);
+    pack(&out, info->hidden.count, 4);
+    for (size_t i = 0; i < info->hidden.count; i++) {
+        const TfHiddenWriter *hidden = vec_at(&info->hidden, i);
+        pack(&out, hidden->address, 8);
+        pack(&out, hidden->kind, 1);
+        pack_str(&out, hidden->callee);
+        pack_str(&out, hidden->library);
+    }
+    put_chunk(writer, "HIDW", &out);
 }
 
 constexpr size_t CAPTURE_HEADER = 8 + 4 + 4 + 4 + 4;
@@ -554,6 +588,32 @@ static void read_frame(Cursor *cursor, TfInfo *info) {
     info->first_frame = take(cursor, 8);
 }
 
+static void read_outside(Cursor *cursor, TfInfo *info) {
+    uint64_t count = take_count(cursor, 29);
+    for (uint64_t i = 0; i < count && cursor->is_ok; i++) {
+        TfOutside outside = { .tick = take(cursor, 8), .address = take(cursor, 8) };
+        outside.size = (uint32_t)take(cursor, 4);
+        outside.since = take(cursor, 8);
+        outside.since_start = take(cursor, 1) != 0;
+        if (cursor->is_ok) {
+            tf_info_add_outside(info, &outside);
+        }
+    }
+}
+
+static void read_hidden(Cursor *cursor, TfInfo *info) {
+    uint64_t count = take_count(cursor, 17);
+    for (uint64_t i = 0; i < count && cursor->is_ok; i++) {
+        uint64_t address = take(cursor, 8);
+        TfHiddenKind kind = (TfHiddenKind)take(cursor, 1);
+        Str callee = take_str(cursor);
+        Str library = take_str(cursor);
+        if (cursor->is_ok) {
+            tf_info_add_hidden(info, address, kind, callee, library);
+        }
+    }
+}
+
 static void read_jumps(Cursor *cursor, TfInfo *info) {
     uint64_t count = take_count(cursor, 8);
     for (uint64_t i = 0; i < count && cursor->is_ok; i++) {
@@ -724,7 +784,8 @@ bool tf_file_load_with(Str path, Arena *arena, TfInfo *info, TfRecording *record
         } else if (str_equal(tag, STR_LIT("INFO")) || str_equal(tag, STR_LIT("SRCS"))
                    || str_equal(tag, STR_LIT("LINE")) || str_equal(tag, STR_LIT("SYMB"))
                    || str_equal(tag, STR_LIT("FACT")) || str_equal(tag, STR_LIT("MARK"))
-                   || str_equal(tag, STR_LIT("FRAM")) || str_equal(tag, STR_LIT("JUMP"))) {
+                   || str_equal(tag, STR_LIT("FRAM")) || str_equal(tag, STR_LIT("JUMP"))
+                   || str_equal(tag, STR_LIT("OUTS")) || str_equal(tag, STR_LIT("HIDW"))) {
             uint8_t *payload = arena_alloc(arena, (size_t)size + 1);
             Cursor cursor = { payload, (size_t)size, 0, get(&reader, payload, (size_t)size) };
             if (str_equal(tag, STR_LIT("INFO"))) {
@@ -742,6 +803,10 @@ bool tf_file_load_with(Str path, Arena *arena, TfInfo *info, TfRecording *record
                 read_frame(&cursor, info);
             } else if (str_equal(tag, STR_LIT("JUMP"))) {
                 read_jumps(&cursor, info);
+            } else if (str_equal(tag, STR_LIT("OUTS"))) {
+                read_outside(&cursor, info);
+            } else if (str_equal(tag, STR_LIT("HIDW"))) {
+                read_hidden(&cursor, info);
             } else {
                 read_marks(&cursor, info);
             }

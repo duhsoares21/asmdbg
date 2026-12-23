@@ -18,6 +18,16 @@
  * the instruction that sets the flags for a conditional jump, and loop/jcxz through cx, make
  * a condition use. Jumps are not followed, so a value that reaches a use only through a jump
  * from further down can be missed, and one that a jump skips can be counted.
+ *
+ * A register can also hold a variable's address (lea r, [x]; mov r, x; copied or moved by a
+ * constant from one that did). A call outside the project (an external name, or through an
+ * import pointer [__imp_x]) with such a register as an argument register (rcx, rdx, r8, r9
+ * of Win64, and rdi, rsi: an external name may be a SysV wrapper) gets a PASSED fact: the
+ * callee may write the variable, and the journal does not see what code outside the project
+ * writes (phase FX4b2). A project function that
+ * passes an address it received (in rcx, rdx, r8, r9, rdi or rsi) on to such a call makes
+ * its own callers' calls PASSED too (a wrapper), with the chain of names as the callee; a
+ * jmp outside counts as a call (a tail call). Arguments on the stack are not followed.
  */
 #pragma once
 
@@ -37,6 +47,7 @@ typedef enum : uint8_t {
     FACT_POINTER = 8,
     FACT_CONDITION = 16,
     FACT_LOOP = 32,
+    FACT_PASSED = 64,           /* its address goes to a call outside the project */
 } FactFlag;
 
 typedef struct {
@@ -44,7 +55,15 @@ typedef struct {
     size_t statement;           /* the instruction */
     Str symbol;                 /* a data label of the project */
     uint8_t flags;              /* FactFlag bits */
+    Str callee;                 /* PASSED: the function outside the project the address goes
+                                   to, through the project functions that pass it on
+                                   ("wrapper → SDL_PollEvent") */
 } StaticFact;
+
+/* The function a call outside the project goes to (an external name, or the x of an import
+   pointer [__imp_x]); empty when the instruction is not such a call. */
+Str facts_outside_callee(Arena *arena, const Program *program, size_t unit,
+                         const NasmOperation *instruction);
 
 /* Every fact of the program, by unit and statement, one per (instruction, symbol). */
 Vec facts_collect(Arena *arena, const Program *program);           /* StaticFact */

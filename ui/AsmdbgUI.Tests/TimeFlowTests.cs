@@ -234,6 +234,42 @@ internal static partial class Program
         Eq($"a {div.A.Tick} {div.B.Tick}", $"{form.Side} {form.TickA} {form.TickB}", "Ir ao ponto");
     }
 
+    /// <summary>FX4b2: escritas fora do codigo do projeto numa gravacao x86-64 (ASMDBG_TFLOW_OUTSIDE e
+    /// ASMDBG_TFLOW_OUTSIDE_EXPECT, de tests/test_timeflow_ui.py): a variavel que uma DLL escreve aparece com ⚠ no
+    /// Estado, a ultima escrita no ponto pausado diz que veio de fora e aponta a chamada que recebeu o endereco, e
+    /// dentro do intervalo em que a escrita aconteceu o valor fica marcado como possivelmente desatualizado.</summary>
+    private static void TestTimeFlowOutsideWindow()
+    {
+        string? file = Environment.GetEnvironmentVariable("ASMDBG_TFLOW_OUTSIDE");
+        string? expectFile = Environment.GetEnvironmentVariable("ASMDBG_TFLOW_OUTSIDE_EXPECT");
+        if (file == null || expectFile == null || !File.Exists(file)) { Console.WriteLine("  (sem gravacao: ASMDBG_TFLOW_OUTSIDE)"); return; }
+        var expect = (JsonObject)JsonNode.Parse(File.ReadAllText(expectFile))!;
+        long L(string k) => expect[k]!.GetValue<long>();
+        string Str(string k) => expect[k]!.GetValue<string>();
+        using var form = new TimeFlowForm(null) { Size = new Size(1600, 960), StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000) };
+        form.Show();
+        Pump(form.OpenFile(file));
+        var rows = form.StateView.Rows.ToList();
+        var row = rows.FirstOrDefault(r => r.Variable.Name == Str("symbol"))
+                  ?? throw new Exception("fora do Estado: " + string.Join(",", rows.Select(r => r.Variable.Name)));
+        if (!row.Outside) throw new Exception("sem ⚠ no Estado");
+        if (rows.Any(r => r.Variable.Name == "counter" && r.Outside)) throw new Exception("counter com ⚠");
+        form.StateView.Select(rows.IndexOf(row));
+        Pump(Task.Delay(300));
+        Pump(form.MoveTo(L("pause")));
+        if (row.Stale) throw new Exception("desatualizado no ponto pausado");
+        var lines = form.StateView.LastWriteLines;
+        Eq($"A  {FlowRecording.OutsideTitle}", lines.FirstOrDefault() ?? "", "ultima escrita no ponto pausado");
+        if (!lines.Contains(Str("writer"))) throw new Exception("escritor: " + string.Join(" | ", lines));
+        if (!lines.Contains(FlowRecording.OutsideExact)) throw new Exception("aviso: " + string.Join(" | ", lines));
+        Pump(form.MoveTo(L("inside")));
+        if (!row.Stale) throw new Exception("valor no intervalo sem marca");
+        lines = form.StateView.LastWriteLines;
+        if (!lines.Any(l => l.StartsWith("⚠  pode estar desatualizado", StringComparison.Ordinal)) || !lines.Contains(Str("writer")))
+            throw new Exception("no intervalo: " + string.Join(" | ", lines));
+        form.Close();
+    }
+
     private static void CompareWindow(string fileVariable, string expectVariable)
     {
         string? file = Environment.GetEnvironmentVariable(fileVariable);

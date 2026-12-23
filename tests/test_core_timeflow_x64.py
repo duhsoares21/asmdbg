@@ -150,6 +150,7 @@ def test_pauses_rebuild_the_memory(built):
         assert started["has_frame"] and started["chunks"] == 16
         pid = started["pid"]
         pauses = []
+        outside = set()
         for _ in range(5):
             time.sleep(0.15)
             paused = serve.ok("flow_x64_pause")
@@ -167,10 +168,12 @@ def test_pauses_rebuild_the_memory(built):
             counter = struct.unpack("<I", real[names["counter"]["addr"] - start:][:4])[0]
             assert counter == state["frames"] - 1          # waits before the frame's inc
             pauses.append((state["frames"], state["chunks_started"], differ))
+            outside |= {o["symbol"] for o in serve.ok("flow_outside")["outside"]}
             serve.ok("flow_x64_resume")
         assert len(pauses) >= 3
         assert max(p[1] for p in pauses) > 16                # the ring wrapped
-        assert any(OTHER_THREAD & p[2] for p in pauses)      # the other thread is not recorded
+        # the other thread is not recorded: its writes are found at the pauses (phase FX4b2)
+        assert OTHER_THREAD & outside, outside
         serve.ok("flow_x64_stop")
     finally:
         serve.close()

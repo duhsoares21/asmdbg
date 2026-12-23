@@ -59,12 +59,16 @@ typedef struct {
     Vec blocks;                 /* TfxBlock, by RVA */
     Vec symbols;                /* TfxSymbol of the writable sections, by RVA */
     Vec code_symbols;           /* TfxSymbol: labels of the project's code, by RVA */
+    Map imports;                /* function name -> Str *: the DLL it is imported from */
     size_t unseen;              /* instructions whose writes the journal does not see */
 } TfxMap;
 
 /* Reads the map of the instrumented executable at `program`. Fails when it is not a PE
    file or has no .tfmap section (it was not built for TimeFlow). */
 [[nodiscard]] bool tfx_map_load(Arena *arena, Str program, TfxMap *map, Error *error);
+
+/* The DLL the program imports `name` from (a leading __imp_ is ignored); empty if none. */
+Str tfx_map_import_library(const TfxMap *map, Str name);
 
 /* The block whose first instruction is at `rva`, or nullptr. */
 const TfxBlock *tfx_map_block(const TfxMap *map, uint32_t rva);
@@ -101,6 +105,23 @@ typedef struct {
    ended. */
 [[nodiscard]] bool tfx_ring_read(const TfxRing *ring, const TfxMap *map, size_t journal_size,
                                  TfRecording *recording, TfxReadStats *stats, Error *error);
+
+/* Memory found different from the recording at the pause of tick `tick` (phase FX4b2): the
+   real bytes, put back into the journal as a TF_ORIGIN_OUTSIDE write seen from that tick. */
+typedef struct {
+    uint64_t tick;
+    uint64_t address;
+    uint32_t size;
+    const uint8_t *bytes;
+} TfxOutside;
+
+/* tfx_ring_read that also puts `outside` (`count` of them, by tick) into the journal where
+   their ticks fall; those at or before the ring's base tick are left out (the caller puts
+   them into the base). */
+[[nodiscard]] bool tfx_ring_read_with(const TfxRing *ring, const TfxMap *map,
+                                      size_t journal_size, const TfxOutside *outside,
+                                      size_t count, TfRecording *recording,
+                                      TfxReadStats *stats, Error *error);
 
 /* Fills `info` (initialized by the caller) with what the map knows: the sources as they are
    on disk now, the lines of every instruction, the symbols. Addresses are those of the run

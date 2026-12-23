@@ -11,6 +11,7 @@
  */
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "base/error.h"
@@ -31,3 +32,8 @@ typedef struct {
 
 /* Lets the thread go on and closes the handles. */
 void remote_thread_resume(RemoteThread *thread);
+
+/* Copies `size` bytes at `address` of process `process_id` (phase FX4b2: the real memory of
+   a recording program at a pause, to compare with what its recording rebuilds). */
+[[nodiscard]] bool remote_memory_read(uint32_t process_id, uint64_t address, void *buffer,
+                                      size_t size, Error *error);

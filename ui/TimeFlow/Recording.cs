@@ -31,6 +31,11 @@ public sealed record ChangeInfo(long Tick, string Hex, string Src, string Text, 
 /// instrucao que escreveu.</summary>
 public sealed record DataWrite(long Tick, long Addr, int Size, string Hex, string Src, string Text, string Origin);
 
+/// <summary>Memoria que mudou fora do codigo do projeto (DLL, CRT, outra thread, instrucao que o diario nao ve), achada
+/// numa pausa ao vivo do x86-64: foi escrita entre Since e Tick (a pausa); dali em diante o valor e exato.
+/// SinceStart = Since e so onde o anel comeca (pode ser mais antiga).</summary>
+public sealed record OutsideInfo(long Addr, long Size, long Tick, long Since, bool SinceStart, string? Symbol);
+
 /// <summary>Uma gravacao do TimeFlow aberta no nucleo (flow_open): o que se carrega uma vez ao abrir e as
 /// perguntas por tick. A navegacao (bloco, frame, reproducao) e calculada aqui, sem a janela, para ser testada.</summary>
 public sealed partial class FlowRecording
@@ -56,6 +61,8 @@ public sealed partial class FlowRecording
     /// <summary>(arquivo, linha) -> passagens na gravacao inteira.</summary>
     public Dictionary<(string File, int Line), long> Hits { get; } = [];
     public List<LoopInfo> Loops { get; } = [];
+    /// <summary>Escritas fora do codigo do projeto achadas nas pausas (x86-64), por tick.</summary>
+    public List<OutsideInfo> Outside { get; } = [];
     public long? SuggestedFrame { get; private set; }
     /// <summary>Endereco do marcador de frame (null = sem frames, so instrucoes).</summary>
     public long? FrameAddr { get; private set; }
@@ -124,6 +131,14 @@ public sealed partial class FlowRecording
                 if (!rec.Facts.TryGetValue(name, out var set)) rec.Facts[name] = set = [];
                 foreach (var flag in f["flags"]?.AsArray() ?? []) set.Add(S(flag));
             }
+        try
+        {
+            if (await backend.Call("flow_outside") is JsonObject outs)
+                foreach (var o in outs["outside"]?.AsArray() ?? [])
+                    rec.Outside.Add(new OutsideInfo(L(o!["addr"]), L(o["size"]), L(o["tick"]), L(o["since"]),
+                        o["since_start"]?.GetValue<bool>() == true, o["symbol"]?.GetValue<string>()));
+        }
+        catch (BackendException) { }    // nucleo anterior a FX4b2
         if (await backend.Call("flow_hits") is JsonObject hits)
             foreach (var h in hits["lines"]?.AsArray() ?? [])
                 rec.Hits[(S(h!["file"]), h["line"]!.GetValue<int>())] = L(h["count"]);
@@ -228,6 +243,49 @@ public sealed partial class FlowRecording
             if ((before.Count >= each || from == BaseTick) && (after.Count >= each || to == NowTick) || covered || window > 1L << 40) break;
         }
         return (before.Skip(Math.Max(0, before.Count - each)).ToList(), after.Take(each).ToList());
+    }
+
+    private static bool Overlaps(OutsideInfo o, SymbolInfo v) => o.Addr < v.Addr + Math.Max(1, v.Size) && v.Addr < o.Addr + o.Size;
+
+    /// <summary>Alguma pausa achou a variavel escrita fora do codigo do projeto.</summary>
+    public bool HasOutside(SymbolInfo v) => Outside.Any(o => Overlaps(o, v));
+
+    /// <summary>A escrita fora do projeto cujo intervalo contem o tick: ali o valor mostrado pode ser o antigo.</summary>
+    public OutsideInfo? StaleAt(SymbolInfo v, long tick) => Outside.FirstOrDefault(o => Overlaps(o, v) && o.Since <= tick && tick < o.Tick);
+
+    public const string OutsideTitle = "escrita fora do código do projeto";
+    public const string OutsideExact = "Escritas de DLLs, da CRT e de outras threads não entram no diário: o valor só é exato no ponto pausado ao vivo.";
+
+    /// <summary>Linhas do cartao ULTIMA ESCRITA para o "outside" de flow_last_write: (texto, nivel) com nivel 0 =
+    /// aviso, 1 = escritor, 2 = detalhe.</summary>
+    public static List<(string Text, int Level)> OutsideLines(JsonObject outside, long baseTick)
+    {
+        var pt = CultureInfo.GetCultureInfo("pt-BR");
+        string N(long t) => (t - baseTick).ToString("N0", pt);
+        bool written = outside["written"]?.GetValue<bool>() == true;
+        long since = L(outside["since"]), tick = L(outside["tick"]);
+        bool start = outside["since_start"]?.GetValue<bool>() == true;
+        var lines = new List<(string, int)>();
+        if (!written)   // escrita pelo programa aqui: a de fora veio depois, antes da pausa
+            lines.Add(("⚠  pode estar desatualizado: escrita fora do código do projeto", 0));
+        lines.Add((start ? $"feita antes da pausa na instrução {N(tick)} (o anel não guarda o começo)"
+                         : $"feita entre a instrução {N(since)} e a pausa na instrução {N(tick)}", 2));
+        var writers = outside["writers"]?.AsArray() ?? [];
+        foreach (var w in writers.Take(3))
+        {
+            string lib = S(w!["library"]);
+            lines.Add(($"possível escritor: {S(w["src"])} · {S(w["text"])}{(lib.Length > 0 ? $" ({lib})" : "")}", 1));
+            string symbol = S(w["symbol"]);
+            string why = S(w["kind"]) == "call"
+                ? $"chamada para fora do projeto que recebe o endereço de {symbol}"
+                : symbol.Length > 0 ? $"instrução cuja escrita em {symbol} o diário não vê" : "instrução cuja escrita o diário não vê (endereço calculado)";
+            long passes = L(w["passes"]);
+            lines.Add(($"{why} · {passes.ToString("N0", pt)} {(passes == 1 ? "execução" : "execuções")} no intervalo", 2));
+        }
+        if (writers.Count == 0)
+            lines.Add(("nenhuma chamada para fora do projeto que recebe o endereço rodou nesse intervalo: CRT, sistema ou outra thread", 2));
+        lines.Add((OutsideExact, 2));
+        return lines;
     }
 
     /// <summary>O simbolo que contem o endereco (o mais proximo antes dele dentro do tamanho), com o deslocamento.</summary>

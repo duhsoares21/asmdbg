@@ -181,8 +181,12 @@ bool timeflow_x64_start(Server *server, Arena *arena, const Value *args, Value *
     tf_info_init(&server->flow_x64_info, own);
     server->flow_x64_info.ring = server->flow_x64_ring_bytes;
     tfx_build_info(&server->flow_x64_map, header->image_base, &server->flow_x64_info);
-    timeflow_x64_add_facts(&server->flow_x64_info, &facts, header->image_base);
+    timeflow_x64_add_facts(&server->flow_x64_info, &facts, &server->flow_x64_map,
+                           header->image_base);
     vec_init(&server->flow_x64_pending_marks, own, sizeof(TimeflowLiveMark));
+    vec_init(&server->flow_x64_outside, own, sizeof(TfxOutside));
+    vec_init(&server->flow_x64_patched, own, sizeof(TfxOutside));
+    server->has_flow_x64_verified = false;
     server->flow_x64_started = clock_seconds();
     server->flow_x64_paused_seconds = 0;
     server->flow_x64_paused_at = 0;
@@ -271,21 +275,38 @@ static void number_frames(Server *server) {
     pending->count = 0;
 }
 
-/* Reads the ring into the server's recording (the program waits or has ended). */
-static bool read_recording(Server *server, Error *error) {
-    forget_recording(server);
+/* Reads the ring into the server's recording (the program waits or has ended), with the
+   memory found changed outside the recording at earlier pauses put back. `verify`: the
+   program waits at the frame marker, so its memory is compared with the recording now. */
+static bool read_recording(Server *server, bool verify, Error *error) {
     const TfxHeader *header = server->flow_x64_ring.header;
+    Arena scratch;
+    arena_init(&scratch, 64 * 1024);
+    Vec fixes = timeflow_outside_rebase(server, &scratch, header->base_tick);
+    forget_recording(server);
     uint64_t kept = header->sequence < header->chunk_count ? header->sequence
                                                            : header->chunk_count;
     uint64_t used = kept * header->chunk_size;
     uint64_t journal = used * 12;
     journal = journal < (1u << 20) ? (1u << 20) : journal > (1ull << 30) ? (1ull << 30) : journal;
-    if (!tfx_ring_read(&server->flow_x64_ring, &server->flow_x64_map, (size_t)journal,
-                       &server->flow_x64_recording, &server->flow_x64_stats, error)) {
+    const Vec *outside = &server->flow_x64_outside;
+    if (!tfx_ring_read_with(&server->flow_x64_ring, &server->flow_x64_map, (size_t)journal,
+                            outside->items, outside->count, &server->flow_x64_recording,
+                            &server->flow_x64_stats, error)) {
+        arena_free(&scratch);
         return false;
     }
+    for (size_t i = 0; i < fixes.count; i++) {
+        const TfxOutside *fix = vec_at(&fixes, i);
+        tf_recording_patch_base(&server->flow_x64_recording, fix->address, fix->bytes,
+                                fix->size);
+    }
+    arena_free(&scratch);
     server->has_flow_x64_recording = true;
     number_frames(server);
+    if (verify) {
+        timeflow_outside_verify(server);
+    }
     return true;
 }
 
@@ -337,7 +358,7 @@ bool timeflow_x64_pause(Server *server, Arena *arena, const Value *args, Value *
     if (is_waiting && server->flow_x64_paused_at == 0) {
         server->flow_x64_paused_at = clock_seconds();
     }
-    if (!read_recording(server, error)) {
+    if (!read_recording(server, is_waiting, error)) {
         return false;
     }
     if (is_waiting) {
@@ -404,7 +425,7 @@ static bool read_suspended(Server *server, RemoteThread *thread, Error *error) {
         if (header->switching == 0 && pointer >= start
             && pointer <= start + header->chunk_size) {
             header->position = pointer;
-            return read_recording(server, error);
+            return read_recording(server, false, error);
         }
         remote_thread_resume(thread);
         clock_sleep(0.001);
@@ -433,12 +454,12 @@ bool timeflow_x64_stop(Server *server, Arena *arena, [[maybe_unused]] const Valu
         if (is_waiting && server->flow_x64_paused_at == 0) {
             server->flow_x64_paused_at = clock_seconds();
         }
-        if (!read_recording(server, error)) {
+        if (!read_recording(server, is_waiting, error)) {
             return false;
         }
         is_read = true;
     } else if (process_has_exited(&server->flow_x64_process, &exit_code)) {
-        if (!read_recording(server, error)) {
+        if (!read_recording(server, false, error)) {
             return false;
         }
         is_read = true;

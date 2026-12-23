@@ -468,6 +468,8 @@ static void start_recording(void) {
     header->chunk_count = (uint32_t)chunk_count;
     header->main_thread = runtime.main_thread;
     header->process_id = process_id;
+    header->own_address = (uint64_t)(uintptr_t)&runtime;
+    header->own_size = sizeof runtime;
     copy_bytes(view + TFX_HEADER_BYTES, (const void *)base_address, base_size);
     runtime.view = view;
     runtime.header = header;

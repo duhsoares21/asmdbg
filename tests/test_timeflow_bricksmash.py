@@ -187,6 +187,16 @@ def test_case1_restart_without_speed(copy, tmp_path):
         time.sleep(1.5)
         first = game.ball(0, size)
         assert game.u32("current_state") == STATE_IN_GAME and first["speed"] > 0
+        # Phase FX4b2: SDL writes `event` (outside the journal); the pause finds it and names
+        # the call that passed its address (through the project's SysV wrapper)
+        serve.ok("flow_x64_pause")
+        polled = serve.ok("flow_last_write", symbol="event")
+        print("event:", polled.get("origin"), polled.get("outside"))
+        assert polled["origin"] == "outside" and polled["outside"]["written"], polled
+        writer = polled["outside"]["writers"][0]
+        assert writer["line"] == line_of(window, "call SDL_PollEvent"), writer
+        assert writer["callee"].endswith("SDL_PollEvent") and "sdl3" in (writer["library"] or "").lower(), writer
+        serve.ok("flow_x64_resume")
         game.press("space")
         deadline = time.time() + 240                    # lose: the paddle goes from side to side
         side, flipped = "left", time.time()

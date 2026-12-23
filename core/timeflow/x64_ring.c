@@ -102,6 +102,86 @@ static Str pe_section_bytes(const PeFile *pe, const PeSection *section) {
     return str_slice(pe->bytes, section->raw_offset, section->raw_offset + size);
 }
 
+/* The file bytes of [rva, rva + size) (empty when no section holds them). */
+static Str pe_rva_bytes(const PeFile *pe, uint64_t rva, uint64_t size) {
+    for (size_t i = 0; i < pe->section_count; i++) {
+        const PeSection *section = &pe->sections[i];
+        if (rva >= section->rva && rva + size <= (uint64_t)section->rva + section->raw_size) {
+            uint64_t at = section->raw_offset + (rva - section->rva);
+            return at + size <= pe->bytes.length ? str_slice(pe->bytes, at, at + size)
+                                                 : (Str){ 0 };
+        }
+    }
+    return (Str){ 0 };
+}
+
+/* The NUL-terminated name at `rva` (empty if none). */
+static Str pe_rva_name(const PeFile *pe, uint64_t rva) {
+    for (size_t i = 0; i < pe->section_count; i++) {
+        const PeSection *section = &pe->sections[i];
+        if (rva >= section->rva && rva < (uint64_t)section->rva + section->raw_size) {
+            uint64_t at = section->raw_offset + (rva - section->rva);
+            uint64_t end = section->raw_offset + section->raw_size;
+            end = end < pe->bytes.length ? end : pe->bytes.length;
+            uint64_t stop = at;
+            while (stop < end && pe->bytes.data[stop] != 0) {
+                stop++;
+            }
+            return stop < end ? str_slice(pe->bytes, at, stop) : (Str){ 0 };
+        }
+    }
+    return (Str){ 0 };
+}
+
+/* The functions the program imports by name, with their DLL (import directory of a PE32+
+   file: descriptors of 20 bytes, then 8-byte thunks of hint/name RVAs). */
+static void read_imports(Arena *arena, const PeFile *pe, Map *imports) {
+    map_init(imports, arena);
+    const uint8_t *data = (const uint8_t *)pe->bytes.data;
+    uint32_t nt = get_u32(data + 0x3C);
+    uint64_t optional = (uint64_t)nt + 24;
+    if (optional + 128 > pe->bytes.length || get_u16(data + optional) != 0x20B) {
+        return;
+    }
+    uint32_t directory = get_u32(data + optional + 120);   /* data directory 1 */
+    for (uint64_t at = directory; directory != 0; at += 20) {
+        Str entry = pe_rva_bytes(pe, at, 20);
+        if (entry.length == 0) {
+            return;
+        }
+        const uint8_t *descriptor = (const uint8_t *)entry.data;
+        uint32_t lookup = get_u32(descriptor);
+        uint32_t name = get_u32(descriptor + 12);
+        uint32_t thunks = get_u32(descriptor + 16);
+        if (name == 0 && thunks == 0) {
+            return;
+        }
+        Str *library = arena_alloc(arena, sizeof *library);
+        *library = str_copy(arena, pe_rva_name(pe, name));
+        for (uint64_t t = lookup != 0 ? lookup : thunks;; t += 8) {
+            Str thunk = pe_rva_bytes(pe, t, 8);
+            uint64_t value = thunk.length == 8 ? get_u64((const uint8_t *)thunk.data) : 0;
+            if (value == 0) {
+                break;
+            }
+            if ((value >> 63) == 0) {
+                Str function = pe_rva_name(pe, (value & 0x7FFFFFFFu) + 2);
+                if (function.length > 0) {
+                    map_put(imports, str_copy(arena, function), library);
+                }
+            }
+        }
+    }
+}
+
+Str tfx_map_import_library(const TfxMap *map, Str name) {
+    if (str_starts_with(name, STR_LIT("__imp_"))) {
+        name = str_slice(name, 6, name.length);
+    }
+    const Str *library = map_get(&map->imports, name);
+    return library != nullptr ? *library : (Str){ 0 };
+}
+
 constexpr uint8_t STORAGE_FILE = 103;     /* IMAGE_SYM_CLASS_FILE */
 constexpr uint32_t MAX_ADDED_BEFORE = 256; /* bytes the instrumentation puts before an
                                               instruction, at most */
@@ -363,6 +443,7 @@ bool tfx_map_load(Arena *arena, Str program, TfxMap *map, Error *error) {
         return false;
     }
     read_symbols(arena, &pe, SCN_MEM_WRITE, &map->symbols);
+    read_imports(arena, &pe, &map->imports);
     /* The labels of the project's code only (the CRT's are many and never run in a tick). */
     Vec code;
     read_symbols(arena, &pe, SCN_MEM_EXECUTE, &code);
@@ -451,7 +532,27 @@ typedef struct {
     uint32_t next;              /* the next instruction of the block to look at for a write */
     TfxReadStats *stats;
     Arena scratch;
+    const TfxOutside *outside;  /* to put into the journal, by tick */
+    size_t outside_count;
+    size_t outside_next;
 } Reader;
+
+/* The outside writes whose pause has come (the next instruction is that tick or later): put
+   after every write of the instruction before the pause, so they are seen from it on. */
+static void put_outside(Reader *reader) {
+    TfRecording *recording = reader->recording;
+    while (reader->outside_next < reader->outside_count) {
+        const TfxOutside *outside = &reader->outside[reader->outside_next];
+        if (outside->tick > recording->now_tick) {
+            return;
+        }
+        if (outside->tick > recording->base_tick) {
+            tf_recording_add_write(recording, outside->tick - 1, 0, outside->address,
+                                   TF_ORIGIN_OUTSIDE, outside->bytes, outside->size);
+        }
+        reader->outside_next += 1;
+    }
+}
 
 /* The instruction of the current block that made the next write or fill (`flag`). */
 static const TfxInstruction *next_writer(Reader *reader, uint32_t flag, uint64_t *tick) {
@@ -539,6 +640,7 @@ static void read_chunk(Reader *reader, const uint8_t *records, uint64_t used) {
                 const TfxInstruction *first = vec_at(&reader->map->instructions, block->first);
                 const TfxInstruction *last = vec_at(&reader->map->instructions,
                                                     block->first + block->count - 1);
+                put_outside(reader);
                 reader->block = block;
                 reader->next = 0;
                 reader->block_tick = tf_recording_open_run(
@@ -578,6 +680,12 @@ static int compare_chunks(const void *a, const void *b) {
 
 bool tfx_ring_read(const TfxRing *ring, const TfxMap *map, size_t journal_size,
                    TfRecording *recording, TfxReadStats *stats, Error *error) {
+    return tfx_ring_read_with(ring, map, journal_size, nullptr, 0, recording, stats, error);
+}
+
+bool tfx_ring_read_with(const TfxRing *ring, const TfxMap *map, size_t journal_size,
+                        const TfxOutside *outside, size_t outside_count,
+                        TfRecording *recording, TfxReadStats *stats, Error *error) {
     memset(stats, 0, sizeof *stats);
     const TfxHeader *header = ring->header;
     const uint8_t *view = ring->memory.view;
@@ -602,7 +710,7 @@ bool tfx_ring_read(const TfxRing *ring, const TfxMap *map, size_t journal_size,
     }
     qsort(order, count, sizeof order[0], compare_chunks);
     Reader reader = { .recording = recording, .map = map, .image_base = header->image_base,
-                      .stats = stats };
+                      .stats = stats, .outside = outside, .outside_count = outside_count };
     arena_init(&reader.scratch, 64 * 1024);
     for (size_t i = 0; i < count; i++) {
         uint64_t c = order[i].index;
@@ -620,6 +728,7 @@ bool tfx_ring_read(const TfxRing *ring, const TfxMap *map, size_t journal_size,
         }
         read_chunk(&reader, view + header->chunk_offset + c * span, used);
     }
+    put_outside(&reader);
     tf_recording_close_run(recording);
     arena_free(&reader.scratch);
     return true;

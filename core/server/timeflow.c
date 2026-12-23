@@ -570,6 +570,7 @@ const char *timeflow_origin_name(TfOrigin origin) {
     switch (origin) {
     case TF_ORIGIN_PROGRAM: return "program";
     case TF_ORIGIN_SYSTEM: return "system";
+    case TF_ORIGIN_OUTSIDE: return "outside";
     default: return "debugger";
     }
 }
@@ -608,6 +609,7 @@ bool timeflow_last_write(Server *server, Arena *arena, const Value *args, Value 
         *result = value_new_object(arena);
         protocol_set_bool(*result, arena, "found", false);
         protocol_set_unsigned(*result, arena, "since", recording->base_tick);
+        timeflow_outside_explain(&view, index, arena, address, size, tick, *result);
         return true;
     }
     *result = timeflow_write_value(&view, arena, &write);
@@ -619,6 +621,7 @@ bool timeflow_last_write(Server *server, Arena *arena, const Value *args, Value 
                                    : STR_LIT(""));
     protocol_set_string(*result, arena, "new_hex",
                         hex_at(arena, index, write.tick + 1, address, size));
+    timeflow_outside_explain(&view, index, arena, address, size, tick, *result);
     return true;
 }
 

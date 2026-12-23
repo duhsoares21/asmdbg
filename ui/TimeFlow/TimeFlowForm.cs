@@ -298,7 +298,7 @@ public sealed partial class TimeFlowForm : Form
         var rows = new List<StateRow>();
         foreach (var v in vars.Concat(_pinned).DistinctBy(v => (v.Addr, v.Size)))
         {
-            var row = new StateRow(v) { InitialHex = await _rec.Value(v, _rec.BaseTick) };
+            var row = new StateRow(v) { InitialHex = await _rec.Value(v, _rec.BaseTick), Outside = _rec.HasOutside(v) };
             row.Changes = await _rec.Changes(v, ChangeLimit);
             rows.Add(row);
         }
@@ -744,6 +744,7 @@ public sealed partial class TimeFlowForm : Form
             row.HexB = _cmp != null ? await _rec.Value(row.Variable, TickB) : "";
             row.ValueB = FlowRecording.ValueText(row.HexB);
             row.ChangedJustBefore = row.Changes?.Any(c => c.Tick == tick - 1) == true;
+            row.Stale = _rec.StaleAt(row.Variable, TickA) != null;
         }
         _state.SetTime(_rec.BaseTick, _rec.NowTick, tick);
         await ShowLastWrite();
@@ -840,12 +841,16 @@ public sealed partial class TimeFlowForm : Form
             {
                 "program" => "pelo programa",
                 "system" => "pelo BIOS/DOS a pedido desta instrução",
+                "outside" => "achado na pausa ao vivo",
                 _ => "pelo depurador",
             };
-            lines.Add(($"{char.ToUpperInvariant(_cmp != null ? _side : 'a')}  {lw["src"]?.GetValue<string>()}  {lw["text"]?.GetValue<string>()}", Theme.Ink, Theme.Data));
+            bool isOutside = lw["origin"]?.GetValue<string>() == "outside";
+            string place = isOutside ? FlowRecording.OutsideTitle : $"{lw["src"]?.GetValue<string>()}  {lw["text"]?.GetValue<string>()}";
+            lines.Add(($"{char.ToUpperInvariant(_cmp != null ? _side : 'a')}  {place}", isOutside ? Theme.Warn : Theme.Ink, Theme.Data));
             string old = lw["old_hex"]?.GetValue<string>() ?? "";
             lines.Add(($"{(old.Length > 0 ? FlowRecording.ValueText(old) : "?")} → {FlowRecording.ValueText(lw["new_hex"]?.GetValue<string>() ?? "")}  ({origin})", Theme.Mut, Theme.UiSmall));
             lines.Add(($"instrução {(t - _rec.BaseTick).ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))} · {(_cursor - t).ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))} instruções antes deste ponto", Theme.Dim, Theme.UiTiny));
+            AddOutsideLines(lw, lines);
             _state.SetLastWrite(lines, true);
         }
         else
@@ -853,7 +858,22 @@ public sealed partial class TimeFlowForm : Form
             long since = lw?["since"]?.GetValue<long>() ?? 0;
             lines.Add((since == 0 ? "A  nunca escrita desde o início da gravação" : "A  nenhuma escrita guardada no anel", Theme.Mut, Theme.UiSmall));
             lines.Add((since == 0 ? "(valor que a memória tinha ao começar a gravar)" : $"(o anel guarda desde a instrução {since.ToString("N0", CultureInfo.GetCultureInfo("pt-BR"))})", Theme.Dim, Theme.UiTiny));
+            AddOutsideLines(lw, lines);
             _state.SetLastWrite(lines, false);
         }
+    }
+
+    /// <summary>Escrita fora do codigo do projeto (x86-64): de onde veio o valor ou por que pode estar desatualizado,
+    /// e quem pode ter escrito.</summary>
+    private void AddOutsideLines(JsonObject? lw, List<(string, Color, Font)> lines)
+    {
+        if (_rec == null || lw?["outside"] is not JsonObject outside) return;
+        foreach (var (text, level) in FlowRecording.OutsideLines(outside, _rec.BaseTick))
+            lines.Add(level switch
+            {
+                0 => (text, Theme.Warn, Theme.UiSmall),
+                1 => (text, Theme.Ink, Theme.UiSmall),
+                _ => (text, Theme.Dim, Theme.UiTiny),
+            });
     }
 }

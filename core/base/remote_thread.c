@@ -90,3 +90,20 @@ void remote_thread_resume(RemoteThread *thread) {
     }
     *thread = (RemoteThread){ 0 };
 }
+
+bool remote_memory_read(uint32_t process_id, uint64_t address, void *buffer, size_t size,
+                        Error *error) {
+    HANDLE process = OpenProcess(PROCESS_VM_READ, FALSE, process_id);
+    SIZE_T read = 0;
+    bool is_read = process != nullptr
+                   && ReadProcessMemory(process, (LPCVOID)(uintptr_t)address, buffer, size, &read)
+                   && read == size;
+    if (!is_read) {
+        error_set(error, "nao consegui ler %zu bytes em 0x%llx do processo %u (erro %lu)", size,
+                  (unsigned long long)address, process_id, GetLastError());
+    }
+    if (process != nullptr) {
+        CloseHandle(process);
+    }
+    return is_read;
+}

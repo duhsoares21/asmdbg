@@ -124,7 +124,7 @@ def test_timeflow_walks_a_dos_recording(tmp_path):
                        timeout=600, env=env)
     out = r.stdout + r.stderr
     assert r.returncode == 0, out[-4000:]
-    assert "11 ok, 0 falharam" in out, out[-4000:]      # every test named TimeFlow (FX1c-FX3c2)
+    assert "12 ok, 0 falharam" in out, out[-4000:]      # every test named TimeFlow (FX1c-FX4b2)
 
 
 def record_compare(tmp_path: Path) -> tuple[Path, dict]:
@@ -293,3 +293,52 @@ def test_timeflow_x64_screen_data_and_live(tmp_path):
     out = r.stdout + r.stderr
     assert r.returncode == 0, out[-4000:]
     assert "3 ok, 0 falharam" in out, out[-4000:]
+
+
+@pytest.mark.skipif(shutil.which("dotnet") is None, reason="SDK .NET nao instalado")
+def test_timeflow_shows_outside_writes(tmp_path):
+    """FX4b2: an x86-64 recording whose globals are written by DLLs (examples/outside64), in
+    the window alone: the variable marked in the State, the last write naming the call that
+    got its address, and the value inside the stretch marked as possibly stale."""
+    from tests.test_core_timeflow_outside import EXAMPLE, line_of
+    from tests.test_core_timeflow_x64 import ASMDBG, Serve
+    root = tmp_path / "outside64"
+    shutil.copytree(EXAMPLE, root)
+    source = root / "src" / "main.asm"
+    result = subprocess.run([str(ASMDBG), "timeflow", "build", str(root), "--frame",
+                             f"{source}:{line_of(source, '.frame:')}"], capture_output=True,
+                            text=True, timeout=280)
+    assert result.returncode == 0, result.stdout + result.stderr
+    program = result.stdout.strip().splitlines()[-1].removeprefix("programa: ")
+    tflow = tmp_path / "outside.tflow"
+    serve = Serve()
+    try:
+        serve.ok("flow_x64_start", program=program, ring_mb=16)
+        for _ in range(2):
+            time.sleep(0.3)
+            paused = serve.ok("flow_x64_pause")
+            serve.ok("flow_x64_resume")
+        time.sleep(0.3)
+        paused = serve.ok("flow_x64_pause")
+        serve.ok("flow_save", path=str(tflow))
+        answer = serve.ok("flow_last_write", symbol="filetime")
+        serve.ok("flow_x64_stop")
+    finally:
+        serve.close()
+    shutil.rmtree(root)                 # the window must not need the project
+    writer = answer["outside"]["writers"][0]
+    assert writer["callee"] == "GetSystemTimeAsFileTime"
+    expect = {
+        "symbol": "filetime", "pause": paused["now_tick"],
+        "inside": answer["outside"]["since"] + 1,
+        "writer": f"possível escritor: {writer['src']} · {writer['text']} ({writer['library']})",
+    }
+    expect_file = tmp_path / "expect.json"
+    expect_file.write_text(json.dumps(expect), encoding="utf-8")
+    env = dict(os.environ, ASMDBG_TFLOW_OUTSIDE=str(tflow), ASMDBG_TFLOW_OUTSIDE_EXPECT=str(expect_file))
+    r = subprocess.run(["dotnet", "run", "--project", str(HARNESS), "-c", "Release", "--",
+                        "TimeFlowOutside"], cwd=REPO, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=600, env=env)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out[-4000:]
+    assert "1 ok, 0 falharam" in out, out[-4000:]

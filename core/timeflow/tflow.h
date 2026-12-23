@@ -29,6 +29,10 @@
  *     JUMP  count u32, then per jump: address u64                     (FX3b, x86-64)
  *     SCRN  count u32, then per capture: frame u64, milliseconds u32, width u32,
  *           height u32, size u32, the compressed image (size bytes)  (FX3b, x86-64)
+ *     OUTS  count u32, then per outside write: tick u64, address u64, size u32, since u64,
+ *           since_start u8                                            (FX4b2, x86-64)
+ *     HIDW  count u32, then per hidden writer: address u64, kind u8, callee str,
+ *           library str                                               (FX4b2, x86-64)
  *     END   (empty: the file is complete)
  *
  * where str = length u32 + UTF-8 bytes. A reader skips chunks it does not know, so new
@@ -89,6 +93,7 @@ typedef enum : uint8_t {
     TF_FACT_POINTER = 8,        /* its value is used as an address */
     TF_FACT_CONDITION = 16,     /* its value decides a conditional jump */
     TF_FACT_LOOP = 32,          /* ... and that jump keeps or ends a loop */
+    TF_FACT_PASSED = 64,        /* a call outside the project gets its address (FX4b2) */
 } TfFactFlag;
 
 typedef struct {
@@ -96,6 +101,36 @@ typedef struct {
     Str symbol;
     uint8_t flags;              /* TfFactFlag bits */
 } TfFact;
+
+/* Memory found different from the recording at a live pause (x86-64, phase FX4b2): the
+   bytes [address, address + size) were written by something the journal does not see,
+   after `since` and before `tick` (the pause, where a TF_ORIGIN_OUTSIDE write puts the real
+   bytes). Between `since` and `tick` the recorded value may be the old one. `since_start`:
+   `since` is only where the kept recording begins; the write may be older. */
+typedef struct {
+    uint64_t tick;
+    uint64_t address;
+    uint32_t size;
+    uint64_t since;
+    bool since_start;
+} TfOutside;
+
+/* Code of the project whose writes the journal cannot see (x86-64, phase FX4b2): a call to
+   code outside the project (`callee`, from the DLL `library` when the program imports it)
+   or an instruction the instrumentation does not record (string copy, atomic, too wide).
+   Which variables it may write comes from the facts at the same address (PASSED for a
+   call, WRITE for an instruction; none: its target is computed). */
+typedef enum : uint8_t {
+    TF_HIDDEN_CALL = 1,
+    TF_HIDDEN_UNSEEN = 2,
+} TfHiddenKind;
+
+typedef struct {
+    uint64_t address;
+    TfHiddenKind kind;
+    Str callee;
+    Str library;
+} TfHiddenWriter;
 
 /* A moment the user marked in the recording, to compare from there. */
 typedef struct {
@@ -115,6 +150,8 @@ typedef struct {
     Vec facts;                  /* TfFact, by address */
     Vec marks;                  /* TfMark, by tick, one per tick */
     Vec jumps;                  /* uint64_t: addresses of jump instructions, sorted (x86-64) */
+    Vec outside;                /* TfOutside, by tick (x86-64) */
+    Vec hidden;                 /* TfHiddenWriter, by address after finishing (x86-64) */
     uint64_t frame_address;     /* the frame marker's instruction; 0: none */
     uint64_t first_frame;       /* the frame number of its first pass in the recording */
     Map symbol_index;           /* name -> index + 1 */
@@ -138,6 +175,13 @@ void tf_info_add_fact(TfInfo *info, uint64_t address, Str symbol, uint8_t flags)
    returning whether there was one. */
 void tf_info_set_mark(TfInfo *info, uint64_t tick, Str label);
 bool tf_info_remove_mark(TfInfo *info, uint64_t tick);
+
+/* Adds memory found changed outside the recording at a pause (texts none). */
+void tf_info_add_outside(TfInfo *info, const TfOutside *outside);
+
+/* Adds a hidden writer (texts copied). */
+void tf_info_add_hidden(TfInfo *info, uint64_t address, TfHiddenKind kind, Str callee,
+                        Str library);
 
 /* Notes that the instruction at `address` is a jump; whether it is one (after finishing). */
 void tf_info_add_jump(TfInfo *info, uint64_t address);

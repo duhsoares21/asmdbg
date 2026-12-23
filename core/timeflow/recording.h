@@ -41,6 +41,10 @@ typedef enum : uint8_t {
     TF_ORIGIN_SYSTEM,       /* the BIOS/DOS (or a library) on behalf of the instruction at
                                `at`, or an interrupt delivered after it */
     TF_ORIGIN_DEBUGGER,     /* the user, through the debugger, after the instruction at `at` */
+    TF_ORIGIN_OUTSIDE,      /* found at a live pause: the memory differed from the recording,
+                               so something outside the recorded code (a DLL, the CRT, another
+                               thread, an instruction the journal does not see) wrote it
+                               before; `at` is 0 and the value is exact from the pause on */
 } TfOrigin;
 
 typedef struct {

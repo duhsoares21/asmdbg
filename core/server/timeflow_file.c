@@ -405,6 +405,7 @@ static const struct {
     { TF_FACT_READ, "read" },           { TF_FACT_WRITE, "write" },
     { TF_FACT_INDEX, "index" },         { TF_FACT_POINTER, "pointer" },
     { TF_FACT_CONDITION, "condition" }, { TF_FACT_LOOP, "loop" },
+    { TF_FACT_PASSED, "passed" },
 };
 
 bool timeflow_facts(Server *server, Arena *arena, const Value *args, Value **result,

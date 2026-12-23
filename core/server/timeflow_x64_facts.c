@@ -227,23 +227,50 @@ Vec timeflow_x64_facts(Server *server, Arena *arena, const TfxMap *map) {
             /* a C unit: named after its C source, as the reader names the object's symbols */
             source = program_site(&program, fact->unit, fact->statement).file;
         }
+        Str callee = (fact->flags & FACT_PASSED) != 0 ? fact->callee : (Str){ 0 };
         *(TimeflowX64Fact *)vec_push(&facts) = (TimeflowX64Fact){
             .rva = *rva,
             .symbol = str_copy(arena, fact->symbol),
             .in_unit = tfx_unit_name(arena, fact->symbol, source),
             .flags = fact->flags,
+            .callee = str_copy(arena, callee),
         };
     }
     arena_free(&scratch);
     return facts;
 }
 
-void timeflow_x64_add_facts(TfInfo *info, const Vec *facts, uint64_t image_base) {
+void timeflow_x64_add_facts(TfInfo *info, const Vec *facts, const TfxMap *map,
+                            uint64_t image_base) {
+    Map calls;                  /* RVA of a call already added as a hidden writer */
+    map_init(&calls, info->arena);
     for (size_t i = 0; i < facts->count; i++) {
         const TimeflowX64Fact *fact = vec_at(facts, i);
         Str name = tf_info_symbol(info, fact->symbol) != nullptr ? fact->symbol : fact->in_unit;
-        if (tf_info_symbol(info, name) != nullptr) {
-            tf_info_add_fact(info, image_base + fact->rva, name, fact->flags);
+        if (tf_info_symbol(info, name) == nullptr) {
+            continue;
+        }
+        tf_info_add_fact(info, image_base + fact->rva, name, fact->flags);
+        Str key = str_format(info->arena, "%u", fact->rva);
+        if (fact->callee.length > 0 && map_get(&calls, key) == nullptr) {
+            map_put(&calls, key, (void *)1);
+            /* "wrapper \u2192 SDL_PollEvent": the DLL is the last one's */
+            Str last = fact->callee;
+            for (size_t at = last.length; at > 0; at--) {
+                if (last.data[at - 1] == ' ') {
+                    last = str_slice(last, at, last.length);
+                    break;
+                }
+            }
+            tf_info_add_hidden(info, image_base + fact->rva, TF_HIDDEN_CALL, fact->callee,
+                               tfx_map_import_library(map, last));
+        }
+    }
+    for (size_t i = 0; i < map->instructions.count; i++) {
+        const TfxInstruction *instruction = vec_at(&map->instructions, i);
+        if ((instruction->flags & TFX_INSTRUCTION_UNSEEN) != 0) {
+            tf_info_add_hidden(info, image_base + instruction->rva, TF_HIDDEN_UNSEEN,
+                               (Str){ 0 }, (Str){ 0 });
         }
     }
     tf_info_finish(info);

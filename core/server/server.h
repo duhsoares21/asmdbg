@@ -176,6 +176,13 @@ typedef struct Server {
     double flow_x64_paused_seconds;     /* the program waited at a pause (phase FX4b1) */
     double flow_x64_paused_at;          /* clock_seconds() of the pause it waits at; 0: none */
     Vec flow_x64_pending_marks;     /* TimeflowLiveMark: marked while running */
+    /* Memory found different from the recording at the pauses (phase FX4b2): put back into
+       the journal at every read (TfxOutside, bytes in flow_x64_arena), and the tick of the
+       last pause whose memory was compared. */
+    Vec flow_x64_outside;
+    Vec flow_x64_patched;           /* TfxOutside (no bytes): those the base took over */
+    bool has_flow_x64_verified;
+    uint64_t flow_x64_verified;
     /* The ticks of the passes through the frame marker of the recording asked last
        (timeflow_frame_ticks), and what they were computed for. */
     Arena flow_frame_arena;

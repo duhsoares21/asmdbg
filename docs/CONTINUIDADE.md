@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.03 (2026-12-22)
+Versão do documento: 2.04 (2026-12-23)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -460,8 +460,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX3c1 | TimeFlow x86-64, parte 3a: A × B e divergência em gravações x86-64 (fatos estáticos no `.tflow`, trechos pelo mapa de instruções, modo A × B do TimeFlow), testado no exemplo `restartdemo64` | Concluída e aprovada (2026-12-22) |
 | FX3c2 | TimeFlow x86-64, parte 3b: validação nos casos reais do Brick Smash (caso 1 critério; caso 2 investigação) | Concluída e aprovada (2026-12-22) |
 | FX4a | TimeFlow: projetos C (medição curta do caminho gcc → instrumentador, unidades .c no `build-timeflow`, fatos para o A × B, exemplo em C) | Concluída e aprovada (2026-12-22) |
-| FX4b1 | TimeFlow: pendências da FX3c2 — Parar sem marcador lê o anel pelo TEB, relink do runtime novo, MB/s medidos por projeto na estimativa, sugestão do alinhamento pela escrita desviada (e C de biblioteca fora da gravação) | Concluída (aguardando aprovação) |
-| FX4b2 | TimeFlow: escritas externas (diferença real × reconstruída na pausa; "possível escritor" = chamada externa que recebeu o endereço) | Planejada |
+| FX4b1 | TimeFlow: pendências da FX3c2 — Parar sem marcador lê o anel pelo TEB, relink do runtime novo, MB/s medidos por projeto na estimativa, sugestão do alinhamento pela escrita desviada (e C de biblioteca fora da gravação) | Concluída e aprovada (2026-12-23) |
+| FX4b2 | TimeFlow: escritas externas (diferença real × reconstruída na pausa; "possível escritor" = chamada externa que recebeu o endereço) | Concluída (aguardando aprovação) |
 | FX4c | TimeFlow: instalador com `TimeFlow.exe`, associação `.tflow`, release e falha antiga do teste ao vivo do C# | Planejada |
 | FX5 | TimeFlow: fluxo simulado (sem executar) e regra preditiva de cenários — manter; conversar depois da FX4 | A decidir após a FX4 |
 
@@ -661,6 +661,12 @@ depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O f
   (`gcc -S -masm=intel -g`, texto do gcc instrumentado no lugar e montado pelo GNU as, mesmos registros e mesmo
   `.tfmap` do NASM via `timeflow/x64_emit`), texto NASM de cada unidade C para os fatos, exemplo
   `examples/restartdemoc` (C + NASM).
+  **FX4b1 feita (diário 2.03)**: as quatro pendências da FX3c2. **FX4b2 feita (diário 2.04)**: em cada pausa ao
+  vivo o núcleo compara a memória real do programa com a reconstruída; cada diferença vira uma escrita "fora do
+  código do projeto" no ponto pausado (valor exato dali em diante) com o intervalo em que aconteceu, e o "possível
+  escritor" = chamadas para fora do projeto que receberam o endereço (fato estático PASSED, também através de
+  funções do projeto que repassam o endereço, como os wrappers SysV) e instruções que o diário não vê, executadas
+  no intervalo, com a DLL pelo import do executável.
 - FX5 — fluxo simulado sem executar e regra preditiva de cenários (a antiga FX2/FX3): mantida; o usuário
   conversa sobre ela depois da FX4.
 
@@ -3951,3 +3957,77 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   - Herdadas: `test_timeflow_x64_screen_data_and_live` (lado C#, FX4c); Gravar (F6) do AsmdbgUI num projeto C não
     dirigido.
 - Próximo passo: o usuário revisa e aprova a FX4b1; depois a FX4b2 (sessão nova).
+
+### Sessão FX4b2 — 2026-12-23 (documento 2.04)
+
+- O usuário aprovou e commitou a FX4b1 (`fx4b1`). Critério desta fase (não estava escrito; proposto na abertura):
+  num exemplo x86-64 em que DLLs escrevem em globais do projeto, o valor no ponto pausado bate com a memória real
+  e o possível escritor aponta a linha da chamada e a DLL; o mesmo depois de salvar e reabrir sem o projeto.
+- Feito:
+  - **Comparação na pausa** (`server/timeflow_outside.c` novo, chamado por `read_recording` do
+    `server/timeflow_x64.c` quando o programa espera no marcador): lê a memória gravável do executável por
+    `ReadProcessMemory` (`remote_memory_read`, em `base/remote_thread`), reconstrói a do tick da pausa e agrupa os
+    bytes diferentes por símbolo (um grupo por variável, no máximo 4096 bytes). Cada grupo vira uma escrita de origem
+    nova `TF_ORIGIN_OUTSIDE` ("outside") no tick da pausa (`at` = 0) e um `TfOutside` na info com `since` = depois
+    da última escrita registrada desses bytes, da pausa anterior (onde foram comparados) e do começo do anel
+    (`since_start` quando o anel já não guarda o começo). As variáveis do próprio gravador ficam de fora (endereço e
+    tamanho novos no cabeçalho: `own_address`/`own_size`, no lugar de 2 dos `reserved`).
+  - O anel é relido a cada pausa: o servidor guarda as diferenças e o leitor as recoloca no diário onde o tick cai
+    (`tfx_ring_read_with`, `timeflow/x64_ring`); quando a base do anel passa de uma delas, os bytes vão para a base
+    a cada leitura (o runtime nunca os tem), tirados da gravação anterior no tick da base nova
+    (`timeflow_outside_rebase`, `Server.flow_x64_patched`). Se o anel inteiro passou entre duas pausas, perde-se
+    (e a próxima pausa acha a diferença de novo, com `since_start`).
+  - **Possível escritor**: `TfHiddenWriter` na info (pedaço novo HIDW; OUTS para as diferenças; sem mudar a versão
+    do formato) = chamadas para fora do projeto que recebem o endereço de uma variável (fato estático novo
+    `TF_FACT_PASSED`, "passed" no `flow_facts`) e instruções que o diário não vê (`TFX_INSTRUCTION_UNSEEN`). A DLL
+    vem da tabela de importação do PE (`TfxMap.imports`, `tfx_map_import_library`). `flow_last_write` ganhou
+    `outside {written, since, tick, since_start, writers}`: quando o valor veio de fora, ou quando o tick está dentro
+    do intervalo (o valor mostrado pode ser o antigo); `writers` = os que rodaram no intervalo, primeiro os ligados à
+    variável, depois os de endereço calculado, com execuções e último tick. Comando novo `flow_outside`.
+  - `analysis/facts.c`: endereço de variável seguido em registradores (`lea`, `mov r, x`, cópia, ± constante) e em
+    posições da pilha (`[rbp-8]`: o C sem otimização guarda o argumento ali); chamada para fora (nome externo,
+    `[__imp_x]`, ou `jmp` = chamada de cauda) com ele em rcx/rdx/r8/r9/rdi/rsi = PASSED; função do projeto que
+    repassa o endereço que recebeu leva o PASSED para quem a chama, com a cadeia como nome
+    ("SDL_PollEvent_sysv → SDL_PollEvent"; até 4 passadas para wrappers de wrappers).
+  - TimeFlow: variável com escrita de fora em laranja com ⚠ no Estado; valor em laranja quando o cursor está no
+    intervalo; cartão ÚLTIMA ESCRITA com "escrita fora do código do projeto", o intervalo, até 3 possíveis
+    escritores (linha · texto (DLL) e o porquê) e o aviso do design ("o valor só é exato no ponto pausado ao vivo");
+    o cartão agora quebra linhas longas. Painel de dados: escrita de fora com ⚠.
+  - Exemplo `examples/outside64` (NASM, console): `GetSystemTimeAsFileTime(&filetime)`, `QueryPerformanceCounter`
+    através de `read_counter` (função do projeto que repassa o endereço vindo de rbx), `sprintf(text, ...)` a cada 8
+    frames, `rep movsb` em `copy`.
+- Verificado:
+  - Critério (`tests/test_core_timeflow_outside.py`, novo): em 3 pausas a memória reconstruída = a real (oráculo
+    ReadProcessMemory) em tudo, menos as variáveis do gravador; `flow_outside` lista filetime, perf, text, copy (não
+    counter) com `since` = pausa anterior + 1; escritor de filetime = main.asm `call GetSystemTimeAsFileTime`
+    (KERNEL32.dll), de perf = `call read_counter` ("read_counter → QueryPerformanceCounter", KERNEL32.dll), de text =
+    `call sprintf` (estática da CRT, sem DLL), de copy = `rep movsb` (endereço calculado); no intervalo o valor vem
+    marcado; salvo, movido, `build-timeflow` apagado: `flow_outside` e `flow_last_write` iguais. Segundo teste: anel
+    de 1 MB dando a volta várias vezes (pausas calibradas pela taxa medida) — o que a CRT escreveu antes do `main` só
+    aparece na 1ª pausa (vai para a base), memória = real em todas. Esse teste achou o erro da primeira versão
+    (a base perdia a correção na 2ª volta).
+  - Brick Smash (cópia, `build-timeflow` do teste opt-in): `event` escrito fora do diário e o escritor =
+    window.asm:306 `call SDL_PollEvent`, "SDL_PollEvent_sysv → SDL_PollEvent", SDL3.dll, 185 execuções no
+    intervalo — como no design. O teste opt-in (`ASMDBG_TEST_BRICKSMASH=1`) ganhou essa verificação e passou inteiro
+    (2 passed, 4 min 53 s; 570 execuções no intervalo; caso 1 e alinhamento como na FX4b1).
+  - Janela real (TimeFlow.exe + PrintWindow + vision_analyze) com a gravação do exemplo: ⚠ em filetime/perf/text,
+    cartão com o intervalo, os dois escritores e o aviso, sem texto cortado. Harness C# `TimeFlowOutside` (novo):
+    ⚠ no Estado, cartão no ponto pausado e no intervalo; harness completo 96 ok.
+  - ctest debug 44/44 (-Werror; `test_tflow` com OUTS/HIDW); release compila; TimeFlow/AsmdbgUI Release compilam;
+    pytest timeflow (11 arquivos) verdes; test_timeflow_ui sem o live 5 passed.
+  - Testes antigos ajustados ao comportamento novo: `test_pauses_rebuild_the_memory` (a outra thread agora aparece
+    como escrita de fora em `flow_outside`, em vez de diferença na memória) e `test_console_program_shows_data`
+    (escritas de origem "outside" perto da pausa não têm linha).
+- Pendências / observações:
+  - Só nas pausas no marcador: o Parar que suspende a thread (sem marcador) não compara (a thread pode estar entre a
+    escrita e o registro dela), e um programa que terminou não tem mais memória para ler.
+  - Escritor é "possível": argumentos na pilha (5º em diante) não são seguidos; rdi/rsi contam como argumento de
+    nome externo (wrapper SysV), então um ponteiro preservado num deles numa chamada Win64 pode aparecer como
+    candidato a mais; uma função que guarda o endereço e o usa noutra chamada depois não é seguida.
+  - O Estado padrão mostra as variáveis com fatos; uma escrita só de fora sem fato (ex.: `copy`, só `rep movsb`) não
+    entra sozinha ("+ fixar").
+  - `test_core_timeflow_screen` (faster/slower than the rate) falhou nesta máquina numa rodada também no HEAD
+    (worktree da FX4b1), e passou na seguinte: ambiente (captura da janela). Os testes A × B do test_timeflow_ui
+    travaram uma vez rodando logo depois da suíte inteira e passaram sozinhos (já anotado antes).
+  - Herdadas: `test_timeflow_x64_screen_data_and_live` (lado C#, FX4c); Gravar (F6) do AsmdbgUI num projeto C.
+- Próximo passo: o usuário revisa e aprova a FX4b2; depois a FX4c (sessão nova).
