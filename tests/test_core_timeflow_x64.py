@@ -234,3 +234,40 @@ def test_a_program_not_built_for_timeflow_is_refused(built):
         assert not answer["ok"] and ".tfmap" in answer["error"]
     finally:
         serve.close()
+
+
+# Phase FX3c2: `--frame src/window.asm:278` given from another folder used to resolve against
+# the current folder, find no such file and build a program with no frame marker, silently
+# (no screen, no pause). A relative marker is relative to the project; a marker that does not
+# exist or lands on no instruction is an error.
+@pytest.fixture(scope="module")
+def marker_root(tmp_path_factory, built_core) -> Path:  # noqa: F811
+    root = tmp_path_factory.mktemp("tf64marker") / "timeflow64"
+    shutil.copytree(EXAMPLE, root)
+    return root
+
+
+def timeflow_build(root: Path, frame: str, cwd: Path) -> subprocess.CompletedProcess:
+    return subprocess.run([str(ASMDBG), "timeflow", "build", str(root), "--frame", frame],
+                          capture_output=True, text=True, timeout=280, cwd=cwd)
+
+
+def test_relative_frame_marker_is_relative_to_the_project(marker_root, tmp_path):
+    source = marker_root / "src" / "main.asm"
+    result = timeflow_build(marker_root, f"src/main.asm:{line_of(source, '.frame:')}", tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    instrumented = next((marker_root / "build-timeflow").rglob("main.asm.obj.tf.asm")).read_text()
+    assert instrumented.count("call __tf_frame") == 1
+
+
+def test_frame_marker_in_a_missing_file_is_an_error(marker_root, tmp_path):
+    result = timeflow_build(marker_root, "src/nao_existe.asm:12", tmp_path)
+    assert result.returncode != 0
+    assert "nao_existe.asm" in result.stdout + result.stderr
+
+
+def test_frame_marker_on_a_line_without_code_is_an_error(marker_root, tmp_path):
+    result = timeflow_build(marker_root, "src/main.asm:1", tmp_path)     # a comment
+    assert result.returncode != 0
+    output = result.stdout + result.stderr
+    assert "main.asm:1" in output and "nenhuma instrucao" in output

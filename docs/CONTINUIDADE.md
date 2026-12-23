@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.00 (2026-12-22)
+Versão do documento: 2.01 (2026-12-22)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -457,8 +457,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX2 | TimeFlow no DOS: comparar A × B (alinhamento, trechos, marcas, "só um executou") e relatório de divergência filtrado pelos fatos estáticos | Concluída e aprovada (2026-12-22) |
 | FX3a | TimeFlow x86-64, parte 1: instrumentador (`build-timeflow/`, blocos + diário + marcador de frame, sem registrador reservado), anel em memória compartilhada e pausa cooperativa | Concluída e aprovada (2026-12-22) |
 | FX3b | TimeFlow x86-64, parte 2: tela por PrintWindow a 30/60 por s, painel de dados para console, Gravar com opções, janela ao vivo e salvar | Concluída e aprovada (2026-12-22) |
-| FX3c1 | TimeFlow x86-64, parte 3a: A × B e divergência em gravações x86-64 (fatos estáticos no `.tflow`, trechos pelo mapa de instruções, modo A × B do TimeFlow), testado no exemplo `restartdemo64` | Concluída (aguardando aprovação) |
-| FX3c2 | TimeFlow x86-64, parte 3b: validação nos casos reais do Brick Smash (caso 1 critério; caso 2 investigação) | Planejada |
+| FX3c1 | TimeFlow x86-64, parte 3a: A × B e divergência em gravações x86-64 (fatos estáticos no `.tflow`, trechos pelo mapa de instruções, modo A × B do TimeFlow), testado no exemplo `restartdemo64` | Concluída e aprovada (2026-12-22) |
+| FX3c2 | TimeFlow x86-64, parte 3b: validação nos casos reais do Brick Smash (caso 1 critério; caso 2 investigação) | Concluída (aguardando aprovação) |
 | FX4 | TimeFlow: projetos C (gcc -S + mesmo instrumentador), escritas externas (possível escritor), instalador/associação `.tflow` e release | Planejada |
 | FX5 | TimeFlow: fluxo simulado (sem executar) e regra preditiva de cenários — manter; conversar depois da FX4 | A decidir após a FX4 |
 
@@ -643,6 +643,13 @@ depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O f
   unidades como `nome@unidade`, rótulos de código no endereço da instrução, `flow_segments/compare/compare_at`
   para x86-64, A × B no TimeFlow (capturas A e B lado a lado; console: painel de dados do lado ativo),
   exemplo `examples/restartdemo64`.
+  **FX3c2 feita (diário 2.01)**: caso 1 numa cópia do Brick Smash gravado de ponta a ponta (derrota, reinício,
+  lançamento) e encontrado pelo A × B alinhado por `GameStart`; para chegar lá foram corrigidos o marcador de
+  frame relativo (resolvido no projeto; arquivo inexistente ou linha sem instrução = erro), a detecção automática
+  que lia as cópias instrumentadas de `build-timeflow/` (quase nenhum fato no x86-64 sem asmdbg.toml), e o A × B
+  ganhou a **escrita desviada** (`moved`: a mesma instrução, com o endereço vindo da variável divergente, escreveu
+  em lugares diferentes em A e B). Caso 2: o próprio A × B apontou `destroyed_bricks` herdado da partida perdida;
+  confirmado numa gravação (vitória com 5 tijolos de pé).
 - FX4 — projetos C (gcc -S → mesmo instrumentador; medição curta antes, alternativa registrada se não der),
   escritas de DLLs ("possível escritor" pelas chamadas que recebem o endereço; leitura exata na pausa),
   instalador com `TimeFlow.exe`, associação `.tflow` e release.
@@ -3731,3 +3738,78 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Próximo passo: o usuário revisa e aprova a FX3c1; depois a FX3c2 (sessão nova): cópia do Brick Smash longe do
   original sem `mov dword [ball_counter], 0` (game.asm:107), gravar, perder, reiniciar, lançar, comparar; caso 2
   como investigação.
+
+### Sessão FX3c2 — 2026-12-22 (documento 2.01)
+
+- Feito: **TimeFlow x86-64 nos casos reais do Brick Smash** (a FX3c1 foi aprovada e commitada pelo usuário). Cópia
+  do Brick Smash em `%LOCALAPPDATA%/hermes/cache/scratch/fx3c2/bs` (longe do original; sem `.git`/`cmake-build-*`),
+  com `mov dword [ball_counter], 0` (primeira linha de `SetupBalls`, game.asm:107 no original) retirado só na cópia.
+  Gravação pelo `serve` com o jogo dirigido por mensagens de janela (Enter, Espaço, raquete segurada de um lado ao
+  outro até perder, Enter, Enter, Espaço). Três defeitos apareceram no caminho e foram corrigidos:
+  - **Marcador de frame relativo** (`core/toolchain/cli.c`, `timeflow_build.c`): `--frame src/window.asm:278`
+    era resolvido na pasta atual, não achava o arquivo e o build saía sem marcador, em silêncio (sem tela, sem
+    pausa, e `flow_x64_stop` sem marcador perde a gravação). Agora o caminho relativo é relativo ao projeto, um
+    arquivo que não existe é erro antes do build e, depois do build, um marcador que não caiu em nenhuma
+    instrução (`.tfmap` sem `TFX_INSTRUCTION_FRAME`) é erro com o arquivo:linha.
+  - **Detecção automática lia `build-timeflow/`** (`core/server/autodetect.c`): sem asmdbg.toml (caso do Brick
+    Smash), as cópias instrumentadas `*.tf.asm` viravam unidades a mais; cada lugar do fonte tinha dois donos e
+    `timeflow_x64_facts` deixava quase tudo sem fato (196 fatos, nenhum em `SetupBalls`, nenhuma divergência). A
+    pasta entra na lista de ignoradas (como `cmake-build-*`): 862 fatos. Afetava também o asmdbg (análise com
+    unidades duplicadas depois de um Gravar). O oráculo Python congelado não foi mudado (nenhum teste diferencial
+    tem `build-timeflow`).
+  - **Escrita desviada no A × B** (`core/timeflow/compare.{h,c}` `TfMovedWrite`, `server/timeflow_compare.c`
+    `moved`): o critério pede ligar o 0 × 1 à escrita da velocidade no lugar errado, e o cartão só mostrava o
+    trecho que só A executou (a 2ª volta do laço, `balls` inteiro em hex). Agora, para cada divergência, as
+    instruções da mesma função que ambos executaram depois da leitura e cujo endereço vem da variável (fato
+    `index`/`pointer`) têm suas escritas comparadas; a primeira que foi para endereços diferentes vira `moved`
+    (instrução, linha, e em A e B: tick, endereço, símbolo + deslocamento, bytes). Até 64 candidatas por
+    divergência e uma passada pelo diário para todas. TimeFlow: frase no cartão ("Por isso a mesma escrita foi
+    para outro lugar: ... escreveu em balls+32 em A e em balls+90 em B") e botão "Escrita em B"; os botões do
+    cartão quebram linha quando não cabem (eram 4 e o último saía do cartão).
+- Verificado:
+  - **Critério (caso 1)**: o jogo gravado confirma o defeito pela memória do processo (1ª partida: bola com
+    velocidade 300; depois de perder e reiniciar: velocidade 0, a bola não sai do lugar; a velocidade foi para a
+    bola 1). No `.tflow` (aberto sem o projeto), A × B alinhado por `GameStart` (2 entradas): primeira divergência
+    `ball_counter@game` em `SetupBalls`, `cmp [ball_counter], eax` (game.asm:109 da cópia), A = 0, B = 1, usos
+    índice + condição de laço, A nunca escrito, B herdado de `inc dword [ball_counter]` do `GameLoop`
+    (game.asm:291 da cópia = 292 do original) 820 mil instruções antes de B; escrita desviada em game.asm:116
+    `movss [r9 + rax + BallDefinition.speed], xmm0`: `balls+32` (bola 0) em A e `balls+90` (bola 1, 58 bytes
+    depois) em B, ambas 300.0. Conferido com `flow_writes`: em A as velocidades vão para +32 e +90, em B só +90.
+    Teste `tests/test_timeflow_bricksmash.py` (opt-in `ASMDBG_TEST_BRICKSMASH=1`: copia o Brick Smash vivo,
+    retira a linha, compila com marcador relativo, grava, oráculo pela memória, núcleo e janela pelo harness
+    "TimeFlowRealCase"; confere que o original segue limpo): 2 passed em 4 min 52 s. Janela real (form na tela +
+    PrintWindow + vision_analyze): cartão com valores, frase da escrita desviada e botões sem cortar.
+  - Sugestão automática do A × B nesta gravação = `MainMenu` (empate de funções com 2 entradas; o trecho passa de
+    500 mil blocos e não chega em `SetupBalls`); `GameStart`/`LoadLevel` estão na lista "alinhado: ▾" (as 20
+    primeiras). Comparação de 7,6 M × 2 M instruções: 1,2 s (release).
+  - Testes novos: `test_core_timeflow_x64.py` (marcador relativo, arquivo inexistente, linha sem código: 3 RED
+    antes da correção), `test_core_timeflow_compare_x64.py::test_facts_without_asmdbg_toml` (RED antes),
+    `core/tests/test_timeflow_compare.c` (escrita desviada num registro feito à mão; falha com
+    `find_moved_writes` desligado). ctest debug 43/43 (-Werror), release compila; pytest timeflow (7 arquivos) +
+    test_core_server sem `test_gdb_session`: 36 passed; test_timeflow_ui sem o live: 3 passed (filtro "TimeFlow"
+    agora "11 ok"). Brick Smash: `git status` limpo; nenhum BrickSmash.exe/asmdbg.exe deixado rodando.
+- **Caso 2 (investigação, não critério)**: no A × B do caso 1 o TimeFlow apontou também `destroyed_bricks` em
+  `GameLoop` (`cmp [destroyed_bricks], eax`, game.asm:263 da cópia = 264 do original), A = 0, B = 3, condição, B herdado de
+  `mov [destroyed_bricks], eax` (ball.asm:972) da partida perdida. No código (original): o contador só é zerado em
+  `PrepareLevel` (game.asm:326, caminho de passar de fase); o caminho da derrota (`GameLose` → menu → `GameStart` →
+  `LoadLevel`) não zera, e a vitória é `destroyed_bricks == level_brick_count`. Gravação de confirmação na cópia
+  com a linha do caso 1 de volta (= original), raquete por WriteProcessMemory: 1ª partida quebra 5 tijolos e
+  perde; a 2ª começa com os 30 tijolos (`bricks_hits` 5..1) e `destroyed_bricks` = 5; a vitória vem com
+  `destroyed_bricks` = 30 e 5 tijolos ainda com vida (`bricks_hits` = 5, 5, 5, 4, 5). Sintoma: depois de perder com
+  tijolos quebrados, a fase seguinte termina antes, com tijolos de pé — depende de uma ação anterior, nem sempre.
+  Correção sugerida ao usuário (ele aplica): zerar `destroyed_bricks` também no início da partida (ex.: em
+  `GameStart`/`LoadLevel`, junto com o que `PrepareLevel` já zera). Se o "erro aleatório" que ele vê for outro,
+  ainda não foi achado.
+- Pendências:
+  - `flow_x64_stop` num programa sem marcador de frame (ou que não chega a ele) mata o processo sem ler o anel: a
+    gravação se perde (o ponteiro do registro fica num slot TLS do programa). Opções: ler o slot 60 da thread
+    principal suspensa (TEB) antes de matar, ou o runtime publicar a posição no cabeçalho a cada pedaço. Decidir
+    na FX4.
+  - Ritmo do anel medido no Brick Smash jogando (autoplay): ~1,9 MB/s de blocos + diário, contra 0,82 MB/s da
+    MEDICAO2 (usado na estimativa das opções do Gravar e na divisão anel/tela): 1 GB com tela a 30/s guardou
+    ~3,8 min e a 1ª partida saiu do anel. Rever a estimativa (medir com mais cenas) antes de mostrar números.
+  - A sugestão de alinhamento (menos entradas, ≥ 2, a primeira) escolhe mal num jogo real (`MainMenu`); pensar em
+    critério melhor (ex.: preferir a candidata cuja comparação tem divergência, ou a que leva a menos blocos).
+  - Herdadas: `test_timeflow_x64_screen_data_and_live` (falha desde a FX3b, lado C#); `build-timeflow` antigo não
+    refaz o link quando o runtime muda.
+- Próximo passo: o usuário revisa e aprova a FX3c2; depois a FX4 (sessão nova).

@@ -7,7 +7,8 @@
  * small recording made by hand (one byte per instruction) where each variable stands for one
  * rule: a value inherited from before the stretch and used as an index is reported; one that
  * nobody uses as index, address or condition, one the stretch wrote before reading, and one
- * read by an instruction that also writes it are not.
+ * read by an instruction that also writes it are not. The divergent index then sends a write
+ * to another element of a table in B (the moved write).
  */
 #include <string.h>
 
@@ -122,7 +123,8 @@ static void test_align(void) {
 
 /* ------------------------------------------------------------------ comparison */
 
-enum { MEMORY = 0x500, V_HARM = 0x500, V_PLAIN = 0x502, V_WRITTEN = 0x504, V_RMW = 0x506 };
+enum { MEMORY = 0x500, V_HARM = 0x500, V_PLAIN = 0x502, V_WRITTEN = 0x504, V_RMW = 0x506,
+       V_TABLE = 0x508 };
 
 /* One byte per instruction; a block ends after 0x17 (a conditional jump). */
 static void decode(void *context, const TfRun *run, Arena *arena, Vec *instructions) {
@@ -147,13 +149,17 @@ static void put(TfRecording *recording, uint64_t tick, uint64_t at, uint64_t add
     tf_recording_add_write(recording, tick, at, address, TF_ORIGIN_PROGRAM, bytes, 2);
 }
 
-/* Instructions from..to (inclusive) in one run; writes of the stretch where noted. */
+/* Instructions from..to (inclusive) in one run; writes of the stretch where noted (0x12
+   writes the table element `element`, the index being v_harm). */
 static void execute(TfRecording *recording, uint64_t from, uint64_t to, uint16_t written,
-                    uint16_t rmw) {
+                    uint16_t rmw, uint64_t element) {
     for (uint64_t address = from; address <= to; address++) {
         uint64_t tick = tf_recording_instruction(recording, 0, address, address != from);
         if (address == 0x10) {
             put(recording, tick, address, V_WRITTEN, written);
+        }
+        if (address == 0x12) {
+            put(recording, tick, address, V_TABLE + 2 * element, 3);
         }
         if (address == 0x15) {
             put(recording, tick, address, V_RMW, rmw);
@@ -177,6 +183,7 @@ static void test_compare(void) {
     tf_info_add_symbol(&info, STR_LIT("v_plain"), V_PLAIN, 2);
     tf_info_add_symbol(&info, STR_LIT("v_written"), V_WRITTEN, 2);
     tf_info_add_symbol(&info, STR_LIT("v_rmw"), V_RMW, 2);
+    tf_info_add_symbol(&info, STR_LIT("v_table"), V_TABLE, 4);
     tf_info_add_fact(&info, 0x11, STR_LIT("v_harm"), TF_FACT_READ);
     tf_info_add_fact(&info, 0x12, STR_LIT("v_harm"), TF_FACT_INDEX);
     tf_info_add_fact(&info, 0x13, STR_LIT("v_plain"), TF_FACT_READ);
@@ -189,13 +196,13 @@ static void test_compare(void) {
     memory[V_RMW - MEMORY] = 5;
     TfRecording recording;
     tf_recording_init(&recording, MEMORY, memory, sizeof memory, TF_JOURNAL_MIN);
-    execute(&recording, 0x10, 0x1B, 1, 6);              /* A: ticks 0-11, body 0x18-0x19 */
+    execute(&recording, 0x10, 0x1B, 1, 6, 0);           /* A: ticks 0-11, body 0x18-0x19 */
     uint64_t tick = tf_recording_instruction(&recording, 0, 0x30, false);   /* tick 12 */
     put(&recording, tick, 0x30, V_HARM, 1);
     put(&recording, tick, 0x30, V_PLAIN, 7);
     put(&recording, tick, 0x30, V_RMW, 9);
-    execute(&recording, 0x10, 0x17, 2, 10);             /* B: ticks 13-20, the jump taken */
-    execute(&recording, 0x1A, 0x1B, 0, 0);              /* ticks 21-22 */
+    execute(&recording, 0x10, 0x17, 2, 10, 1);          /* B: ticks 13-20, the jump taken */
+    execute(&recording, 0x1A, 0x1B, 0, 0, 0);           /* ticks 21-22 */
     (void)tf_recording_instruction(&recording, 0, 0x30, false);
     tf_recording_close_run(&recording);
 
@@ -222,6 +229,11 @@ static void test_compare(void) {
         CHECK(divergence->value[0][0] == 0 && divergence->value[1][0] == 1);
         CHECK(!divergence->written[0] && !divergence->written[1]);
         CHECK(divergence->uses == TF_FACT_INDEX && divergence->only == 0);
+        /* 0x12 takes its address from v_harm: element 0 in A, element 1 in B */
+        const TfMovedWrite *moved = &divergence->moved;
+        CHECK(moved->is_found && moved->at == 0x12 && moved->column == 0);
+        CHECK(moved->write[0].tick == 2 && moved->write[0].address == V_TABLE);
+        CHECK(moved->write[1].tick == 15 && moved->write[1].address == V_TABLE + 2);
     }
 
     const char *hidden[] = { "v_plain", "v_written", "v_rmw" };

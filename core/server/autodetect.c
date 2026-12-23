@@ -25,8 +25,10 @@ static bool ends_with_any(Arena *arena, Str name, const char *const *suffixes) {
 }
 
 static bool is_skipped_folder(Str name) {
+    /* build-timeflow holds the instrumented copies of the units (*.tf.asm, phase FX3a) */
     static const char *const SKIPPED[] = { ".git", ".idea", "external", "build", "out",
-                                           "node_modules", ".venv", "__pycache__" };
+                                           "node_modules", ".venv", "__pycache__",
+                                           "build-timeflow" };
     for (size_t i = 0; i < sizeof SKIPPED / sizeof SKIPPED[0]; i++) {
         if (str_equal(name, str_from_cstr(SKIPPED[i]))) {
             return true;

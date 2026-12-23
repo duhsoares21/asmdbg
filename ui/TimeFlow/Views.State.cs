@@ -34,6 +34,7 @@ public sealed class StateView : ScrollPainted
     public const string NoDivergence = "Nenhuma divergência que possa causar erro entre A e B: valores diferentes só contam quando a análise estática diz que o valor é usado como índice, endereço ou condição sem ser reescrito antes no trecho.";
     public const string GoPoint = "Ir ao ponto";
     public const string GoWriteB = "Última escrita em B";
+    public const string GoMovedB = "Escrita em B";
 
     public static string GoOnly(string side) => $"Trecho que só {side.ToUpperInvariant()} executou";
 
@@ -44,7 +45,7 @@ public sealed class StateView : ScrollPainted
 
     public event Action<StateRow?>? SelectionChanged;
     public event Action? GoToWrite;
-    /// <summary>Acao num cartao de divergencia: "point", "only" ou "write".</summary>
+    /// <summary>Acao num cartao de divergencia: "point", "only", "moved" ou "write".</summary>
     public event Action<DivergenceInfo, string>? DivergenceAction;
 
     public CompareResult? Compare => _cmp;
@@ -64,6 +65,9 @@ public sealed class StateView : ScrollPainted
         var lines = new List<string>();
         string uses = FlowRecording.UsesText(d.Uses);
         lines.Add($"Usado {uses} em {d.Function} sem ser reescrito antes no trecho (análise estática).");
+        if (d.Moved is MovedInfo m)
+            lines.Add($"Por isso a mesma escrita foi para outro lugar: {m.Src} ({m.Text}) escreveu em {m.A.Place} em A e em "
+                      + $"{m.B.Place} em B ({FlowRecording.ValueText(m.B.Hex)}).");
         if (d.Only is int o && o < cmp.Only.Count)
         {
             var only = cmp.Only[o];
@@ -316,15 +320,23 @@ public sealed class StateView : ScrollPainted
             Theme.Text(g, FlowRecording.ValueText(d.B.Hex), Theme.Data, Theme.Err, new Rectangle(col + colW, y, colW, Theme.S(20)), TextFormatFlags.Right);
             y += Theme.S(24);
             var lines = DivergenceLines(cmp, d);
+            int strong = d.Moved != null ? 3 : 2;
             for (int i = 0; i < lines.Count; i++)
-                y = Paragraph(g, lines[i], i < 2 ? Theme.UiSmall : Theme.UiTiny, i < 2 ? Theme.Ink : Theme.Dim, ix, y, iw);
+                y = Paragraph(g, lines[i], i < strong ? Theme.UiSmall : Theme.UiTiny, i < strong ? Theme.Ink : Theme.Dim, ix, y, iw);
             y += Theme.S(2);
-            int lx = ix;
             var div = d;
-            lx = Link(g, GoPoint, lx, y, () => DivergenceAction?.Invoke(div, "point"));
-            if (d.Only is int o && o < cmp.Only.Count)
-                lx = Link(g, GoOnly(cmp.Only[o].Side), lx, y, () => DivergenceAction?.Invoke(div, "only"));
-            if (d.B.LastWrite != null) Link(g, GoWriteB, lx, y, () => DivergenceAction?.Invoke(div, "write"));
+            var links = new List<(string Text, string Action)> { (GoPoint, "point") };
+            if (d.Moved != null) links.Add((GoMovedB, "moved"));
+            if (d.Only is int o && o < cmp.Only.Count) links.Add((GoOnly(cmp.Only[o].Side), "only"));
+            if (d.B.LastWrite != null) links.Add((GoWriteB, "write"));
+            int lx = ix;
+            foreach (var (text, action) in links)
+            {
+                // a linha de botoes quebra quando nao cabe no cartao
+                int need = Theme.Measure(text, Theme.UiSmall).Width + Theme.S(14);
+                if (lx > ix && lx + need > ix + iw) { lx = ix; y += Theme.S(30); }
+                lx = Link(g, text, lx, y, () => DivergenceAction?.Invoke(div, action));
+            }
             y += Theme.S(32);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Theme.DrawRound(g, Theme.Alpha(Theme.Err, 0.55), new Rectangle(x, top, width, y - top), Theme.S(6));

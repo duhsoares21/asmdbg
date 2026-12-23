@@ -344,6 +344,10 @@ int toolchain_cli_timeflow(int argc, char **argv) {
         Toolset toolset;
         toolset_resolve(&arena, &toolset);
         build.root = file_full_path(&arena, build.root);
+        /* a relative marker is relative to the project (as the UI and the docs write it) */
+        if (build.frame_file.length > 0 && !file_is_absolute(build.frame_file)) {
+            build.frame_file = file_join(&arena, build.root, build.frame_file);
+        }
         if (build.frame_file.length > 0) {
             build.frame_file = file_full_path(&arena, build.frame_file);
         }

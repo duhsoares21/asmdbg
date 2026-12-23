@@ -25,10 +25,20 @@ public sealed record WriteInfo(long Tick, string Src, string Text, string Origin
 
 public sealed record DivergenceSide(long Tick, string Hex, bool Written, WriteInfo? LastWrite);
 
+/// <summary>Onde um lado escreveu (Symbol+Offset; Symbol null = fora das variaveis conhecidas).</summary>
+public sealed record MovedSide(long Tick, long Addr, string? Symbol, long Offset, string Hex)
+{
+    public string Place => Symbol == null ? $"0x{Addr:X}" : Offset == 0 ? Symbol : $"{Symbol}+{Offset}";
+}
+
+/// <summary>A mesma instrucao, no mesmo ponto de A e B, com o endereco tirado da variavel divergente, escreveu em
+/// lugares diferentes (ex.: no elemento certo em A, noutro em B).</summary>
+public sealed record MovedInfo(string Src, string Text, string Function, MovedSide A, MovedSide B);
+
 /// <summary>Divergencia que pode causar erro: mesmo ponto, valores diferentes, e a analise estatica diz que o
 /// valor e usado como indice/endereco/condicao sem ter sido escrito antes no trecho.</summary>
 public sealed record DivergenceInfo(string Symbol, long Addr, string Src, string Text, string Function, List<string> Uses,
-    DivergenceSide A, DivergenceSide B, int? Only);
+    DivergenceSide A, DivergenceSide B, int? Only, MovedInfo? Moved = null);
 
 /// <summary>Trecho de codigo que so um lado executou (Side = "a" ou "b") e o que ele escreveu.</summary>
 public sealed record OnlyInfo(string Side, long From, long To, string? File, int? Line, int? LastLine, string Src, string Function,
@@ -128,6 +138,12 @@ public sealed partial class FlowRecording
     private static WriteInfo? Write(JsonNode? w) =>
         w is JsonObject o ? new WriteInfo(L(o["tick"]), S(o["src"]), S(o["text"]), S(o["origin"]), S(o["hex"])) : null;
 
+    private static MovedSide MovedOf(JsonNode? n) =>
+        new(L(n?["tick"]), L(n?["addr"]), n?["symbol"]?.GetValue<string>(), L(n?["offset"]), S(n?["hex"]));
+
+    private static MovedInfo? Moved(JsonNode? n) =>
+        n is JsonObject m ? new MovedInfo(S(m["src"]), S(m["text"]), S(m["function"]), MovedOf(m["a"]), MovedOf(m["b"])) : null;
+
     private static DivergenceSide Side(JsonNode? n) =>
         new(L(n?["tick"]), S(n?["hex"]), n?["written"]?.GetValue<bool>() == true, Write(n?["last_write"]));
 
@@ -143,7 +159,7 @@ public sealed partial class FlowRecording
         };
         foreach (var d in o["divergences"]?.AsArray() ?? [])
             res.Divergences.Add(new DivergenceInfo(S(d!["symbol"]), L(d["addr"]), S(d["src"]), S(d["text"]), S(d["function"]),
-                (d["uses"]?.AsArray() ?? []).Select(S).ToList(), Side(d["a"]), Side(d["b"]), I(d["only"])));
+                (d["uses"]?.AsArray() ?? []).Select(S).ToList(), Side(d["a"]), Side(d["b"]), I(d["only"]), Moved(d["moved"])));
         foreach (var x in o["only"]?.AsArray() ?? [])
             res.Only.Add(new OnlyInfo(S(x!["side"]), L(x["from"]), L(x["to"]), x["file"]?.GetValue<string>(), I(x["line"]),
                 I(x["last_line"]), S(x["src"]), S(x["function"]),

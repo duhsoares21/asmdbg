@@ -27,6 +27,10 @@
  * stretch). Each variable is reported once, at its first such column; the others that differed are
  * kept as differences without risk (`hidden`), so the window can still show them.
  *
+ * What a divergence leads to, in the function that read it: the code only one stretch ran
+ * after it (`only`), and the first write whose address the variable gave (an index or a
+ * pointer fact at an instruction both ran) that went to different addresses (`moved`).
+ *
  * Values are rebuilt by walking the journal once from its oldest record with two memory
  * images (one per stretch), so a comparison costs one pass over the recording.
  */
@@ -99,6 +103,16 @@ typedef struct {
     uint64_t last;              /* last address of its last step */
 } TfOnly;
 
+/* A write that went somewhere else: the same instruction, at the same point of A and B, with
+   its address taken from the divergent variable (an index or a pointer the facts name),
+   wrote to different addresses (e.g. the right element in A, another one in B). */
+typedef struct {
+    bool is_found;
+    uint64_t at;                /* the writing instruction */
+    size_t column;
+    TfWrite write[2];           /* in A and in B */
+} TfMovedWrite;
+
 typedef struct {
     const TfSymbol *symbol;
     size_t size;                /* bytes compared */
@@ -109,6 +123,7 @@ typedef struct {
     bool written[2];            /* written inside the stretch before that tick */
     uint8_t uses;               /* TF_FACT_INDEX/POINTER/CONDITION/LOOP in the function */
     int64_t only;               /* the TfOnly that follows in the same function, or -1 */
+    TfMovedWrite moved;         /* the first write it sent elsewhere, in the same function */
 } TfDivergence;
 
 typedef struct {

@@ -10,6 +10,7 @@
 #include "nasm/directives.h"
 #include "nasm/preprocess.h"
 #include "nasm/unit.h"
+#include "timeflow/x64_ring.h"
 
 static const char RUNTIME_SOURCE[] = {
 #embed "../timeflow/target/tf_runtime.c"
@@ -290,11 +291,32 @@ static Str newest_program(Arena *arena, Str folder) {
     return best;
 }
 
+/* Whether the instruction map of the built program has the frame marker (`found`): a marker
+   on a line with no instruction (a comment, a blank line) instruments nothing. False when
+   the map cannot be read. */
+static bool find_frame_marker(Arena *arena, Str program, bool *found, Error *error) {
+    TfxMap map;
+    if (!tfx_map_load(arena, program, &map, error)) {
+        return false;
+    }
+    *found = false;
+    for (size_t i = 0; i < map.instructions.count && !*found; i++) {
+        const TfxInstruction *instruction = vec_at(&map.instructions, i);
+        *found = (instruction->flags & TFX_INSTRUCTION_FRAME) != 0;
+    }
+    return true;
+}
+
 bool toolchain_timeflow_build(Arena *arena, const Toolset *toolset, const TimeflowBuild *build,
                               Str *program, Error *error) {
     if (!toolset_is_ready(toolset)) {
         error_set(error, "faltam ferramentas: %.*s (rode 'asmdbg tools install')",
                   STR_PRINT(toolset_missing_text(arena, toolset)));
+        return false;
+    }
+    if (build->frame_file.length > 0 && !file_exists(build->frame_file)) {
+        error_set(error, "marcador de frame: arquivo nao encontrado: %.*s",
+                  STR_PRINT(build->frame_file));
         return false;
     }
     Str folder = toolchain_timeflow_folder(arena, build->root);
@@ -334,6 +356,16 @@ bool toolchain_timeflow_build(Arena *arena, const Toolset *toolset, const Timefl
     *program = newest_program(arena, folder);
     if (program->length == 0) {
         error_set(error, "o build do TimeFlow nao gerou um .exe em %.*s", STR_PRINT(folder));
+        return false;
+    }
+    bool found = true;
+    if (build->frame_file.length > 0 && !find_frame_marker(arena, *program, &found, error)) {
+        return false;
+    }
+    if (!found) {
+        error_set(error, "marcador de frame %.*s:%d: nenhuma instrucao do programa esta nessa "
+                  "linha (escolha uma linha com codigo ou o rotulo do laco)",
+                  STR_PRINT(build->frame_file), build->frame_line);
         return false;
     }
     return true;

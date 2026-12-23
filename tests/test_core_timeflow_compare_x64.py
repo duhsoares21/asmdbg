@@ -140,3 +140,29 @@ def test_restart_bug_is_found_in_an_x64_recording(built, tmp_path):
         assert again == result
     finally:
         serve.close()
+
+
+def test_facts_without_asmdbg_toml(tmp_path, built_core):  # noqa: F811
+    """Phase FX3c2: a project with no asmdbg.toml is read by autodetect, which used to take the
+    instrumented copies in build-timeflow/ (*.tf.asm) as more units: every place then had two
+    owners and almost no instruction got its facts (no divergence in a real game)."""
+    root = tmp_path / "restartdemo64"
+    shutil.copytree(EXAMPLE, root)
+    (root / "asmdbg.toml").unlink()
+    result = subprocess.run([str(ASMDBG), "timeflow", "build", str(root)], capture_output=True,
+                            text=True, timeout=280)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert list((root / "build-timeflow").rglob("*.tf.asm"))
+    program = Path(result.stdout.strip().splitlines()[-1].removeprefix("programa: "))
+    serve = Serve()
+    try:
+        record(serve, program)
+        facts = serve.ok("flow_facts")["facts"]
+        assert all("build-timeflow" not in fact["file"] for fact in facts)
+        source = root / "src" / "main.asm"
+        cmp_line = line_of(source, "cmp [ball_counter], eax")
+        assert any(f["symbol"] == "ball_counter@main" and f["line"] == cmp_line for f in facts)
+        _, compared = compare(serve)
+        assert [d["symbol"] for d in compared["divergences"]] == ["ball_counter@main"]
+    finally:
+        serve.close()

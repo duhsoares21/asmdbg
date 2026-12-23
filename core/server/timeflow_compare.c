@@ -315,6 +315,31 @@ static Value *side_value(const TimeflowView *view, Arena *arena, const TfIndex *
     return item;
 }
 
+/* A write the divergent variable sent to different places in A and B (TfMovedWrite). */
+static Value *moved_value(const TimeflowView *view, Arena *arena, const TfMovedWrite *moved) {
+    if (!moved->is_found) {
+        return value_new_null(arena);
+    }
+    Value *item = value_new_object(arena);
+    protocol_set_unsigned(item, arena, "at", moved->at);
+    protocol_set_unsigned(item, arena, "column", moved->column);
+    timeflow_set_place(view, item, arena, moved->at);
+    set_function(view, item, arena, moved->at);
+    for (int side = 0; side < 2; side++) {
+        const TfWrite *write = &moved->write[side];
+        Value *written = timeflow_write_value(view, arena, write);
+        const TfSymbol *symbol = symbol_holding(view->info, write->address);
+        if (symbol != nullptr) {
+            protocol_set_string(written, arena, "symbol", symbol->name);
+            protocol_set_unsigned(written, arena, "offset", write->address - symbol->address);
+        } else {
+            protocol_set_null(written, arena, "symbol");
+        }
+        protocol_set(item, side_name(side), written);
+    }
+    return item;
+}
+
 static Value *divergence_value(const TimeflowView *view, Arena *arena, const TfIndex *index,
                                const TfDivergence *divergence, bool is_full) {
     Value *item = value_new_object(arena);
@@ -329,6 +354,7 @@ static Value *divergence_value(const TimeflowView *view, Arena *arena, const TfI
     if (is_full) {
         protocol_set(item, "a", side_value(view, arena, index, divergence, TF_SIDE_A));
         protocol_set(item, "b", side_value(view, arena, index, divergence, TF_SIDE_B));
+        protocol_set(item, "moved", moved_value(view, arena, &divergence->moved));
     } else {
         for (int side = 0; side < 2; side++) {
             Value *brief = value_new_object(arena);

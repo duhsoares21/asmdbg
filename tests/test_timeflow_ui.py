@@ -124,7 +124,7 @@ def test_timeflow_walks_a_dos_recording(tmp_path):
                        timeout=600, env=env)
     out = r.stdout + r.stderr
     assert r.returncode == 0, out[-4000:]
-    assert "10 ok, 0 falharam" in out, out[-4000:]      # every test named TimeFlow (FX1c-FX3c)
+    assert "11 ok, 0 falharam" in out, out[-4000:]      # every test named TimeFlow (FX1c-FX3c2)
 
 
 def record_compare(tmp_path: Path) -> tuple[Path, dict]:

@@ -662,7 +662,8 @@ public sealed partial class TimeFlowForm : Form
         menu.Show(_top, new Point(_top.AlignBounds.Left, _top.AlignBounds.Bottom));
     }
 
-    /// <summary>Botoes do cartao de divergencia: o ponto (A), o trecho que so um lado executou e a ultima escrita
+    /// <summary>Botoes do cartao de divergencia: o ponto (A), a escrita que foi para outro lugar (B), o trecho que so
+    /// um lado executou e a ultima escrita
     /// em B (se for antes do trecho B, volta ao modo Gravacao naquele ponto).</summary>
     public async Task OnDivergence(DivergenceInfo d, string action)
     {
@@ -671,6 +672,9 @@ public sealed partial class TimeFlowForm : Form
         {
             case "point":
                 await MoveTo('a', d.A.Tick);
+                break;
+            case "moved" when d.Moved is MovedInfo m:
+                await MoveTo('b', m.B.Tick);
                 break;
             case "only" when d.Only is int o && o < _cmp.Only.Count:
                 await MoveTo(_cmp.Only[o].Side[0], _cmp.Only[o].From);

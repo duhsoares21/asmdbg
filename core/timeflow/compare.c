@@ -403,6 +403,140 @@ static void find_divergences(TfCompare *compare, const TfRecording *recording,
     }
 }
 
+/* ------------------------------------------------------------------ moved writes */
+
+constexpr size_t MAX_MOVED_CANDIDATES = 64;     /* per divergence */
+
+/* An instruction both stretches ran that takes its address from a divergent variable. */
+typedef struct {
+    size_t divergence;
+    size_t column;
+    uint64_t at;
+    uint64_t tick[2];
+} MovedCandidate;
+
+/* The index of `tick` in the sorted `ticks`, or `count`. */
+static size_t tick_index(const uint64_t *ticks, size_t count, uint64_t tick) {
+    size_t low = 0;
+    size_t high = count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        if (ticks[middle] < tick) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    return low < count && ticks[low] == tick ? low : count;
+}
+
+static void moved_candidates(const TfCompare *compare, const TfInfo *info,
+                             const TfMachine *machine, size_t d, Vec *candidates) {
+    const TfDivergence *divergence = vec_at(&compare->divergences, d);
+    const TfSymbol *function;
+    uint64_t end;
+    bool has_function = tf_info_function_at(info, divergence->at, &function, &end);
+    size_t found = 0;
+    for (size_t c = divergence->column; c < compare->columns.count; c++) {
+        const TfAlignColumn *column = vec_at(&compare->columns, c);
+        if (column->a < 0 || column->b < 0) {
+            continue;
+        }
+        const TfStep *steps[2] = { step_of(compare, TF_SIDE_A, column->a),
+                                   step_of(compare, TF_SIDE_B, column->b) };
+        if (has_function && (steps[0]->start < function->address || steps[0]->start >= end)) {
+            continue;           /* a call made from the function: its own code */
+        }
+        for (size_t f = first_fact_from(info, steps[0]->start); f < info->facts.count; f++) {
+            const TfFact *fact = vec_at(&info->facts, f);
+            if (fact->address > steps[0]->last) {
+                break;
+            }
+            if ((fact->flags & (TF_FACT_INDEX | TF_FACT_POINTER)) == 0
+                || !str_equal(fact->symbol, divergence->symbol->name)) {
+                continue;
+            }
+            MovedCandidate candidate = { .divergence = d, .column = c, .at = fact->address };
+            bool is_run = true;
+            for (int s = 0; s < 2 && is_run; s++) {
+                is_run = tick_in_step(compare, machine, s, steps[s], fact->address,
+                                      &candidate.tick[s])
+                         && candidate.tick[s] > divergence->tick[s];
+            }
+            if (is_run) {
+                *(MovedCandidate *)vec_push(candidates) = candidate;
+                if (++found == MAX_MOVED_CANDIDATES) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/* Fills TfDivergence.moved: candidates first, then one pass over the journal for the writes
+   made at their ticks. */
+static void find_moved_writes(TfCompare *compare, const TfRecording *recording,
+                              const TfInfo *info, const TfMachine *machine) {
+    Arena *arena = &compare->arena;
+    Vec candidates;
+    vec_init(&candidates, arena, sizeof(MovedCandidate));
+    for (size_t d = 0; d < compare->divergences.count; d++) {
+        moved_candidates(compare, info, machine, d, &candidates);
+    }
+    if (candidates.count == 0) {
+        return;
+    }
+    size_t count = 0;
+    uint64_t *ticks = arena_alloc(arena, sizeof *ticks * candidates.count * 2);
+    for (size_t i = 0; i < candidates.count; i++) {
+        const MovedCandidate *candidate = vec_at(&candidates, i);
+        ticks[count++] = candidate->tick[0];
+        ticks[count++] = candidate->tick[1];
+    }
+    qsort(ticks, count, sizeof *ticks, compare_addresses);
+    size_t unique = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (unique == 0 || ticks[unique - 1] != ticks[i]) {
+            ticks[unique++] = ticks[i];
+        }
+    }
+    TfWrite *writes = arena_alloc(arena, sizeof *writes * unique);
+    bool *has_write = arena_alloc(arena, sizeof *has_write * unique);
+    TfRecord record;
+    bool more = tf_recording_first(recording, &record);
+    while (more) {
+        if (record.kind == TF_RECORD_WRITE) {
+            TfWrite write;
+            tf_recording_write(recording, &record, &write);
+            if (write.tick > ticks[unique - 1]) {
+                break;
+            }
+            size_t i = tick_index(ticks, unique, write.tick);
+            if (i < unique && !has_write[i] && write.origin == TF_ORIGIN_PROGRAM) {
+                writes[i] = write;
+                has_write[i] = true;
+            }
+        }
+        more = tf_recording_next(recording, &record);
+    }
+    for (size_t i = 0; i < candidates.count; i++) {
+        const MovedCandidate *candidate = vec_at(&candidates, i);
+        TfDivergence *divergence = vec_at(&compare->divergences, candidate->divergence);
+        if (divergence->moved.is_found) {
+            continue;
+        }
+        size_t a = tick_index(ticks, unique, candidate->tick[0]);
+        size_t b = tick_index(ticks, unique, candidate->tick[1]);
+        if (!has_write[a] || !has_write[b] || writes[a].at != candidate->at
+            || writes[b].at != candidate->at || writes[a].address == writes[b].address) {
+            continue;
+        }
+        divergence->moved = (TfMovedWrite){ .is_found = true, .at = candidate->at,
+                                            .column = candidate->column,
+                                            .write = { writes[a], writes[b] } };
+    }
+}
+
 /* ------------------------------------------------------------------ building */
 
 void tf_compare_free(TfCompare *compare) {
@@ -461,6 +595,7 @@ void tf_compare_build(TfCompare *compare, const TfRecording *recording, const Tf
     }
     find_only(compare);
     find_divergences(compare, recording, info, machine);
+    find_moved_writes(compare, recording, info, machine);
 }
 
 /* ------------------------------------------------------------------ moving in it */

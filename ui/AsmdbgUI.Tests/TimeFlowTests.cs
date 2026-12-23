@@ -203,6 +203,37 @@ internal static partial class Program
     /// ball_counter em unidades diferentes), com o painel de dados no lugar da tela.</summary>
     private static void TestTimeFlowAbX64Window() => CompareWindow("ASMDBG_TFLOW64_COMPARE", "ASMDBG_TFLOW64_COMPARE_EXPECT");
 
+    /// <summary>FX3c2: um caso real gravado por tests/test_timeflow_bricksmash.py (ASMDBG_TFLOW_REAL e
+    /// ASMDBG_TFLOW_REAL_EXPECT): alinhado pela funcao escolhida na lista, a divergencia do indice aparece com a escrita
+    /// que ele mandou para outro lugar, e o botao do cartao leva a essa escrita em B.</summary>
+    private static void TestTimeFlowRealCaseWindow()
+    {
+        string? file = Environment.GetEnvironmentVariable("ASMDBG_TFLOW_REAL");
+        string? expectFile = Environment.GetEnvironmentVariable("ASMDBG_TFLOW_REAL_EXPECT");
+        if (file == null || expectFile == null || !File.Exists(file)) { Console.WriteLine("  (sem gravacao: ASMDBG_TFLOW_REAL)"); return; }
+        var expect = (JsonObject)JsonNode.Parse(File.ReadAllText(expectFile))!;
+        string Str(string k) => expect[k]!.GetValue<string>();
+        using var form = new TimeFlowForm(null) { Size = new Size(1600, 960), StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000) };
+        form.Show();
+        Pump(form.OpenFile(file));
+        Pump(form.EnterCompare(expect["align"]!.GetValue<long>()));
+        var cmp = form.Comparison ?? throw new Exception("nao entrou em A × B: " + form.Status);
+        Eq(Str("align_name"), cmp.Align, "alinhamento escolhido");
+        var div = cmp.Divergences.FirstOrDefault(d => d.Symbol == Str("symbol"))
+                  ?? throw new Exception("divergencias: " + string.Join(",", cmp.Divergences.Select(d => d.Symbol)));
+        Eq($"{Str("a_hex")} {Str("b_hex")}", $"{div.A.Hex} {div.B.Hex}", "valores A e B");
+        var moved = div.Moved ?? throw new Exception("sem a escrita que foi para outro lugar");
+        Eq($"{Str("moved_a")} {Str("moved_b")}", $"{moved.A.Place} {moved.B.Place}", "lugares da escrita em A e B");
+        var lines = StateView.DivergenceLines(cmp, div);
+        string expected = $"Por isso a mesma escrita foi para outro lugar: {Str("moved_src")} ({Str("moved_text")}) escreveu em "
+                          + $"{Str("moved_a")} em A e em {Str("moved_b")} em B";
+        if (lines.Count < 2 || !lines[1].StartsWith(expected, StringComparison.Ordinal)) throw new Exception("cartao: " + string.Join(" | ", lines));
+        Pump(form.OnDivergence(div, "moved"));
+        Eq($"b {expect["moved_b_tick"]!.GetValue<long>()}", $"{form.Side} {form.TickB}", "Escrita em B");
+        Pump(form.OnDivergence(div, "point"));
+        Eq($"a {div.A.Tick} {div.B.Tick}", $"{form.Side} {form.TickA} {form.TickB}", "Ir ao ponto");
+    }
+
     private static void CompareWindow(string fileVariable, string expectVariable)
     {
         string? file = Environment.GetEnvironmentVariable(fileVariable);
