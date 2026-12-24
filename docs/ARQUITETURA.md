@@ -386,6 +386,7 @@ Aplicação WinForms única: `Program.Main` inicializa o `Theme` (DPI) e abre o 
 | `NewProject.cs` | assistente Novo projeto → `new_project` |
 | `RunSettings.cs` | argumentos/pasta de trabalho → `run_settings` |
 | `StartPanel.cs`, `Tools.cs` | tela inicial (recentes) e aba Ferramentas |
+| `Terminal/` | terminal sem a parte visual: `PseudoConsole` (ConPTY), `TerminalParser` (sequências VT) → `TerminalScreen` (grade, histórico, mudança de tamanho), `TerminalKeys` (teclado, colar, mouse) e `TerminalSession`, que junta tudo num shell rodando; os eventos dela vêm **fora** da thread da UI e a `Screen` se lê dentro de `lock (Sync)` |
 
 ### 5.2 Fluxos principais na UI
 

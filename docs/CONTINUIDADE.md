@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.24 (2026-12-24)
+Versão do documento: 2.25 (2026-12-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -470,8 +470,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | CM2 | Comercial: modo foco (só o código e a barra de ações; o mesmo botão devolve tudo) e abas de tamanho fixo com ‹ › e lista ▾ | Concluída (aprovada em 2026-12-24) |
 | CM3a | Comercial: design (claude-design) da barra de ações e dos temas Light e Dark, sem código | Concluída (aprovada em 2026-12-24: barra C, Light e Dark): `docs/design/asmdbg Barra e Temas.html` |
 | CM3b | Comercial: barra de ações com ícones vetoriais próprios, conforme o design aprovado (C: rótulo embaixo, menus ▾) | Concluída (aprovada em 2026-12-24) |
-| CM4 | Comercial: temas Light e Dark (Synthwave padrão), tela de Configurações, troca vale ao reiniciar (com aviso) | Feita, aguardando revisão (2026-12-24) |
-| CM5a | Comercial: terminal, parte 1 — ConPTY + emulador VT próprio (núcleo testável) | Planejada |
+| CM4 | Comercial: temas Light e Dark (Synthwave padrão), tela de Configurações, troca vale ao reiniciar (com aviso) | Concluída (aprovada em 2026-12-24) |
+| CM5a | Comercial: terminal, parte 1 — ConPTY + emulador VT próprio (núcleo testável) | Feita, aguardando revisão (2026-12-24) |
 | CM5b | Comercial: terminal, parte 2 — abas de terminais na parte de baixo, sempre na pasta do projeto (PowerShell 7, Windows PowerShell, CMD) | Planejada |
 | CM6a | Comercial: Modo Editor — abrir qualquer pasta só para editar (sem compilar/depurar/analisar), cor de sintaxe genérica | Planejada |
 | CM6b | Comercial: cliente LSP (autocompletar, erros, hover, definição) e registro de language servers (PATH + comando configurável; download só de binários únicos) | Planejada |
@@ -4668,3 +4668,30 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Pendências: não conferido com o mouse de verdade nem em escala do Windows acima de 100%. Sem mudança de versão nem
   instalador novo.
 - Próximo passo: o usuário revisa e aprova a CM4; depois "Iniciar CM5a" (terminal: ConPTY + emulador VT).
+
+### Sessão CM5a — 2026-12-24 (documento 2.25), terminal: ConPTY e emulador VT
+
+- O usuário aprovou a CM4. Nada muda na tela do asmdbg nesta fase: o painel com as abas é a CM5b.
+- **Código** (`ui/AsmdbgUI/Terminal/`): `PseudoConsole` (programa num console sem janela), `TerminalParser` (lê as sequências
+  VT, partidas em qualquer byte), `TerminalScreen` (grade, cores, região de rolagem, tela alternativa, histórico de 10 mil
+  linhas, texto para copiar), `CharWidth` (CJK e emoji em duas colunas, tabela do Unicode 16), `TerminalKeys` (teclas, colar
+  sem caracteres de controle, mouse) e `TerminalSession` (junta tudo; saída, entrada e fim do programa em threads próprias).
+- **Teclas**: o ConPTY pede a tecla inteira (`?9001h`), então combinações como Shift+Enter chegam ao shell.
+- **Mudança de tamanho**: o ConPTY redesenha a tela inteira depois. O emulador faz a mesma conta antes, para as linhas que
+  sobem irem uma vez só ao histórico, e o histórico é quebrado de novo na largura nova.
+- **Defeito achado e corrigido**: "ignorar Ctrl+C" é herdado de quem abriu o asmdbg; o Ctrl+C não parava nada no terminal.
+- Verificado: `ui/AsmdbgUI.Tests` 142/142 (20 novos em `TerminalTests.cs`, com cmd real) e `test_docs_sync.py`.
+  Comparação com o ConPTY por sequências aleatórias (a tela do emulador contra o redesenho que ele manda): 210 casos sem
+  mudar a largura, iguais em texto, cor, estilo e cursor. Mudando o tamanho com saída típica de shell: iguais, menos 2 em
+  80 quando a largura muda, com caractere de duas colunas na borda (sobra um espaço no meio da linha). PowerShell 7 e
+  Windows PowerShell reais: Shift+Enter, Ctrl+C, setas, Home/End, cores, `cls`, tela alternativa e código de saída.
+  Nenhum processo sobrou depois de fechar. 9,6 MB de texto: 0,7 s no emulador, 9,9 s com o ConPTY.
+- Pendências: com um programa de tela cheia fora da tela alternativa e o cursor no meio, a conta da mudança de largura pode
+  diferir da do ConPTY (o redesenho corrige a tela; o histórico pode repetir ou perder uma linha). Emoji compostos (família,
+  bandeiras) aparecem como as partes separadas. `test_ui_editor.py` e `test_timeflow_ui.py` não rodaram pelo pytest: o
+  asmdbg estava aberto a partir de `ui/AsmdbgUI/bin/Release` e o build não grava lá; o harness C# foi compilado em outra
+  pasta. O resto da suíte não foi rodado: o núcleo não mudou. Sem mudança de versão nem instalador novo.
+- Para a CM5b: desenhar a `Screen` dentro de `lock (Sync)` e juntar os `Changed` (vêm muitos por segundo); mandar `SendKey` no
+  KeyDown e, se devolver falso, o texto do KeyPress com `Send`; atrasar um pouco o `Resize` enquanto a janela é arrastada;
+  escolher as 16 cores ANSI de cada tema; `History.Dropped` diz quantas linhas saíram do começo (seleção e rolagem).
+- Próximo passo: o usuário revisa e aprova a CM5a; depois "Iniciar CM5b" (abas de terminais na parte de baixo).
