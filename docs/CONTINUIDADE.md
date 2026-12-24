@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.14 (2026-12-24)
+Versão do documento: 2.15 (2026-12-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -465,7 +465,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX4c | TimeFlow: instalador com `TimeFlow.exe`, associação `.tflow`, release e falha antiga do teste ao vivo do C# | Concluída e aprovada (2026-12-23) |
 | FX4d | TimeFlow: correções pedidas pelo usuário (sair do A × B volta à gravação inteira; arquivo salvo depois de comparar reabre inteiro; clique nos nós do FLUXO) e A × B na gravação inteira com as duas passagens marcadas | Concluída e aprovada (2026-12-23; complemento 0.7.2 incluído) |
 | FX4e | TimeFlow: seletor do marcador de frame no ▾ do Gravar (laços da análise + arquivo e linha manual) e overlay da tela (valores fixados e mudanças ao lado da captura, com linhas ligando ao objeto na tela) | Concluída e aprovada |
-| FX5 | Regra preditiva de estado não restaurado (estática, sem gravar; a simulação foi descartada): FX5a medição, FX5b regra — ver "FX5" em FX — TimeFlow | FX5a concluída e aprovada; FX5b concluída (aguardando aprovação) |
+| FX5 | Regra preditiva de estado não restaurado (estática, sem gravar; a simulação foi descartada): FX5a medição, FX5b regra — ver "FX5" em FX — TimeFlow | Concluída e aprovada (2026-12-24; FX5a medição, FX5b regra LOOP001, release 0.8.0) |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
 
@@ -770,7 +770,7 @@ depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O f
     recomendação = seguir com escopo reduzido (versão N5: só contador de laço em memória "puro" que chega ao laço
     com a sobra de outra passagem). A regra como proposta acima (qualquer índice/condição com valor diferente)
     dá 3 falsos no Brick Smash vivo e foi descartada na medição.
-  - **FX5b concluída (2026-12-24)**: regra LOOP001, `core/analysis/loop_counter` (ver REGRAS.md e o diário).
+  - **FX5b concluída e aprovada (2026-12-24)**: regra LOOP001, `core/analysis/loop_counter` (ver REGRAS.md e o diário).
   - FX5b — a regra no núcleo (ID novo no catálogo, REGRAS.md, corpus bad/good, teste de sincronia, explicação no
     relatório e na UI), se a FX5a indicar que vale.
 
@@ -4406,3 +4406,8 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - `build/core-release/asmdbg.exe` estava travado sem processo visível; foi renomeado para `asmdbg.exe.old` (pode ser
   apagado depois de reiniciar o Windows) e recompilado.
 - Próximo passo: o usuário instala o 0.8.0 e revisa.
+
+### Aprovação da FX5 — 2026-12-24 (documento 2.15)
+
+- O usuário aprovou e commitou a FX5b e o release 0.8.0. A FX5 está fechada, e com ela a divisão FX1–FX5 do TimeFlow.
+- Próximo passo: nenhuma fase definida; o usuário decide o que vem a seguir.
