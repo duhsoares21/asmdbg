@@ -10,6 +10,7 @@
 #include "analysis/flow.h"
 #include "analysis/hygiene.h"
 #include "analysis/liveness.h"
+#include "analysis/loop_counter.h"
 #include "analysis/memory.h"
 #include "analysis/program.h"
 #include "analysis/resources.h"
@@ -28,8 +29,10 @@ static void collect_dos(const Program *program, const Prototypes *prototypes, Ve
     FindingList dos = dos_check(program, program->project->target == PROJECT_DOS_EXE);
     FindingList hygiene = hygiene_check(program, prototypes);
     FindingList sections = sections_check(program);
+    FindingList loop_counters = loop_counter_check(program);
     append(findings, &dos);
     append(findings, &hygiene);
+    append(findings, &loop_counters);
     for (size_t i = 0; i < sections.items.count; i++) {
         Finding *finding = *(Finding **)vec_at(&sections.items, i);
         if (str_equal(str_from_cstr(finding->rule->id), STR_LIT("BLD001"))) {
@@ -50,6 +53,7 @@ static void collect_x86_64(const Program *program, const Prototypes *prototypes,
         liveness_check(program, prototypes),
         resources_check(program, prototypes),
         memory_check(program),
+        loop_counter_check(program),
         hygiene_check(program, prototypes),
         sections_check(program),
         c_compiler_check(program->arena, program->project, c_compiler),

@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/duhsoares21/asmdbg/releases/latest"><b>⬇ Baixar para Windows</b></a>
   &nbsp;·&nbsp; <a href="docs/GUIA.md">Guia completo</a>
-  &nbsp;·&nbsp; <a href="docs/REGRAS.md">As 56 regras</a>
+  &nbsp;·&nbsp; <a href="docs/REGRAS.md">As 60 regras</a>
   &nbsp;·&nbsp; <a href="docs/LINKER.md">Manual do linker</a>
 </p>
 
@@ -32,7 +32,7 @@ português, apontando a linha `.asm` de onde ele veio.
 
 ### 🔍 Acha o bug antes de você executar
 
-59 regras de análise estática feitas para NASM + C: pilha e alinhamento, flags, fluxo de controle,
+60 regras de análise estática feitas para NASM + C: pilha e alinhamento, flags, fluxo de controle,
 convenção de chamada (Win64 e System V), protótipos C, recursos, memória, higiene, includes,
 seções e programas DOS (.COM e .EXE). O C do projeto passa pelo próprio gcc com `-Wall -Wextra
 -fanalyzer` (vazamentos, uso depois do free, NULL, estouros), e os avisos viram achados. Cada achado traz a cadeia de chamadas, a origem do problema e **como corrigir**.
@@ -89,7 +89,7 @@ baixados na primeira compilação, com versão e SHA256 fixos. Crie um projeto p
 ## Recursos
 
 - Editor com realce de NASM e C, ir para a definição (F12), usos (Shift+F12) com os escopos do C (locais, parâmetros, membros, `static`) e navegação entre `.asm` e `.c`
-- Análise estática com 59 regras (3 delas o gcc julgando o C), supressões por projeto e relatórios em texto, JSON e SARIF (CI, VS Code, CLion)
+- Análise estática com 60 regras (3 delas o gcc julgando o C), supressões por projeto e relatórios em texto, JSON e SARIF (CI, VS Code, CLion)
 - Depuração com gdb/MI: breakpoints em linhas `.asm`, passos por linha e por instrução, anexar a um processo já rodando
 - Explicação de crash com instrução, alinhamento, cadeia de chamadas, origem do ponteiro e DLLs carregadas; no C, a linha, os valores dela e o ponteiro NULL ou inválido
 - Verificação de alinhamento da pilha em tempo de execução

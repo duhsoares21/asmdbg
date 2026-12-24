@@ -5,7 +5,7 @@
  * (what it detects, where it reports, what it leaves out on purpose) is in docs/REGRAS.md,
  * and tests/test_docs_sync.py keeps the documents, the user guide and the test corpus in
  * step with the Python catalog; tests/test_core_analysis.py keeps this table equal to it,
- * except for the C rules (CC*, phase C10a) that only this version has.
+ * except for the rules that only this version has (CC*, phase C10a; LOOP001, phase FX5b).
  *
  * Titles and hints are shown to the user, so they are in Portuguese, like every message of
  * a finding.

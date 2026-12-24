@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -49,6 +50,10 @@ from tests.test_core_base import BUILD, CMAKE_BIN, REPO, built_core  # noqa: F40
 pytestmark = pytest.mark.skipif(not (CMAKE_BIN / "cmake.exe").exists(),
                                 reason="asmdbg toolchain not installed")
 
+# Rules only the C version has: gcc on the C sources (CC*) and LOOP001.
+C_ONLY_PHASES = ("C10a", "FX5b")
+C_ONLY_IDS = ("CC", "LOOP")
+
 ANALYSIS_TOOL = BUILD / "tests" / "analysis_tool.exe"
 
 
@@ -74,13 +79,13 @@ def dumps(value) -> str:
 # ------------------------------------------------------------------ catalog
 
 def test_catalog_matches():
-    """The rules of the Python catalog, then the C rules only the C version has (CC*, phase
-    C10a: gcc on the C sources), which tests/test_core_c_compiler.py covers."""
+    """The rules of the Python catalog, then the rules only the C version has, which
+    tests/test_core_c_compiler.py and tests/test_core_loop_counter.py cover."""
     expected = [[r.id, r.title, r.severity.value, r.phase, r.hint] for r in RULES.values()]
     got = json.loads(run_tool("catalog"))
-    c_only = [rule for rule in got if rule[3] == "C10a"]
-    assert [rule[0] for rule in c_only] == ["CC001", "CC002", "CC003"]
-    compare(dumps(expected), dumps([rule for rule in got if rule[3] != "C10a"]))
+    c_only = [rule for rule in got if rule[3] in C_ONLY_PHASES]
+    assert [rule[0] for rule in c_only] == ["LOOP001", "CC001", "CC002", "CC003"]
+    compare(dumps(expected), dumps([rule for rule in got if rule[3] not in C_ONLY_PHASES]))
 
 
 # ------------------------------------------------------------------ project
@@ -320,7 +325,8 @@ def check_whole(tmp_path: Path, settings: dict, root: Path) -> None:
         assert result.returncode == 1 and result.stdout.startswith(b"error: "), str(exc)
         return
     expected = dumps([formats.to_dict(f) | {"suppressed": f.suppressed} for f in findings])
-    compare(expected, run_tool("check", str(input_file)))
+    got = json.loads(run_tool("check", str(input_file)))
+    compare(expected, dumps([f for f in got if not f["id"].startswith(C_ONLY_IDS)]))
 
 
 @pytest.mark.skipif(NASM is None, reason="nasm not installed")
@@ -344,6 +350,23 @@ def test_check_rejects_bad_suppress(tmp_path):
 CORE = BUILD / "asmdbg.exe"
 
 
+def without_loop_findings(report: str) -> tuple[str, int]:
+    """The text report without LOOP001 (only the C version has it), and how many there were."""
+    kept, removed, is_dropping = [], 0, False
+    for line in report.split("\n"):
+        if not line.startswith("    "):
+            is_dropping = " warning LOOP001: " in line
+            removed += is_dropping
+        if not is_dropping:
+            kept.append(line)
+    text = "\n".join(kept)
+    if removed:
+        total, errors, warnings = map(int, re.findall(r"\d+", kept[-2]))
+        text = text.replace(kept[-2], f"{total - removed} achado(s): {errors} erro(s), "
+                                      f"{warnings - removed} aviso(s)")
+    return text, removed
+
+
 def check_command(tmp_path: Path, path: Path, root: Path) -> None:
     """asmdbg.exe check prints the text report of asmdbg check and exits the same way."""
     config = ProjectConfig.load(path, root=root)
@@ -351,14 +374,17 @@ def check_command(tmp_path: Path, path: Path, root: Path) -> None:
     env = dict(os.environ, PATH=str(Path(NASM).parent) + os.pathsep + os.environ["PATH"])
     result = subprocess.run([str(CORE), "check", "--config", str(path), "--root", str(root)],
                             capture_output=True, env=env)
-    assert result.returncode == (1 if findings else 0), result.stderr.decode("utf-8", "replace")
-    compare(formats.FORMATS["text"](findings), result.stdout.decode("utf-8").replace("\r\n", "\n"))
+    report = result.stdout.decode("utf-8").replace("\r\n", "\n")
+    got, only_c = without_loop_findings(report)
+    count = len(findings) + only_c
+    assert result.returncode == (1 if count else 0), result.stderr.decode("utf-8", "replace")
+    compare(formats.FORMATS["text"](findings), got)
     output = tmp_path / "report.json"
     result = subprocess.run([str(CORE), "check", "--config", str(path), "--root", str(root),
                              "--format", "json", "-o", str(output)], capture_output=True, env=env)
-    summary = formats.FORMATS["text"](findings).splitlines()[-1]
+    summary = report.splitlines()[-1]
     assert result.stdout.decode("utf-8").replace("\r\n", "\n") == summary + "\n"
-    assert len(json.loads(output.read_text(encoding="utf-8"))["findings"]) == len(findings)
+    assert len(json.loads(output.read_text(encoding="utf-8"))["findings"]) == count
 
 
 @pytest.mark.skipif(NASM is None, reason="nasm not installed")
@@ -512,11 +538,11 @@ def test_reports_match(tmp_path, monkeypatch, corpus_findings, format_):
 
 
 def without_c_rules(sarif: dict) -> dict:
-    """The SARIF lists every rule of the catalog; the CC* rules (phase C10a) only exist in C.
+    """The SARIF lists every rule of the catalog; some rules only exist in C (C_ONLY_IDS).
     Drops them and moves each result's ruleIndex to the list without them."""
     run = sarif["runs"][0]
     rules = run["tool"]["driver"]["rules"]
-    kept = [i for i, rule in enumerate(rules) if not rule["id"].startswith("CC")]
+    kept = [i for i, rule in enumerate(rules) if not rule["id"].startswith(C_ONLY_IDS)]
     new_index = {old: new for new, old in enumerate(kept)}
     run["tool"]["driver"]["rules"] = [rules[i] for i in kept]
     for result in run["results"]:

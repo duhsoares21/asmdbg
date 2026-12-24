@@ -9,7 +9,7 @@ tamanho que o NASM monta como byte.
 
 Três peças:
 
-- `asmdbg check` — análise estática (59 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções, montagem real, DOS .COM e o C julgado pelo gcc com `-Wall -Wextra -fanalyzer`).
+- `asmdbg check` — análise estática (60 regras: pilha, flags, fluxo de controle, ABI, protótipos C, recursos, memória, higiene, includes, seções, montagem real, DOS .COM e o C julgado pelo gcc com `-Wall -Wextra -fanalyzer`).
 - `asmdbg run` — executa sob o gdb e explica o crash (instrução, alinhamento, cadeia de chamadas
   atravessando asm, origem do ponteiro, DLLs carregadas e de onde vieram). Crash no C (ou numa
   função de DLL chamada pelo C): a linha do C, os valores das variáveis dela e o ponteiro que está
@@ -263,6 +263,7 @@ Especificação completa (definição, onde reporta, o que não reporta, supress
 | MEM010 | aviso | acesso usa registrador diferente do índice escalado | Use no endereço o mesmo registrador que foi multiplicado pelo tamanho do elemento. |
 | MEM011 | aviso | índice vindo de dado sem verificação de limites | Compare o índice com o número de elementos (cmp idx, N / jae erro) antes de indexar a tabela. |
 | DIV001 | aviso | divisor vindo de variável sem verificação de zero | Teste o divisor (test reg, reg / jz) antes de div/idiv ou garanta que a variável nunca é zero. |
+| LOOP001 | aviso | contador de laço em memória chega com a sobra de outra contagem | Reinicie o contador logo antes do laço (mov dword [contador], 0), e não só num dos caminhos que chegam a ele: o valor inicial do .bss/.data só vale na primeira vez. |
 | HYG001 | erro | extern sem definição no projeto nem em bibliotecas | Defina o símbolo (global no .asm certo), corrija o nome ou declare-o em known_externs se vier de biblioteca. |
 | HYG002 | aviso | %define apontando para símbolo não declarado | Corrija o nome no %define ou declare o símbolo de destino (extern/label). |
 | HYG003 | aviso | extern não usado | Remova a declaração extern. |

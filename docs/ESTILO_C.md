@@ -47,7 +47,7 @@ core/
   base/               C1: arena, string, vetor, tabela hash, arquivos, processos, JSON, TOML, erro
   nasm/               C3: unidades, diretivas, nasm -E + %line, expressões, parser, símbolos
   dos/                C2: CPU 8086/186/386, máquina DOS, disassembler, linker OMF, mapa de linhas, sessão
-  analysis/           C4: programa/CFG, pilha, valores/ABI, liveness, fluxo, memória, regras, relatórios
+  analysis/           C4: programa/CFG, pilha, valores/ABI, liveness, fluxo, memória, laços, regras, relatórios
   gdb/                C5: protocolo MI, sessão, mapa .asm, explicação de crash
   server/             C6: servidor JSON, CLI, navegação, autocompletar
   docs/               C7: download, zip, importadores, índice de busca

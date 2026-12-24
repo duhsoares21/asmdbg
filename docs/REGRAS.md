@@ -21,7 +21,8 @@ nos quatro lugares no mesmo commit:
 `tests/test_docs_sync.py` falha se catálogo, este documento, o guia (docs/GUIA.md) e o corpus não listarem o
 mesmo conjunto de IDs com os mesmos títulos e severidades. `tests/test_corpus_integrity.py`
 exige um caso por ID. Comportamentos que não cabem num caso bad/good (configuração, supressão,
-agrupamento) ficam em `tests/test_rule_hardening.py`. Os casos do corpus foram reduzidos a partir de bugs reais de um projeto NASM + C + SDL3.
+agrupamento) ficam em `tests/test_rule_hardening.py`. LOOP001 e CC* só existem na versão C e têm os casos em `tests/test_core_loop_counter.py` e
+`tests/test_core_c_compiler.py`. Os casos do corpus foram reduzidos a partir de bugs reais de um projeto NASM + C + SDL3.
 
 ## Princípios
 
@@ -167,6 +168,21 @@ globais e trechos órfãos que o caminho principal não alcança) começam com A
 desconhecidos, que nunca geram achado. `int 21h` com AH = 4Ch/00h/31h e `int 20h`/`int 27h` encerram o
 caminho; `call` deixa os registradores desconhecidos e mantém os segmentos.
 
+### Contador de laço em memória (LOOP001)
+
+Só na versão C do asmdbg (fase FX5b); vale para x86-64 e para DOS, com entry point em assembly. Medição e
+motivo de cada condição: `docs/timeflow/MEDICAO5.md`. Classe pública mais próxima: CWE-665 (Improper Initialization).
+
+Primeiro a estrutura, por variável de nome fixo (`[count]`, `[estado + 4]`): ela conta as voltas do laço (toda volta
+passa por uma atualização, e um teste dela encerra o laço); toda atualização dela está num laço que ela conta
+(contador puro); nenhuma outra saída do laço volta ao programa (um laço que para no meio pode ser um cursor que
+continua depois); e ela pode chegar à cabeça do laço com o valor que tinha na entrada da função. Só para as que
+sobram o motor (`core/analysis/loop_paths`) segue o programa desde o entry point com um estado explícito: valor da
+variável (intervalo) e quem a escreveu, variáveis de controle (só recebem valores prontos e são comparadas com
+constantes, como o estado do jogo) e os registradores que as levam. Comparação entre valores conhecidos decide o
+salto. O retorno de uma chamada só volta a quem a fez com aquele estado. Há achado quando dois caminhos trazem
+valores que se excluem: uma constante (valor inicial ou reset) e a sobra de uma contagem.
+
 ### C pelo gcc (CC001-CC003)
 
 Só na versão C do asmdbg (fase C10a). As regras acima leem assembly; o C do projeto é julgado pelo
@@ -222,6 +238,7 @@ fonte e só compila de novo quando o texto, as opções ou um arquivo incluído 
 | MEM010 | aviso | acesso usa registrador diferente do índice escalado | `[base + idx + S.campo]` com base de `lea [array]` e, no bloco que domina o acesso, o índice escalado pelo tamanho de S está em outro registrador | a instrução; objeto = array | o próprio índice escalado (imul/shl/lea) ou escala no endereço; acesso em label alvo de salto | Use no endereço o mesmo registrador que foi multiplicado pelo tamanho do elemento. |
 | MEM011 | aviso | índice vindo de dado sem verificação de limites | `[tabela + idx*escala]` (tabela = símbolo ou base de `lea [simbolo]`) com idx carregado de um campo/elemento de outro dado, ou de variável ajustada por dec/sub (id 1-based), sem cmp/test do índice ou da memória de origem no bloco que domina o acesso | o acesso; objeto = registrador de índice; mensagem traz o número de elementos | contador simples carregado de variável sem ajuste; verificação fora do bloco dominante | Compare o índice com o número de elementos (cmp idx, N / jae erro) antes de indexar a tabela. |
 | DIV001 | aviso | divisor vindo de variável sem verificação de zero | div/idiv com divisor em memória `[var]` ou registrador carregado de `[var]`, sendo var escrita em algum lugar do projeto, em .bss ou externa, sem test/cmp dela ou do registrador antes | a divisão; objeto = variável | variável de .data nunca escrita (constante); divisor imediato ou calculado | Teste o divisor (test reg, reg / jz) antes de div/idiv ou garanta que a variável nunca é zero. |
+| LOOP001 | aviso | contador de laço em memória chega com a sobra de outra contagem | contador puro de um laço chega a ele, por um caminho, com uma constante e, por outro, com o que uma contagem (de outra função, ou do próprio laço numa passagem anterior) deixou | a primeira instrução do laço; objeto = a variável; `chain` = funções em andamento no caminho da sobra; `related` = quem escreveu cada valor e as chamadas da função | endereço tomado, acesso por índice, escrita alcançada só por ponteiro/callback, global citada pelos fontes C; acumuladores; laço com outra saída; projeto com `main` em C; mais de 1 milhão de passos (nada é dito) | Reinicie o contador logo antes do laço (mov dword [contador], 0), e não só num dos caminhos que chegam a ele: o valor inicial do .bss/.data só vale na primeira vez. |
 | HYG001 | erro | extern sem definição no projeto nem em bibliotecas | extern não resolvido por global de outro .asm, protótipo/variável em `c_sources`/`c_include_dirs` ou `known_externs` (aceita curinga fnmatch) | a linha do extern; objeto = nome | — | Defina o símbolo (global no .asm certo), corrija o nome ou declare-o em known_externs se vier de biblioteca. |
 | HYG002 | aviso | %define apontando para símbolo não declarado | `%define A B` em ramo `%if` ativo, com B identificador que não é extern, global, label, macro nem outro %define | a linha do %define; objeto = A | valores que não são um identificador simples | Corrija o nome no %define ou declare o símbolo de destino (extern/label). |
 | HYG003 | aviso | extern não usado | extern sem nenhuma referência depois do pré-processamento (em nenhuma unidade que inclui a declaração) | a linha do extern; objeto = nome | — | Remova a declaração extern. |

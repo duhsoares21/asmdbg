@@ -26,6 +26,7 @@ add_library(asmdbg_base STATIC
     base/glob.c
     base/http.c
     base/inflate.c
+    base/intern.c
     base/json.c
     base/map.c
     base/process.c
@@ -133,6 +134,9 @@ add_library(asmdbg_analysis STATIC
     analysis/hygiene.c
     analysis/includes.c
     analysis/liveness.c
+    analysis/loop_counter.c
+    analysis/loop_graph.c
+    analysis/loop_paths.c
     analysis/memory.c
     analysis/mnemonics.c
     analysis/program.c

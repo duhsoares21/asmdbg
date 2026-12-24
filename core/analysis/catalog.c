@@ -286,6 +286,16 @@ static const CatalogRule RULES[] = {
         .hint = "Teste o divisor (test reg, reg / jz) antes de div/idiv ou garanta que a "
                 "variável nunca é zero.",
     },
+    /* Follows paths from the entry point (analysis/loop_counter); only in the C version. */
+    {
+        .id = "LOOP001",
+        .severity = CATALOG_WARNING,
+        .phase = "FX5b",
+        .title = "contador de laço em memória chega com a sobra de outra contagem",
+        .hint = "Reinicie o contador logo antes do laço (mov dword [contador], 0), e não só num "
+                "dos caminhos que chegam a ele: o valor inicial do .bss/.data só vale na "
+                "primeira vez.",
+    },
     {
         .id = "HYG001",
         .severity = CATALOG_ERROR,

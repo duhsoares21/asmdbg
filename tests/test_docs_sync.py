@@ -17,10 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 REGRAS = ROOT / "docs" / "REGRAS.md"
 SEV = {Severity.ERROR: "erro", Severity.WARNING: "aviso"}
 ID = re.compile(r"^[A-Z]+\d{3}$")
-# Rules only the C version has (CC*, phase C10a: gcc on the C sources). The frozen Python
-# catalog has none; tests/test_core_c_compiler.py checks their rows against the C catalog.
-C_ONLY = re.compile(r"^CC\d{3}$")
-C_ONLY_COUNT = 3
+# Rules only the C version has (CC*, phase C10a; LOOP001, phase FX5b). The frozen Python catalog
+# has none; tests/test_core_c_compiler.py and test_core_loop_counter.py check their rows.
+C_ONLY = re.compile(r"^(CC|LOOP)\d{3}$")
+C_ONLY_COUNT = 4
 
 
 def _section(text: str, title: str) -> str:

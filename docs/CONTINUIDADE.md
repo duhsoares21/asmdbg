@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.12 (2026-12-23)
+Versão do documento: 2.14 (2026-12-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -464,8 +464,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX4b2 | TimeFlow: escritas externas (diferença real × reconstruída na pausa; "possível escritor" = chamada externa que recebeu o endereço) | Concluída e aprovada (2026-12-23) |
 | FX4c | TimeFlow: instalador com `TimeFlow.exe`, associação `.tflow`, release e falha antiga do teste ao vivo do C# | Concluída e aprovada (2026-12-23) |
 | FX4d | TimeFlow: correções pedidas pelo usuário (sair do A × B volta à gravação inteira; arquivo salvo depois de comparar reabre inteiro; clique nos nós do FLUXO) e A × B na gravação inteira com as duas passagens marcadas | Concluída e aprovada (2026-12-23; complemento 0.7.2 incluído) |
-| FX4e | TimeFlow: seletor do marcador de frame no ▾ do Gravar (laços da análise + arquivo e linha manual) e overlay da tela (valores fixados e mudanças ao lado da captura, com linhas ligando ao objeto na tela) | Concluída (aguardando aprovação) |
-| FX5 | Regra preditiva de estado não restaurado (estática, sem gravar; a simulação foi descartada): FX5a medição, FX5b regra — ver "FX5" em FX — TimeFlow | Proposta (aguardando aprovação da divisão) |
+| FX4e | TimeFlow: seletor do marcador de frame no ▾ do Gravar (laços da análise + arquivo e linha manual) e overlay da tela (valores fixados e mudanças ao lado da captura, com linhas ligando ao objeto na tela) | Concluída e aprovada |
+| FX5 | Regra preditiva de estado não restaurado (estática, sem gravar; a simulação foi descartada): FX5a medição, FX5b regra — ver "FX5" em FX — TimeFlow | FX5a concluída e aprovada; FX5b concluída (aguardando aprovação) |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
 
@@ -766,6 +766,11 @@ depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O f
     falsos) sairiam no fixture `bricksmash_c524549` e no vivo? Como o caminho de reinício aparece no código (chamada
     direta, máquina de estados por variável, ponteiro de função)? Resultado em `docs/timeflow/MEDICAO5.md` com a
     decisão: seguir para a FX5b como está, reduzir o escopo, ou parar.
+    **Resultado (2026-12-24, `docs/timeflow/MEDICAO5.md`)**: dá para obter os dois caminhos e valores no caso 1;
+    recomendação = seguir com escopo reduzido (versão N5: só contador de laço em memória "puro" que chega ao laço
+    com a sobra de outra passagem). A regra como proposta acima (qualquer índice/condição com valor diferente)
+    dá 3 falsos no Brick Smash vivo e foi descartada na medição.
+  - **FX5b concluída (2026-12-24)**: regra LOOP001, `core/analysis/loop_counter` (ver REGRAS.md e o diário).
   - FX5b — a regra no núcleo (ID novo no catálogo, REGRAS.md, corpus bad/good, teste de sincronia, explicação no
     relatório e na UI), se a FX5a indicar que vale.
 
@@ -4358,3 +4363,37 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   ocupa até o próximo (tamanho do COFF), como no Estado. Mudança de UI = nova versão do instalador quando o usuário
   quiser usar (não feita nesta fase).
 - Próximo passo: o usuário revisa e aprova a FX4e; depois a FX5a (sessão nova).
+
+### Sessão FX5a — 2026-12-24 (documento 2.13), medição, sem código de produção
+
+- O usuário aprovou e commitou a FX4e (`FX4e`) e pediu a FX5; começou pela FX5a, como registrado.
+- Feito: protótipo descartável `docs/timeflow/spike5/predict.py` (motor interprocedural com variáveis de controle,
+  sete versões da regra lado a lado) e `docs/timeflow/MEDICAO5.md`.
+- Verificado (saída real do protótipo): N5 dá 1 achado no caso 1, 1 no fixture `bricksmash_c524549` e 1 em cada um dos
+  três exemplos `restart*` em NASM, todos `ball_counter`; 0 no Brick Smash vivo; 0 em 321 programas NASM de terceiros
+  (202 com entry point em asm). Mutação: das 19 inicializações apagadas, N5 acha 5 (7 com limite maior e sem controle).
+- Descobertas: a regra larga (N1) é ruído; o reset que falta na derrota (`destroyed_bricks`, caso 2) não é separável
+  de estados legítimos por análise estática e fica com o A × B; o padrão é raro em código de terceiros.
+- Pendências: C não medido; 3 mutações não achadas sem causa investigada. Nada em `core/`, `ui/` ou testes mudou, por
+  isso a suíte não foi rodada. Brick Smash só lido (cópias no scratch).
+- Próximo passo: o usuário decide sobre a FX5b (escopo N5, outro escopo, ou parar).
+
+### Sessão FX5b — 2026-12-24 (documento 2.14), regra LOOP001
+
+- O usuário aprovou seguir com a regra estreita ("ainda que seja raro, pode ser um diferencial").
+- Feito: LOOP001 (aviso) no núcleo C, para x86-64 e DOS com entry point em assembly. `base/intern` (conjunto de
+  registros numerados), `analysis/loop_graph` (instruções e variáveis), `analysis/loop_paths` (motor de caminhos) e
+  `analysis/loop_counter` (condições e achado). Só na versão C, como as CC*: os testes diferenciais filtram a regra e
+  os casos dela ficam em `tests/test_core_loop_counter.py`. REGRAS, GUIA e README atualizados (60 regras).
+- A mensagem traz os dois valores, quem escreveu cada um e os caminhos de chamadas; `chain` = caminho da sobra.
+- Verificado: caso 1, fixture e os três `restart*` em NASM dão 1 achado; Brick Smash vivo, 0; 534 programas de
+  terceiros, 0; mutação 6 de 24 (detalhes e o que mudou em relação à N5: MEDICAO5.md, seção 7). Cada condição foi
+  desligada para conferir que um teste a cobre; só o resumo "a função chamada sempre reinicia" não tem teste que
+  falhe sem ele (é um atalho: o motor chega ao mesmo resultado).
+- Suíte: tudo passa, menos `test_autodetect_cmake_project` (o autodetect Python congelado lê a pasta
+  `build-timeflow` do Brick Smash vivo; o do núcleo C a ignora). Três testes de ritmo de captura
+  (`test_core_timeflow_screen`) falharam com a máquina ocupada e passaram ao repetir.
+- Pendências: `build/core-release/asmdbg.exe` não foi religado porque estava em uso pela UI aberta; sem mudança de
+  versão nem instalador novo.
+- Próximo passo: o usuário revisa e aprova a FX5b, que fecha a FX5.
+

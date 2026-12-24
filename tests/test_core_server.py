@@ -111,7 +111,7 @@ def without_c_explanation(text: str) -> str:
 
 def without_c_only(value):
     """What only the C server has: the functions of the C sources in `open` and gcc's findings
-    (CC*) in `check` (phase C10a), the C lines of a crash explanation (C10c). The frozen Python
+    (CC*) and LOOP001 (FX5b) in `check` (phase C10a), the C lines of a crash explanation (C10c). The frozen Python
     oracle has none of them; they are tested by behaviour in tests/test_core_c_compiler.py and
     tests/test_core_c_crash.py."""
     if isinstance(value, dict):
@@ -123,7 +123,7 @@ def without_c_only(value):
                                    if not str(f.get("file", "")).lower().endswith(".c")]
         if isinstance(result.get("findings"), list):
             result["findings"] = [f for f in result["findings"]
-                                  if not str(f.get("id", "")).startswith("CC")]
+                                  if not str(f.get("id", "")).startswith(("CC", "LOOP"))]
         return result
     if isinstance(value, list):
         return [without_c_only(v) for v in value]
