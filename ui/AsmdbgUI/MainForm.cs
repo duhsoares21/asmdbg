@@ -82,7 +82,7 @@ public sealed partial class MainForm : Form
     private readonly BarButton _btnBuildType;
     private string _buildType = "Debug";
     private readonly BarButton _btnRun, _btnRestart, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish, _btnRebuild, _btnBack, _btnBackCont;
-    private readonly BarButton _btnRecord, _btnFocus;
+    private readonly BarButton _btnRecord, _btnFocus, _btnDos;
 
     public MainForm(string[] args)
     {
@@ -100,46 +100,50 @@ public sealed partial class MainForm : Form
         Activated += async (_, _) => { _project.RefreshFromDisk(); await Guard(RefreshOpenFiles); };
         Resize += (_, _) => Theme.SetPaused(WindowState == FormWindowState.Minimized);
 
-        // barra superior: grupos de botoes como no mockup (rotulos somem quando falta espaco)
-        BarButton B(string icon, string label, string tip, Func<Task> act, string kbd = "", int pri = 1, bool prime = false) =>
-            new(icon, label, tip, act, kbd, pri, prime);
+        // barra superior: grupos por tarefa; pri = quanto o rotulo resiste a falta de espaco, over = ordem de ida para o ⋯
+        BarButton B(BarIcon icon, string label, string tip, Func<Task> act, string kbd = "", int pri = 1, int over = 0,
+            string[]? others = null, BarButton?[]? menu = null) =>
+            new(icon, label, tip, act, kbd, pri, over) { OtherLabels = others ?? [], Menu = menu ?? [] };
         BarButton home = null!;
-        home = B("☰", "Menu", "Menu: tela inicial (projetos recentes) e Sobre o asmdbg", () => ShowHomeMenu(home), "", 0);
-        _btnFocus = B("⛶", "Foco", FocusTip, () => { SetFocusMode(!_shell!.FocusMode); return Task.CompletedTask; }, "", 1);
-        var newProj = B("✚", "Novo", "Novo projeto (asm, C + asm ou só C) com CMake pronto para Windows e/ou Linux (Ctrl+N)", NewProject, "", 4);
-        var open = B("⌂", "Projeto", "Abrir projeto: pasta (CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog, "", 5);
-        var openExe = B("▣", "Executável", "Escolher o executável a depurar", OpenExeDialog, "", 0);
-        var check = B("◎", "Analisar", "Rodar o analisador estático (asmdbg check)", RunCheck, "", 5);
-        var save = B("⤓", "Salvar", "Salvar arquivo atual (Ctrl+S)", SaveCurrentFile, "", 1);
-        _btnRebuild = B("⟳", "Compilar", "Limpar e compilar: apaga a pasta de build do projeto (cmake-build-…), configura e compila tudo de novo", RebuildProject, "", 1);
-        _btnRun = B("▶", "Executar", "Executar (compila antes o que mudou) / continuar (F5)", () => _stopped ? Exec("cont") : RunWithBuild(), "F5", 6, prime: true);
-        _btnRecord = B("◉", "Gravar", RecordTip, RecordFlow, "F6", 5);
-        var recordOpts = B("▾", "", RecordOptionsTip, RecordOptions, "", 4);
-        var timeFlowBtn = B("⧗", "TimeFlow", "Abre o TimeFlow com a última gravação desta sessão (ou vazio, para abrir um arquivo .tflow)", OpenTimeFlow, "", 2);
-        var runNoDbg = B("▷", "Sem depurar", "Executar sem o depurador, no console do programa (Ctrl+F5); compila antes o que mudou", RunNoDebug, "^F5", 1);
-        var runCfg = B("⚙", "Execução", "Argumentos e pasta de trabalho do programa", RunSettings, "", 0);
-        _btnBuildType = B("◆", "Debug", "Configuração do build: Debug ou Release (clique alterna; pasta de build própria de cada uma)", ToggleBuildType, "", 0);
-        _btnRestart = B("↻", "Reiniciar", "Compilar o que mudou e iniciar do começo", RunWithBuild, "", 0);
-        _btnPause = B("❚❚", "Pausar", "Interromper o programa", Pause, "", 0);
-        _btnStop = B("■", "Parar", "Encerrar o processo (Shift+F5)", () => Exec("kill"), "", 0);
-        _btnStep = B("↓", "Entrar", "Step into (F11)", () => Exec("step"), "F11", 4);
-        _btnNext = B("↷", "Passar", "Step over (F10)", () => Exec("next"), "F10", 4);
-        _btnFinish = B("↑", "Sair", "Sair da função / step out (Shift+F11)", () => Exec("finish"), "⇧F11", 4);
-        _btnStepI = B("⇣", "Instr", "Uma instrução, entrando em calls (F7)", () => Exec("stepi"), "F7", 3);
-        _btnNextI = B("⇢", "Instr →", "Uma instrução, sem entrar em calls (F8)", () => Exec("nexti"), "F8", 0);
-        _btnBack = B("↶", "Voltar", "Voltar no tempo uma linha (programas DOS: o emulador guarda as últimas instruções) (Shift+F10); Shift+F7 volta uma instrução", () => Back("line"), "⇧F10", 2);
-        _btnBackCont = B("⏮", "Voltar até", "Voltar até o breakpoint anterior ou até a instrução que escreveu por último num watchpoint (programas DOS) (Ctrl+Shift+F5)", () => Back("cont"), "", 0);
-        var alignBtn = B("⌖", "Alinhamento", "Verificar alinhamento: executa com breakpoints silenciosos conferindo RSP mod 16 em cada função e call externo", RunAlignCheck, "", 3);
-        var attach = B("⎆", "Anexar", "Anexar a um processo em execução (PID)", AttachDialog, "", 1);
-        var regMap = B("▦", "Registradores", "Mapa interativo dos registradores x86-64: aliases, larguras, bits, ABI e o valor atual de cada um", OpenRegisterMap, "", 2);
-        var dosBtn = B("▤", "Tela DOS", "Tela e teclado do programa DOS (.COM) no emulador do asmdbg", () => { ShowDosScreen(); return Task.CompletedTask; }, "", 0);
-        var toolsBtn = B("⚒", "Ferramentas", "Ferramentas de build e depuração do asmdbg (baixadas uma vez): o que foi achado e o que falta", OpenTools, "", 1);
-        var docsBtn = B("?", "Docs", "Documentação offline (NASM, C, SDL3 e Win32); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
+        home = B(BarIcon.Menu, "Menu", "Menu: tela inicial (projetos recentes) e Sobre o asmdbg", () => ShowHomeMenu(home), "", 1);
+        _btnFocus = B(BarIcon.Focus, "Foco", FocusTip, () => { SetFocusMode(!_shell!.FocusMode); return Task.CompletedTask; }, "", 1);
+        var newProj = B(BarIcon.NewProject, "Novo", "Novo projeto (asm, C + asm ou só C) com CMake pronto para Windows e/ou Linux (Ctrl+N)", NewProject, "", 2, 7);
+        var openExe = B(BarIcon.Executable, "Executável", "Escolher o executável a depurar", OpenExeDialog, "", 1);
+        var attach = B(BarIcon.Attach, "Anexar", "Anexar a um processo em execução (PID)", AttachDialog, "", 1);
+        var open = B(BarIcon.Open, "Projeto", "Abrir projeto: pasta (CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog, "", 4, menu: [openExe, attach]);
+        var alignBtn = B(BarIcon.Align, "Alinhamento", "Verificar alinhamento: executa com breakpoints silenciosos conferindo RSP mod 16 em cada função e call externo", RunAlignCheck, "", 1);
+        var check = B(BarIcon.Analyze, "Analisar", "Rodar o analisador estático (asmdbg check)", RunCheck, "", 5, 11, menu: [alignBtn]);
+        var save = B(BarIcon.Save, "Salvar", "Salvar arquivo atual (Ctrl+S)", SaveCurrentFile, "", 1, 9);
+        _btnRebuild = B(BarIcon.Build, "Compilar", "Limpar e compilar: apaga a pasta de build do projeto (cmake-build-…), configura e compila tudo de novo", RebuildProject, "", 3, 10);
+        var runNoDbg = B(BarIcon.RunNoDebug, "Sem depurar", "Executar sem o depurador, no console do programa (Ctrl+F5); compila antes o que mudou", RunNoDebug, "^F5", 1);
+        var runCfg = B(BarIcon.RunSettings, "Execução", "Argumentos e pasta de trabalho do programa", RunSettings, "", 1);
+        _btnRun = B(BarIcon.Run, "Executar", "Executar (compila antes o que mudou) / continuar (F5)", () => _stopped ? Exec("cont") : RunWithBuild(), "F5", 9, others: ["Continuar", "Executar"], menu: [runNoDbg, null, runCfg]);
+        var recordOpts = B(BarIcon.RunSettings, "Opções do Gravar", RecordOptionsTip, RecordOptions, "", 1);
+        var timeFlowBtn = B(BarIcon.TimeFlow, "TimeFlow", "Abre o TimeFlow com a última gravação desta sessão (ou vazio, para abrir um arquivo .tflow)", OpenTimeFlow, "", 1);
+        _btnRecord = B(BarIcon.Record, "Gravar", RecordTip, RecordFlow, "F6", 7, menu: [recordOpts, timeFlowBtn]);
+        _btnBuildType = B(BarIcon.BuildType, "Debug", "Configuração do build: Debug ou Release (clique alterna; pasta de build própria de cada uma)", ToggleBuildType, "", 6, 10, others: ["Release", "Debug"]);
+        _btnRestart = B(BarIcon.Restart, "Reiniciar", "Compilar o que mudou e iniciar do começo", RunWithBuild, "", 4);
+        _btnPause = B(BarIcon.Pause, "Pausar", "Interromper o programa", Pause, "", 4);
+        _btnStop = B(BarIcon.Stop, "Parar", "Encerrar o processo (Shift+F5)", () => Exec("kill"), "", 4);
+        _btnStep = B(BarIcon.StepInto, "Entrar", "Step into (F11)", () => Exec("step"), "F11", 8);
+        _btnNext = B(BarIcon.StepOver, "Passar", "Step over (F10)", () => Exec("next"), "F10", 8);
+        _btnFinish = B(BarIcon.StepOut, "Sair", "Sair da função / step out (Shift+F11)", () => Exec("finish"), "⇧F11", 8);
+        _btnStepI = B(BarIcon.InstructionInto, "Instr", "Uma instrução, entrando em calls (F7)", () => Exec("stepi"), "F7", 2, 12);
+        _btnNextI = B(BarIcon.InstructionOver, "Instr →", "Uma instrução, sem entrar em calls (F8)", () => Exec("nexti"), "F8", 1, 12);
+        _btnBack = B(BarIcon.Back, "Voltar", "Voltar no tempo uma linha (programas DOS: o emulador guarda as últimas instruções) (Shift+F10); Shift+F7 volta uma instrução", () => Back("line"), "⇧F10", 3, 13);
+        _btnBackCont = B(BarIcon.BackTo, "Voltar até", "Voltar até o breakpoint anterior ou até a instrução que escreveu por último num watchpoint (programas DOS) (Ctrl+Shift+F5)", () => Back("cont"), "", 1, 13);
+        var regMap = B(BarIcon.Registers, "Registradores", "Mapa interativo dos registradores x86-64: aliases, larguras, bits, ABI e o valor atual de cada um", OpenRegisterMap, "", 1, 6);
+        _btnDos = B(BarIcon.DosScreen, "Tela DOS", "Tela e teclado do programa DOS (.COM) no emulador do asmdbg", () => { ShowDosScreen(); return Task.CompletedTask; }, "", 2, 5);
+        var toolsBtn = B(BarIcon.Tools, "Ferramentas", "Ferramentas de build e depuração do asmdbg (baixadas uma vez): o que foi achado e o que falta", OpenTools, "", 1, 4);
+        var docsBtn = B(BarIcon.Docs, "Docs", "Documentação offline (NASM, C, SDL3 e Win32); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2, 8);
         _top.SetGroups([
-            [home, _btnFocus, newProj, open, openExe, check, save, _btnRebuild],
-            [_btnRun, runNoDbg, _btnRecord, recordOpts, _btnRestart, _btnPause, _btnStop, runCfg, _btnBuildType],
+            [home, _btnFocus],
+            [newProj, open, save],
+            [_btnRebuild, _btnBuildType, check],
+            [_btnRun, _btnRestart, _btnPause, _btnStop],
             [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI, _btnBack, _btnBackCont],
-            [alignBtn, attach, regMap, timeFlowBtn, dosBtn, toolsBtn, docsBtn],
+            [_btnRecord],
+            [regMap, _btnDos, toolsBtn, docsBtn],
         ]);
         _top.ButtonClicked += async b => await Guard(b.Action);
 
@@ -611,8 +615,9 @@ public sealed partial class MainForm : Form
         _btnStop.Enabled = _stopped || _busy;
         foreach (var b in new[] { _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish }) b.Enabled = has && (_stopped || _program != null);
         _btnBack.Enabled = _btnBackCont.Enabled = has && _stopped && IsComProject;
+        _btnBack.Visible = _btnBackCont.Visible = _btnDos.Visible = IsComProject;
         _btnRecord.Enabled = _backend != null && (!_busy || _flowRecording);
-        _btnRecord.Icon = _flowRecording ? "■" : "◉";
+        _btnRecord.Icon = _flowRecording ? BarIcon.Stop : BarIcon.Record;
         _btnRecord.Label = _flowRecording ? "Parar gravação" : "Gravar";
         _top.Refresh(relayout: true);
     }

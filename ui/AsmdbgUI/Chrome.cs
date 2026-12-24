@@ -4,26 +4,33 @@ using System.Reflection;
 
 namespace AsmdbgUI;
 
-/// <summary>Botao da barra superior (.btn dentro de .grp).</summary>
+/// <summary>Botao da barra superior (.btn dentro de .grp): icone em cima, rotulo embaixo.</summary>
 public sealed class BarButton
 {
-    public BarButton(string icon, string label, string tip, Func<Task> action, string kbd = "", int labelPriority = 1, bool prime = false)
+    public BarButton(BarIcon icon, string label, string tip, Func<Task> action, string kbd = "", int labelPriority = 1, int overflow = 0)
     {
-        Icon = icon; Label = label; Tip = tip; Action = action; Kbd = kbd; LabelPriority = labelPriority; Prime = prime;
+        Icon = icon; Label = label; Tip = tip; Action = action; Kbd = kbd; LabelPriority = labelPriority; Overflow = overflow;
     }
-    public string Icon { get; set; }
+    public BarIcon Icon { get; set; }
     public string Label { get; set; }
     public string Tip { get; set; }
     public string Kbd { get; set; }
     public Func<Task> Action { get; }
-    /// <summary>0 = so icone; maior = rotulo mantido por mais tempo quando falta espaco.</summary>
+    /// <summary>Maior = rotulo mantido por mais tempo quando falta espaco.</summary>
     public int LabelPriority { get; }
-    public bool Prime { get; }
+    /// <summary>Ordem de ida para o menu ⋯ quando nem os icones cabem (menor vai antes); 0 = fica sempre na barra.</summary>
+    public int Overflow { get; }
+    /// <summary>Outros textos que o rotulo assume: a largura ja conta com eles e a barra nao anda quando ele troca.</summary>
+    public string[] OtherLabels { get; init; } = [];
+    /// <summary>Acoes do ▾ ao lado do botao (null = separador).</summary>
+    public IReadOnlyList<BarButton?> Menu { get; init; } = [];
     public bool Enabled { get; set; } = true;
+    /// <summary>Falso: a acao nao existe neste projeto (ex.: voltar no tempo fora do DOS).</summary>
+    public bool Visible { get; set; } = true;
     /// <summary>Alternancia ligada (ex.: modo foco).</summary>
     public bool Active { get; set; }
-    internal Rectangle Bounds;
-    internal bool ShowLabel, ShowKbd;
+    internal Rectangle Bounds, CaretBounds;
+    internal bool ShowLabel;
 }
 
 /// <summary>Barra superior Outrun: sol listrado, logo cromado, grupos de botoes, pilula de estado e horizonte.</summary>
@@ -34,10 +41,16 @@ public sealed class TopBar : NeonControl
     private RunState _state = RunState.None;
     private Rectangle _sun, _logo, _pill;
     private GraphicsPath? _logoPath;
-    private BarButton? _hover, _down;
+    private (BarButton? Button, bool Caret) _hover, _down;
     private readonly ToolTip _tip = Theme.MakeToolTip();
     private string? _tipText;
     private bool _layoutDirty = true;
+    /// <summary>Botao ⋯: aparece so com acoes que nao couberam na barra.</summary>
+    private readonly BarButton _more = new(BarIcon.More, "Mais", "Mais ações", () => Task.CompletedTask);
+    private readonly List<BarButton> _overflowed = [];
+    private readonly List<List<BarButton>> _shown = [];
+    private BarButton? _menuOwner;
+    private long _menuClosedAt;
     private int _tick;
 
     public TopBar()
@@ -78,15 +91,40 @@ public sealed class TopBar : NeonControl
         _ => "SEM PROCESSO",
     };
 
-    private static Font IconFont => Theme.Icon;
+    private const int IconPx = 18, CaretW = 16, MinLabeledW = 46, PlainW = 34;
 
-    private int ButtonWidth(BarButton b, bool label, bool kbd)
+    /// <summary>Rotulos desta prioridade para cima so somem depois de as acoes raras (Overflow ate RareActions) sairem.</summary>
+    private const int MainLabels = 6, RareActions = 9;
+
+    private static int ButtonWidth(BarButton b, bool label)
     {
-        int w = Theme.S(label ? 20 : 18) + Theme.Measure(b.Icon, IconFont).Width;
-        if (label && b.Label.Length > 0) w += Theme.S(6) + Theme.Measure(b.Label, Theme.UiSmall).Width;
-        if (label && kbd && b.Kbd.Length > 0) w += Theme.S(6) + Theme.Measure(b.Kbd, Theme.UiTiny).Width + Theme.S(6);
-        return w;
+        if (!label) return Theme.S(PlainW);
+        int text = b.OtherLabels.Append(b.Label).Max(t => Theme.Measure(t, Theme.BarLabel).Width);
+        return Math.Max(Theme.S(MinLabeledW), text + Theme.S(10));
     }
+
+    private static int PillWidth(RunState s) => Theme.SpacedWidth(StateText(s), Theme.State, 0.1) + Theme.S(24) + Theme.S(16);
+
+    /// <summary>Botoes que ficam na barra com este nivel de recolhimento; os outros vao para `overflowed`.</summary>
+    private List<List<BarButton>> Fit(int overflow, List<BarButton> overflowed)
+    {
+        overflowed.Clear();
+        var shown = new List<List<BarButton>>();
+        foreach (var g in _groups)
+        {
+            var stay = new List<BarButton>();
+            foreach (var b in g.Where(b => b.Visible))
+                (b.Overflow > 0 && b.Overflow <= overflow ? overflowed : stay).Add(b);
+            if (stay.Count > 0) shown.Add(stay);
+        }
+        if (overflowed.Count > 0) shown.Add([_more]);
+        return shown;
+    }
+
+    /// <summary>Grupos desenhados agora (o ⋯, se houver, e o ultimo).</summary>
+    internal IReadOnlyList<IReadOnlyList<BarButton>> ShownGroups { get { if (_layoutDirty) DoLayout(); return _shown; } }
+    internal Rectangle PillBounds { get { if (_layoutDirty) DoLayout(); return _pill; } }
+    internal Rectangle LogoBounds { get { if (_layoutDirty) DoLayout(); return _logo; } }
 
     private void DoLayout()
     {
@@ -99,6 +137,7 @@ public sealed class TopBar : NeonControl
             x = _sun.Right;
         }
         else _sun = Rectangle.Empty;
+        int withoutBrand = Theme.S(4);
         // logo: Orbitron Black 22px, letter-spacing .16em, italico por cisalhamento
         _logoPath?.Dispose();
         _logoPath = new GraphicsPath();
@@ -126,40 +165,49 @@ public sealed class TopBar : NeonControl
         lb = _logoPath.GetBounds();
         _logo = Rectangle.Inflate(Rectangle.Ceiling(lb), Theme.S(8), Theme.S(6));
         x = (int)lb.Right + Theme.S(14);
-        // pilula de estado a direita
-        int pw = Theme.SpacedWidth(StateText(_state), Theme.State, 0.1) + Theme.S(24) + Theme.S(16);
+        // pilula de estado a direita; os botoes contam com a mais larga, para nao mudar a cada passo
+        int pw = PillWidth(_state);
         _pill = new Rectangle(Width - Theme.S(4) - pw, cy - Theme.S(16), pw, Theme.S(32));
-        // grupos de botoes; sem espaco: tira atalhos, depois rotulos (menor prioridade primeiro)
-        int avail = _pill.X - Theme.S(12) - x;
+        int limit = Width - Theme.S(4) - Enum.GetValues<RunState>().Max(PillWidth) - Theme.S(12);
+        // sem espaco: tira rotulos secundarios, leva acoes raras para o ⋯, tira os rotulos principais, leva mais
+        // acoes para o ⋯ e por fim tira o logo
+        int threshold = 0, overflow = 0;
         int maxPri = _groups.SelectMany(g => g).Select(b => b.LabelPriority).DefaultIfEmpty(0).Max();
-        bool kbd = true;
-        int threshold = 0;
-        int Total()
+        int maxOver = _groups.SelectMany(g => g).Select(b => b.Overflow).DefaultIfEmpty(0).Max();
+        List<List<BarButton>> shown;
+        while (true)
         {
-            int t = 0;
-            foreach (var g in _groups)
-                t += Theme.S(8) + g.Sum(b => ButtonWidth(b, b.LabelPriority > threshold, kbd)) + Theme.S(2) * (g.Count - 1) + Theme.S(6);
-            return t;
-        }
-        while (Total() > avail)
-        {
-            if (kbd) kbd = false;
+            shown = Fit(overflow, _overflowed);
+            int total = shown.Sum(g => Theme.S(8) + g.Sum(b => ButtonWidth(b, b.LabelPriority > threshold) + (b.Menu.Count > 0 ? Theme.S(CaretW) : 0))
+                + Theme.S(2) * (g.Count - 1)) + Theme.S(6) * (shown.Count - 1);
+            if (x + total <= limit) break;
+            if (threshold < MainLabels - 1) threshold++;
+            else if (overflow < RareActions) overflow++;
             else if (threshold < maxPri) threshold++;
+            else if (overflow < maxOver) overflow++;
+            else if (x > withoutBrand) { x = withoutBrand; _sun = _logo = Rectangle.Empty; }
             else break;
         }
+        foreach (var b in _groups.SelectMany(g => g).Append(_more)) b.Bounds = b.CaretBounds = Rectangle.Empty;
+        _shown.Clear();
+        _shown.AddRange(shown);
         _groupRects.Clear();
-        int gh = Theme.S(38);
-        foreach (var g in _groups)
+        int gh = Theme.S(46), bh = Theme.S(42);
+        foreach (var g in _shown)
         {
             int gx = x;
             x += Theme.S(4);
             foreach (var b in g)
             {
-                b.ShowLabel = b.LabelPriority > threshold && b.Label.Length > 0;
-                b.ShowKbd = b.ShowLabel && kbd && b.Kbd.Length > 0;
-                int w = ButtonWidth(b, b.ShowLabel, b.ShowKbd);
-                b.Bounds = new Rectangle(x, cy - Theme.S(15), w, Theme.S(30));
-                x += w + Theme.S(2);
+                b.ShowLabel = b.LabelPriority > threshold;
+                b.Bounds = new Rectangle(x, cy - bh / 2, ButtonWidth(b, b.ShowLabel), bh);
+                x = b.Bounds.Right;
+                if (b.Menu.Count > 0)
+                {
+                    b.CaretBounds = new Rectangle(x, b.Bounds.Y, Theme.S(CaretW), bh);
+                    x = b.CaretBounds.Right;
+                }
+                x += Theme.S(2);
             }
             x += Theme.S(2);
             _groupRects.Add(new Rectangle(gx, cy - gh / 2, x - gx, gh));
@@ -190,14 +238,14 @@ public sealed class TopBar : NeonControl
         g.SmoothingMode = SmoothingMode.AntiAlias;
         // as animacoes invalidam so o sol, o logo e o horizonte: desenha apenas o que cruza o recorte
         if (Theme.Decoration && !_sun.IsEmpty && clip.IntersectsWith(Rectangle.Inflate(_sun, Theme.S(18), Theme.S(18)))) DrawSun(g);
-        if (clip.IntersectsWith(_logo)) DrawLogo(g);
-        for (int i = 0; i < _groups.Count; i++)
+        if (!_logo.IsEmpty && clip.IntersectsWith(_logo)) DrawLogo(g);
+        for (int i = 0; i < _shown.Count; i++)
         {
             if (!clip.IntersectsWith(_groupRects[i])) continue;
             var gr = new RectangleF(_groupRects[i].X + 0.5f, _groupRects[i].Y + 0.5f, _groupRects[i].Width - 1, _groupRects[i].Height - 1);
             Theme.FillRound(g, Theme.Panel, gr, Theme.S(8));
             Theme.DrawRound(g, Theme.Line, gr, Theme.S(8));
-            foreach (var b in _groups[i]) DrawButton(g, b);
+            foreach (var b in _shown[i]) DrawButton(g, b);
         }
         if (clip.IntersectsWith(_pill)) DrawPill(g);
         if (Theme.Decoration && clip.Bottom > BarH) DrawHorizon(g);
@@ -211,29 +259,32 @@ public sealed class TopBar : NeonControl
             Theme.FillRound(g, Theme.Alpha(Theme.Acc2, 0.16), r, Theme.S(5));
             Theme.DrawRound(g, Theme.Alpha(Theme.Acc2, 0.6), new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), Theme.S(5));
         }
-        if (b.Enabled && (b == _hover || b == _down))
-            Theme.FillRound(g, b == _down ? Theme.Alpha(Theme.Acc2, 0.24) : Theme.Sel, r, Theme.S(5));
-        int x = r.X + Theme.S(b.ShowLabel ? 10 : 9);
-        int cy = r.Y + r.Height / 2;
-        var isz = Theme.Measure(b.Icon, IconFont);
-        Color ic = !b.Enabled ? Theme.Alpha(Theme.Dim, 0.6) : b.Prime ? Theme.Ok : Theme.Acc2;
-        Theme.Text(g, b.Icon, IconFont, ic, x, cy - isz.Height / 2);
-        x += isz.Width;
+        if (b.Enabled) DrawHover(g, b, false);
+        Color On(Color c) => b.Enabled ? c : Theme.Mix(Theme.Panel, c, 0.36f);
+        Color ic = b.Icon switch
+        {
+            BarIcon.Run => Theme.Ok,
+            BarIcon.Stop or BarIcon.Record => Theme.Err,
+            _ => Theme.Acc2,
+        };
+        // todos os icones na mesma linha; se a barra inteira ficou sem rotulos, no meio da altura
+        bool anyLabel = _shown.Any(s => s.Any(o => o.ShowLabel));
+        int px = Theme.S(IconPx), lh = Theme.Measure("A", Theme.BarLabel).Height, gap = Theme.S(3);
+        int iy = r.Y + (r.Height - px - (anyLabel ? gap + lh : 0)) / 2;
+        BarIcons.Draw(g, b.Icon, new RectangleF(r.X + (r.Width - px) / 2, iy, px, px), On(ic));
         if (b.ShowLabel)
-        {
-            x += Theme.S(6);
-            var lsz = Theme.Measure(b.Label, Theme.UiSmall);
-            Theme.Text(g, b.Label, Theme.UiSmall, b.Enabled ? Theme.Ink : Theme.Dim, x, cy - lsz.Height / 2);
-            x += lsz.Width;
-        }
-        if (b.ShowKbd)
-        {
-            x += Theme.S(6);
-            var ksz = Theme.Measure(b.Kbd, Theme.UiTiny);
-            var kr = new Rectangle(x, cy - ksz.Height / 2 - Theme.S(1), ksz.Width + Theme.S(6), ksz.Height + Theme.S(2));
-            Theme.DrawRound(g, Theme.Line, kr, Theme.S(3));
-            Theme.Text(g, b.Kbd, Theme.UiTiny, Theme.Mut, kr.X + Theme.S(3), kr.Y + Theme.S(1));
-        }
+            Theme.Text(g, b.Label, Theme.BarLabel, On(Theme.Ink), r.X + (r.Width - Theme.Measure(b.Label, Theme.BarLabel).Width) / 2, iy + px + gap);
+        if (b.CaretBounds.IsEmpty) return;
+        DrawHover(g, b, true);
+        int cs = Theme.S(14);
+        BarIcons.Draw(g, BarIcon.Caret, new RectangleF(b.CaretBounds.X + (b.CaretBounds.Width - cs) / 2, iy + (px - cs) / 2, cs, cs), Theme.Mut);
+    }
+
+    private void DrawHover(Graphics g, BarButton b, bool caret)
+    {
+        bool down = _down == (b, caret);
+        if (down || _hover == (b, caret))
+            Theme.FillRound(g, down ? Theme.Alpha(Theme.Acc2, 0.24) : Theme.Sel, caret ? b.CaretBounds : b.Bounds, Theme.S(5));
     }
 
     private void DrawSun(Graphics g)
@@ -366,28 +417,89 @@ public sealed class TopBar : NeonControl
         g.FillPath(pg, path);
     }
 
-    private BarButton? Hit(Point p) => _groups.SelectMany(gr => gr).FirstOrDefault(b => b.Bounds.Contains(p));
+    private (BarButton? Button, bool Caret) Hit(Point p)
+    {
+        if (_layoutDirty) DoLayout();
+        foreach (var b in _shown.SelectMany(g => g))
+        {
+            if (b.Bounds.Contains(p)) return (b, false);
+            if (b.CaretBounds.Contains(p)) return (b, true);
+        }
+        return (null, false);
+    }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         var h = Hit(e.Location);
         if (h != _hover) { _hover = h; Invalidate(); }
-        Cursor = h != null && h.Enabled ? Cursors.Hand : Cursors.Default;
-        string? tip = h == null ? null : h.Tip + (h.Kbd.Length > 0 && !h.Tip.Contains(h.Kbd, StringComparison.Ordinal) ? $" ({h.Kbd})" : "");
+        var b = h.Button;
+        Cursor = b != null && (h.Caret || b.Enabled) ? Cursors.Hand : Cursors.Default;
+        string? tip = b == null ? null : h.Caret ? "Mais opções: " + b.Label
+            : b.Tip + (b.Kbd.Length > 0 && !b.Tip.Contains(ShortcutText(b.Kbd), StringComparison.Ordinal) ? $" ({ShortcutText(b.Kbd)})" : "");
         if (tip != _tipText) { _tipText = tip; _tip.SetToolTip(this, tip); }
     }
 
-    protected override void OnMouseLeave(EventArgs e) { _hover = _down = null; Invalidate(); base.OnMouseLeave(e); }
-    protected override void OnMouseDown(MouseEventArgs e) { _down = Hit(e.Location); Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = _down = default; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        _down = Hit(e.Location);
+        // o clique que fechou o menu deste mesmo botao so fecha, nao abre de novo
+        if (_down.Button != null && _down.Button == _menuOwner && Environment.TickCount64 - _menuClosedAt < 200) _down = default;
+        Invalidate();
+    }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
-        var b = Hit(e.Location);
-        bool fire = b != null && b == _down && b.Enabled;
-        _down = null;
+        var hit = Hit(e.Location);
+        bool fire = hit.Button != null && hit == _down;
+        _down = default;
         Invalidate();
-        if (fire) ButtonClicked?.Invoke(b!);
+        if (!fire) return;
+        var b = hit.Button!;
+        if (hit.Caret) ShowMenu(b, b.CaretBounds, b.Menu);
+        else if (b == _more) ShowMenu(b, b.Bounds, OverflowItems());
+        else if (b.Enabled) ButtonClicked?.Invoke(b);
     }
+
+    /// <summary>Acoes que nao couberam, cada uma seguida das do ▾ dela.</summary>
+    internal List<BarButton?> OverflowItems() => _overflowed.SelectMany(b => b.Menu.Where(m => m != null).Prepend(b)).ToList();
+
+    private void ShowMenu(BarButton owner, Rectangle at, IReadOnlyList<BarButton?> items)
+    {
+        var menu = BuildMenu(items);
+        menu.Closed += (_, _) =>
+        {
+            (_menuOwner, _menuClosedAt) = (owner, Environment.TickCount64);
+            BeginInvoke(menu.Dispose);
+        };
+        menu.Show(this, new Point(at.Left, at.Bottom));
+    }
+
+    internal ContextMenuStrip BuildMenu(IReadOnlyList<BarButton?> items)
+    {
+        var menu = Theme.MakeMenu();
+        menu.ShowImageMargin = true;
+        int px = Theme.S(16);
+        menu.ImageScalingSize = new Size(px, px);
+        foreach (var b in items)
+        {
+            if (b == null) { menu.Items.Add(new ToolStripSeparator()); continue; }
+            if (!b.Visible) continue;
+            var image = new Bitmap(px, px);
+            using (var g = Graphics.FromImage(image)) BarIcons.Draw(g, b.Icon, new RectangleF(0, 0, px, px), Theme.Acc2);
+            var item = new ToolStripMenuItem(b.Label, image, (_, _) => ButtonClicked?.Invoke(b))
+            {
+                Enabled = b.Enabled,
+                ShortcutKeyDisplayString = ShortcutText(b.Kbd),
+                ToolTipText = b.Tip,
+            };
+            item.Disposed += (_, _) => image.Dispose();
+            menu.Items.Add(item);
+        }
+        return menu;
+    }
+
+    private static string ShortcutText(string kbd) => kbd.Replace("^", "Ctrl+").Replace("⇧", "Shift+");
 }
 
 /// <summary>Barra de status (gradiente magenta→ciano), com os interruptores de decoracao e movimento.</summary>

@@ -343,7 +343,12 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   somem da lista e das marcas no código; o botão "suprimidos (n)" mostra os suprimidos
   esmaecidos, e no botão direito de um deles fica "Remover supressão". Supressão escrita no
   `asmdbg.toml` aparece, mas só se remove editando esse arquivo.
-- Modo foco (⛶ ao lado do ☰, ou Shift+Alt+Enter): deixa só o código e a barra de ações; o mesmo botão devolve os
+- Barra de ações: ícone com o nome embaixo, em grupos por tarefa; a dica do mouse mostra o atalho. O ▾ ao lado de um
+  botão tem as ações ligadas a ele: Projeto (`Executável`, `Anexar`), Analisar (`Alinhamento`), Executar (`Sem depurar`,
+  `Execução`) e Gravar (`Opções do Gravar`, `TimeFlow`). Em janela estreita somem primeiro os nomes dos botões
+  secundários, depois as ações menos usadas vão para o menu ⋯. `Voltar`, `Voltar até` e `Tela DOS` só aparecem em
+  projeto DOS.
+- Modo foco (botão `Foco`, ao lado do `Menu`, ou Shift+Alt+Enter): deixa só o código e a barra de ações; o mesmo botão devolve os
   painéis como estavam. Compilar, executar e depurar continuam funcionando: um crash ou um build que falhou aparece
   como aviso no alto, e o painel com os detalhes já está aberto quando você sai do foco. Ctrl+Shift+F e Shift+F12
   saem do foco sozinhos, porque o resultado fica na aba Busca. A UI sempre abre fora do foco.
@@ -357,10 +362,10 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   executa. Sem `CMakeLists.txt` (`asmdbg.toml` ou só o executável) executa direto. `Compilar` é
   limpar e compilar: apaga a pasta de build do projeto (`cmake-build-…`), configura de novo e compila
   tudo. Opções de cache do CMake mudadas à mão nessa pasta se perdem: deixe-as no `CMakeLists.txt`.
-- Menu (☰): Sobre o asmdbg (versão da interface e do núcleo, ferramentas baixadas, licenças) e Tela
+- Menu (primeiro botão da barra): Sobre o asmdbg (versão da interface e do núcleo, ferramentas baixadas, licenças) e Tela
   inicial: projetos recentes (os que sumiram do disco aparecem apagados), Novo projeto e Abrir
   pasta; abre sozinha quando a UI começa sem projeto.
-- Configuração (◆ na barra): Debug ou Release, salva em `.asmdbg/run.toml` (`build_type`); cada uma
+- Configuração (botão `Debug`/`Release` na barra; clique alterna), salva em `.asmdbg/run.toml` (`build_type`); cada uma
   tem a pasta de build dela (`cmake-build-debug`/`cmake-build-release`, ou `cmake-build-asmdbg[-release]`
   quando a padrão foi configurada com outro compilador). Linha de comando: `asmdbg tools build --release`.
 - Análise ao digitar: ~1 s depois de parar de digitar, o projeto é analisado com o texto ainda não
@@ -406,7 +411,7 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
 - O programa roda no console dele (janela própria): `scanf`/`fgets`/`ReadConsoleW` recebem o teclado
   e a saída não se mistura com a do gdb. Quando o programa termina, a janela fica aberta com o
   código de saída até você apertar uma tecla (Executar de novo ou Parar fecha a antiga). `Sem depurar` (Ctrl+F5) compila o que mudou e roda sem o
-  gdb; o código de saída aparece em Saída e na barra de status. `Execução` (engrenagem): argumentos
+  gdb; o código de saída aparece em Saída e na barra de status. `Execução` (os dois ficam no ▾ de Executar): argumentos
   (como no terminal, aspas agrupam) e pasta de trabalho, salvos em `.asmdbg/run.toml`; no
   `asmdbg.toml` valem `args = [...]` e `workdir = "pasta"` (o run.toml vale por cima). Padrão: sem
   argumentos, na pasta do executável.
@@ -517,12 +522,12 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
 
 ### TimeFlow (gravar e rever a execução)
 
-**◉ Gravar** (F6), ao lado de Executar, grava o programa inteiro para rever depois, sem depurador:
+**Gravar** (F6), na barra de ações, grava o programa inteiro para rever depois, sem depurador:
 
 - DOS (.COM/.EXE): executa no emulador gravando cada instrução, as escritas e a tela; ao terminar (ou F6 /
   Parar) abre a gravação no TimeFlow.
 - x86-64 (projeto CMake, NASM e C): compila uma variante gravando em `build-timeflow/` (o build normal fica
-  intacto) e a executa com a janela do TimeFlow ao vivo. **▾** abre as opções, lembradas por projeto:
+  intacto) e a executa com a janela do TimeFlow ao vivo. **▾ → Opções do Gravar** abre as opções, lembradas por projeto:
   marcador de frame (a linha do laço principal; o TimeFlow sugere uma), tela capturada 30 ou 60 vezes por
   segundo e tamanho do anel (a estimativa de quantos segundos cabem usa a taxa medida na última gravação do
   projeto). Ao vivo: **❚❚ Pausar e revisar** (F6) para o programa no topo do próximo frame e abre o que foi
@@ -540,7 +545,7 @@ O marcador de frame também muda depois de gravar: **⧗ marcador de frame … �
 (os laços que rodaram) ou botão direito numa linha do código → **⧗ Usar como marcador de frame**. A troca
 vale para a própria gravação: o `.tflow` aberto é regravado na hora (reabrir mostra o mesmo marcador) e as
 telas capturadas continuam nos mesmos pontos. Para as próximas gravações, troque o marcador nas opções do
-Gravar (**▾**).
+Gravar (**▾ → Opções do Gravar**).
 
 **⤓ Salvar…** guarda a gravação num `.tflow`: o arquivo leva tudo o que a revisão usa (fontes, símbolos,
 telas) e abre em outro computador ou pasta sem o projeto (duplo clique, ou TimeFlow → Abrir gravação…).
@@ -550,7 +555,7 @@ Sem salvar, o asmdbg guarda só as gravações mais recentes em `%LOCALAPPDATA%\
 
 - `asmdbg ui PASTA --line ARQUIVO:LINHA` abre o projeto já no arquivo e na linha (o `AsmdbgUI.exe`
   instalado aceita os mesmos argumentos).
-- **Processo já rodando**: botão `Anexar` com o PID.
+- **Processo já rodando**: `Anexar`, no ▾ do botão Projeto, com o PID.
 
 ## Exemplo
 

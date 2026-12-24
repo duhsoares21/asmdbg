@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.22 (2026-12-24)
+Versão do documento: 2.23 (2026-12-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -469,7 +469,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | CM1 | Comercial: correções — "Limpar e compilar" apaga a pasta de build e reconfigura; tela de registradores (valores reais dos XMM, um bloco vetorial só, sem a caixa "Uma arquitetura. Várias visões."); "Sobre o asmdbg" com a versão | Concluída (aprovada em 2026-12-24) |
 | CM2 | Comercial: modo foco (só o código e a barra de ações; o mesmo botão devolve tudo) e abas de tamanho fixo com ‹ › e lista ▾ | Concluída (aprovada em 2026-12-24) |
 | CM3a | Comercial: design (claude-design) da barra de ações e dos temas Light e Dark, sem código | Concluída (aprovada em 2026-12-24: barra C, Light e Dark): `docs/design/asmdbg Barra e Temas.html` |
-| CM3b | Comercial: barra de ações com ícones vetoriais próprios, conforme o design aprovado | Planejada |
+| CM3b | Comercial: barra de ações com ícones vetoriais próprios, conforme o design aprovado (C: rótulo embaixo, menus ▾) | Feita, aguardando revisão (2026-12-24) |
 | CM4 | Comercial: temas Light e Dark (Synthwave padrão), tela de Configurações, troca vale ao reiniciar (com aviso) | Planejada |
 | CM5a | Comercial: terminal, parte 1 — ConPTY + emulador VT próprio (núcleo testável) | Planejada |
 | CM5b | Comercial: terminal, parte 2 — abas de terminais na parte de baixo, sempre na pasta do projeto (PowerShell 7, Windows PowerShell, CMD) | Planejada |
@@ -4622,3 +4622,24 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Para a CM3b: no mockup os rótulos da C somem todos juntos quando não cabem (em 1280 px já não aparecem). A barra é
   implementada ainda no Synthwave, com as cores atuais; os temas entram na CM4.
 - Próximo passo: "Iniciar CM3b".
+
+### Sessão CM3b — 2026-12-24 (documento 2.23), barra de ações
+
+- **Ícones** (`BarIcons.cs`): os 32 do mockup, em dados (linha, Bézier, círculo, retângulo, arco na grade 24×24),
+  desenhados a 18 px na cor do tema. Nenhum glifo do Segoe UI Symbol na barra; os painéis continuam como eram.
+- **Barra** (`TopBar`/`BarButton` em `Chrome.cs`, grupos em `MainForm.cs`): rótulo embaixo, grupos por tarefa, ▾ como
+  área de clique própria (abre mesmo com o botão desabilitado), `Voltar`/`Voltar até`/`Tela DOS` só em projeto DOS.
+- **Falta de espaço**, nesta ordem: rótulos secundários; ações raras no ⋯ (Ferramentas, Tela DOS, Registradores, Novo,
+  Docs, Salvar); rótulos principais (Debug/Release, Continuar, Entrar, Passar, Sair, Gravar); outras ações no ⋯; por
+  último o logo. Difere do mockup, em que os rótulos sumiam todos juntos. No Synthwave, a 100%: em 1920 px todos os
+  rótulos; em 1600 os dos botões mais usados; em 1366 e 1280 os principais; em 1024 só ícones.
+- A largura reservada já conta com "Continuar", "Release" e a pílula mais larga: a barra não anda a cada passo.
+- Os atalhos saíram dos botões (não cabem com o rótulo embaixo): ficam na dica do mouse e nos menus.
+- Synthwave com as mesmas cores; Parar (ativo) e Gravar passam a vermelho, como no design. GUIA atualizado.
+- Verificado: `ui/AsmdbgUI.Tests` 117/117 (6 novos em `ActionBarTests.cs`: larguras de 760 a 3000 px em todos os estados,
+  x64 e DOS, sem corte, sobreposição nem ação perdida), `test_docs_sync.py`, `test_timeflow_ui.py`, `test_ui_editor.py`;
+  TimeFlow compila. Na janela real (fora da tela): projeto x64 compilado e executado até o crash em 1920–800 px,
+  projeto DOS, e os menus ▾ e ⋯ abertos por clique simulado. O resto da suíte não foi rodado: o núcleo não mudou.
+- Pendências: não conferido com o mouse de verdade nem em escala do Windows acima de 100%. As capturas de
+  `docs/screenshots` ainda mostram a barra antiga (refazer no release). Sem mudança de versão nem instalador novo.
+- Próximo passo: o usuário revisa e aprova a CM3b; depois "Iniciar CM4" (temas Light e Dark, tela de Configurações).

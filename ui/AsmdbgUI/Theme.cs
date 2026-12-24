@@ -49,7 +49,7 @@ internal static class Theme
 
     public static Font Ui = null!, UiSmall = null!, UiTiny = null!, UiBold = null!;
     public static Font Code = null!, CodeSemi = null!, CodeBold = null!, CodeItalic = null!, Data = null!, DataBold = null!;
-    public static Font Title = null!, TitleSmall = null!, TitleBig = null!, State = null!, Badge = null!;
+    public static Font Title = null!, TitleSmall = null!, TitleBig = null!, State = null!, Badge = null!, BarLabel = null!;
     public static Font Cell = null!, Micro = null!, Value = null!, Big = null!, Tree = null!, Icon = null!;
     /// <summary>Documentacao offline: texto corrido em Segoe UI (leitura longa), codigo em JetBrains Mono.</summary>
     public static Font DocText = null!, DocItalic = null!, DocBold = null!, DocH1 = null!, DocH2 = null!, DocH3 = null!;
@@ -95,6 +95,7 @@ internal static class Theme
         TitleBig = F(_orb, 16, FontStyle.Bold);
         State = F(_orb, 11, FontStyle.Bold);
         Badge = F(_mono, 10, FontStyle.Bold);
+        BarLabel = F(_mono, 9.5);
         Cell = F(_mono, 11.5);
         Micro = F(_mono, 9);
         Value = F(_mono, 12.5);
