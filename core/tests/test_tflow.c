@@ -208,6 +208,7 @@ static void test_outside_round_trip(void) {
     TfInfo loaded_info;
     TfRecording loaded;
     CHECK(tf_file_load(path, &arena, &loaded_info, &loaded, &error));
+    CHECK(loaded_info.view.length == 0);           /* no VIEW chunk without a view */
     CHECK(loaded_info.outside.count == 1);
     const TfOutside *back = vec_at(&loaded_info.outside, 0);
     CHECK(back->tick == 40 && back->address == 0x521 && back->size == 3 && back->since == 12
@@ -220,6 +221,35 @@ static void test_outside_round_trip(void) {
     const TfHiddenWriter *unseen = vec_at(&loaded_info.hidden, 1);
     CHECK(unseen->address == 0x18 && unseen->kind == TF_HIDDEN_UNSEEN
           && unseen->callee.length == 0 && unseen->library.length == 0);
+    tf_recording_free(&loaded);
+    tf_recording_free(&recording);
+    arena_free(&arena);
+}
+
+/* The window's state (phase FX4e): kept as is, saved again unchanged, removable. */
+static void test_view_round_trip(void) {
+    Arena arena;
+    arena_init(&arena, 64 * 1024);
+    TfRecording recording;
+    record(&recording);
+    TfInfo info;
+    tf_info_init(&info, &arena);
+    fill_info(&info);
+    Str text = STR_LIT("{\"pinned\": [\"total\"], \"groups\": [{\"x\": 0.25}], \"ç\": \"é\"}");
+    tf_info_set_view(&info, text);
+    Str path = temp_path(&arena, "view.tflow");
+    Error error;
+    CHECK(tf_file_save(path, &info, &recording, &error));
+    TfInfo loaded_info;
+    TfRecording loaded;
+    CHECK(tf_file_load(path, &arena, &loaded_info, &loaded, &error));
+    CHECK_STR(loaded_info.view, text);
+    check_info(&loaded_info);
+    tf_info_set_view(&loaded_info, (Str){ 0 });
+    CHECK(tf_file_save(path, &loaded_info, &loaded, &error));
+    tf_recording_free(&loaded);
+    CHECK(tf_file_load(path, &arena, &loaded_info, &loaded, &error));
+    CHECK(loaded_info.view.length == 0);
     tf_recording_free(&loaded);
     tf_recording_free(&recording);
     arena_free(&arena);
@@ -293,6 +323,7 @@ static void test_damaged_files(void) {
 int main(void) {
     test_round_trip();
     test_outside_round_trip();
+    test_view_round_trip();
     test_damaged_files();
     return check_exit_code();
 }

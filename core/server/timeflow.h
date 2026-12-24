@@ -17,8 +17,10 @@
  *     flow_status                                      -> {recording, base_tick, now_tick,
  *                                                          runs, writes, dropped_*, used, ring,
  *                                                          file?}
- *     flow_save       {path}                           -> {path, bytes}
- *     flow_open       {path}                           -> status + {machine, program, root}
+ *     flow_save       {path, view?}                    -> {path, bytes}  (view: the window's
+ *                                                          state to keep in the file, FX4e)
+ *     flow_open       {path}                           -> status + {machine, program, root,
+ *                                                          view}
  *     flow_close                                       -> {closed}
  *     flow_runs       {from?, to?, limit?}             -> {runs: [...], truncated}
  *     flow_hits       {from?, to?}                     -> {lines: [{file, line, count}]}
@@ -47,6 +49,7 @@
  *     flow_mark       {tick, label?}                   -> {marks}
  *     flow_unmark     {tick}                           -> {marks, removed}
  *     flow_marks                                       -> {marks}
+ *     flow_view                                        -> {view: text | null}   (FX4e)
  *
  * x86-64 (server/timeflow_x64.c, phase FX3a): the program built by `asmdbg timeflow build`
  * records by itself; these start it, pause it at the frame marker (where its recording is
@@ -64,7 +67,10 @@
  *     flow_x64_live   {after?, max_width?, max_height?} -> status + {seconds, captures, ...,
  *                                                          capture?}   (phase FX3b)
  *     flow_x64_mark   {label?}                         -> {frame, pending}
- *     flow_x64_suggest                                 -> {file, line, label, reason} | null
+ *     flow_x64_suggest                                 -> {file, line, label, shows, span,
+ *                                                          candidates: [{file, line, label,
+ *                                                          shows, span}]} | null (FX4e: every
+ *                                                          loop, the suggested first)
  *     flow_x64_rates  {root?}                          -> {ring, screen_30, screen_60: {mb_s,
  *                                                          measured, seconds}}  (FX4b1)
  *     flow_suggest_align {limit?}                      -> {addr, function, reason, checked}
@@ -226,6 +232,9 @@ bool timeflow_compare(Server *server, Arena *arena, const Value *args, Value **r
                       Error *error);
 bool timeflow_compare_at(Server *server, Arena *arena, const Value *args, Value **result,
                          Error *error);
+/* The info of the recording the questions go to (the open file, else the x86-64 one, else the
+   DOS one), to change what the user adds to it: marks, the window's state. */
+TfInfo *timeflow_own_info(Server *server);
 bool timeflow_mark(Server *server, Arena *arena, const Value *args, Value **result,
                    Error *error);
 bool timeflow_unmark(Server *server, Arena *arena, const Value *args, Value **result,
@@ -387,6 +396,8 @@ bool timeflow_open(Server *server, Arena *arena, const Value *args, Value **resu
                    Error *error);
 bool timeflow_close(Server *server, Arena *arena, const Value *args, Value **result,
                     Error *error);
+bool timeflow_view_state(Server *server, Arena *arena, const Value *args, Value **result,
+                         Error *error);
 bool timeflow_screen(Server *server, Arena *arena, const Value *args, Value **result,
                      Error *error);
 bool timeflow_sources(Server *server, Arena *arena, const Value *args, Value **result,

@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.10 (2026-12-23)
+Versão do documento: 2.12 (2026-12-23)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -463,8 +463,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX4b1 | TimeFlow: pendências da FX3c2 — Parar sem marcador lê o anel pelo TEB, relink do runtime novo, MB/s medidos por projeto na estimativa, sugestão do alinhamento pela escrita desviada (e C de biblioteca fora da gravação) | Concluída e aprovada (2026-12-23) |
 | FX4b2 | TimeFlow: escritas externas (diferença real × reconstruída na pausa; "possível escritor" = chamada externa que recebeu o endereço) | Concluída e aprovada (2026-12-23) |
 | FX4c | TimeFlow: instalador com `TimeFlow.exe`, associação `.tflow`, release e falha antiga do teste ao vivo do C# | Concluída e aprovada (2026-12-23) |
-| FX4d | TimeFlow: correções pedidas pelo usuário (sair do A × B volta à gravação inteira; arquivo salvo depois de comparar reabre inteiro; clique nos nós do FLUXO) e A × B na gravação inteira com as duas passagens marcadas | Concluída (aguardando aprovação) |
-| FX4e | TimeFlow: seletor do marcador de frame no ▾ do Gravar (laços da análise + arquivo e linha manual) e overlay da tela (valores fixados e mudanças ao lado da captura, com linhas ligando ao objeto na tela) | Planejada (antes da FX5a) |
+| FX4d | TimeFlow: correções pedidas pelo usuário (sair do A × B volta à gravação inteira; arquivo salvo depois de comparar reabre inteiro; clique nos nós do FLUXO) e A × B na gravação inteira com as duas passagens marcadas | Concluída e aprovada (2026-12-23; complemento 0.7.2 incluído) |
+| FX4e | TimeFlow: seletor do marcador de frame no ▾ do Gravar (laços da análise + arquivo e linha manual) e overlay da tela (valores fixados e mudanças ao lado da captura, com linhas ligando ao objeto na tela) | Concluída (aguardando aprovação) |
 | FX5 | Regra preditiva de estado não restaurado (estática, sem gravar; a simulação foi descartada): FX5a medição, FX5b regra — ver "FX5" em FX — TimeFlow | Proposta (aguardando aprovação da divisão) |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
@@ -723,15 +723,28 @@ depois) e não se reanalisa ao abrir (as fontes podem ter mudado ou faltar). O f
      registrado como pendência. **Forma escolhida pelo usuário**: genérica, para qualquer projeto — **sem
      posicionar por coordenadas** (o asmdbg não sabe quais variáveis são x/y); os valores (fixados no Estado e os
      que mudaram no frame) ficam **ao lado da tela, com linhas ligando ao objeto a que se referem na imagem**
-     ("tudo de bola aponta para a bola"): referência, não posição. A decidir na abertura: como o objeto da
-     imagem é indicado (proposta: o usuário clica no ponto da captura para cada grupo de valores, ex. `balls`;
-     o ponto fica fixo na tela, não segue o objeto), agrupamento (por símbolo/struct), se rastro e fantasma de
-     B continuam (sem coordenadas, rastro vira a série do valor; fantasma = valor de B ao lado do de A), e o
-     que fazer quando a captura é de outro frame (lembrar que valores são do tick exato e a imagem da captura
-     mais próxima).
+     ("tudo de bola aponta para a bola"): referência, não posição. **Decidido (2026-12-23, diário 2.11)**: o
+     objeto da imagem é indicado pelo usuário clicando no ponto da captura para cada grupo de valores (ex.
+     `balls`); o ponto fica fixo na tela, não segue o objeto. Rastro sem coordenadas = a série do valor ao
+     longo do tempo; fantasma de B = o valor de B ao lado do de A. O overlay deixa claro quando a imagem é de
+     uma captura anterior ao ponto (valores do tick exato, imagem da captura mais próxima). A decidir na
+     abertura: só o agrupamento (por símbolo/struct) e onde o ponto clicado fica guardado (por projeto e no
+     `.tflow`).
   Critério (proposto): seletor com teste no harness (laços, manual, salvo por projeto, Gravar usa a linha
   escolhida); overlay com teste no harness numa gravação com janela (examples/timeflowgui) e capturas
   conferidas; nada específico do Brick Smash.
+  **Decidido na abertura (2026-12-23, diário 2.12)**: tudo numa sessão; um grupo por símbolo fixado, com
+  "juntar ao ponto de…" para pôr outros fixados no mesmo grupo; o estado da janela (fixados, grupos e pontos,
+  camadas) vai no `.tflow` (pedaço `VIEW`, sem trocar a versão) e fica lembrado por programa
+  (`timeflow-views.json` ao lado das preferências), para a próxima gravação do mesmo programa já abrir com ele; o
+  do arquivo tem prioridade.
+  **FX4e feita (diário 2.12)**: núcleo `frame_marker_candidates` (um por rótulo, o que mostra o frame primeiro,
+  depois o mais largo) e `flow_x64_suggest` com `candidates` (o melhor continua no topo); `flow_save {view}`,
+  `flow_open`/`flow_view` devolvem `view`. Gravar ▾: ⧗ Sugerido, ☰ Laços (N) ▾, ✎ Arquivo e linha… (arquivos do
+  projeto + linha conferida), ↦ Linha do cursor, ∅ Nenhum. TimeFlow: coluna de caixas ao lado da captura, linha
+  tracejada até o ponto clicado, chips valores fixados / mudanças / rastro / fantasma de B, "mudou neste frame"
+  para o que não está em grupo, aviso de captura anterior. Só nas capturas x86-64: a tela DOS (DosScreenView, do
+  AsmdbgUI) não tem overlay.
 - FX5 — **redefinida em 2026-12-23 (diário 2.06)**: só a regra preditiva. A simulação sem executar (fluxo
   simulado e "e se" a partir de um ponto gravado) foi **descartada**: o gravado já responde com valores reais o
   que ela responderia, e num jogo os desvios dependem de entrada, tempo e bibliotecas, que a simulação teria de
@@ -4298,3 +4311,50 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   (valores ao lado da tela com linhas ligando ao objeto na imagem, sem coordenadas).
 - Próximo passo: o usuário instala o 0.7.2 e commita o que está pendente (FX4d, complemento); depois a FX4e
   (sessão nova); depois a FX5a.
+- (documento 2.11) O usuário aprovou a FX4e como registrada, com as decisões do overlay (ponto clicado fixo por
+  grupo; rastro = série do valor; fantasma = valor de B ao lado; aviso de captura anterior). 0.7.2 instalado e
+  FX4d commitada (`FXd4`, inclui o complemento e o documento 2.10).
+- Próximo passo: FX4e (sessão nova); depois a FX5a.
+
+### Sessão FX4e — 2026-12-23 (documento 2.12)
+
+- Decisões da abertura (perguntadas e respondidas): tudo nesta sessão (seletor primeiro, depois o overlay); um
+  grupo por símbolo fixado, com "juntar ao ponto de…"; estado da janela no `.tflow` e lembrado por programa.
+- Feito:
+  - Núcleo: `analysis/frame_marker` ganhou `frame_marker_candidates` (todos os laços com chamadas, um por rótulo
+    com o salto de volta mais largo, ordem: chama a função que mostra o frame, depois o mais largo; o sugerido é o
+    primeiro) e `FrameMarker.span`; `flow_x64_suggest` devolve o melhor como antes + `candidates`.
+  - Núcleo: pedaço `VIEW` no `.tflow` (`TfInfo.view`, texto opaco, só quando não vazio, `tf_info_set_view`);
+    `flow_save {path, view?}` guarda o estado na gravação (`timeflow_own_info`, antes `marked_info`), `flow_open`
+    devolve `view`, comando novo `flow_view`.
+  - AsmdbgUI: opções do Gravar com `FrameLoop` (lista do núcleo), botões ⧗ Sugerido / ☰ Laços (N) ▾ (menu com
+    "arquivo:linha rótulo · chama X") / ✎ Arquivo e linha… (`FrameLineDialog`: arquivo do projeto .asm/.c/.inc
+    num menu + linha, `CheckFileLine` confere que existe e está dentro do arquivo; linha sem instrução continua
+    sendo recusada pelo `timeflow build`) / ↦ Linha do cursor / ∅ Nenhum; nota diz a origem (sugerido, laço da
+    análise, arquivo e linha). `TimeFlowRecordOptions.FrameArgument` (o `--frame` do build). `NeonButton.SetLabel`.
+    Nota da TELA no diálogo deixou de ser cortada (altura maior).
+  - TimeFlow: `Overlay.cs` (`ViewState`/`OverlayGroup`, `ViewStore`, `OverlayFrame.Build`, `OverlayPainter`,
+    `LayerChips`) e `TimeFlowForm.Overlay.cs`: clique na captura = menu (● Ligar X a este ponto / ↦ Mover o ponto
+    de X; perto de um ponto: ＋ Juntar Y ao ponto de X, − Separar, ✕ Remover o ponto; ＋ Fixar outro símbolo e ligar
+    a este ponto…). Caixas numa coluna à direita da imagem (a imagem encolhe para dar lugar), ordenadas pelo y do
+    ponto, linha tracejada até o ponto (fixo, relativo à imagem). Valores do tick exato; "●" e cor = mudou neste
+    frame; rastro = série das últimas 32 mudanças até o cursor; fantasma de B = valor de B embaixo do de A
+    (comparando; na captura de B os valores de B); caixa "mudou neste frame" com até 6 variáveis do Estado fora de
+    grupos; aviso "valores do instante exato (frame N); a imagem é a captura do frame M (−k)". Os fixados do Estado
+    passaram a ser guardados (antes sumiam ao reabrir). `PinSpec` público.
+- Verificado:
+  - Builds debug (-Werror) e release; ctest debug 44/44 (`test_tflow`: VIEW ida e volta, regravado igual, removido).
+  - pytest: `test_core_timeflow_suggest.py` (novo caso: dois laços, ordem, span) e `test_core_tflow.py` (novo:
+    estado viaja no arquivo) — 4 passed; `tests/test_core_timeflow*.py` 43 passed; `test_timeflow_ui.py` 6 passed
+    (filtro "TimeFlow" = 15 ok, "TimeFlowX64" = 4 ok). Harness inteiro sem filtro: 101 ok.
+  - Harness novo: `TestFrameSelector` (dentro de `TestTimeFlowX64Options`), `TestTimeFlowOverlayModel` (grupos,
+    linhas, mudou, fantasma, rastro, JSON) e `TestTimeFlowX64Overlay` na gravação de examples/timeflowgui: menu do
+    clique, caixa com o valor de `frame` igual ao do núcleo, ponto pintado na cor do grupo onde foi clicado, caixa ao
+    lado da imagem, aviso com a defasagem, juntar `painted`, mudanças no fim do frame e nada no início, rastro até o
+    valor atual, chips, lembrado por programa, salvo e reaberto do `.tflow` (o do arquivo vence o lembrado).
+  - Visual: TimeFlow.exe real com a gravação (PrintWindow) — caixa "frame" com frame e painted, rastro subindo,
+    linha até o ponto, aviso (−4); diálogo do Gravar (DrawToBitmap) sem cortes.
+- Pendências: overlay só nas capturas x86-64 (a tela DOS não tem); `painted` aparece como bytes porque o símbolo
+  ocupa até o próximo (tamanho do COFF), como no Estado. Mudança de UI = nova versão do instalador quando o usuário
+  quiser usar (não feita nesta fase).
+- Próximo passo: o usuário revisa e aprova a FX4e; depois a FX5a (sessão nova).

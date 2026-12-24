@@ -124,7 +124,7 @@ def test_timeflow_walks_a_dos_recording(tmp_path):
                        timeout=600, env=env)
     out = r.stdout + r.stderr
     assert r.returncode == 0, out[-4000:]
-    assert "13 ok, 0 falharam" in out, out[-4000:]      # every test named TimeFlow (FX1c-FX4d)
+    assert "15 ok, 0 falharam" in out, out[-4000:]      # every test named TimeFlow (FX1c-FX4e)
 
 
 def record_compare(tmp_path: Path) -> tuple[Path, dict]:
@@ -283,7 +283,8 @@ def record_x64(tmp_path: Path) -> tuple[dict[str, str], Path]:
 @pytest.mark.skipif(shutil.which("dotnet") is None, reason="SDK .NET nao instalado")
 def test_timeflow_x64_screen_data_and_live(tmp_path):
     """FX3b in the window: captures by frame with the lag, the data panel of a console program,
-    the live recording (mark, pause and review, go on, stop, save) and the Gravar options."""
+    the live recording (mark, pause and review, go on, stop, save) and the Gravar options; FX4e:
+    the frame marker selector and the screen overlay on the window recording."""
     extra, gui_root = record_x64(tmp_path)
     shutil.rmtree(gui_root / "src")              # the recording opens without the sources
     env = dict(os.environ, **extra)
@@ -292,7 +293,7 @@ def test_timeflow_x64_screen_data_and_live(tmp_path):
                        timeout=600, env=env)
     out = r.stdout + r.stderr
     assert r.returncode == 0, out[-4000:]
-    assert "3 ok, 0 falharam" in out, out[-4000:]
+    assert "4 ok, 0 falharam" in out, out[-4000:]
 
 
 @pytest.mark.skipif(shutil.which("dotnet") is None, reason="SDK .NET nao instalado")

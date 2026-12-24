@@ -209,6 +209,30 @@ def test_saved_recording_opens_elsewhere_with_the_same_answers(tmp_path):
     assert len(live_screens) == 2                       # two distinct stops
 
 
+def test_window_state_travels_with_the_file(tmp_path):
+    """FX4e: the TimeFlow window's state (fixed variables, overlay points) goes into the file
+    with flow_save {view} (chunk VIEW), comes back on flow_open and flow_view, and is kept as is."""
+    saved, *_ = record_and_save(tmp_path)
+    view = '{"pinned": ["count"], "groups": [{"name": "count", "x": 0.25, "y": 0.5}], "nota": "ç"}'
+    again = tmp_path / "rec" / "com estado.tflow"
+    answers, _ = exchange("c", [
+        {"id": 1, "cmd": "flow_open", "args": {"path": str(saved)}},
+        {"id": 2, "cmd": "flow_view"},
+        {"id": 3, "cmd": "flow_save", "args": {"path": str(again), "view": view}},
+        {"id": 4, "cmd": "flow_view"},
+    ])
+    assert ok(answers[1])["view"] is None and ok(answers[2])["view"] is None
+    assert ok(answers[4])["view"] == view
+    answers, _ = exchange("c", [
+        {"id": 1, "cmd": "flow_open", "args": {"path": str(again)}},
+        {"id": 2, "cmd": "flow_view"},
+        {"id": 3, "cmd": "flow_value", "args": {"symbol": "count", "tick": 0}},
+    ])
+    assert ok(answers[1])["view"] == view and ok(answers[2])["view"] == view
+    assert ok(answers[3])["hex"] == "0000"
+    assert again.stat().st_size > saved.stat().st_size
+
+
 def test_static_facts(tmp_path):
     root = tmp_path / "prog"
     source = make_project(root)

@@ -35,6 +35,8 @@
  *           since_start u8                                            (FX4b2, x86-64)
  *     HIDW  count u32, then per hidden writer: address u64, kind u8, callee str,
  *           library str                                               (FX4b2, x86-64)
+ *     VIEW  text str: the TimeFlow window's own state (fixed variables, overlay points),
+ *           JSON that the core keeps as is; only when not empty              (FX4e)
  *     END   (empty: the file is complete)
  *
  * where str = length u32 + UTF-8 bytes. A reader skips chunks it does not know, so new
@@ -161,6 +163,7 @@ typedef struct {
     uint64_t capture_address;
     uint64_t capture_first_frame;
     Map symbol_index;           /* name -> index + 1 */
+    Str view;                   /* the window's state (VIEW), opaque; empty: none */
 } TfInfo;
 
 /* An empty info whose contents live in `arena`. */
@@ -181,6 +184,9 @@ void tf_info_add_fact(TfInfo *info, uint64_t address, Str symbol, uint8_t flags)
    returning whether there was one. */
 void tf_info_set_mark(TfInfo *info, uint64_t tick, Str label);
 bool tf_info_remove_mark(TfInfo *info, uint64_t tick);
+
+/* Replaces the window's state kept with the recording (copied; empty removes it). */
+void tf_info_set_view(TfInfo *info, Str text);
 
 /* Adds memory found changed outside the recording at a pause (texts none). */
 void tf_info_add_outside(TfInfo *info, const TfOutside *outside);

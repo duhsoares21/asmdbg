@@ -30,9 +30,18 @@ static bool goes_back(Str word) {
     return (word.length >= 2 && word.data[0] == 'j') || str_starts_with(word, STR_LIT("loop"));
 }
 
-FrameMarker frame_marker_suggest(const Program *program) {
-    FrameMarker best = { 0 };
-    size_t best_span = 0;
+/* `a` comes before `b` in the order of preference. */
+static bool is_preferred(const FrameMarker *a, const FrameMarker *b) {
+    bool a_shows = a->shown.length > 0, b_shows = b->shown.length > 0;
+    return a_shows != b_shows ? a_shows : a->span > b->span;
+}
+
+static bool same_site(NasmPosition a, NasmPosition b) {
+    return a.line == b.line && str_equal(a.file, b.file);
+}
+
+void frame_marker_candidates(const Program *program, Arena *arena, Vec *out) {
+    vec_init(out, arena, sizeof(FrameMarker));
     for (size_t u = 0; u < program->units.count; u++) {
         const ProgramUnit *unit = program_unit(program, u);
         for (size_t s = 0; s < unit->sections.count; s++) {
@@ -71,19 +80,42 @@ FrameMarker frame_marker_suggest(const Program *program) {
                 if (!has_call) {
                     continue;
                 }
-                size_t span = p - from;
-                bool is_better = !best.is_found
-                                 || (shown.length > 0) > (best.shown.length > 0)
-                                 || ((shown.length > 0) == (best.shown.length > 0)
-                                     && span > best_span);
-                if (is_better) {
-                    best = (FrameMarker){ .is_found = true,
-                                          .site = program_site(program, u, label),
-                                          .label = name, .shown = shown };
-                    best_span = span;
+                FrameMarker found = { .is_found = true, .site = program_site(program, u, label),
+                                      .label = name, .shown = shown, .span = p - from };
+                /* one entry per label: its widest jump back (and a call that shows a frame
+                   anywhere in it) */
+                size_t at = 0;
+                while (at < out->count
+                       && !same_site(((FrameMarker *)vec_at(out, at))->site, found.site)) {
+                    at++;
+                }
+                if (at == out->count) {
+                    *(FrameMarker *)vec_push(out) = found;
+                } else if (is_preferred(&found, vec_at(out, at))) {
+                    *(FrameMarker *)vec_at(out, at) = found;
                 }
             }
         }
     }
+    /* stable insertion sort: equal loops keep the order of the code */
+    FrameMarker *items = out->items;
+    for (size_t i = 1; i < out->count; i++) {
+        FrameMarker moving = items[i];
+        size_t j = i;
+        while (j > 0 && is_preferred(&moving, &items[j - 1])) {
+            items[j] = items[j - 1];
+            j--;
+        }
+        items[j] = moving;
+    }
+}
+
+FrameMarker frame_marker_suggest(const Program *program) {
+    Arena scratch;
+    arena_init(&scratch, 4096);
+    Vec all;
+    frame_marker_candidates(program, &scratch, &all);
+    FrameMarker best = all.count > 0 ? *(FrameMarker *)vec_at(&all, 0) : (FrameMarker){ 0 };
+    arena_free(&scratch);
     return best;
 }

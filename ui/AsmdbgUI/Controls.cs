@@ -537,6 +537,15 @@ public sealed class NeonButton : NeonControl
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Active { get => _active; set { _active = value; Invalidate(); } }
 
+    /// <summary>Troca o icone e o texto e ajusta a largura.</summary>
+    public void SetLabel(string icon, string text)
+    {
+        Icon = icon;
+        Text = text;
+        Width = Measure();
+        Invalidate();
+    }
+
     private int Measure() => Theme.S(20) + (Icon.Length > 0 ? Theme.Measure(Icon, Theme.Icon).Width + Theme.S(6) : 0) + Theme.Measure(Text, Theme.UiSmall).Width;
 
     protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }

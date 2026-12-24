@@ -146,6 +146,10 @@ bool timeflow_save(Server *server, Arena *arena, const Value *args, Value **resu
         return false;
     }
     Str full = file_full_path(arena, path);
+    const Value *window = protocol_value(args, "view");
+    if (window != nullptr && window->kind == VALUE_STRING) {
+        tf_info_set_view(timeflow_own_info(server), window->string);
+    }
     if (view.screens_lock != nullptr) {
         mutex_lock(view.screens_lock);
     }
@@ -197,6 +201,18 @@ bool timeflow_open(Server *server, Arena *arena, const Value *args, Value **resu
     protocol_set_string(*result, arena, "machine", view.info->machine);
     protocol_set_string(*result, arena, "program", view.info->program);
     protocol_set_string(*result, arena, "root", view.info->root);
+    protocol_set_string_or_null(*result, arena, "view", view.info->view);
+    return true;
+}
+
+bool timeflow_view_state(Server *server, Arena *arena, [[maybe_unused]] const Value *args,
+                         Value **result, Error *error) {
+    TimeflowView view;
+    if (!timeflow_view(server, &view, error)) {
+        return false;
+    }
+    *result = value_new_object(arena);
+    protocol_set_string_or_null(*result, arena, "view", view.info->view);
     return true;
 }
 

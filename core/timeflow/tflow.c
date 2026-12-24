@@ -99,6 +99,10 @@ void tf_info_set_mark(TfInfo *info, uint64_t tick, Str label) {
     *mark = (TfMark){ .tick = tick, .label = str_copy(info->arena, label) };
 }
 
+void tf_info_set_view(TfInfo *info, Str text) {
+    info->view = text.length > 0 ? str_copy(info->arena, text) : (Str){ 0 };
+}
+
 bool tf_info_remove_mark(TfInfo *info, uint64_t tick) {
     TfMark *marks = info->marks.items;
     for (size_t i = 0; i < info->marks.count; i++) {
@@ -315,6 +319,12 @@ static void put_info(Writer *writer, Arena *arena, const TfInfo *info) {
         pack_str(&out, mark->label);
     }
     put_chunk(writer, "MARK", &out);
+
+    if (info->view.length > 0) {
+        str_builder_init(&out, arena);
+        pack_str(&out, info->view);
+        put_chunk(writer, "VIEW", &out);
+    }
 
     if (info->frame_address == 0 && info->jumps.count == 0) {
         return;                 /* DOS: the files stay as phase FX2 wrote them */
@@ -793,7 +803,8 @@ bool tf_file_load_with(Str path, Arena *arena, TfInfo *info, TfRecording *record
                    || str_equal(tag, STR_LIT("LINE")) || str_equal(tag, STR_LIT("SYMB"))
                    || str_equal(tag, STR_LIT("FACT")) || str_equal(tag, STR_LIT("MARK"))
                    || str_equal(tag, STR_LIT("FRAM")) || str_equal(tag, STR_LIT("JUMP"))
-                   || str_equal(tag, STR_LIT("OUTS")) || str_equal(tag, STR_LIT("HIDW"))) {
+                   || str_equal(tag, STR_LIT("OUTS")) || str_equal(tag, STR_LIT("HIDW"))
+                   || str_equal(tag, STR_LIT("VIEW"))) {
             uint8_t *payload = arena_alloc(arena, (size_t)size + 1);
             Cursor cursor = { payload, (size_t)size, 0, get(&reader, payload, (size_t)size) };
             if (str_equal(tag, STR_LIT("INFO"))) {
@@ -815,6 +826,11 @@ bool tf_file_load_with(Str path, Arena *arena, TfInfo *info, TfRecording *record
                 read_outside(&cursor, info);
             } else if (str_equal(tag, STR_LIT("HIDW"))) {
                 read_hidden(&cursor, info);
+            } else if (str_equal(tag, STR_LIT("VIEW"))) {
+                Str text = take_str(&cursor);
+                if (cursor.is_ok) {
+                    tf_info_set_view(info, text);
+                }
             } else {
                 read_marks(&cursor, info);
             }

@@ -105,3 +105,24 @@ def test_a_jump_to_another_function_is_not_a_loop(tmp_path, built_core):  # noqa
     window, suggestion = suggest(tmp_path / "game", WINDOW.replace("    call SDL_RenderPresent\n", ""))
     assert Path(suggestion["file"]) == window
     assert suggestion["label"] == "main.main_loop" and suggestion["shows"] is None
+
+
+def test_every_loop_is_a_candidate_the_suggested_first(tmp_path, built_core):  # noqa: F811
+    # FX4e: the selector of the Gravar options lists every loop with calls; a short wait loop
+    # that only sleeps comes after the main loop (which shows the frame), one entry per label
+    text = WINDOW.replace("    add rsp, 40\n", """.wait:
+    call SDL_PollEvent
+    cmp dword [running], 0
+    je .wait
+    jmp .wait
+    add rsp, 40
+""")
+    window, suggestion = suggest(tmp_path / "game", text)
+    candidates = suggestion["candidates"]
+    assert [c["label"] for c in candidates] == ["main.main_loop", "main.wait"]
+    assert {k: suggestion[k] for k in ("file", "line", "label", "shows", "span")} == candidates[0]
+    assert candidates[0]["shows"] == "SDL_RenderPresent_sysv" and candidates[1]["shows"] is None
+    assert candidates[1]["line"] == line_of(window, ".wait:")
+    assert Path(candidates[1]["file"]) == window
+    # the wider of the two jumps back to .wait
+    assert candidates[1]["span"] == 4

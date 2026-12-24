@@ -58,9 +58,78 @@ internal static partial class Program
         string root = Path.Combine(Path.GetTempPath(), $"asmdbg-tfopt-{Environment.ProcessId}");
         Theme.SetTimeFlowOptions(root, o);
         Eq("7 60", $"{Theme.TimeFlowOptions(root + Path.DirectorySeparatorChar)?.FrameLine} {Theme.TimeFlowOptions(root.ToUpperInvariant())?.Screen}", "lembradas por projeto");
+        TestFrameSelector();
         var live = LiveStart.Parse(["--live", @"C:\p\x.exe", "--ring", "512", "--screen", "60", "--", "a b", "c"]);
         Eq(@"C:\p\x.exe 512 60 a b|c", $"{live?.Program} {live?.RingMb} {live?.Screen} {string.Join("|", live?.Args ?? [])}", "argumentos --live");
         if (LiveStart.Parse([@"C:\x.tflow"]) != null) throw new Exception("arquivo nao e --live");
+    }
+
+    /// <summary>FX4e: o seletor do marcador no ▾ do Gravar — os lacos da analise (o sugerido primeiro), arquivo e linha a mao
+    /// (conferidos), a linha do cursor e nenhum; a escolha fica nas opcoes do projeto.</summary>
+    private static void TestFrameSelector()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"asmdbg-tfsel-{Environment.ProcessId}");
+        Directory.CreateDirectory(Path.Combine(dir, "src"));
+        try
+        {
+            string window = Path.Combine(dir, "src", "window.asm"), game = Path.Combine(dir, "src", "game.c");
+            File.WriteAllLines(window, Enumerable.Range(1, 40).Select(i => $"; linha {i}"));
+            File.WriteAllLines(game, Enumerable.Range(1, 12).Select(i => $"// linha {i}"));
+            File.WriteAllText(Path.Combine(dir, "notas.txt"), "");
+            var loops = new List<FrameLoop>
+            {
+                new(window, 30, "main.main_loop", "SDL_RenderPresent_sysv"),
+                new(window, 12, "main.wait", null),
+            };
+            using var dlg = new TimeFlowOptionsDialog(new TimeFlowRecordOptions(), loops, (game, 5), null,
+                [window, game, Path.Combine(dir, "notas.txt"), window]);
+            Eq("window.asm:30 .main_loop  (sugerido)", dlg.FrameText, "seletor: sugerido por padrao");
+            Eq("sugerido", dlg.ActiveSource, "seletor: botao sugerido");
+            Eq("window.asm:30 .main_loop · chama SDL_RenderPresent_sysv|window.asm:12 .wait · só chama outras funções",
+                string.Join("|", dlg.LoopTexts), "seletor: itens dos lacos");
+            Eq($"{game}|{window}", string.Join("|", dlg.Files), "seletor: arquivos do projeto (.asm/.c/.inc, sem repetir)");
+            dlg.ChooseLoop(1);
+            Eq("window.asm:12 .wait  (laço da análise)", dlg.FrameText, "seletor: outro laco");
+            if (Environment.GetEnvironmentVariable("ASMDBG_TEST_SHOTS") is { Length: > 0 } shots)
+            {
+                // conferencia visual opcional: a janela das opcoes pintada num .png
+                dlg.StartPosition = FormStartPosition.Manual;
+                dlg.Location = new Point(-3000, 0);
+                dlg.Show();
+                Application.DoEvents();
+                using var bmp = new Bitmap(dlg.Width, dlg.Height);
+                dlg.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size));
+                bmp.Save(Path.Combine(shots, "gravar-opcoes.png"));
+                dlg.Hide();
+            }
+            Eq("laço", dlg.ActiveSource, "seletor: botao lacos");
+            if (!dlg.FrameNote.StartsWith("Laço com chamadas que não chama", StringComparison.Ordinal)) throw new Exception("nota do laco: " + dlg.FrameNote);
+            Eq("game.c tem 12 linhas", dlg.ChooseFileLine(game, "13") ?? "", "seletor: linha alem do fim");
+            Eq("linha inválida", dlg.ChooseFileLine(game, "x") ?? "", "seletor: linha invalida");
+            Eq("escolha um arquivo do projeto", dlg.ChooseFileLine(Path.Combine(dir, "nao.asm"), "1") ?? "", "seletor: arquivo inexistente");
+            Eq("window.asm:12 .wait  (laço da análise)", dlg.FrameText, "seletor: erro nao troca o marcador");
+            Eq("", dlg.ChooseFileLine(game, " 9 ") ?? "", "seletor: arquivo e linha aceitos");
+            Eq("game.c:9  (arquivo e linha)", dlg.FrameText, "seletor: manual");
+            Eq("manual", dlg.ActiveSource, "seletor: botao manual");
+            Eq("", dlg.ChooseFileLine(window, "30") ?? "", "seletor: manual igual ao sugerido");
+            Eq("sugerido", dlg.ActiveSource, "seletor: manual na linha do sugerido = sugerido");
+            dlg.ChooseCursor();
+            Eq("game.c:5 cursor", $"{dlg.FrameText} {dlg.ActiveSource}", "seletor: linha do cursor");
+            dlg.ChooseNone();
+            Eq("nenhum", dlg.ActiveSource, "seletor: nenhum");
+            dlg.ChooseLoop(1);
+            var o = dlg.Options;
+            Eq($"{window} 12 False", $"{o.FrameFile} {o.FrameLine} {o.NoFrame}", "seletor: opcoes com o laco escolhido");
+            Eq($" --frame \"{window}:12\"", o.FrameArgument, "seletor: o Gravar compila com a linha escolhida");
+            // reaberto com as opcoes salvas: o laco escolhido continua marcado como laco
+            using var again = new TimeFlowOptionsDialog(o, loops, null);
+            Eq("window.asm:12 .wait  (laço da análise) laço", $"{again.FrameText} {again.ActiveSource}", "seletor: reaberto");
+            using var manual = new TimeFlowOptionsDialog(new TimeFlowRecordOptions { FrameFile = game, FrameLine = 3 }, loops, null);
+            Eq("game.c:3  (arquivo e linha) manual", $"{manual.FrameText} {manual.ActiveSource}", "seletor: reaberto manual");
+            using var empty = new TimeFlowOptionsDialog(new TimeFlowRecordOptions(), new List<FrameLoop>(), null);
+            Eq("nenhum (só tempo) nenhum", $"{empty.FrameText} {empty.ActiveSource}", "seletor: sem lacos");
+        }
+        finally { Directory.Delete(dir, true); }
     }
 
     private static long DecodeFrame(Color c) => c.B == 128 ? c.R + 256 * c.G : -1;

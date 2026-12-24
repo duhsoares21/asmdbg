@@ -280,9 +280,11 @@ public sealed partial class TimeFlowForm
             _data.Visible = false;
             _capture.Visible = true;
             var (frame, of, lag, has) = await ApplyCapture(_capture, InPass ? TickA : tick);
+            _shotA = (frame, of, lag, has);
             if (InPass)
             {
                 var (frameB, ofB, lagB, hasB) = await ApplyCapture(_captureB, TickB);
+                _shotB = (frameB, ofB, lagB, hasB);
                 _paneScreen.Chip = "A e B · janela";
                 _screenCaption.Text = $"A (esquerda) no frame {frame.ToString("N0", pt)} e B (direita) no frame {frameB.ToString("N0", pt)}, no mesmo ponto do fluxo" +
                     (has && hasB ? $" · capturas dos frames {of.ToString("N0", pt)} e {ofB.ToString("N0", pt)}" : " · um dos lados ainda não tem captura");
@@ -316,7 +318,7 @@ public sealed partial class TimeFlowForm
     /// <summary>Mostra em `view` a captura do frame de `tick`: (frame do tick, frame da captura, defasagem, achou).</summary>
     private async Task<(long Frame, long Of, long Lag, bool Has)> ApplyCapture(CaptureView view, long tick)
     {
-        var area = view.ClientSize;
+        var area = view.ImageArea;
         var res = await _rec!.Capture(tick, Math.Max(64, area.Width), Math.Max(64, area.Height));
         long frame = res?["frame"]?.GetValue<long>() ?? 0;
         if (res?["kind"]?.GetValue<string>() == "capture" && res["bgra"]?.GetValue<string>() is { } b64)

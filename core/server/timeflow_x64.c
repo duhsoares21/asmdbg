@@ -577,15 +577,25 @@ bool timeflow_x64_suggest(Server *server, Arena *arena, [[maybe_unused]] const V
     }
     Program program;
     program_init(&program, arena, &server->project, &tables);
-    FrameMarker marker = frame_marker_suggest(&program);
-    if (!marker.is_found) {
+    Vec candidates;
+    frame_marker_candidates(&program, arena, &candidates);
+    if (candidates.count == 0) {
         *result = value_new_null(arena);
         return true;
     }
-    *result = value_new_object(arena);
-    protocol_set_string(*result, arena, "file", file_full_path(arena, marker.site.file));
-    protocol_set_integer(*result, arena, "line", marker.site.line);
-    protocol_set_string(*result, arena, "label", marker.label);
-    protocol_set_string_or_null(*result, arena, "shows", marker.shown);
+    /* the best one at the top (as before FX4e), every loop in `candidates` */
+    Value *list = value_new_array(arena);
+    for (size_t i = 0; i < candidates.count; i++) {
+        const FrameMarker *marker = vec_at(&candidates, i);
+        Value *item = value_new_object(arena);
+        protocol_set_string(item, arena, "file", file_full_path(arena, marker->site.file));
+        protocol_set_integer(item, arena, "line", marker->site.line);
+        protocol_set_string(item, arena, "label", marker->label);
+        protocol_set_string_or_null(item, arena, "shows", marker->shown);
+        protocol_set_unsigned(item, arena, "span", marker->span);
+        value_array_push(list, item);
+    }
+    *result = value_copy(arena, value_array_at(list, 0));
+    value_object_set(*result, STR_LIT("candidates"), list);
     return true;
 }

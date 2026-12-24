@@ -649,7 +649,7 @@ bool timeflow_compare_at(Server *server, Arena *arena, const Value *args, Value 
 
 /* ------------------------------------------------------------------ marks */
 
-static TfInfo *marked_info(Server *server) {
+TfInfo *timeflow_own_info(Server *server) {
     if (server->has_flow_file) {
         return &server->flow_file_info;
     }
@@ -676,7 +676,7 @@ bool timeflow_mark(Server *server, Arena *arena, const Value *args, Value **resu
         || !timeflow_covered_tick(view.recording, args, &tick, error)) {
         return false;
     }
-    TfInfo *info = marked_info(server);
+    TfInfo *info = timeflow_own_info(server);
     tf_info_set_mark(info, tick, protocol_optional_string(args, "label", STR_LIT("")));
     *result = value_new_object(arena);
     protocol_set(*result, "marks", marks_value(arena, info));
@@ -690,7 +690,7 @@ bool timeflow_unmark(Server *server, Arena *arena, const Value *args, Value **re
     if (!timeflow_view(server, &view, error) || !protocol_integer(args, "tick", &tick, error)) {
         return false;
     }
-    TfInfo *info = marked_info(server);
+    TfInfo *info = timeflow_own_info(server);
     bool removed = tick >= 0 && tf_info_remove_mark(info, (uint64_t)tick);
     *result = value_new_object(arena);
     protocol_set(*result, "marks", marks_value(arena, info));

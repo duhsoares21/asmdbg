@@ -119,6 +119,7 @@ public sealed partial class FlowRecording
         rec.Program = S(st["program"]);
         rec.Root = S(st["root"]);
         rec.ReadStatus(st);
+        if (await backend.Call("flow_view") is JsonObject view) rec.ViewText = view["view"]?.GetValue<string>();
         if (await backend.Call("flow_sources") is JsonObject src)
             foreach (var s in src["sources"]?.AsArray() ?? []) rec.Sources.Add(S(s));
         if (await backend.Call("flow_symbols") is JsonObject sym)
@@ -358,9 +359,13 @@ public sealed partial class FlowRecording
     /// <summary>Onde a gravacao esta, para o titulo e o cartao: o arquivo (o salvo por ultimo) ou "não salva".</summary>
     public string WhereText => SavedPath != null ? Path.GetFileName(SavedPath) : IsLive ? "não salva" : Path.GetFileName(FilePathOpened);
 
+    /// <summary>Estado da janela guardado com a gravacao (pedaco VIEW do .tflow: fixados e overlay, FX4e), ou null.</summary>
+    public string? ViewText { get; set; }
+
     public async Task Save(string path)
     {
-        await _backend.Call("flow_save", new { path });
+        if (ViewText != null) await _backend.Call("flow_save", new { path, view = ViewText });
+        else await _backend.Call("flow_save", new { path });
         SavedPath = path;
     }
 

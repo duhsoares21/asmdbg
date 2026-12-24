@@ -111,6 +111,7 @@ static const CommandEntry COMMANDS[] = {
     { "flow_mark", timeflow_mark, false },
     { "flow_unmark", timeflow_unmark, false },
     { "flow_marks", timeflow_marks, false },
+    { "flow_view", timeflow_view_state, false },
     { "flow_x64_start", timeflow_x64_start, false },
     { "flow_x64_status", timeflow_x64_status, false },
     { "flow_x64_pause", timeflow_x64_pause, false },

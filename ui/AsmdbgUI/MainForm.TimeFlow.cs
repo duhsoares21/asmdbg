@@ -137,17 +137,18 @@ public sealed partial class MainForm
 
     // ───────────── x86-64 (FX3b) ─────────────
 
-    /// <summary>Marcador sugerido pela analise do projeto aberto (flow_x64_suggest), ou null.</summary>
-    private async Task<(string File, int Line, string Label, string? Shows)?> SuggestFrame()
+    /// <summary>Lacos que a analise do projeto aberto acha para marcador de frame (flow_x64_suggest), o sugerido primeiro;
+    /// vazio sem laco com chamadas.</summary>
+    private async Task<List<FrameLoop>> FrameLoops()
     {
-        if (_backend == null) return null;
+        if (_backend == null) return [];
         try
         {
             if (await _backend.Call("flow_x64_suggest") is JsonObject s)
-                return (s["file"]!.GetValue<string>(), s["line"]!.GetValue<int>(), s["label"]?.GetValue<string>() ?? "", s["shows"]?.GetValue<string>());
+                return s["candidates"] is JsonArray all ? all.Select(c => FrameLoop.FromJson((JsonObject)c!)).ToList() : [FrameLoop.FromJson(s)];
         }
         catch (BackendException ex) { Log("[TimeFlow] sem sugestão de marcador: " + ex.Message); }
-        return null;
+        return [];
     }
 
     /// <summary>MB/s que a ultima gravacao deste projeto mediu (flow_x64_rates; padrao sem gravacao).</summary>
@@ -167,11 +168,11 @@ public sealed partial class MainForm
     {
         if (_root == null || !IsCMakeProject) { SetState("Opções do Gravar: só para projetos x86-64 com CMake"); return null; }
         var current = Theme.TimeFlowOptions(_root) ?? new TimeFlowRecordOptions();
-        var suggested = await SuggestFrame();
+        var loops = await FrameLoops();
         (string, int)? cursor = CurrentView is CodeView v && v.FilePath.Length > 0
             && (v.IsAsm || v.FilePath.EndsWith(".c", StringComparison.OrdinalIgnoreCase)) ? (v.FilePath, v.CaretLine) : null;
         var rates = await ProjectRates();
-        using var dlg = new TimeFlowOptionsDialog(current, suggested, cursor, rates);
+        using var dlg = new TimeFlowOptionsDialog(current, loops, cursor, rates, _projectFiles);
         if (dlg.ShowDialog(this) != DialogResult.OK) return null;
         Theme.SetTimeFlowOptions(_root, dlg.Options);
         ApplyFrameMarkers();
@@ -208,7 +209,7 @@ public sealed partial class MainForm
         try
         {
             SaveAllDirty();
-            string frame = o.HasFrame ? $" --frame \"{o.FrameFile}:{o.FrameLine}\"" : "";
+            string frame = o.FrameArgument;
             Log($"[TimeFlow] compilando a variante gravando em {Path.Combine(_root, "build-timeflow")}" + (o.HasFrame ? $" (marcador {Path.GetFileName(o.FrameFile)}:{o.FrameLine})" : " (sem marcador)"));
             SetState("TimeFlow: compilando a variante gravando (build-timeflow/)…");
             _bottomTabs.Select(_tabOutput);

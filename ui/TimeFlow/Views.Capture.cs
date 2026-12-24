@@ -22,6 +22,43 @@ public sealed class CaptureView : Control
     private Bitmap? _image;
     private string _badge = "";
     private string _empty = "";
+    private OverlayFrame _overlay = OverlayFrame.Empty;
+    private List<OverlayPlaced> _placed = [];
+    private Rectangle _dest;
+
+    /// <summary>Clique na imagem (FX4e): o ponto relativo a imagem (0..1) e o ponto no controle.</summary>
+    public event Action<double, double, Point>? ImageClicked;
+
+    /// <summary>O overlay pintado sobre a captura (caixas ao lado, ligadas aos pontos clicados).</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public OverlayFrame Overlay
+    {
+        get => _overlay;
+        set { _overlay = value ?? OverlayFrame.Empty; Invalidate(); }
+    }
+
+    /// <summary>Onde ficaram as caixas e os pontos na ultima pintura.</summary>
+    public IReadOnlyList<OverlayPlaced> Placed => _placed;
+
+    /// <summary>Retangulo da imagem na ultima pintura (vazio sem imagem).</summary>
+    public Rectangle ImageRect => _image == null ? Rectangle.Empty : _dest;
+
+    /// <summary>Area em que a imagem cabe (sem a coluna das caixas do overlay): o tamanho a pedir da captura.</summary>
+    public Size ImageArea => OverlayPainter.ImageArea(ClientSize, _overlay).Size;
+
+    /// <summary>Ponto relativo a imagem (0..1) de um ponto do controle, ou null fora da imagem.</summary>
+    public (double X, double Y)? ImagePoint(Point p)
+    {
+        var d = ImageRect;
+        if (d.IsEmpty || !d.Contains(p)) return null;
+        return ((p.X - d.Left + 0.5) / d.Width, (p.Y - d.Top + 0.5) / d.Height);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (ImagePoint(e.Location) is { } n) ImageClicked?.Invoke(n.X, n.Y, e.Location);
+    }
 
     public CaptureView()
     {
@@ -61,6 +98,7 @@ public sealed class CaptureView : Control
     {
         _image?.Dispose();
         _image = null;
+        _placed = [];
         _empty = text;
         _badge = "";
         Invalidate();
@@ -81,12 +119,16 @@ public sealed class CaptureView : Control
             Wrap(g, _empty, Theme.UiSmall, Theme.Dim, new Rectangle(Theme.S(12), 0, Width - Theme.S(24), Height), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             return;
         }
-        double scale = Math.Min((double)Width / _image.Width, (double)Height / _image.Height);
+        var area = OverlayPainter.ImageArea(ClientSize, _overlay);
+        double scale = Math.Min((double)area.Width / _image.Width, (double)area.Height / _image.Height);
         int w = Math.Max(1, (int)(_image.Width * scale)), h = Math.Max(1, (int)(_image.Height * scale));
-        var dest = new Rectangle((Width - w) / 2, (Height - h) / 2, w, h);
+        var dest = new Rectangle(area.Left + (area.Width - w) / 2, area.Top + (area.Height - h) / 2, w, h);
+        _dest = dest;
         g.InterpolationMode = scale >= 1 ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBilinear;
         g.PixelOffsetMode = PixelOffsetMode.Half;
         g.DrawImage(_image, dest);
+        g.PixelOffsetMode = PixelOffsetMode.Default;
+        _placed = OverlayPainter.Paint(g, ClientSize, dest, _overlay);
         if (_badge.Length > 0)
         {
             var sz = Theme.Measure(_badge, Theme.UiTiny);

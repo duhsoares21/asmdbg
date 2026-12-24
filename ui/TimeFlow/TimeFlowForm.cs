@@ -19,7 +19,6 @@ public sealed partial class TimeFlowForm : Form
     private long _cursor;
     private long? _pending;
     private bool _moving;
-    private readonly List<SymbolInfo> _pinned = [];
     private readonly string? _startFile;
 
     private readonly TfButton _open = new("⤒", "Abrir…", "^O", "Abrir uma gravação do TimeFlow (.tflow)");
@@ -128,6 +127,7 @@ public sealed partial class TimeFlowForm : Form
         _paneScreen.Controls.Add(_screenGap);
         _paneScreen.Controls.Add(_screenB);
         _paneScreen.Controls.Add(_captureB);
+        _paneScreen.Controls.Add(_chips);
         _paneScreen.Controls.Add(_screenCaption);
         _paneScreen.Resize += (_, _) => _screenB.Width = _captureB.Width = (_paneScreen.ClientSize.Width - _screenGap.Width) / 2;
         _paneFlow.Controls.Add(_lanes);
@@ -166,6 +166,7 @@ public sealed partial class TimeFlowForm : Form
         _state.GoToWrite += () => _ = Guard(GoToLastWrite);
         _paneState.ChipClicked += () => _ = Guard(PinVariable);
         _paneTime.ChipClicked += ShowFrameMenu;
+        WireOverlay();
         UpdateEnabled();
     }
 
@@ -284,7 +285,7 @@ public sealed partial class TimeFlowForm : Form
         if (_rec == null) return;
         _screen.Visible = !_rec.IsX64;
         _capture.Visible = _data.Visible = false;
-        _pinned.Clear();
+        LoadView();
         _time.SetMarks(_rec.Marks.ToList());
         string where = _rec.WhereText;
         Text = $"TimeFlow · {Path.GetFileName(_rec.Program)} · {where}";
@@ -325,13 +326,23 @@ public sealed partial class TimeFlowForm : Form
         if (_rec == null) return;
         string? text = Prompt("Fixar no Estado", "Símbolo ou endereço (ex.: total, total,4, 0x1234, B800h,2):");
         if (string.IsNullOrWhiteSpace(text)) return;
+        await PinSpec(text);
+    }
+
+    /// <summary>Fixa no Estado o simbolo ou endereco do texto (como \"+ fixar\"); devolve o simbolo, ou null se invalido.
+    /// Os fixados ficam no estado da janela (arquivo e programa).</summary>
+    public async Task<SymbolInfo?> PinSpec(string text)
+    {
+        if (_rec == null) return null;
         var v = _rec.ParseVariable(text);
-        if (v == null) { _paneTime.Crumb = $"\"{text}\": símbolo ou endereço inválido"; return; }
-        _pinned.Add(v);
+        if (v == null) { _paneTime.Crumb = $"\"{text}\": símbolo ou endereço inválido"; return null; }
+        if (!_pinned.Any(p => p.Addr == v.Addr && p.Size == v.Size)) _pinned.Add(v);
+        SaveView();
         await LoadRows(_state.Rows.Select(r => r.Variable).Where(x => !_pinned.Contains(x)));
         await Show(_cursor);
-        int i = _state.Rows.ToList().FindIndex(r => r.Variable == v);
+        int i = _state.Rows.ToList().FindIndex(r => r.Variable.Addr == v.Addr && r.Variable.Size == v.Size);
         if (i >= 0) _state.Select(i);
+        return v;
     }
 
     private string? Prompt(string title, string label, string button = "Fixar")
@@ -825,6 +836,7 @@ public sealed partial class TimeFlowForm : Form
         }
         if (_cmp != null) _paneFlow.Chip = (pass ? $"{char.ToUpperInvariant(_side)} × {(_side == 'a' ? 'B' : 'A')} alinhados · " : "fluxo normal · ") + _paneFlow.Chip;
         _top.Changed();
+        UpdateOverlay();
         if (!_rec.IsX64)
             _screenCaption.Text = pass
                 ? $"A (esquerda) e B (direita) no mesmo ponto do fluxo · antes de {at.Src} em {char.ToUpperInvariant(_side)} · telas refeitas da gravação"

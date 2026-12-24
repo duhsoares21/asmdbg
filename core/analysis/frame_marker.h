@@ -20,6 +20,13 @@ typedef struct {
     NasmPosition site;          /* the label's line (absolute file) */
     Str label;
     Str shown;                  /* the function that shows a frame; empty for the fallback */
+    size_t span;                /* statements from the label to the jump back (FX4e) */
 } FrameMarker;
 
 FrameMarker frame_marker_suggest(const Program *program);
+
+/* Every loop with calls the suggestion chooses from, one per label (its widest jump back), in
+   the order of preference: loops that call a function that shows a frame first, then the
+   widest first. The first one is frame_marker_suggest's (phase FX4e: the selector of the
+   Gravar options lists them). Fills `out` (FrameMarker, arena-backed). */
+void frame_marker_candidates(const Program *program, Arena *arena, Vec *out);
