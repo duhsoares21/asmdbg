@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.25 (2026-12-24)
+Versão do documento: 2.26 (2026-12-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -471,8 +471,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | CM3a | Comercial: design (claude-design) da barra de ações e dos temas Light e Dark, sem código | Concluída (aprovada em 2026-12-24: barra C, Light e Dark): `docs/design/asmdbg Barra e Temas.html` |
 | CM3b | Comercial: barra de ações com ícones vetoriais próprios, conforme o design aprovado (C: rótulo embaixo, menus ▾) | Concluída (aprovada em 2026-12-24) |
 | CM4 | Comercial: temas Light e Dark (Synthwave padrão), tela de Configurações, troca vale ao reiniciar (com aviso) | Concluída (aprovada em 2026-12-24) |
-| CM5a | Comercial: terminal, parte 1 — ConPTY + emulador VT próprio (núcleo testável) | Feita, aguardando revisão (2026-12-24) |
-| CM5b | Comercial: terminal, parte 2 — abas de terminais na parte de baixo, sempre na pasta do projeto (PowerShell 7, Windows PowerShell, CMD) | Planejada |
+| CM5a | Comercial: terminal, parte 1 — ConPTY + emulador VT próprio (núcleo testável) | Concluída (aprovada em 2026-12-24) |
+| CM5b | Comercial: terminal, parte 2 — abas de terminais na parte de baixo, sempre na pasta do projeto (PowerShell 7, Windows PowerShell, CMD) | Feita, aguardando revisão (2026-12-24) |
 | CM6a | Comercial: Modo Editor — abrir qualquer pasta só para editar (sem compilar/depurar/analisar), cor de sintaxe genérica | Planejada |
 | CM6b | Comercial: cliente LSP (autocompletar, erros, hover, definição) e registro de language servers (PATH + comando configurável; download só de binários únicos) | Planejada |
 | CM6c | Comercial: botão "Abrir no navegador" no Modo Editor (URL por projeto ou o .html atual) | Planejada |
@@ -4695,3 +4695,26 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   KeyDown e, se devolver falso, o texto do KeyPress com `Send`; atrasar um pouco o `Resize` enquanto a janela é arrastada;
   escolher as 16 cores ANSI de cada tema; `History.Dropped` diz quantas linhas saíram do começo (seleção e rolagem).
 - Próximo passo: o usuário revisa e aprova a CM5a; depois "Iniciar CM5b" (abas de terminais na parte de baixo).
+
+### Sessão CM5b — 2026-12-24 (documento 2.26), terminal: abas na parte de baixo
+
+- O usuário aprovou a CM5a.
+- **Aba `Terminal`** (depois de Erros), com uma faixa própria de terminais: `+` abre o primeiro shell instalado, `▾` escolhe
+  (PowerShell 7, Windows PowerShell, CMD). O primeiro terminal só abre quando a aba é mostrada. Código em `Terminal/`:
+  `TerminalPanel`, `TerminalView` (+ `.Input.cs`), `TerminalShells`, `TerminalColors`; ligação em `MainForm.Terminal.cs`.
+- **Teclado**: com o terminal em uso, tudo vai para o shell, menos F5, F6, F10, F11, Ctrl+Shift+F, Shift+Alt+Enter, Alt+F4,
+  Alt+Espaço e Ctrl+' / Ctrl+Shift+' (`TerminalView.IsAppKey`). Ctrl+' vai e volta entre código e terminal, e sai do modo foco.
+- **Decisões de comportamento a revisar**: `exit` com código 0 fecha a aba, com erro ela fica e mostra o código; fechar a aba ou
+  o asmdbg encerra o que está rodando, sem perguntar; ao trocar de projeto os terminais abertos continuam, e a aba ganha o nome
+  da pasta antiga; sem projeto o terminal não abre.
+- **Cores**: as 16 ANSI saem dos tokens de cada tema (`Palette.Ansi`), e todo texto é ajustado até o contraste de 4,5 com o fundo
+  da célula (o branco do PowerShell sumiria no Light). Molduras e blocos ficam na cor pedida.
+- Verificado: `ui/AsmdbgUI.Tests` 147/147 (5 novos em `TerminalViewTests.cs`, com cmd real), `test_ui_editor.py`,
+  `test_docs_sync.py` e `test_timeflow_ui.py`. Na janela real (fora da tela, projeto novo no scratch, nos três temas): os três
+  shells, teclas pela fila de mensagens (texto, Tab, Esc), ida e volta, saída do modo foco, minimizar sem mexer no tamanho,
+  "Limpar e compilar" com um programa rodando no terminal, e nenhum shell sobrando depois de fechar. Capturas conferidas. O resto
+  da suíte não foi rodado: o núcleo não mudou.
+- Pendências: não conferido com teclado e mouse de verdade (acentos com tecla morta, arrastar para selecionar, roda), nem com
+  programa de tela cheia que usa o mouse, nem em escala do Windows acima de 100%. Colar várias linhas não pede confirmação. Sem
+  mudança de versão nem instalador novo.
+- Próximo passo: o usuário revisa e aprova a CM5b; depois "Iniciar CM6a" (Modo Editor).

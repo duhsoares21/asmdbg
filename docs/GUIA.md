@@ -318,7 +318,7 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   retorno e células alinhadas em 16).
 - Abaixo: achados (com "como corrigir"; filtro por severidade com a contagem de cada uma e
   ordenação por severidade, ID, arquivo:linha, função ou mensagem clicando no cabeçalho),
-  variáveis do C, saída do programa, disassembly, pilha em memória (por
+  variáveis do C, saída do programa, terminais, disassembly, pilha em memória (por
   frame, com alinhamento e endereços de retorno), memória tipada (variável do C, `simbolo` ou
   `simbolo@Struc`), console gdb, DLLs carregadas (as de fora do sistema em laranja), explicação
   do crash e verificação de alinhamento em runtime.
@@ -331,6 +331,19 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   objeto apontado). A aba Memória aceita a expressão C direto (`bola`, `p->pos`, `v[3]`). Frames C
   acima de uma função asm sem informação de desempilhamento (achados pela pilha do asm) não têm
   variáveis: o gdb não sabe reconstruir os registradores deles.
+- Aba `Terminal`: um ou mais terminais, cada um numa aba, sempre abertos na pasta do projeto. O `+` abre o primeiro shell
+  instalado, nesta ordem: PowerShell 7, Windows PowerShell, CMD; o `▾` ao lado deixa escolher. Ctrl+' (a tecla à esquerda do 1)
+  vai do código para o terminal e volta; Ctrl+Shift+' abre outro terminal.
+  - Com o cursor no terminal, as teclas são do shell, inclusive Ctrl+S, Ctrl+F, F1 e Esc. Continuam do asmdbg: F5, F6, F10 e F11
+    (com ou sem Shift e Ctrl), Ctrl+Shift+F, Shift+Alt+Enter e Alt+F4.
+  - Copiar: selecione com o mouse (clique duplo pega a palavra, triplo a linha) e Ctrl+C; sem seleção, Ctrl+C interrompe o
+    programa. Colar: Ctrl+V. O botão direito tem Copiar, Colar e Selecionar tudo. Quando um programa usa o mouse, segure Shift
+    para selecionar.
+  - A roda do mouse e Shift+PgUp/PgDn andam no histórico (10 mil linhas); digitar volta ao fim.
+  - `exit` fecha a aba. Se o shell terminar com erro, ela fica aberta com o código de saída, e Enter fecha. Fechar a aba ou o
+    asmdbg encerra o que estiver rodando no terminal, sem perguntar.
+  - Ao abrir outro projeto, os terminais abertos continuam na pasta em que estavam, e a aba passa a mostrar o nome dela.
+  - As 16 cores do terminal seguem o tema, e um texto com pouco contraste é clareado ou escurecido até ficar legível.
 - Botão `Registradores` (barra de cima): mapa interativo dos registradores x86-64, com o conteúdo de
   `docs/register-map.jpeg` (GPR e seus aliases de 32/16/8 bits, R8–R15, notas, SIMD XMM/YMM/ZMM com
   um registrador vetorial por vez, escolhido em ◀ ▶ (0–31), K0–K7, MXCSR, RIP, RFLAGS, segmentos, CR, DR, x87, referência rápida,
@@ -423,7 +436,7 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   progresso, a pasta de build do projeto e as licenças.
 - Teclas: F5 executar/continuar, Ctrl+F5 executar sem depurar, Shift+F5 parar, F10 passar, F11 entrar, Shift+F11 sair da
   função, F7/F8 uma instrução (entrando/sem entrar), Ctrl+O abrir projeto, Ctrl+S salvar,
-  Shift+Alt+Enter modo foco.
+  Shift+Alt+Enter modo foco, Ctrl+' terminal.
   Duplo clique numa palavra seleciona e abre a memória do símbolo.
 - Editor:
   - Abas: o X ou o clique do meio fecham a aba; o clique direito abre Fechar esta aba / outras abas /

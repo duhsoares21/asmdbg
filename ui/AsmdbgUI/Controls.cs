@@ -259,6 +259,10 @@ public sealed class NeonTabs : NeonControl
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Note { get => _note; set { if (_note != value) { _note = value; Invalidate(new Rectangle(0, 0, Width, HeaderH)); } } }
 
+    /// <summary>Largura reservada no fim da faixa (pixels) para botoes de quem usa as abas.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int RightInset { get; set; }
+
     /// <summary>Barra de varredura (.scanbar) enquanto a analise roda.</summary>
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Scanning { get => _scanning; set { _scanning = value; Invalidate(new Rectangle(0, 0, Width, HeaderH)); } }
@@ -362,7 +366,7 @@ public sealed class NeonTabs : NeonControl
     {
         int gap = Theme.S(2), left = Theme.S(6), h = Theme.S(26);
         int noteW = _note.Length > 0 ? Theme.SpacedWidth(_note.ToUpperInvariant(), Theme.UiTiny, 0.08) + Theme.S(20) : 0;
-        int right = Width - Theme.S(6) - noteW;
+        int right = Width - Theme.S(6) - noteW - RightInset;
         var widths = _items.Select(TabWidth).ToArray();
         int Span(int from, int to) // largura das abas from..to, com os vaos entre elas
         {

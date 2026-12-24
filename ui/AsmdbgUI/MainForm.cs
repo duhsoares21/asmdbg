@@ -230,6 +230,10 @@ public sealed partial class MainForm : Form
         _errors.ItemActivate += async (_, _) => await Guard(JumpToBuildError);
         _tabErrors = _bottomTabs.Add("Erros", _errors);
         _tabErrors.Tip = "Erros e avisos do último build (nasm, gcc, ld); Enter ou duplo clique abre o arquivo na linha";
+        _terminals = BuildTerminals();
+        _tabTerminal = _bottomTabs.Add("Terminal", _terminals);
+        _tabTerminal.Tip = "Terminais na pasta do projeto (Ctrl+' vai e volta; Ctrl+Shift+' abre outro)";
+        _bottomTabs.SelectedChanged += () => { if (_bottomTabs.Selected == _tabTerminal) _terminals.Activate(); };
         _disasm.AddColumn("", 24);
         _disasm.AddColumn("Endereço", 140);
         _disasm.AddColumn("Instrução", 360, flex: true);
@@ -901,6 +905,7 @@ public sealed partial class MainForm : Form
         _program = IsComProject ? res["program"]?.GetValue<string>() : res["program"]?.GetValue<string>() ?? _program;
         if (_root != null) { Theme.AddRecentProject(_root); _start.Reload(); }
         WatchProject(_root);
+        _terminals.ProjectChanged();
         if (_startPage != null) { _editorTabs.Remove(_startPage); _startPage = null; }
         foreach (var n in res["notes"]?.AsArray() ?? []) Log(n?.GetValue<string>() ?? "");
         Text = $"asmdbg — {(_root ?? _program ?? "")}";
@@ -2328,10 +2333,13 @@ public sealed partial class MainForm : Form
             return;
         }
         base.OnKeyDown(e);
+        // com o terminal em uso, quase tudo e do shell (Ctrl+S, Ctrl+F, F1, Esc...)
+        if (_terminals.Current is { ContainsFocus: true } && !TerminalView.IsAppKey(e.KeyData)) return;
         // edicao/busca: valem tambem com o programa rodando
         bool editKey = true;
         if (e.Alt && e.Shift && !e.Control && e.KeyCode == Keys.Enter) SetFocusMode(!_shell.FocusMode);
         else if (e.Control && e.Shift && e.KeyCode == Keys.F) OpenProjectSearch();
+        else if (e.Control && !e.Alt && e.KeyCode == Keys.Oemtilde) { if (e.Shift) OpenNewTerminal(); else ToggleTerminal(); }
         else if (e.Control && !e.Shift && e.KeyCode == Keys.F && CurrentView != null) _findBar.Open(replace: false);
         else if (e.Control && e.KeyCode == Keys.H && CurrentView != null) _findBar.Open(replace: true);
         else if (e.KeyCode == Keys.F3 && CurrentView != null)
@@ -2416,6 +2424,7 @@ public sealed partial class MainForm : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         _backend?.Dispose();
+        foreach (var view in _terminals.Views.ToList()) _terminals.Close(view);
         base.OnFormClosing(e);
     }
 }

@@ -47,6 +47,18 @@ internal sealed class Palette
     public required Color Width16 { get; init; }
     public required Color Width8 { get; init; }
 
+    private Color[]? _ansi;
+
+    /// <summary>As 16 cores ANSI do terminal: preto, vermelho, verde, amarelo, azul, magenta, ciano e branco, depois as
+    /// versoes claras. O texto ainda passa pelo contraste minimo do TerminalColors.</summary>
+    public Color[] Ansi => _ansi ??=
+    [
+        Light ? Ink : Bg, Err, Ok, Warn, Width64, Acc, Acc2, Light ? Line : Mut,
+        Dim, Vivid(Err), Vivid(Ok), Num, Vivid(Width64), Vivid(Acc), Vivid(Acc2), Rgb(0xffffff),
+    ];
+
+    private Color Vivid(Color c) => Theme.Mix(c, Strong, 0.25f);
+
     private static Color Rgb(int v) => Color.FromArgb(255, (v >> 16) & 255, (v >> 8) & 255, v & 255);
     private static Color Over(int v, int alpha) => Color.FromArgb(alpha, Rgb(v));
 

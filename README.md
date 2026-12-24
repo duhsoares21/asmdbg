@@ -95,6 +95,7 @@ baixados na primeira compilação, com versão e SHA256 fixos. Crie um projeto p
 - Verificação de alinhamento da pilha em tempo de execução
 - Emulador DOS (8086/80186 e 386 em modo real, INT 21h, INT 10h, INT 16h, timer, DAC do VGA) com depuração completa,
   voltar no tempo, watchpoints e breakpoints de interrupção
+- Terminais integrados na pasta do projeto (PowerShell 7, Windows PowerShell e CMD), em abas
 - Visual synthwave próprio, com animações que podem ser desligadas
 - Linha de comando: `asmdbg check`, `asmdbg run`, `asmdbg new`, `asmdbg tools`, `asmdbg docs`
 
