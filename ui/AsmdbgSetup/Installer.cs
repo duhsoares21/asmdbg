@@ -10,7 +10,7 @@ namespace AsmdbgSetup;
 public static class Installer
 {
     public const string AppName = "asmdbg";
-    public const string Version = "0.7.2";
+    public const string Version = "0.8.0";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\asmdbg";
     /// <summary>Associacao das gravacoes do TimeFlow (FX4c): .tflow -> ProgId -> TimeFlow.exe "%1". O desinstalador
     /// (core/uninstall.c) apaga as duas chaves quando o comando aponta para a pasta instalada.</summary>

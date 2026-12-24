@@ -826,7 +826,7 @@ oráculo dos testes diferenciais.
 
 ## Dúvidas abertas (para o usuário responder)
 
-0. (P5) Instalar `dist/asmdbg-setup-0.7.2.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
+0. (P5) Instalar `dist/asmdbg-setup-0.8.0.exe` numa conta ou VM limpa (sem Python, .NET e CLion) e
    conferir: criar projeto GUI pelo botão Novo, Executar (baixa as ferramentas) e depurar. Aqui foi
    simulado com PATH só do Windows, sem variáveis do Python/.NET e sem CLion.
 
@@ -4397,3 +4397,12 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   versão nem instalador novo.
 - Próximo passo: o usuário revisa e aprova a FX5b, que fecha a FX5.
 
+### FX5b — release 0.8.0 (2026-12-24)
+
+- Pedido do usuário: recompilar e gerar o instalador. Versão 0.8.0 (inclui a FX4e, que não estava no 0.7.2, e a LOOP001);
+  `dist/asmdbg-setup-0.8.0.exe` gerado por `tools/build_dist.py`.
+- Verificado no pacote: `asmdbg.exe --version` = 0.8.0, LOOP001 sai no `restartdemo64` e no fixture, os três executáveis
+  em 0.8.0; testes de versão, pacote, documentos, regra, UI do TimeFlow e desinstalador passam. O instalador não foi executado.
+- `build/core-release/asmdbg.exe` estava travado sem processo visível; foi renomeado para `asmdbg.exe.old` (pode ser
+  apagado depois de reiniciar o Windows) e recompilado.
+- Próximo passo: o usuário instala o 0.8.0 e revisa.

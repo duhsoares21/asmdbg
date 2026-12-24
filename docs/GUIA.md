@@ -30,12 +30,12 @@ Três peças:
 
 ### Instalador (Windows, sem pré-requisitos)
 
-`asmdbg-setup-0.7.2.exe` instala só para o usuário (sem administrador) em
+`asmdbg-setup-0.8.0.exe` instala só para o usuário (sem administrador) em
 `%LOCALAPPDATA%\Programs\asmdbg`, com atalho no Menu Iniciar e entrada em Aplicativos. Leva a UI
 com o runtime do .NET, o TimeFlow (`TimeFlow.exe`, a janela das gravações; um duplo clique num arquivo
 `.tflow` abre nele) e o núcleo em C (`asmdbg.exe`, que também é a linha de comando); compilador,
 depurador, CMake, Ninja e NASM são baixados na primeira compilação e a documentação pelo botão da aba
-Docs. Modo silencioso: `asmdbg-setup-0.7.2.exe /S [/D=pasta] [/noshortcut]`.
+Docs. Modo silencioso: `asmdbg-setup-0.8.0.exe /S [/D=pasta] [/noshortcut]`.
 
 Desinstalar: pela entrada em Aplicativos ou pelo `uninstall.exe` da pasta instalada (`/S` = sem
 perguntar). Ele apaga tudo o que o asmdbg pôs no computador: a pasta do programa,
@@ -44,7 +44,7 @@ atalho, a entrada em Aplicativos e a associação dos arquivos `.tflow`. Os seus
 salvas por você não são tocados.
 
 Montar o instalador a partir do repositório (precisa do SDK .NET 10 e do toolchain do asmdbg para
-compilar o núcleo): `python tools/build_dist.py` -> `dist/asmdbg-setup-0.7.2.exe`.
+compilar o núcleo): `python tools/build_dist.py` -> `dist/asmdbg-setup-0.8.0.exe`.
 
 ### A partir do repositório
 
