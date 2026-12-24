@@ -262,13 +262,30 @@ bool file_replace(Str from, Str to, Error *error) {
     return ok;
 }
 
+/* Whether the folder is a link to another one: a junction or a symbolic link. */
+static bool is_folder_link(Arena *arena, Str path) {
+    WIN32_FIND_DATAW found;
+    HANDLE search = FindFirstFileW(win32_wide_from_str(arena, path), &found);
+    if (search == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    FindClose(search);
+    return (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+           && IsReparseTagNameSurrogate(found.dwReserved0);
+}
+
 bool file_remove_tree(Str path, Error *error) {
     if (!file_is_folder(path)) {
         return true;
     }
     Arena scratch;
     arena_init(&scratch, 4096);
-    Vec entries = file_list_folder(&scratch, path);
+    Vec entries;
+    if (is_folder_link(&scratch, path)) {
+        vec_init(&entries, &scratch, sizeof(FileEntry));    /* only the link goes */
+    } else {
+        entries = file_list_folder(&scratch, path);
+    }
     bool ok = true;
     for (size_t i = 0; i < entries.count && ok; i++) {
         const FileEntry *entry = vec_at(&entries, i);

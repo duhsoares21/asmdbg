@@ -116,6 +116,7 @@ def without_c_only(value):
     tests/test_core_c_crash.py."""
     if isinstance(value, dict):
         result = {k: without_c_only(v) for k, v in value.items()}
+        result.pop("vectors", None)     # CM1: the 128 bits of each xmm in the state
         if isinstance(result.get("text"), str) and "O programa parou" in result["text"]:
             result["text"] = without_c_explanation(result["text"])
         if isinstance(result.get("functions"), list):
@@ -134,11 +135,15 @@ def masked(value):
     if isinstance(value, dict):
         return {k: masked(v) for k, v in value.items() if k != "pid"}
     if isinstance(value, list):
-        return [masked(v) for v in value]
+        # Windows loads apphelp.dll only the first time a new executable runs (the Python server's)
+        return [masked(v) for v in value
+                if not (isinstance(v, dict) and str(v.get("path", "")).lower().endswith("/apphelp.dll"))]
     if isinstance(value, bool):
         return value
     if isinstance(value, int) and value >= 0x10000:
         return "ADDR"
+    if isinstance(value, float) and 0 < abs(value) < 1e-30:
+        return "ADDR"                   # half of a heap address (it changes each run) seen as a float
     if isinstance(value, str):
         return re.sub(r"0x[0-9a-fA-F]{5,}", "0xADDR", value)
     return value
@@ -305,6 +310,41 @@ def test_gdb_session(tmp_path):
         {"id": 20, "cmd": "console", "args": {"command": "info breakpoints"}},
         {"id": 21, "cmd": "run_nodebug"},
     ], mask=True, events=False)
+
+
+VECTOR_PROGRAM = r"""
+#include <emmintrin.h>
+void stop_here(void) { __asm__ volatile("nop"); }
+int main(void) {
+    static const unsigned char bytes[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0xF0 };
+    __asm__ volatile("movdqu %0, %%xmm9\n\tpxor %%xmm3, %%xmm3\n\tcall stop_here\n"
+                     : : "m"(bytes) : "xmm9", "xmm3");
+    return 0;
+}
+"""
+
+
+@pytest.mark.skipif(crashdemo.find_gcc() is None, reason="needs the MinGW gcc")
+def test_state_has_the_whole_xmm_registers(tmp_path):
+    source = tmp_path / "vetores.c"
+    source.write_text(VECTOR_PROGRAM, encoding="utf-8")
+    exe = tmp_path / "vetores.exe"
+    gcc = Path(crashdemo.find_gcc())
+    subprocess.run([str(gcc), "-g", "-O0", "-o", str(exe), str(source)], check=True,
+                   env=dict(os.environ, PATH=str(gcc.parent) + os.pathsep + os.environ["PATH"]))
+    answers, _ = exchange("c", [
+        {"id": 1, "cmd": "open", "args": {"program": str(exe)}},
+        {"id": 2, "cmd": "break_set", "args": {"symbol": "stop_here"}},
+        {"id": 3, "cmd": "break_set", "args": {"file": str(source), "line": 3}},
+        {"id": 4, "cmd": "run"},
+        {"id": 5, "cmd": "state"},
+        {"id": 6, "cmd": "kill"},
+    ])
+    vectors = {v["name"]: v["hex"] for v in answers[5]["result"]["vectors"]}
+    assert sorted(vectors) == sorted(f"xmm{n}" for n in range(16))
+    assert vectors["xmm9"] == "f00f0e0d0c0b0a090807060504030201"
+    assert vectors["xmm3"] == "0" * 32
+    assert all(len(v) == 32 for v in vectors.values())
 
 
 DOS_PROGRAM = """bits 16

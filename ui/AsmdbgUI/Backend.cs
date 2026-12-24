@@ -21,6 +21,9 @@ public sealed class Backend : IDisposable
     /// <summary>O asmdbg.exe em uso.</summary>
     public string CorePath { get; }
 
+    /// <summary>Versao do nucleo, do evento "hello" que abre a conversa (null enquanto nao chega).</summary>
+    public string? CoreVersion { get; private set; }
+
     public Backend()
     {
         CorePath = FindCore() ?? throw new InvalidOperationException(
@@ -74,6 +77,7 @@ public sealed class Backend : IDisposable
         try { obj = JsonNode.Parse(line) as JsonObject; }
         catch (JsonException) { Log?.Invoke(line); return; }
         if (obj == null) return;
+        if (obj["event"]?.GetValue<string>() == "hello") CoreVersion = obj["version"]?.GetValue<string>();
         if (obj["event"] != null) { EventReceived?.Invoke(obj); return; }
         int id = obj["id"]?.GetValue<int>() ?? -1;
         TaskCompletionSource<JsonNode?>? tcs;

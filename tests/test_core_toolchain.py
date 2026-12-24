@@ -231,6 +231,7 @@ def write_cache(folder: Path, **entries: str) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     lines = ["# comment", "//doc"] + [f"{k}:FILEPATH={v}" for k, v in entries.items()]
     (folder / "CMakeCache.txt").write_text("\n".join(lines), encoding="utf-8")
+    (folder / "build.ninja").write_text("")     # without it the core counts it as not configured
 
 
 def test_server_tools_status_matches_python(tmp_path, monkeypatch):
@@ -332,6 +333,141 @@ def test_cmake_build_matches_python(tmp_path):
     assert " -S " in from_python.stdout.splitlines()[0]
     assert "rcwrap <CMAKE_RC_COMPILER>" in \
         (py_root / "cmake-build-debug" / "asmdbg-rules.cmake").read_text()
+
+
+CACHED_SCRIPT = """cmake_minimum_required(VERSION 3.20)
+project(demo C)
+find_file(GERADOR gera.cmake PATHS "${CMAKE_SOURCE_DIR}/velho" "${CMAKE_SOURCE_DIR}/novo" NO_DEFAULT_PATH)
+add_custom_command(OUTPUT valor.h COMMAND "${CMAKE_COMMAND}" -P "${GERADOR}")
+add_executable(demo main.c "${CMAKE_CURRENT_BINARY_DIR}/valor.h")
+target_include_directories(demo PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+"""
+
+
+def script_project(root: Path) -> Path:
+    """A project whose CMakeCache.txt keeps the path of the script that writes valor.h."""
+    for name in ("velho", "novo"):
+        (root / name).mkdir(parents=True)
+        (root / name / "gera.cmake").write_text('file(WRITE valor.h "#define VALOR 0\\n")\n')
+    (root / "CMakeLists.txt").write_text(CACHED_SCRIPT)
+    (root / "main.c").write_text('#include "valor.h"\nint main(void) { return VALOR; }\n')
+    return root
+
+
+def test_clean_build_forgets_a_deleted_script(tmp_path):
+    """CM1: `--clean-first` kept CMakeCache.txt, so the path of a script that no longer exists
+    broke every "Limpar e compilar"."""
+    root = script_project(tmp_path / "meu projeto")
+    build = root / "cmake-build-debug"
+    assert core("tools", "build", root).returncode == 0
+    (build / "resto.txt").write_text("de um build antigo")
+    shutil.rmtree(root / "velho")
+    (build / "valor.h").unlink()
+    assert core("tools", "build", root).returncode != 0      # the stale path is still in the cache
+    clean = core("tools", "build", root, "--clean")
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    assert (build / "demo.exe").exists() and not (build / "resto.txt").exists()
+
+
+def test_clean_build_deletes_only_its_own_folder(tmp_path):
+    root = make_project(tmp_path / "projeto")
+    build = root / "cmake-build-debug"
+    assert core("tools", "build", root).returncode == 0
+    others = [root / "cmake-build-release", root / "cmake-build-asmdbg", root / "build-timeflow"]
+    assets = tmp_path / "assets"
+    for folder in [*others, assets]:
+        folder.mkdir()
+        (folder / "guarde.txt").write_text("x")
+    # a project may link its assets into the build folder: the link goes, the files stay
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(build / "assets"), str(assets)], check=True,
+                   capture_output=True)
+    # a program whose current folder is the build folder does not get in the way
+    holder = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE, cwd=str(build))
+    try:
+        clean = core("tools", "build", root, "--clean")
+    finally:
+        holder.communicate(b"\n")
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    assert (build / "demo.exe").exists() and not (build / "assets").exists()
+    assert all((folder / "guarde.txt").exists() for folder in [*others, assets])
+
+
+def test_clean_build_leaves_the_folder_of_another_ide(tmp_path):
+    root = make_project(tmp_path / "projeto")
+    write_cache(root / "cmake-build-debug", CMAKE_C_COMPILER=r"C:\OutraIDE\gcc.exe")
+    for _ in range(2):
+        clean = core("tools", "build", root, "--clean")
+        assert clean.returncode == 0, clean.stdout + clean.stderr
+        assert (root / "cmake-build-asmdbg" / "demo.exe").exists()
+    assert "OutraIDE" in (root / "cmake-build-debug" / "CMakeCache.txt").read_text()
+
+
+def test_clean_build_names_the_file_in_use(tmp_path):
+    root = make_project(tmp_path / "projeto")
+    assert core("tools", "build", root).returncode == 0
+    with open(root / "cmake-build-debug" / "demo.exe", "rb"):    # opened without FILE_SHARE_DELETE
+        clean = core("tools", "build", root, "--clean")
+    assert clean.returncode == 2
+    assert "nao consegui apagar a pasta de build" in clean.stderr and "demo.exe" in clean.stderr
+
+
+def test_build_after_a_failed_configure(tmp_path):
+    """The failed configure leaves a CMakeCache.txt and no build.ninja: the next build has to
+    configure again."""
+    root = make_project(tmp_path / "projeto")
+    lists = root / "CMakeLists.txt"
+    good = lists.read_text(encoding="utf-8")
+    lists.write_text(good + 'message(FATAL_ERROR "ainda nao")\n', encoding="utf-8")
+    assert core("tools", "build", root, "--clean").returncode == 2
+    assert (root / "cmake-build-debug" / "CMakeCache.txt").exists()
+    lists.write_text(good, encoding="utf-8")
+    again = core("tools", "build", root)
+    assert again.returncode == 0, again.stdout + again.stderr
+
+
+def test_clean_build_with_the_debugger_open(tmp_path):
+    """The UI keeps the server (and its gdb, which has read the program) alive between a run
+    and "Limpar e compilar"."""
+    root = make_project(tmp_path / "projeto")
+    assert core("tools", "build", root).returncode == 0
+    server = subprocess.Popen([str(CORE), "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, env=dict(os.environ, ASMDBG_NEW_CONSOLE="0"))
+
+    def call(number: int, command: str, **args) -> dict:
+        server.stdin.write((json.dumps({"id": number, "cmd": command, "args": args}) + "\n").encode())
+        server.stdin.flush()
+        for raw in server.stdout:
+            message = json.loads(raw)
+            if message.get("id") == number:
+                return message
+        raise AssertionError("the server ended")
+
+    try:
+        assert call(1, "open", folder=str(root))["ok"]
+        call(2, "break_set", file=str(root / "main.c"), line=3)
+        assert call(3, "run")["result"]["reason"] == "breakpoint-hit"
+        call(4, "kill")
+        clean = core("tools", "build", root, "--clean")
+        assert clean.returncode == 0, clean.stdout + clean.stderr
+        assert call(5, "run")["result"]["reason"] == "breakpoint-hit"
+        # run to the end: gdb still holds the program, until the "kill" the UI sends first
+        assert call(6, "cont")["result"]["exited"]
+        call(7, "kill")
+        clean = core("tools", "build", root, "--clean")
+        assert clean.returncode == 0, clean.stdout + clean.stderr
+    finally:
+        server.kill()
+        server.wait()
+
+
+def test_dos_clean_deletes_what_the_build_writes(tmp_path):
+    root = dos_projects(tmp_path)["exe"]
+    assert core("tools", "build", root).returncode == 0
+    (root / "bin" / "obj" / "guarde.obj").write_text("do usuario")
+    (root / "main.asm").write_text("erro de sintaxe aqui,\n")
+    assert core("tools", "build", root, "--clean").returncode == 1
+    left = sorted(p.name for p in (root / "bin").rglob("*") if p.is_file())
+    assert left == ["guarde.obj"]
 
 
 def test_cmake_errors_match_python(tmp_path):

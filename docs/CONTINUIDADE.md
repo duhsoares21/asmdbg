@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.15 (2026-12-24)
+Versão do documento: 2.19 (2026-12-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -466,6 +466,21 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX4d | TimeFlow: correções pedidas pelo usuário (sair do A × B volta à gravação inteira; arquivo salvo depois de comparar reabre inteiro; clique nos nós do FLUXO) e A × B na gravação inteira com as duas passagens marcadas | Concluída e aprovada (2026-12-23; complemento 0.7.2 incluído) |
 | FX4e | TimeFlow: seletor do marcador de frame no ▾ do Gravar (laços da análise + arquivo e linha manual) e overlay da tela (valores fixados e mudanças ao lado da captura, com linhas ligando ao objeto na tela) | Concluída e aprovada |
 | FX5 | Regra preditiva de estado não restaurado (estática, sem gravar; a simulação foi descartada): FX5a medição, FX5b regra — ver "FX5" em FX — TimeFlow | Concluída e aprovada (2026-12-24; FX5a medição, FX5b regra LOOP001, release 0.8.0) |
+| CM1 | Comercial: correções — "Limpar e compilar" apaga a pasta de build e reconfigura; tela de registradores (valores reais dos XMM, um bloco vetorial só, sem a caixa "Uma arquitetura. Várias visões."); "Sobre o asmdbg" com a versão | Feita, aguardando revisão (2026-12-24) |
+| CM2 | Comercial: modo foco (só o código e a barra de ações; o mesmo botão devolve tudo) e abas de tamanho fixo com ‹ › e lista ▾ | Planejada |
+| CM3a | Comercial: design (claude-design) da barra de ações e dos temas Light e Dark, sem código | Planejada |
+| CM3b | Comercial: barra de ações com ícones vetoriais próprios, conforme o design aprovado | Planejada |
+| CM4 | Comercial: temas Light e Dark (Synthwave padrão), tela de Configurações, troca vale ao reiniciar (com aviso) | Planejada |
+| CM5a | Comercial: terminal, parte 1 — ConPTY + emulador VT próprio (núcleo testável) | Planejada |
+| CM5b | Comercial: terminal, parte 2 — abas de terminais na parte de baixo, sempre na pasta do projeto (PowerShell 7, Windows PowerShell, CMD) | Planejada |
+| CM6a | Comercial: Modo Editor — abrir qualquer pasta só para editar (sem compilar/depurar/analisar), cor de sintaxe genérica | Planejada |
+| CM6b | Comercial: cliente LSP (autocompletar, erros, hover, definição) e registro de language servers (PATH + comando configurável; download só de binários únicos) | Planejada |
+| CM6c | Comercial: botão "Abrir no navegador" no Modo Editor (URL por projeto ou o .html atual) | Planejada |
+| CM7a | Comercial: medição — asmdbg empacotado em MSIX (download da toolchain, build, gdb, TimeFlow, terminal, associação `.tflow`) | Planejada |
+| CM7b | Comercial: licença — chave assinada para o canal do site e licença da conta no canal Microsoft Store; período de avaliação | Planejada (modelo decidido: ver "Licença" na seção CM) |
+| CM7c | Comercial: atualização automática no canal do site (manifesto assinado, instalador verificado); na Store a atualização é da própria Store | Planejada |
+| CM8a | Comercial: medição — ler os YMM (e ZMM/K0–K7, quando a CPU tem) do programa parado no gdb, direto do Windows (XSTATE) | Planejada |
+| CM8b | Comercial: YMM/ZMM/K0–K7 com valores reais na tela de registradores, conforme a CM8a | Planejada |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
 
@@ -483,6 +498,98 @@ Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a mi
   **Resolvido na C5** (diário 1.72): causa confirmada (a), por dois caminhos; corrigido no Python e no C.
 - **C8b**: o gerador de projetos em C já nasce preparado para o modo "só C" (a C9 só liga a opção).
   **Feito na C8b** (diário 1.80): `NEW_PROJECT_ONLY_C` gera, compila e roda; falta só oferecer na UI/CLI/protocolo.
+
+## CM — asmdbg comercial (planejado em 2026-12-24)
+
+Objetivo: o asmdbg vira software comercial. O nome definitivo é **asmdbg**. Tudo segue a regra "sem
+bibliotecas de terceiros" (ConPTY, cliente LSP, licença e atualização são escritos no projeto sobre .NET e a
+API do Windows; language servers são ferramentas externas, como o gcc).
+
+Decisões do usuário (2026-12-24):
+
+- **Limpar e compilar**: apaga a pasta de build resolvida pelo asmdbg (`cmake-build-*` do projeto, só ela e só
+  dentro da raiz) e configura do zero. Causa do problema relatado: hoje é só `cmake --build --clean-first`
+  (MainForm.cs `BuildAsync`, core/toolchain/cmake_build.c `cmake_build`), que não apaga CMakeCache.txt,
+  CMakeFiles/ nem regras geradas; um caminho velho (script Python que não existe mais) continuava lá. Teste de
+  regressão: projeto com script no CMake, script apagado, "Limpar e compilar" tem de passar. O caminho .COM
+  (`tools build --clean`) segue a mesma regra.
+- **Tela de registradores** (RegisterMap.cs): os dois blocos vetoriais A/B iguais viram um só com ◀ ▶; o
+  core passa a mandar os 128 bits crus de cada XMM (hoje só `$xmmN.v4_float`, gdb/session.c), e a tela mostra
+  hex + float/double/int32/int8; a caixa "UMA ARQUITETURA. VÁRIAS VISÕES." sai do cabeçalho. Campo novo do core
+  é só do C: o teste diferencial filtra.
+- **Registradores AVX (CM8, pedido em 2026-12-24)**: essencial para uma IDE de baixo nível. Fato medido: o gdb 18.1
+  do asmdbg no Windows não mostra os YMM (`$ymm9` = void, "Invalid register"), embora a CPU tenha AVX2 e o valor
+  esteja lá (xmm9 veio certo). Caminho a medir na CM8a, ainda não testado: o núcleo abrir a thread parada e pedir
+  o estado estendido (`InitializeContext` + `SetXStateFeaturesMask` + `GetThreadContext` com `CONTEXT_XSTATE`,
+  `LocateXStateFeature`); conferir com valores conhecidos, a thread certa e os recursos ligados
+  (`GetEnabledXStateFeatures`). A CPU de desenvolvimento não tem AVX-512: ZMM e K0–K7 só podem ser conferidos em
+  outra máquina ou num emulador. CM8b: YMM em hex, float, double e inteiros; o que a CPU não tem aparece como
+  "não disponível nesta CPU".
+- **Versão**: "Sobre o asmdbg" no menu ☰ (versão da UI e do core, ferramentas baixadas, licenças).
+- **Modo foco**: botão (e atalho Shift+Alt+Enter; F11 já é "Entrar") esconde tudo menos o editor e a barra de
+  ações; outro clique volta. A barra de status fica no Modo Editor (linha/coluna, linguagem, estado do language
+  server); no modo de depuração, em foco, ela some.
+- **Abas**: largura entre um mínimo e um máximo; se não cabem, setas ‹ › nas pontas + ▾ com a lista de abas;
+  a ativa fica sempre visível.
+- **Barra de ações**: só ela muda; ícones vetoriais próprios (GDI+, cor do tema), grade e alinhamento
+  uniformes, grupos claros. O resto do visual não muda.
+- **Temas**: Synthwave (padrão), Light e Dark clássicos; escolha numa tela de Configurações nova; a troca vale
+  ao reiniciar, com aviso. Design com claude-design ANTES de implementar (CM3a cobre barra + temas). O TimeFlow
+  usa o mesmo Theme e segue o tema. Implementação prevista: tokens do Theme deixam de ser `readonly` e são
+  carregados na inicialização; decoração (sol/grade) desligada no Light e no Dark.
+- **Terminal**: múltiplos, em abas como no VS Code; shells nesta ordem: PowerShell 7, Windows PowerShell, CMD;
+  sempre na pasta do projeto. ConPTY + emulador VT próprio (não embutir a janela do conhost).
+- **Modo Editor**: escolha explícita ao abrir, sem detecção de linguagem: abrir um projeto "no Modo Editor"
+  abre só o editor (árvore, abas, terminal), sem compilar, depurar, analisar nem TimeFlow. O texto da opção tem
+  de ser claro (evitar "abrir pasta como editor"); proposta a validar na CM6a: "Abrir no Modo Editor — qualquer
+  linguagem, só edição (sem compilar nem depurar)". Recentes lembram o modo.
+- **Language servers**: detectar no PATH + comando configurável por linguagem; o asmdbg baixa (versão e SHA256
+  fixos, como a toolchain) só os que são binário único (clangd, rust-analyzer...). Servers que dependem de Node ou
+  Python ficam por conta do usuário instalar.
+- **Navegador**: botão só no Modo Editor (CM6c), URL configurada por projeto ou o .html atual.
+- **Distribuição**: dois canais. Microsoft Store (licença pela conta, atualização pela Store) e site próprio
+  (licença por chave, atualização automática do asmdbg).
+
+Fatos levantados sobre assinatura (Microsoft Learn, "Code signing options", atualizado 2026-11-10):
+
+- Store com pacote **MSIX**: a Microsoft assina de graça depois da certificação; conta de desenvolvedor
+  individual gratuita. Com instalador EXE/MSI na Store a assinatura é do publicador (certificado de CA do
+  Trusted Root Program).
+- Fora da Store: Azure Artifact Signing (~US$ 9,99/mês) só para organizações em EUA, Canadá, UE, Reino Unido e
+  alguns outros países, e para pessoa física só EUA/Canadá: o Brasil não entra. Alternativa documentada:
+  certificado OV de uma CA (DigiCert, Sectigo, Certum...), tipicamente US$ 150–300/ano, chave em token/HSM ou
+  assinatura em nuvem da CA. A reputação no SmartScreen se constrói com o tempo (avisos iniciais esperados).
+- Consequência para o plano: a Store em MSIX resolve assinatura, compra e atualização sem certificado; o canal
+  do site precisa de um certificado OV para o instalador e para as atualizações. A CM7a mede se o asmdbg roda
+  igual empacotado (AppData virtualizado, processos filhos, gdb, memória compartilhada do TimeFlow, associação
+  `.tflow` pelo manifesto).
+- Fora deste repositório: site de venda, emissão de chaves, pagamento e hospedagem das atualizações.
+
+Licença (decisões do usuário, 2026-12-24, respondendo a Dúvida CM):
+
+- **Modelo**: licença perpétua com atualizações até a próxima versão major; depois disso, upgrade de licença
+  pago para a major nova (a versão comprada continua funcionando para sempre).
+- **Avaliação**: 7 dias grátis.
+- **Máquinas**: até 2 por chave (canal do site).
+- **Offline/online**: o asmdbg funciona 100% offline. A ativação online acontece na primeira abertura depois de
+  instalar. Se estiver offline nesse momento, aparece um aviso: em 3 dias será preciso ficar online para validar
+  a licença. Licença validada vale 1 mês sem conexão; enquanto houver conexão, essa data é renovada todo dia.
+- **Venda**: pessoa física (conta individual na Store; certificado OV emitido para pessoa física no canal do
+  site).
+
+Implicações a resolver na CM7b (propostas, não decididas):
+
+- Na Store a licença é da conta Microsoft (a Store limita os dispositivos, não a chave); "2 máquinas" vale só
+  para o canal do site. Avaliação de 7 dias na Store = trial configurado no Partner Center e lido pela API de
+  licença da Store. Upgrade de major na Store precisa de um desenho próprio (produto novo ou complemento pago).
+- Canal do site: a licença local é um arquivo assinado pelo servidor (ECDSA via BCrypt, chave pública embutida)
+  com chave, máquina, major coberta e validade; vincula a máquina por um identificador derivado do Windows;
+  "Desativar esta máquina" libera a vaga para trocar de computador. Avaliação registrada no servidor na primeira
+  abertura (offline: conta a partir da instalação), com proteção contra relógio voltado.
+- Contrato da API do servidor de ativação (ativar, renovar, desativar, avaliação) definido na CM7b; o servidor
+  em si fica fora deste repositório.
+
+Ordem combinada: CM1 → CM2 → CM3a → CM3b → CM4 → CM5a → CM5b → CM6a → CM6b → CM6c → CM7a → CM7b → CM7c. A CM8a/CM8b (AVX) não depende das outras e pode ser adiantada.
 
 ## Depois da migração
 
@@ -4411,3 +4518,57 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 
 - O usuário aprovou e commitou a FX5b e o release 0.8.0. A FX5 está fechada, e com ela a divisão FX1–FX5 do TimeFlow.
 - Próximo passo: nenhuma fase definida; o usuário decide o que vem a seguir.
+
+### Conversa — planejamento comercial (CM), 2026-12-24 (documento 2.16), sem código
+
+- Pedido do usuário: preparar o asmdbg para ser software comercial (inclusões de layout, terminal, Modo Editor
+  com LSP, correções da tela de registradores, "Limpar e compilar", polimento da barra de ações, versão, temas).
+- Levantado no código: `--clean-first` como causa do "Limpar e compilar" incompleto; blocos vetoriais A/B
+  duplicados e sem valor na tela de registradores (o core só lê `v4_float`); tokens do Theme `static readonly`
+  (~800 usos, ~30 cores fixas fora do Theme.cs); barra com glifos de fonte; sem tela de Configurações.
+- Decidido: seção "CM — asmdbg comercial" e fases CM1–CM7c na tabela. Pesquisa de assinatura registrada na
+  seção (Artifact Signing indisponível no Brasil; Store MSIX assina de graça; site precisa de certificado OV).
+- Pendências: Dúvida CM (preço, avaliação, ativação, pessoa física ou empresa) antes da CM7b.
+- Próximo passo: "Iniciar CM1".
+
+### Conversa — licença (CM7b), 2026-12-24 (documento 2.17), sem código
+
+- O usuário respondeu a Dúvida CM: perpétua até a próxima major + upgrade pago, avaliação de 7 dias, 2 máquinas
+  por chave, 100% offline com ativação na primeira abertura (3 dias de tolerância se offline), validade de 1 mês
+  renovada diariamente quando online, venda como pessoa física. Registrado em "Licença" na seção CM, com as
+  implicações da Store e do canal do site como propostas para a CM7b.
+- Próximo passo: "Iniciar CM1".
+
+### Sessão CM1 — 2026-12-24 (documento 2.18), correções do plano comercial
+
+- **Limpar e compilar**: `asmdbg tools build --clean` apaga a pasta de build do projeto e configura do zero
+  (`start_over` em `toolchain/cmake_build.c`), e o botão da UI passou a chamar esse comando. Só a pasta que o
+  asmdbg usa é apagada; a de outra IDE, a Release e a `build-timeflow` ficam. `file_remove_tree` agora apaga uma
+  junção/link sem entrar na pasta apontada (antes apagaria os arquivos de fora). Arquivo em uso: tenta por 2 s e
+  diz qual é. No DOS, `--clean` apaga o programa, o `.map` e os `.obj` dos fontes, não a pasta (`output` pode
+  estar junto de arquivos do usuário).
+- Dois problemas achados no caminho e corrigidos: um configure que falhou deixava `CMakeCache.txt` sem
+  `build.ninja` e contava como configurado (o build seguinte falhava mesmo com o CMake consertado); com o programa
+  já terminado, o gdb da sessão segurava o `.exe`, então a UI fecha a sessão antes de limpar.
+- **Registradores**: o estado do servidor ganhou `vectors` (`gdb_session_vectors`): os 128 bits de xmm0–xmm15 em
+  hex. O mapa mostra um bloco vetorial só (◀ ▶), com hex, float, double, int32 e int8 alinhados pelos bits, e os
+  algarismos todos no detalhe. A caixa "UMA ARQUITETURA. VÁRIAS VISÕES." saiu. Em janela estreita o bloco ocupa
+  a largura toda. Bits acima de 127 (YMM/ZMM) não são lidos, e a tela diz isso.
+- **Sobre o asmdbg**: o botão ☰, que abria direto a tela inicial, agora abre um menu com ela e "Sobre o asmdbg…"
+  (versão da interface e do núcleo, ferramentas por pacote, licenças). A versão do núcleo vem do evento `hello`.
+- Verificado: build debug (-Werror) e release; ctest 45/45; testes novos em `test_core_toolchain.py`
+  (script apagado cujo caminho ficou no cache, junção, pasta em uso, outra IDE, arquivo em uso, configure que
+  falhou, depurador aberto, DOS), `test_core_server.py` (xmm9 com valor conhecido) e `RegisterValuesTests.cs`. Na
+  janela real (MainForm fora da tela, projeto no scratch): dois "Limpar e compilar" seguidos com execução entre
+  eles. Suíte: 3883 passam e 2 falhavam: `test_autodetect_cmake_project` (falha já conhecida, FX5b) e
+  `test_gdb_session`, que comparava lixo de heap do xmm0 e a `apphelp.dll` (só carrega na primeira execução de um
+  .exe novo); o teste passou a ignorar os dois. `test_newproject.py` (só o Python congelado) não foi rodado.
+- Pendências: sem mudança de versão nem instalador novo. Opções de cache do CMake mudadas à mão na pasta de build
+  se perdem no "Limpar e compilar" (é o efeito de configurar do zero; está no GUIA).
+- Próximo passo: o usuário revisa e aprova a CM1; depois "Iniciar CM2".
+
+### Conversa — registradores AVX (CM8), 2026-12-24 (documento 2.19), sem código
+
+- O usuário perguntou por que a tela só lê 128 bits; medido que o limite é do gdb no Windows, não da CPU. Ele pediu
+  para registrar a leitura dos YMM/ZMM como fase futura: CM8a (medição) e CM8b (tela).
+- Próximo passo: o usuário revisa e aprova a CM1; depois "Iniciar CM2" (ou a CM8a, se quiser adiantar).

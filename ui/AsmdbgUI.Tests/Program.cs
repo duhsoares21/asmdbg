@@ -666,16 +666,16 @@ internal static partial class Program
         foreach (var (q, d, w, b, h) in RegisterCatalog.Gprs)
             foreach (var n in new[] { q, d, w, b, h }.Where(n => n != null))
                 if (!keys.Contains(n!)) throw new Exception($"{n} sem area clicavel");
-        foreach (var n in new[] { "ZMM0", "YMM0", "XMM0", "ZMM1", "XMM1", "K0", "K7", "MXCSR", "RIP", "RFLAGS", "CS", "GS", "CR3", "CR8", "DR7", "ST(0)", "ST(7)" })
+        foreach (var n in new[] { "ZMM0", "YMM0", "XMM0", "K0", "K7", "MXCSR", "RIP", "RFLAGS", "CS", "GS", "CR3", "CR8", "DR7", "ST(0)", "ST(7)" })
             if (!keys.Contains(n)) throw new Exception($"{n} sem area clicavel");
         var picked = new List<string>();
         map.SelectedChanged += picked.Add;
         var ah = map.Spots.First(s => s.Key == "AH").Bounds;
         Click(map, MouseButtons.Left, Center(ah));
         Eq("AH", string.Join("|", picked), "clique em AH");
-        var plus = map.Spots.First(s => s.Key == "@A+").Bounds;
+        var plus = map.Spots.First(s => s.Key == "@V+").Bounds;
         Click(map, MouseButtons.Left, Center(plus));
-        Eq(1, map.VectorA, "seletor do registrador vetorial");
+        Eq(1, map.Vector, "seletor do registrador vetorial");
         Eq("AH|XMM1", string.Join("|", picked), "seletor escolhe o XMM do numero");
         map.LayoutNow();
         if (!map.Spots.Any(s => s.Key == "ZMM1")) throw new Exception("barras nao acompanharam o seletor");
@@ -736,6 +736,6 @@ internal static partial class Program
         if (fam <= famBefore + 15) throw new Exception($"familia (EBX) nao acendeu: {famBefore} -> {fam}");
         if (otherAfter != other) throw new Exception($"RCX mudou sem ser da familia: {other} -> {otherAfter}");
         map.Select("XMM5");
-        if (map.VectorA != 5 || !map.Spots.Any(s => s.Key == "ZMM5")) throw new Exception("selecionar XMM5 devia trocar o registrador vetorial da base");
+        if (map.Vector != 5 || !map.Spots.Any(s => s.Key == "ZMM5")) throw new Exception("selecionar XMM5 devia trocar o registrador vetorial da base");
     }
 }

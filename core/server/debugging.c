@@ -654,6 +654,19 @@ static Value *register_list(Server *server, Arena *arena, const Vec *registers) 
     return list;
 }
 
+/* The whole xmm registers (`xmm` above has only the floats of the first eight). */
+static Value *vector_list(Vec vectors, Arena *arena) {
+    Value *list = value_new_array(arena);
+    for (size_t i = 0; i < vectors.count; i++) {
+        const GdbVectorRegister *vector = vec_at(&vectors, i);
+        Value *entry = value_new_object(arena);
+        protocol_set_string(entry, arena, "name", str_format(arena, "xmm%d", vector->number));
+        protocol_set_string(entry, arena, "hex", vector->hex);
+        value_array_push(list, entry);
+    }
+    return list;
+}
+
 static Str line_place(Arena *arena, const NasmSourceLine *line) {
     return str_format(arena, "%.*s:%d", STR_PRINT(file_name_of(line->file)), line->line);
 }
@@ -780,6 +793,7 @@ static bool gdb_state(Server *server, Arena *arena, Value **state, Error *error)
         protocol_set(entry, "floats", values);
         value_array_push(xmm, entry);
     }
+    Value *vectors = vector_list(gdb_session_vectors(session, arena), arena);
     uint64_t pc = 0;
     bool has_pc = gdb_register_value(&registers, "rip", &pc);
     Value *location = value_new_null(arena);
@@ -812,6 +826,7 @@ static bool gdb_state(Server *server, Arena *arena, Value **state, Error *error)
     protocol_set_bool(*state, arena, "misaligned", has_pc && is_misaligned(server, arena, pc, &registers));
     protocol_set(*state, "registers", register_values);
     protocol_set(*state, "xmm", xmm);
+    protocol_set(*state, "vectors", vectors);
     if (has_pc) {
         protocol_set_unsigned(*state, arena, "pc", pc);
     } else {

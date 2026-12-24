@@ -264,6 +264,15 @@ bool gdb_register_value(const Vec *registers, const char *name, uint64_t *value)
    gdb cannot show the register or a number is not one. */
 int gdb_session_xmm(GdbSession *session, Arena *arena, int n, double floats[4]);
 
+/* The 128 bits of xmm0 to xmm15 as gdb has them. */
+typedef struct {
+    int number;
+    Str hex;                    /* 32 lower-case digits, bit 127 first */
+} GdbVectorRegister;
+
+/* The xmm registers gdb can show now, by number (GdbVectorRegister); empty on failure. */
+Vec gdb_session_vectors(GdbSession *session, Arena *arena);
+
 /* `size` bytes at `address`; false when the memory cannot be read. */
 bool gdb_session_read_memory(GdbSession *session, Arena *arena, uint64_t address, size_t size,
                              Str *bytes);

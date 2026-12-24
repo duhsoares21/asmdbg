@@ -3,6 +3,7 @@
  */
 #include "gdb/session.h"
 
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -760,7 +761,8 @@ void gdb_session_kill(GdbSession *session) {
 
 /* ------------------------------------------------------------------ state */
 
-bool gdb_session_registers(GdbSession *session, Arena *arena, Vec *registers, Error *error) {
+/* Asks gdb for the register names once per session. */
+static bool load_register_names(GdbSession *session, Arena *arena, Error *error) {
     if (session->register_names.item_size == 0) {
         MiRecord answer;
         if (!send(session, arena, COMMAND_TIMEOUT, &answer, error, "-data-list-register-names")) {
@@ -774,6 +776,13 @@ bool gdb_session_registers(GdbSession *session, Arena *arena, Vec *registers, Er
             *(Str *)vec_push(&session->register_names) =
                 name->kind == VALUE_STRING ? str_copy(&session->arena, name->string) : (Str){ 0 };
         }
+    }
+    return true;
+}
+
+bool gdb_session_registers(GdbSession *session, Arena *arena, Vec *registers, Error *error) {
+    if (!load_register_names(session, arena, error)) {
+        return false;
     }
     MiRecord answer;
     if (!send(session, arena, COMMAND_TIMEOUT, &answer, error,
@@ -870,6 +879,73 @@ int gdb_session_xmm(GdbSession *session, Arena *arena, int n, double floats[4]) 
         at += length;
     }
     return count;
+}
+
+/* N for the name "xmmN" with N from 0 to 15, otherwise -1. */
+static int xmm_number(Str name) {
+    uint64_t number;
+    return str_starts_with(name, STR_LIT("xmm"))
+                   && number_of(str_slice(name, 3, name.length), &number) && number < 16
+               ? (int)number
+               : -1;
+}
+
+/* The digits after "uint128 = 0x" in gdb's hexadecimal display of an xmm register,
+   completed to 32; false when it is not there. */
+static bool vector_digits(Arena *arena, Str text, Str *hex) {
+    Str field = STR_LIT("uint128 = 0x");
+    size_t at;
+    if (!str_find(text, field, &at)) {
+        return false;
+    }
+    size_t start = at + field.length;
+    size_t end = start;
+    while (end < text.length && isxdigit((unsigned char)text.data[end])) {
+        end += 1;
+    }
+    if (end == start || end - start > 32) {
+        return false;
+    }
+    Str digits = str_slice(text, start, end);
+    static const char ZEROS[] = "00000000000000000000000000000000";
+    *hex = str_format(arena, "%.*s%.*s", (int)(32 - digits.length), ZEROS, STR_PRINT(digits));
+    return true;
+}
+
+Vec gdb_session_vectors(GdbSession *session, Arena *arena) {
+    Vec vectors;
+    vec_init(&vectors, arena, sizeof(GdbVectorRegister));
+    Error ignored;
+    if (!load_register_names(session, arena, &ignored)) {
+        return vectors;
+    }
+    StrBuilder numbers;
+    str_builder_init(&numbers, arena);
+    for (size_t i = 0; i < session->register_names.count; i++) {
+        if (xmm_number(*(Str *)vec_at(&session->register_names, i)) >= 0) {
+            str_builder_append_format(&numbers, " %zu", i);
+        }
+    }
+    MiRecord answer;
+    if (numbers.length == 0
+        || !send(session, arena, COMMAND_TIMEOUT, &answer, &ignored,
+                 "-data-list-register-values --skip-unavailable x%.*s",
+                 STR_PRINT(str_builder_result(&numbers)))) {
+        return vectors;
+    }
+    const Value *values = mi_member(answer.data, "register-values");
+    for (size_t i = 0; values != nullptr && values->kind == VALUE_ARRAY && i < values->items.count;
+         i++) {
+        const Value *item = value_array_at(values, i);
+        uint64_t index;
+        Str hex;
+        if (number_of(mi_string(item, "number"), &index) && index < session->register_names.count
+            && vector_digits(arena, mi_string(item, "value"), &hex)) {
+            int number = xmm_number(*(Str *)vec_at(&session->register_names, index));
+            *(GdbVectorRegister *)vec_push(&vectors) = (GdbVectorRegister){ number, hex };
+        }
+    }
+    return vectors;
 }
 
 static int hex_digit(char c) {

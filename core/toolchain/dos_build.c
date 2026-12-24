@@ -213,6 +213,19 @@ static bool build_exe(Arena *arena, const Project *project, Str nasm, Str target
     return true;
 }
 
+/* Everything a build writes. Only these files, not the folder: `output` in asmdbg.toml may
+   put the program next to files of the user. */
+static void delete_outputs(Arena *arena, const Project *project, Str target) {
+    delete_file(target);
+    if (project->target != PROJECT_DOS_EXE) {
+        return;
+    }
+    delete_file(with_map_suffix(arena, target));
+    for (size_t i = 0; i < project->sources.count; i++) {
+        delete_file(object_path(arena, target, *(Str *)vec_at(&project->sources, i)));
+    }
+}
+
 bool toolchain_dos_build(Arena *arena, const Project *project, Str nasm, bool clean,
                          ToolchainOutput *write, void *context, int *exit_code, Error *error) {
     Output output = { write, context };
@@ -228,7 +241,7 @@ bool toolchain_dos_build(Arena *arena, const Project *project, Str nasm, bool cl
         return false;
     }
     if (clean) {
-        delete_file(target);
+        delete_outputs(arena, project, target);
     }
     return is_exe ? build_exe(arena, project, nasm, target, output, exit_code, error)
                   : build_com(arena, project, nasm, target, output, exit_code, error);

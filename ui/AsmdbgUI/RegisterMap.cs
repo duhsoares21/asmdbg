@@ -16,7 +16,8 @@ public sealed class RegisterMapView : ScrollPainted
     private readonly List<Spot> _spots = [];
     private readonly List<Item> _items = [];
     private string? _hover, _selected;
-    private int _vecA, _vecB = 1;
+    private int _vector;
+    private IReadOnlyDictionary<string, VectorValue>? _vectorValues;
     private int _contentH;
     private Graphics? _g;
 
@@ -42,22 +43,26 @@ public sealed class RegisterMapView : ScrollPainted
     public event Action<string>? SelectedChanged;
     public IReadOnlyList<Spot> Spots => _spots;
     public string? Selected => _selected;
-    public int VectorA => _vecA;
-    public int VectorB => _vecB;
+    public int Vector => _vector;
+
+    /// <summary>Valores dos XMM do processo parado ("xmm0"…); null = sem processo.</summary>
+    public void SetVectors(IReadOnlyDictionary<string, VectorValue>? values)
+    {
+        if (values == null && _vectorValues == null) return;
+        _vectorValues = values;
+        Redraw();
+    }
 
     public void Select(string name)
     {
         var r = RegisterCatalog.Find(name);
         if (r == null) return;
-        int oldA = _vecA;
+        int before = _vector;
         if (r.Kind == RegKind.Vector)
-        {
-            int n = int.Parse(r.Parent[3..], CultureInfo.InvariantCulture);
-            if (n != _vecA && n != _vecB) _vecA = n;
-        }
+            _vector = int.Parse(r.Parent[3..], CultureInfo.InvariantCulture);
         _selected = r.Name;
         // a base so muda quando o numero do registrador vetorial muda (os nomes das barras mudam)
-        if (_vecA != oldA) { Render(null); Redraw(); } else Invalidate();
+        if (_vector != before) { Render(null); Redraw(); } else Invalidate();
         SelectedChanged?.Invoke(r.Name);
     }
 
@@ -161,7 +166,7 @@ public sealed class RegisterMapView : ScrollPainted
             y += panelH + gap;
         }
 
-        int simdH = Theme.S(330);
+        int simdH = Theme.S(350);
         if (wide)
         {
             int[] ws = Split(w, gap, 1150, 340);
@@ -172,7 +177,8 @@ public sealed class RegisterMapView : ScrollPainted
         }
         else
         {
-            SimdPanel(new Rectangle(m, y, w, simdH)); y += simdH + gap;
+            simdH += Theme.S(210);      // o bloco vetorial ocupa a largura toda; o resto vai embaixo dele
+            SimdPanel(new Rectangle(m, y, w, simdH), stacked: true); y += simdH + gap;
             int oh = OthersPanel(new Rectangle(m, y, w, 0), measure: true);
             OthersPanel(new Rectangle(m, y, w, oh)); y += oh + gap;
         }
@@ -215,17 +221,11 @@ public sealed class RegisterMapView : ScrollPainted
         var g = _g;
         if (g != null)
         {
-            if (Theme.Decoration) Sun(g, new Rectangle(x + w - Theme.S(420), y + Theme.S(4), Theme.S(150), Theme.S(150)), y + h);
+            if (Theme.Decoration) Sun(g, new Rectangle(x + w - Theme.S(170), y + Theme.S(4), Theme.S(150), Theme.S(150)), y + h);
             var s1 = Theme.Measure("x86-64", FBig);
             Theme.Text(g, "x86-64", FBig, Theme.Acc2, x, y + Theme.S(6));
             Theme.Text(g, "REGISTRADORES", FBig, Theme.Acc, x + s1.Width + Theme.S(14), y + Theme.S(6));
             Theme.Spaced(g, "MAPA DE REGISTRADORES DA ARQUITETURA", Theme.TitleSmall, Theme.Ink, x + Theme.S(2), y + Theme.S(58), 0.32, x + w);
-            var tag = new Rectangle(x + w - Theme.S(230), y + Theme.S(18), Theme.S(230), Theme.S(58));
-            Theme.FillRound(g, Theme.Alpha(Theme.Panel, 0.85), tag, Theme.S(6));
-            Theme.DrawRound(g, Theme.Acc2, tag, Theme.S(6), 1.4f);
-            var half = tag.Height / 2;
-            Theme.Text(g, "UMA ARQUITETURA.", FHead, Theme.Acc2, new Rectangle(tag.X, tag.Y + Theme.S(6), tag.Width, half - Theme.S(4)), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            Theme.Text(g, "VÁRIAS VISÕES.", FHead, Theme.Acc2, new Rectangle(tag.X, tag.Y + half - Theme.S(2), tag.Width, half - Theme.S(4)), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             using var pen = new Pen(Theme.Alpha(Theme.Acc2, 0.5));
             g.DrawLine(pen, x, y + h, x + w, y + h);
         }
@@ -422,16 +422,26 @@ public sealed class RegisterMapView : ScrollPainted
     }
 
     // ───────────── SIMD ─────────────
-    private void SimdPanel(Rectangle r)
+    private void SimdPanel(Rectangle r, bool stacked = false)
     {
         var inner = Panel(r, "SIMD / VETORIAIS — VISÕES SOBREPOSTAS", Theme.Acc2);
-        int[] cols = Split(inner.Width, Theme.S(18), 520, 300, 270);
-        int x = inner.X;
-        int bh = (inner.Height - Theme.S(10)) / 2;
-        VectorBlock(new Rectangle(x, inner.Y, cols[0], bh), "A", _vecA, "Registrador vetorial {0} (ilustrativo)");
-        VectorBlock(new Rectangle(x, inner.Y + bh + Theme.S(10), cols[0], bh), "B", _vecB, "Registrador vetorial {0}");
-        x += cols[0] + Theme.S(18);
-        int y = inner.Y;
+        int gap = Theme.S(18), x = inner.X, top = inner.Y;
+        int[] cols;                     // nomes, mascaras, MXCSR (os dois ultimos um sobre o outro na janela larga)
+        if (stacked)
+        {
+            cols = Split(inner.Width, gap, 300, 270, 270);
+            int blockH = inner.Height - Theme.S(210);
+            VectorBlock(new Rectangle(x, top, inner.Width, blockH));
+            top += blockH + Theme.S(12);
+        }
+        else
+        {
+            int[] all = Split(inner.Width, gap, 520, 300, 270);
+            VectorBlock(new Rectangle(x, top, all[0], inner.Height));
+            x += all[0] + gap;
+            cols = [all[1], all[2], all[2]];
+        }
+        int y = top;
         if (_g != null) Theme.Text(_g, "Mesmo padrão de nomes:", FTextBold, Theme.Ink, x, y);
         y += Theme.S(26);
         foreach (var (label, key, size) in new[] { ("XMM0–XMM15", "XMM0", "128 bits"), ("YMM0–YMM15", "YMM0", "256 bits"), ("ZMM0–ZMM31", "ZMM0", "512 bits") })
@@ -443,11 +453,11 @@ public sealed class RegisterMapView : ScrollPainted
         }
         if (_g != null) Theme.Text(_g, "(AVX-512)", FText, Theme.Ink, x, y);
         y += Theme.S(30);
-        Bullet(x, y, cols[1], "", Theme.Mut, [("XMM16–31 e YMM16–31 também existem com AVX-512 (EVEX). Clique num nome para ver o registrador.", Theme.Mut)], FSmall);
-        x += cols[1] + Theme.S(18);
-        int ch = (inner.Height - Theme.S(12)) / 2;
-        MaskCard(new Rectangle(x, inner.Y, cols[2], ch));
-        MxcsrCard(new Rectangle(x, inner.Y + ch + Theme.S(12), cols[2], ch));
+        Bullet(x, y, cols[0], "", Theme.Mut, [("XMM16–31 e YMM16–31 também existem com AVX-512 (EVEX). Clique num nome para ver o registrador.", Theme.Mut)], FSmall);
+        x += cols[0] + gap;
+        int ch = stacked ? Theme.S(146) : (inner.Height - Theme.S(12)) / 2;
+        MaskCard(new Rectangle(x, top, cols[1], ch));
+        MxcsrCard(stacked ? new Rectangle(x + cols[1] + gap, top, cols[2], ch) : new Rectangle(x, top + ch + Theme.S(12), cols[2], ch));
     }
 
     private void LinkText(Rectangle r, string text, string key, Color c)
@@ -457,15 +467,17 @@ public sealed class RegisterMapView : ScrollPainted
         if (_g != null) Theme.Text(_g, text, FTextBold, c, new Rectangle(r.X + Theme.S(2), r.Y, r.Width, r.Height));
     }
 
-    private void VectorBlock(Rectangle r, string which, int n, string titleFmt)
+    /// <summary>Um registrador vetorial por vez (◀ ▶): as barras ZMM/YMM/XMM e o valor do XMM.</summary>
+    private void VectorBlock(Rectangle r)
     {
-        string title = string.Format(CultureInfo.InvariantCulture, titleFmt, n);
+        int n = _vector;
+        string title = $"Registrador vetorial {n}";
         var g = _g;
         if (g != null) Theme.Text(g, title, FTextBold, Theme.Ink, r.X, r.Y);
         int tw = Theme.Measure(title, FTextBold).Width;
         var minus = new Rectangle(r.X + tw + Theme.S(12), r.Y - Theme.S(1), Theme.S(22), Theme.S(20));
         var plus = new Rectangle(minus.Right + Theme.S(4), minus.Y, Theme.S(22), Theme.S(20));
-        foreach (var (rect, glyph, key) in new[] { (minus, "◀", $"@{which}-"), (plus, "▶", $"@{which}+") })
+        foreach (var (rect, glyph, key) in new[] { (minus, "◀", "@V-"), (plus, "▶", "@V+") })
         {
             _spots.Add(new Spot(rect, key));
             _items.Add(new Item(ItemKind.Button, rect, key, glyph, Theme.Icon, Theme.Acc2));
@@ -475,7 +487,7 @@ public sealed class RegisterMapView : ScrollPainted
             Theme.Text(g, glyph, Theme.Icon, Theme.Ink, rect, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
         int y = r.Y + Theme.S(28);
-        int bw = r.Width, bh = Math.Min(Theme.S(26), (r.Height - Theme.S(52)) / 3);
+        int bw = r.Width, bh = Theme.S(26);
         // bit 511 a esquerda, 0 a direita: XMM e YMM sao a parte baixa do mesmo ZMM
         foreach (var (prefix, bits) in new[] { ("ZMM", 512), ("YMM", 256), ("XMM", 128) })
         {
@@ -492,7 +504,47 @@ public sealed class RegisterMapView : ScrollPainted
                 int tx = r.X + (int)(bw * frac) - (frac >= 1 ? Theme.Measure(t, FSmall).Width : frac > 0 ? Theme.Measure(t, FSmall).Width / 2 : 0);
                 Theme.Text(g, t, FSmall, Theme.Mut, tx, y);
             }
+        if (g != null) VectorValues(g, new Rectangle(r.X, y + Theme.S(20), r.Width, r.Bottom - y - Theme.S(20)), n);
     }
+
+    /// <summary>Hex e as leituras do XMM em colunas alinhadas pelos bits, como as barras (bit alto a esquerda).</summary>
+    private void VectorValues(Graphics g, Rectangle r, int n)
+    {
+        if (_vectorValues == null || !_vectorValues.TryGetValue($"xmm{n}", out var value))
+        {
+            Bullet(r.X, r.Y, r.Width, "", Theme.Mut, [(MissingVector(n, _vectorValues != null), Theme.Mut)], FSmall);
+            return;
+        }
+        int rowH = Theme.S(20), label = Theme.S(52), y = r.Y;
+        void Row(string name, string[] cells, Color color)
+        {
+            if (name.Length > 0) Theme.Text(g, name, FSmall, Theme.Mut, new Rectangle(r.X, y, label, rowH));
+            int w = r.Width - label;
+            for (int i = 0; i < cells.Length; i++)
+            {
+                int left = r.X + label + w * i / cells.Length, right = r.X + label + w * (i + 1) / cells.Length;
+                var cell = new Rectangle(left, y + 1, right - left - Theme.S(2), rowH - Theme.S(2));
+                Theme.FillRound(g, Theme.Panel2, cell, Theme.S(3));
+                Theme.Text(g, cells[i], FSmall, color, cell, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            }
+            y += rowH;
+        }
+        Theme.Text(g, $"Valor de XMM{n} (elemento 0 à direita)", FSmall, Theme.Mut, new Rectangle(r.X, y, r.Width, Theme.S(18)));
+        y += Theme.S(18);
+        Row("hex", [value.Hex], Theme.Ok);
+        foreach (var (type, elements) in value.Readings(digits: 5))
+        {
+            var high = elements.Reverse().ToArray();
+            Row(type, high.Length > 8 ? high[..8] : high, Theme.Ink);   // int8: 8 por linha
+            if (high.Length > 8) Row("", high[8..], Theme.Ink);
+        }
+    }
+
+    /// <summary>Por que nao ha valor para o registrador vetorial n.</summary>
+    public static string MissingVector(int n, bool isStopped) =>
+        n >= 16 ? "Valor: o depurador lê XMM0 a XMM15."
+        : isStopped ? $"Valor: o depurador não informou o XMM{n} nesta parada."
+        : "Valor: aparece aqui quando o programa estiver parado no depurador.";
 
     private void MaskCard(Rectangle r)
     {
@@ -662,12 +714,7 @@ public sealed class RegisterMapView : ScrollPainted
         if (e.Button != MouseButtons.Left || Hit(e.Location) is not Spot s) return;
         if (s.Key.StartsWith('@'))
         {
-            bool a = s.Key[1] == 'A';
-            int d = s.Key[2] == '+' ? 1 : -1;
-            if (a) _vecA = (_vecA + d + 32) % 32; else _vecB = (_vecB + d + 32) % 32;
-            Render(null);
-            Redraw();
-            int n = a ? _vecA : _vecB;
+            int n = (_vector + (s.Key == "@V+" ? 1 : -1) + 32) % 32;
             var cur = _selected == null ? null : RegisterCatalog.Find(_selected);
             Select(cur is { Kind: RegKind.Vector } ? cur.Name[..3] + n.ToString(CultureInfo.InvariantCulture) : $"XMM{n}");
             return;
@@ -793,8 +840,9 @@ public sealed class RegisterMapForm : Form
     private readonly TextBox _search = new();
     private readonly Label _hint = new() { AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall };
     private Dictionary<string, long>? _values;
+    private Dictionary<string, VectorValue>? _vectors;
 
-    public RegisterMapForm(Dictionary<string, long>? values)
+    public RegisterMapForm(Dictionary<string, long>? values, Dictionary<string, VectorValue>? vectors = null)
     {
         Text = "asmdbg — mapa de registradores x86-64";
         BackColor = Theme.Bg;
@@ -830,17 +878,20 @@ public sealed class RegisterMapForm : Form
         Controls.Add(top);
         _map.SelectedChanged += ShowDetail;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape && !_search.Focused) Close(); };
-        SetValues(values);
+        SetValues(values, vectors);
         _map.LayoutNow();
         _map.Select("RAX");
     }
 
     public RegisterMapView Map => _map;
+    public DocView Detail => _doc;
 
-    /// <summary>Registradores do processo parado (nomes do gdb: rax, eflags…); null = sem processo.</summary>
-    public void SetValues(Dictionary<string, long>? values)
+    /// <summary>Registradores do processo parado (nomes do gdb: rax, eflags… e xmm0–xmm15); null = sem processo.</summary>
+    public void SetValues(Dictionary<string, long>? values, Dictionary<string, VectorValue>? vectors = null)
     {
         _values = values;
+        _vectors = vectors;
+        _map.SetVectors(vectors);
         _hint.Text = values == null
             ? "Passe o mouse para ver a família; clique para os detalhes. Sem processo parado: os valores aparecem quando o programa para."
             : "Passe o mouse para ver a família; clique para os detalhes. Valores do processo parado.";
@@ -849,6 +900,22 @@ public sealed class RegisterMapForm : Form
 
     private ulong? ValueOf(RegInfo r) =>
         _values != null && RegisterCatalog.GdbName(r) is string n && _values.TryGetValue(n, out long v) ? unchecked((ulong)v) : null;
+
+    /// <summary>Valor do XMM com todos os algarismos; em YMM/ZMM so esses 128 bits sao conhecidos.</summary>
+    private IEnumerable<DocBlock> VectorBlocks(RegInfo r)
+    {
+        int n = int.Parse(r.Parent[3..], CultureInfo.InvariantCulture);
+        if (_vectors == null || !_vectors.TryGetValue($"xmm{n}", out var value))
+            return [new DocBlock(RegisterMapView.MissingVector(n, _vectors != null), Theme.UiSmall, Theme.Mut, SpaceBefore: 8)];
+        var blocks = new List<DocBlock>
+        {
+            new((r.Bits > 128 ? $"Bits 127–0 agora (XMM{n}): " : "Valor agora: ") + value.Hex, Theme.UiBold, Theme.Ok, SpaceBefore: 8),
+        };
+        foreach (var (type, elements) in value.Readings())
+            blocks.Add(new DocBlock($"{type}: " + string.Join("  ", elements.Select((e, i) => $"[{i}] {e}")), Theme.UiSmall, Theme.Ink, SpaceBefore: 3));
+        blocks.Add(new DocBlock("[0] é o elemento dos bits baixos." + (r.Bits > 128 ? " O asmdbg não lê os bits acima de 127." : ""), Theme.UiSmall, Theme.Mut, SpaceBefore: 3));
+        return blocks;
+    }
 
     private void ShowDetail(string name)
     {
@@ -869,6 +936,8 @@ public sealed class RegisterMapForm : Form
             string dec = r.Bits <= 64 ? $" = {s.ToString(CultureInfo.InvariantCulture)}" + (r.Bits < 64 && (s >> (r.Bits - 1)) == 1 ? $" (com sinal: {(long)s - (1L << r.Bits)})" : r.Bits == 64 && (long)s < 0 ? $" (com sinal: {(long)s})" : "") : "";
             blocks.Add(new DocBlock($"Valor agora: 0x{s.ToString("X" + Math.Max(1, r.Bits / 4), CultureInfo.InvariantCulture)}{dec}", Theme.UiBold, Theme.Ok, SpaceBefore: 8));
         }
+        else if (r.Kind == RegKind.Vector)
+            blocks.AddRange(VectorBlocks(r));
         else if (RegisterCatalog.GdbName(r) != null)
             blocks.Add(new DocBlock("Valor: aparece aqui quando o programa estiver parado no depurador.", Theme.UiSmall, Theme.Mut, SpaceBefore: 8));
         foreach (var note in r.Notes) blocks.Add(new DocBlock("• " + note, Theme.Ui, Theme.Ink, SpaceBefore: 6));

@@ -4,12 +4,18 @@
  */
 #include "toolchain/cmake_build.h"
 
+#include "base/clock.h"
 #include "base/file.h"
 #include "base/glob.h"
 #include "base/map.h"
 #include "base/process.h"
 
 static const char RULES_FILE[] = "asmdbg-rules.cmake";
+
+/* A program that has just ended may hold its files for a moment: how often, and how long
+   apart, deleting the build folder is tried. */
+constexpr int DELETE_ATTEMPTS = 10;
+constexpr double DELETE_PAUSE_SECONDS = 0.2;
 
 /* Folders the SDL_ttf sources may sit in, up to two levels below the project, with the
    FreeType sources in its external/ folder (vendored). */
@@ -124,11 +130,13 @@ Str cmake_build_folder(Arena *arena, Str root, const Toolset *toolset, Str build
     folder_names(arena, build_type, &usual_name, &own_name);
     Str usual = file_join(arena, root, usual_name);
     Str own = file_join(arena, root, own_name);
-    *is_configured = true;
+    Str ninja_file = STR_LIT("build.ninja");
     if (matches(arena, usual, toolset, build_type)) {
+        *is_configured = file_exists(file_join(arena, usual, ninja_file));
         return usual;
     }
     if (matches(arena, own, toolset, build_type)) {
+        *is_configured = file_exists(file_join(arena, own, ninja_file));
         return own;
     }
     *is_configured = false;
@@ -350,8 +358,9 @@ static bool configure_in(Arena *arena, const Toolset *toolset, const CmakeProjec
     return true;
 }
 
-bool cmake_configure(Arena *arena, const Toolset *toolset, const CmakeProject *project,
-                     Str *build_folder, Error *error) {
+/* What configuring needs: a known configuration, the tools and a CMakeLists.txt. */
+static bool can_configure(Arena *arena, const Toolset *toolset, const CmakeProject *project,
+                          Error *error) {
     if (!is_known_build_type(project->build_type)) {
         error_set(error, "configuracao desconhecida: %.*s (use Debug ou Release)",
                   STR_PRINT(project->build_type));
@@ -364,6 +373,14 @@ bool cmake_configure(Arena *arena, const Toolset *toolset, const CmakeProject *p
     }
     if (!cmake_has_lists(arena, project->root)) {
         error_set(error, "%.*s nao tem CMakeLists.txt", STR_PRINT(project->root));
+        return false;
+    }
+    return true;
+}
+
+bool cmake_configure(Arena *arena, const Toolset *toolset, const CmakeProject *project,
+                     Str *build_folder, Error *error) {
+    if (!can_configure(arena, toolset, project, error)) {
         return false;
     }
     if (project->folder.length > 0) {
@@ -384,6 +401,37 @@ bool cmake_configure(Arena *arena, const Toolset *toolset, const CmakeProject *p
     return configure_in(arena, toolset, project, folder, error);
 }
 
+/* Deletes the build folder with everything in it. The empty folder itself may stay: a
+   terminal or a debugger whose current folder it is keeps Windows from deleting it. */
+static bool delete_build_folder(Arena *arena, const CmakeProject *project, Str folder,
+                                Error *error) {
+    if (!file_is_folder(folder)) {
+        return true;
+    }
+    emit(project, str_format(arena, "apagando a pasta de build: %.*s", STR_PRINT(folder)));
+    Error problem;
+    for (int attempt = 1; !file_remove_tree(folder, &problem); attempt++) {
+        if (file_list_folder(arena, folder).count == 0) {
+            break;
+        }
+        if (attempt == DELETE_ATTEMPTS) {
+            error_set(error, "nao consegui apagar a pasta de build (feche o programa que esta "
+                      "usando o arquivo): %s", problem.message);
+            return false;
+        }
+        clock_sleep(DELETE_PAUSE_SECONDS);
+    }
+    return true;
+}
+
+/* Deletes the project's build folder and configures it again from nothing. */
+static bool start_over(Arena *arena, const Toolset *toolset, const CmakeProject *project,
+                       Str folder, Error *error) {
+    return can_configure(arena, toolset, project, error)
+           && delete_build_folder(arena, project, folder, error)
+           && configure_in(arena, toolset, project, folder, error);
+}
+
 bool cmake_build(Arena *arena, const Toolset *toolset, const CmakeProject *project, bool clean,
                  Str *build_folder, Error *error) {
     bool is_configured = false;
@@ -391,8 +439,12 @@ bool cmake_build(Arena *arena, const Toolset *toolset, const CmakeProject *proje
                      ? project->folder
                      : cmake_build_folder(arena, project->root, toolset, project->build_type,
                                           &is_configured);
-    if (project->folder.length > 0 || !is_configured
-        || rules_are_stale(arena, folder, toolset, project->rc_wrapper)) {
+    if (clean) {
+        if (!start_over(arena, toolset, project, folder, error)) {
+            return false;
+        }
+    } else if (project->folder.length > 0 || !is_configured
+               || rules_are_stale(arena, folder, toolset, project->rc_wrapper)) {
         if (!cmake_configure(arena, toolset, project, &folder, error)) {
             return false;
         }
@@ -402,9 +454,6 @@ bool cmake_build(Arena *arena, const Toolset *toolset, const CmakeProject *proje
     vec_init(&arguments, arena, sizeof(Str));
     push(&arguments, STR_LIT("--build"));
     push(&arguments, folder);
-    if (clean) {
-        push(&arguments, STR_LIT("--clean-first"));
-    }
     int exit_code;
     if (!run(arena, toolset, project, &arguments, &exit_code, error)) {
         return false;

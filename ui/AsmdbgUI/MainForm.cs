@@ -103,13 +103,14 @@ public sealed partial class MainForm : Form
         // barra superior: grupos de botoes como no mockup (rotulos somem quando falta espaco)
         BarButton B(string icon, string label, string tip, Func<Task> act, string kbd = "", int pri = 1, bool prime = false) =>
             new(icon, label, tip, act, kbd, pri, prime);
-        var home = B("☰", "Início", "Tela inicial: projetos recentes", ShowStart, "", 0);
+        BarButton home = null!;
+        home = B("☰", "Menu", "Menu: tela inicial (projetos recentes) e Sobre o asmdbg", () => ShowHomeMenu(home), "", 0);
         var newProj = B("✚", "Novo", "Novo projeto (asm, C + asm ou só C) com CMake pronto para Windows e/ou Linux (Ctrl+N)", NewProject, "", 4);
         var open = B("⌂", "Projeto", "Abrir projeto: pasta (CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog, "", 5);
         var openExe = B("▣", "Executável", "Escolher o executável a depurar", OpenExeDialog, "", 0);
         var check = B("◎", "Analisar", "Rodar o analisador estático (asmdbg check)", RunCheck, "", 5);
         var save = B("⤓", "Salvar", "Salvar arquivo atual (Ctrl+S)", SaveCurrentFile, "", 1);
-        _btnRebuild = B("⟳", "Compilar", "Limpar e compilar: limpa os artefatos do CMake e recompila o projeto", RebuildProject, "", 1);
+        _btnRebuild = B("⟳", "Compilar", "Limpar e compilar: apaga a pasta de build do projeto (cmake-build-…), configura e compila tudo de novo", RebuildProject, "", 1);
         _btnRun = B("▶", "Executar", "Executar (compila antes o que mudou) / continuar (F5)", () => _stopped ? Exec("cont") : RunWithBuild(), "F5", 6, prime: true);
         _btnRecord = B("◉", "Gravar", RecordTip, RecordFlow, "F6", 5);
         var recordOpts = B("▾", "", RecordOptionsTip, RecordOptions, "", 4);
@@ -1320,7 +1321,8 @@ public sealed partial class MainForm : Form
         return proc.ExitCode;
     }
 
-    /// <summary>Configura (se preciso) e compila com o provedor de ferramentas; clean = --clean-first.
+    /// <summary>Configura (se preciso) e compila com o provedor de ferramentas; clean = apaga a
+    /// pasta de build e configura do zero ('asmdbg tools build --clean').
     /// Depois aponta o executavel para o que saiu da pasta de build.</summary>
     private async Task<bool> BuildAsync(bool clean)
     {
@@ -1333,7 +1335,7 @@ public sealed partial class MainForm : Form
             var proj = st["project"] as JsonObject;
             string buildDir = proj?["build_dir"]?.GetValue<string>() ?? Path.Combine(_root, "cmake-build-debug");
             _buildLines.Clear();
-            if (proj?["configured"]?.GetValue<bool>() != true)
+            if (!clean && proj?["configured"]?.GetValue<bool>() != true)
             {
                 SetState("configurando (cmake -G Ninja)…");
                 Log($"[build] configurando {buildDir}");
@@ -1341,23 +1343,12 @@ public sealed partial class MainForm : Form
                 if (code != 0) { ApplyBuildDiagnostics(buildDir); return Failed($"configure falhou (código {code})"); }
             }
             SetState(clean ? "limpando e compilando…" : "compilando…");
-            Log($"[build] cmake --build {buildDir}{(clean ? " --clean-first" : "")}");
-            var start = new ProcessStartInfo(st["cmake"]!.GetValue<string>())
-            {
-                WorkingDirectory = _root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
-            };
-            start.ArgumentList.Add("--build");
-            start.ArgumentList.Add(buildDir);
-            if (clean) start.ArgumentList.Add("--clean-first");
-            string prefix = st["path_prefix"]?.GetValue<string>() ?? "";
-            start.Environment["PATH"] = prefix + Path.PathSeparator + (Environment.GetEnvironmentVariable("PATH") ?? "");
-            using var process = Process.Start(start) ?? throw new InvalidOperationException("Não foi possível iniciar o CMake.");
-            Task stdout = ForwardBuildOutput(process.StandardOutput, "[build] ");
-            Task stderr = ForwardBuildOutput(process.StandardError, "[build] ");
-            await process.WaitForExitAsync();
-            await Task.WhenAll(stdout, stderr);
+            int exitCode = clean
+                ? await RunAsmdbg($"tools build \"{_root}\" --clean" + (_buildType == "Release" ? " --release" : ""), "[build] ",
+                    line => { lock (_buildLines) _buildLines.Add(line); SetState("limpando e compilando… " + Clip(line)); })
+                : await RunCMakeBuild(st, buildDir);
             int nErr = ApplyBuildDiagnostics(buildDir);
-            if (process.ExitCode != 0) return Failed($"build falhou (código {process.ExitCode})" + (nErr > 0 ? $": {nErr} erro{(nErr == 1 ? "" : "s")}" : ""));
+            if (exitCode != 0) return Failed($"build falhou (código {exitCode})" + (nErr > 0 ? $": {nErr} erro{(nErr == 1 ? "" : "s")}" : ""));
             string? exe = PickBuiltExe(buildDir, _program);
             if (exe != null && _backend != null && !string.Equals(exe, _program, StringComparison.OrdinalIgnoreCase))
             {
@@ -1384,6 +1375,26 @@ public sealed partial class MainForm : Form
             _toast.Show(listed ? "BUILD FALHOU · VER ERROS" : "BUILD FALHOU · VER SAÍDA", 2400);
             return false;
         }
+    }
+
+    /// <summary>cmake --build com as ferramentas do asmdbg no PATH; devolve o codigo de saida.</summary>
+    private async Task<int> RunCMakeBuild(JsonObject st, string buildDir)
+    {
+        Log($"[build] cmake --build {buildDir}");
+        var start = new ProcessStartInfo(st["cmake"]!.GetValue<string>())
+        {
+            WorkingDirectory = _root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
+        };
+        start.ArgumentList.Add("--build");
+        start.ArgumentList.Add(buildDir);
+        string prefix = st["path_prefix"]?.GetValue<string>() ?? "";
+        start.Environment["PATH"] = prefix + Path.PathSeparator + (Environment.GetEnvironmentVariable("PATH") ?? "");
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Não foi possível iniciar o CMake.");
+        Task stdout = ForwardBuildOutput(process.StandardOutput, "[build] ");
+        Task stderr = ForwardBuildOutput(process.StandardError, "[build] ");
+        await process.WaitForExitAsync();
+        await Task.WhenAll(stdout, stderr);
+        return process.ExitCode;
     }
 
     /// <summary>Le a saida do build (E2): aba Erros, selos na arvore e marcas nos editores. Devolve o numero de erros.</summary>
@@ -1575,7 +1586,8 @@ public sealed partial class MainForm : Form
                 "Limpar e compilar", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        await StopSessionForBuild();
+        // mesmo com o programa ja terminado: o gdb da sessao segura o executavel, que vai ser apagado
+        await ReleaseProgram();
         SaveAllDirty();
         if (await BuildAsync(clean: true)) await Exec("run");
     }
@@ -1654,6 +1666,16 @@ public sealed partial class MainForm : Form
         await Exec("kill");
     }
 
+    /// <summary>Fecha a sessao do depurador, com o programa vivo ou ja terminado, sem avisar "encerrado" a toa.</summary>
+    private async Task ReleaseProgram()
+    {
+        if (_backend == null) return;
+        if (_stopped || _busy) { await Exec("kill"); return; }
+        _killing = true;
+        try { await _backend.Call("kill"); }
+        finally { _killing = false; }
+    }
+
     private async Task ForwardBuildOutput(StreamReader reader, string prefix)
     {
         while (await reader.ReadLineAsync() is { } line)
@@ -1662,6 +1684,28 @@ public sealed partial class MainForm : Form
             Log(prefix + line);
             SetState("compilando… " + Clip(line));
         }
+    }
+
+    /// <summary>Menu ☰, aberto embaixo do botao dele.</summary>
+    private Task ShowHomeMenu(BarButton button)
+    {
+        var menu = Theme.MakeMenu();
+        menu.Items.Add("Tela inicial (projetos recentes)", null, async (_, _) => await Guard(ShowStart));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Sobre o asmdbg…", null, async (_, _) => await Guard(ShowAbout));
+        menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
+        menu.Show(_top, new Point(button.Bounds.Left, button.Bounds.Bottom));
+        return Task.CompletedTask;
+    }
+
+    private async Task ShowAbout()
+    {
+        // com o programa rodando o servidor so responde na proxima parada: vale o ultimo estado conhecido
+        JsonObject? status = _tools.Current;
+        try { if (_backend != null && !_busy && _run != RunState.Running) status = await _backend.Call("tools_status") as JsonObject; }
+        catch (BackendException ex) { Log("[asmdbg] ferramentas: " + ex.Message); }
+        using var dlg = new AboutDialog(BootOverlay.Version, _backend?.CoreVersion, status);
+        dlg.ShowDialog(this);
     }
 
     /// <summary>Tela inicial (projetos recentes) como aba do editor.</summary>
@@ -1859,6 +1903,7 @@ public sealed partial class MainForm : Form
         _lastGp = null;
         _lastXmm = null;
         _regMap?.SetValues(null);
+        _lastVectors = null;
         _curFile = null;
         _curLine = 0;
         _statusView.Set(rsp: "", rspBad: false, loc: "");
@@ -1876,6 +1921,7 @@ public sealed partial class MainForm : Form
     }
 
     private Dictionary<string, long>? _lastGp;
+    private Dictionary<string, VectorValue>? _lastVectors;
     private RegisterMapForm? _regMap;
 
     /// <summary>Uma janela so (fica aberta ao lado do codigo; os valores acompanham as paradas).</summary>
@@ -1883,7 +1929,7 @@ public sealed partial class MainForm : Form
     {
         if (_regMap == null || _regMap.IsDisposed)
         {
-            _regMap = new RegisterMapForm(_lastGp);
+            _regMap = new RegisterMapForm(_lastGp, _lastVectors);
             _regMap.Show(this);
         }
         else
@@ -1943,7 +1989,10 @@ public sealed partial class MainForm : Form
         _prevEflags = eflags;
         _lastGp = gp;
         _lastXmm = xmm0;
-        if (_regMap is { IsDisposed: false }) _regMap.SetValues(gp);
+        _lastVectors = new Dictionary<string, VectorValue>(StringComparer.OrdinalIgnoreCase);
+        foreach (var v in st["vectors"]?.AsArray() ?? [])
+            if (VectorValue.Parse(v?["hex"]?.GetValue<string>()) is { } value) _lastVectors[v!["name"]!.GetValue<string>()] = value;
+        if (_regMap is { IsDisposed: false }) _regMap.SetValues(gp, _lastVectors);
         foreach (var ed in _editors.Values) ed.View.SetRegisterValues(gp, xmm0);
         if (rsp != null)
         {

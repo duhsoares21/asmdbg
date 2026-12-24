@@ -39,7 +39,7 @@ typedef struct {
 bool cmake_has_lists(Arena *arena, Str root);
 
 /* The build folder for `build_type`, and whether it is already configured with these tools
-   and this configuration. */
+   and this configuration (a configure that failed halfway does not count). */
 Str cmake_build_folder(Arena *arena, Str root, const Toolset *toolset, Str build_type,
                        bool *is_configured);
 
@@ -49,7 +49,8 @@ Str cmake_build_folder(Arena *arena, Str root, const Toolset *toolset, Str build
                                    const CmakeProject *project, Str *build_folder,
                                    Error *error);
 
-/* Configures when needed, then builds (from scratch with `clean`). */
+/* Configures when needed, then builds. With `clean` the build folder is deleted first and
+   configured from nothing, so no cache, generated rule or old output survives. */
 [[nodiscard]] bool cmake_build(Arena *arena, const Toolset *toolset, const CmakeProject *project,
                                bool clean, Str *build_folder, Error *error);
 

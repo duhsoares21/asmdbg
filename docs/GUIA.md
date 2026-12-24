@@ -71,7 +71,7 @@ versões GPL ficam em `%LOCALAPPDATA%\asmdbg\toolchain\licenses`.
 asmdbg tools status            # o que foi achado e o que falta
 asmdbg tools install           # baixa o que falta (SHA256 conferido) e extrai
 asmdbg tools configure [pasta] # cmake -G Ninja -B cmake-build-debug com as ferramentas do asmdbg
-asmdbg tools build [pasta] [--clean]
+asmdbg tools build [pasta] [--clean]  # --clean apaga a pasta de build e configura do zero
 ```
 
 ### Novo projeto
@@ -330,10 +330,11 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   variáveis: o gdb não sabe reconstruir os registradores deles.
 - Botão `Registradores` (barra de cima): mapa interativo dos registradores x86-64, com o conteúdo de
   `docs/register-map.jpeg` (GPR e seus aliases de 32/16/8 bits, R8–R15, notas, SIMD XMM/YMM/ZMM com
-  seletor do registrador 0–31, K0–K7, MXCSR, RIP, RFLAGS, segmentos, CR, DR, x87, referência rápida,
+  um registrador vetorial por vez, escolhido em ◀ ▶ (0–31), K0–K7, MXCSR, RIP, RFLAGS, segmentos, CR, DR, x87, referência rápida,
   comportamento e disponibilidade). Passar o mouse acende a família inteira (RAX/EAX/AX/AH/AL);
   clicar mostra os bits que o nome ocupa, observações (zera/preserva, REX, uso implícito), o papel
   na Win64 e na SysV e, com o programa parado, o valor atual fatiado (AH de RAX, flags do RFLAGS).
+  De XMM0 a XMM15 mostra os 128 bits em hex e lidos como float, double, int32 e int8.
   "Ir para" aceita rax, r10w, ah, xmm7, k1, st0, cr3. A janela fica aberta e acompanha as paradas.
 - Botão direito num achado: suprimir só aquela linha, o objeto do achado no arquivo (registrador,
   extern, símbolo), a função, o arquivo inteiro ou a regra no projeto inteiro; copiar mensagem, ID
@@ -350,8 +351,10 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   o CMake na primeira vez (`cmake -G Ninja`), roda `cmake --build` (só recompila o que mudou) e só
   então executa o executável que saiu do build; se a compilação falhar, mostra o erro em Saída e não
   executa. Sem `CMakeLists.txt` (`asmdbg.toml` ou só o executável) executa direto. `Compilar` é
-  limpar e compilar.
-- Início (☰): projetos recentes (os que sumiram do disco aparecem apagados), Novo projeto e Abrir
+  limpar e compilar: apaga a pasta de build do projeto (`cmake-build-…`), configura de novo e compila
+  tudo. Opções de cache do CMake mudadas à mão nessa pasta se perdem: deixe-as no `CMakeLists.txt`.
+- Menu (☰): Sobre o asmdbg (versão da interface e do núcleo, ferramentas baixadas, licenças) e Tela
+  inicial: projetos recentes (os que sumiram do disco aparecem apagados), Novo projeto e Abrir
   pasta; abre sozinha quando a UI começa sem projeto.
 - Configuração (◆ na barra): Debug ou Release, salva em `.asmdbg/run.toml` (`build_type`); cada uma
   tem a pasta de build dela (`cmake-build-debug`/`cmake-build-release`, ou `cmake-build-asmdbg[-release]`
