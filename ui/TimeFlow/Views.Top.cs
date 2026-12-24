@@ -355,7 +355,12 @@ public sealed class TopStrip : NeonControl
         var g = e.Graphics;
         g.Clear(Theme.Bg);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        if (_logo != null)
+        if (_logo != null && !Theme.Neon)
+        {
+            using var ink = new SolidBrush(Theme.Ink);
+            g.FillPath(ink, _logo);
+        }
+        else if (_logo != null)
         {
             var lb = _logo.GetBounds();
             for (int w = 8; w >= 2; w -= 2)

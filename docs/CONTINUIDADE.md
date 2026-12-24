@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.23 (2026-12-24)
+Versão do documento: 2.24 (2026-12-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -469,8 +469,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | CM1 | Comercial: correções — "Limpar e compilar" apaga a pasta de build e reconfigura; tela de registradores (valores reais dos XMM, um bloco vetorial só, sem a caixa "Uma arquitetura. Várias visões."); "Sobre o asmdbg" com a versão | Concluída (aprovada em 2026-12-24) |
 | CM2 | Comercial: modo foco (só o código e a barra de ações; o mesmo botão devolve tudo) e abas de tamanho fixo com ‹ › e lista ▾ | Concluída (aprovada em 2026-12-24) |
 | CM3a | Comercial: design (claude-design) da barra de ações e dos temas Light e Dark, sem código | Concluída (aprovada em 2026-12-24: barra C, Light e Dark): `docs/design/asmdbg Barra e Temas.html` |
-| CM3b | Comercial: barra de ações com ícones vetoriais próprios, conforme o design aprovado (C: rótulo embaixo, menus ▾) | Feita, aguardando revisão (2026-12-24) |
-| CM4 | Comercial: temas Light e Dark (Synthwave padrão), tela de Configurações, troca vale ao reiniciar (com aviso) | Planejada |
+| CM3b | Comercial: barra de ações com ícones vetoriais próprios, conforme o design aprovado (C: rótulo embaixo, menus ▾) | Concluída (aprovada em 2026-12-24) |
+| CM4 | Comercial: temas Light e Dark (Synthwave padrão), tela de Configurações, troca vale ao reiniciar (com aviso) | Feita, aguardando revisão (2026-12-24) |
 | CM5a | Comercial: terminal, parte 1 — ConPTY + emulador VT próprio (núcleo testável) | Planejada |
 | CM5b | Comercial: terminal, parte 2 — abas de terminais na parte de baixo, sempre na pasta do projeto (PowerShell 7, Windows PowerShell, CMD) | Planejada |
 | CM6a | Comercial: Modo Editor — abrir qualquer pasta só para editar (sem compilar/depurar/analisar), cor de sintaxe genérica | Planejada |
@@ -4643,3 +4643,28 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Pendências: não conferido com o mouse de verdade nem em escala do Windows acima de 100%. As capturas de
   `docs/screenshots` ainda mostram a barra antiga (refazer no release). Sem mudança de versão nem instalador novo.
 - Próximo passo: o usuário revisa e aprova a CM3b; depois "Iniciar CM4" (temas Light e Dark, tela de Configurações).
+
+### Sessão CM4 — 2026-12-24 (documento 2.24), temas e Configurações
+
+- O usuário aprovou a CM3b.
+- **Temas** (`Palette.cs`): Synthwave (padrão), Light e Dark com as cores do mockup da CM3a. Os tokens do `Theme` leem o
+  tema em uso, carregado uma vez no `Theme.Init`. As cores fixas de Panels, RegisterCatalog, RegisterMap, Chrome, do menu
+  e do TimeFlow viraram tokens. Ficam fixas a Tela DOS (cores do CGA), o sol/cromado (só no Synthwave) e o instalador.
+- **Light e Dark**: sem sol, grade, horizonte, tela de abertura, brilhos nem sombra dos painéis; logo e linha atual lisos;
+  barra de título e barras de rolagem do Windows acompanham o tema. Cores que o mockup não tinha: `Width128` = `Str`;
+  texto do item selecionado = `Ink` no Light e branco no Dark; ponto atual do fluxo do TimeFlow = `Ink`.
+- **Configurações** (`SettingsDialog.cs`, menu ☰): três cartões com amostra de código, Decoração e Movimento. Cada clique
+  já grava. O tema escolhido só entra na próxima abertura, e a tela avisa; o TimeFlow pega o tema novo ao abrir. A
+  decoração fica desabilitada fora do Synthwave, sem perder a preferência (o chip dela some da barra de status).
+- Com duas janelas abertas, a que gravar outra preferência não desfaz o tema escolhido na outra (`Theme.SaveSettings`).
+- Verificado: `ui/AsmdbgUI.Tests` 122/122 (5 novos em `ThemeTests.cs`: contraste de 4,5 ou mais em todos os textos do Light
+  e do Dark, preferência, tela de Configurações, pintura no Light), `test_ui_editor.py`, `test_docs_sync.py` e
+  `test_timeflow_ui.py`. Na janela real (fora da tela, projeto compilado e executado até o crash) e no TimeFlow (fluxo e
+  A × B), capturas em Light e Dark. O Synthwave foi comparado pixel a pixel com a versão anterior: só mudam os valores
+  que já variam entre duas execuções. O resto da suíte não foi rodado: o núcleo não mudou.
+- **Problema antigo achado, não corrigido**: em parte das aberturas a Orbitron não carrega e os títulos ou o logo saem em
+  JetBrains Mono. Medido abrindo 25 vezes cada versão: 5 na anterior e 9 na atual; é aleatório e o carregamento das fontes
+  (`Theme.Load`) não mudou nesta fase. Causa não investigada.
+- Pendências: não conferido com o mouse de verdade nem em escala do Windows acima de 100%. Sem mudança de versão nem
+  instalador novo.
+- Próximo passo: o usuário revisa e aprova a CM4; depois "Iniciar CM5a" (terminal: ConPTY + emulador VT).

@@ -33,7 +33,7 @@ public sealed class BarButton
     internal bool ShowLabel;
 }
 
-/// <summary>Barra superior Outrun: sol listrado, logo cromado, grupos de botoes, pilula de estado e horizonte.</summary>
+/// <summary>Barra superior: logo, grupos de botoes e pilula de estado; no Synthwave, tambem sol listrado, cromado e horizonte.</summary>
 public sealed class TopBar : NeonControl
 {
     private readonly List<List<BarButton>> _groups = [];
@@ -226,6 +226,7 @@ public sealed class TopBar : NeonControl
         bool sunFrame = _state == RunState.Running || (_tick & 1) == 0;
         if (Theme.Decoration && !_sun.IsEmpty && _state != RunState.None && sunFrame) Invalidate(Rectangle.Inflate(_sun, Theme.S(18), Theme.S(18)));
         if (Theme.Decoration) Invalidate(new Rectangle(0, Height - Theme.S(9), Width, Theme.S(9)));
+        if (!Theme.Neon) return;   // o reflexo do logo tambem e do Synthwave
         double p = Theme.Time % 7 / 7;
         if (p > 0.70) Invalidate(_logo);
     }
@@ -265,7 +266,7 @@ public sealed class TopBar : NeonControl
         {
             BarIcon.Run => Theme.Ok,
             BarIcon.Stop or BarIcon.Record => Theme.Err,
-            _ => Theme.Acc2,
+            _ => Theme.Current.BarIcon,
         };
         // todos os icones na mesma linha; se a barra inteira ficou sem rotulos, no meio da altura
         bool anyLabel = _shown.Any(s => s.Any(o => o.ShowLabel));
@@ -330,6 +331,12 @@ public sealed class TopBar : NeonControl
     private void DrawLogo(Graphics g)
     {
         if (_logoPath == null) return;
+        if (!Theme.Neon)
+        {
+            using var ink = new SolidBrush(Theme.Ink);
+            g.FillPath(ink, _logoPath);
+            return;
+        }
         var lb = _logoPath.GetBounds();
         // drop-shadow magenta
         for (int w = 8; w >= 2; w -= 2)
@@ -375,10 +382,10 @@ public sealed class TopBar : NeonControl
         float rad = r.Height / 2;
         Theme.FillRound(g, Theme.Panel, r, rad);
         Theme.InnerGlow(g, Theme.Acc, r, rad, Theme.S(12), 0.25);
-        Theme.DrawRound(g, Theme.Alpha(Theme.Acc, 0.5), r, rad);
+        Theme.DrawRound(g, Theme.Neon ? Theme.Alpha(Theme.Acc, 0.5) : Theme.Line, r, rad);
         Color dot = _state switch { RunState.Running => Theme.Ok, RunState.Crash => Theme.Err, RunState.Stopped => Theme.Warn, _ => Theme.Dim };
         float cx = _pill.X + Theme.S(16), cy = _pill.Y + _pill.Height / 2f, d = Theme.Sf(8);
-        for (int i = 4; i >= 1; i--)
+        for (int i = Theme.Neon ? 4 : 0; i >= 1; i--)
         {
             float k = Theme.Sf(2.5 * i);
             using var gb = new SolidBrush(Theme.Alpha(dot, 0.12));
@@ -486,7 +493,7 @@ public sealed class TopBar : NeonControl
             if (b == null) { menu.Items.Add(new ToolStripSeparator()); continue; }
             if (!b.Visible) continue;
             var image = new Bitmap(px, px);
-            using (var g = Graphics.FromImage(image)) BarIcons.Draw(g, b.Icon, new RectangleF(0, 0, px, px), Theme.Acc2);
+            using (var g = Graphics.FromImage(image)) BarIcons.Draw(g, b.Icon, new RectangleF(0, 0, px, px), Theme.Current.BarIcon);
             var item = new ToolStripMenuItem(b.Label, image, (_, _) => ButtonClicked?.Invoke(b))
             {
                 Enabled = b.Enabled,
@@ -515,7 +522,8 @@ public sealed class StatusView : NeonControl
     {
         BackColor = Color.Transparent;
         Font = Theme.Mono(11);
-        _tip.SetToolTip(this, "Clique em decoração / movimento para ligar ou desligar os efeitos");
+        _tip.SetToolTip(this, Theme.Neon ? "Clique em decoração / movimento para ligar ou desligar os efeitos"
+            : "Clique em movimento para ligar ou desligar as animações");
         Theme.SettingsChanged += Invalidate;
         Disposed += (_, _) => Theme.SettingsChanged -= Invalidate;
     }
@@ -553,8 +561,11 @@ public sealed class StatusView : NeonControl
         Theme.Text(g, _right, Font, Theme.Dim, rx, ty);
         rx -= Theme.S(18);
         _motionChip = Chip(g, ref rx, "movimento", Theme.Motion, cy);
-        rx -= Theme.S(6);
-        _decoChip = Chip(g, ref rx, "decoração", Theme.Decoration, cy);
+        if (Theme.Neon)
+        {
+            rx -= Theme.S(6);
+            _decoChip = Chip(g, ref rx, "decoração", Theme.Decoration, cy);
+        }
         int limit = rx - Theme.S(18);
         foreach (var (text, color) in new[] { (_state, Theme.Ink), (_loc, Theme.Mut), (_rsp, _rspBad ? Theme.Err : Theme.Mut), ($"passos: {_steps}", Theme.Mut) })
         {
@@ -819,6 +830,7 @@ public sealed class ShellLayout : Control
         _bg = new Bitmap(Math.Max(1, Width), Math.Max(1, Height));
         using var g = Graphics.FromImage(_bg);
         g.Clear(Theme.Bg);
+        if (!Theme.Neon) return _bg;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         // radial-gradient(1200x500 at 70% -10%, acc .14) e (900x600 at 0% 110%, acc2 .10)
         Radial(g, new RectangleF(Width * 0.7f - Theme.S(600), -Height * 0.1f - Theme.S(250), Theme.S(1200), Theme.S(500)), Theme.Alpha(Theme.Acc, 0.14));

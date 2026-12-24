@@ -134,7 +134,7 @@ public sealed class FlowLanes : NeonControl
             float sz = isCur ? node + Theme.Sf(5) : node;
             var box = new RectangleF(x - sz / 2, Y(i) - sz / 2, sz, sz);
             Color lc = LaneColors[LaneIndex(_runs[i]) % LaneColors.Length];
-            Theme.FillRound(g, isCur ? Theme.Rgb(0xffe3f3) : lc, box, Theme.S(3));
+            Theme.FillRound(g, isCur ? Theme.Current.Mark : lc, box, Theme.S(3));
             if (isCur)
             {
                 Theme.Glow(g, Theme.Acc, box, Theme.S(3), Theme.S(5), 0.6);

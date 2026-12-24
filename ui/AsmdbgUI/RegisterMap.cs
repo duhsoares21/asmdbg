@@ -31,7 +31,7 @@ public sealed class RegisterMapView : ScrollPainted
     private static Font FSmall => _fSmall ??= Theme.Mono(10.5);
     private static Font FFoot => _fFoot ??= Theme.Mono(15, FontStyle.Italic);
 
-    private static readonly Color Gold = Theme.Rgb(0xffd166);
+    private static Color Gold => Theme.Num;
 
     public RegisterMapView()
     {
@@ -236,7 +236,7 @@ public sealed class RegisterMapView : ScrollPainted
     {
         var state = g.Save();
         g.SetClip(new Rectangle(r.X, r.Y, r.Width, horizon - r.Y));
-        using (var lg = new LinearGradientBrush(r, Theme.Rgb(0xffd166), Theme.Acc, 90f)) g.FillEllipse(lg, r);
+        using (var lg = new LinearGradientBrush(r, Gold, Theme.Acc, 90f)) g.FillEllipse(lg, r);
         using (var band = new SolidBrush(Theme.Bg))
             for (int i = 0; i < 5; i++)
             {
@@ -301,7 +301,7 @@ public sealed class RegisterMapView : ScrollPainted
         if (state > 0) Theme.FillRound(g, Theme.Panel, RectangleF.Inflate(r, 1, 1), rad + 1); // cobre a pilula da base
         if (state == 3 && Theme.Decoration) Theme.Glow(g, c, r, rad, Theme.S(6), 0.5);
         Theme.FillRound(g, Theme.Alpha(c, state switch { 3 => 0.5, 2 => 0.38, 1 => 0.24, _ => 0.1 }), r, rad);
-        Theme.DrawRound(g, state >= 2 ? Color.White : c, r, rad, state == 3 ? 2f : 1.4f);
+        Theme.DrawRound(g, state >= 2 ? Theme.Strong : c, r, rad, state == 3 ? 2f : 1.4f);
         Theme.Text(g, label, font, Theme.Ink, r, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
@@ -382,13 +382,13 @@ public sealed class RegisterMapView : ScrollPainted
 
     private void LowBytePanel(Rectangle r)
     {
-        var inner = Panel(r, "Aliases de byte baixo", Theme.Rgb(0xb07bff));
+        var inner = Panel(r, "Aliases de byte baixo", Theme.Current.Width16);
         Rows(inner, 4, (i, row) => { var t = RegisterCatalog.Gprs[4 + i]; Chain(row, t.Q, t.D, t.W, t.B, null); });
     }
 
     private void ExtendedPanel(Rectangle r)
     {
-        var inner = Panel(r, "Registradores estendidos (R8–R15)", Theme.Rgb(0x4d8dff));
+        var inner = Panel(r, "Registradores estendidos (R8–R15)", Theme.Current.Width64);
         Rows(inner, 8, (i, row) => { var t = RegisterCatalog.Gprs[8 + i]; Chain(row, t.Q, t.D, t.W, t.B, null); });
     }
 
@@ -548,7 +548,7 @@ public sealed class RegisterMapView : ScrollPainted
 
     private void MaskCard(Rectangle r)
     {
-        var inner = Panel(r, "K0–K7 · 63–0", Theme.Rgb(0xb07bff));
+        var inner = Panel(r, "K0–K7 · 63–0", Theme.Current.Width16);
         int y = Bullet(inner.X, inner.Y - Theme.S(8), inner.Width, "", Theme.Mut, [("(registradores de máscara do AVX-512)", Theme.Mut)], FSmall) + Theme.S(2);
         int pw = (inner.Width - 3 * Theme.S(6)) / 4, ph = Theme.S(22);
         for (int k = 0; k < 8; k++)
@@ -560,7 +560,7 @@ public sealed class RegisterMapView : ScrollPainted
 
     private void MxcsrCard(Rectangle r)
     {
-        var inner = Panel(r, "MXCSR · 31–0", Theme.Rgb(0xb07bff));
+        var inner = Panel(r, "MXCSR · 31–0", Theme.Current.Width16);
         int y = Bullet(inner.X, inner.Y - Theme.S(8), inner.Width, "", Theme.Mut, [("(controle / estado do SSE)", Theme.Mut)], FSmall) + Theme.S(2);
         Pill(new Rectangle(inner.X, y, Math.Min(inner.Width, Theme.S(140)), Theme.S(24)), "MXCSR");
         Bullet(inner.X, y + Theme.S(32), inner.Width, "", Theme.Mut, [("arredondamento · FZ · DAZ · exceções", Theme.Mut)], FSmall);
@@ -773,7 +773,7 @@ public sealed class RegisterBits : NeonControl
                 bool inSel = bitLo >= _reg.Lo && bitLo + 7 <= _reg.Hi;
                 var cr = new Rectangle(x0 + i * cw, y, cw - Theme.S(2), Theme.S(20));
                 Theme.FillRound(g, inSel ? Theme.Alpha(RegisterCatalog.ColorOf(_reg.Bits), 0.4) : Theme.Panel2, cr, Theme.S(3));
-                Theme.Text(g, b.ToString("X2", CultureInfo.InvariantCulture), FB, inSel ? Color.White : Theme.Mut, cr, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                Theme.Text(g, b.ToString("X2", CultureInfo.InvariantCulture), FB, inSel ? Theme.Strong : Theme.Mut, cr, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
             y += Theme.S(26);
         }
@@ -785,14 +785,14 @@ public sealed class RegisterBits : NeonControl
             var c = RegisterCatalog.ColorOf(f.Bits);
             bool sel = f.Name == _reg.Name;
             Theme.FillRound(g, Theme.Alpha(c, sel ? 0.55 : 0.14), rr, Theme.S(4));
-            Theme.DrawRound(g, sel ? Color.White : Theme.Alpha(c, 0.8), rr, Theme.S(4), sel ? 2f : 1f);
+            Theme.DrawRound(g, sel ? Theme.Strong : Theme.Alpha(c, 0.8), rr, Theme.S(4), sel ? 2f : 1f);
             string full = $"{f.Name} {f.Hi}–{f.Lo}";
             if (Theme.Measure(full, F).Width + Theme.S(8) <= rr.Width)
-                Theme.Text(g, full, F, sel ? Color.White : Theme.Ink, rr, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                Theme.Text(g, full, F, sel ? Theme.Strong : Theme.Ink, rr, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             else
             {
                 // barra estreita (AH, AL): nome dentro, bits do lado de fora a esquerda
-                Theme.Text(g, f.Name, F, sel ? Color.White : Theme.Ink, rr, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                Theme.Text(g, f.Name, F, sel ? Theme.Strong : Theme.Ink, rr, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 string bits = $"bits {f.Hi}–{f.Lo}";
                 int bw = Theme.Measure(bits, F).Width;
                 Theme.Text(g, bits, F, sel ? Theme.Ink : Theme.Mut, new Rectangle(rr.X - bw - Theme.S(8), rr.Y, bw + Theme.S(4), rr.Height));
@@ -813,8 +813,8 @@ public sealed class RegisterBits : NeonControl
             bool on = _value is ulong v && ((v >> bit) & 1) == 1;
             var cr = new Rectangle(x0 + i * cw, y, cw - Theme.S(2), Theme.S(34));
             Theme.FillRound(g, on ? Theme.Alpha(Theme.Ok, 0.35) : Theme.Panel2, cr, Theme.S(3));
-            Theme.Text(g, name, FB, on ? Color.White : Theme.Ink, new Rectangle(cr.X, cr.Y + Theme.S(2), cr.Width, Theme.S(16)), TextFormatFlags.HorizontalCenter);
-            Theme.Text(g, bit.ToString(CultureInfo.InvariantCulture) + (_value is ulong vv ? ":" + ((vv >> bit) & 1) : ""), F, on ? Color.White : Theme.Mut,
+            Theme.Text(g, name, FB, on ? Theme.Strong : Theme.Ink, new Rectangle(cr.X, cr.Y + Theme.S(2), cr.Width, Theme.S(16)), TextFormatFlags.HorizontalCenter);
+            Theme.Text(g, bit.ToString(CultureInfo.InvariantCulture) + (_value is ulong vv ? ":" + ((vv >> bit) & 1) : ""), F, on ? Theme.Strong : Theme.Mut,
                 new Rectangle(cr.X, cr.Y + Theme.S(18), cr.Width, Theme.S(14)), TextFormatFlags.HorizontalCenter);
         }
         if (topBit == 5) return; // segunda fileira do MXCSR: o texto ja saiu na primeira
@@ -854,7 +854,7 @@ public sealed class RegisterMapForm : Form
         Size = new Size(Math.Min(area.Width, Theme.S(1720)), Math.Min(area.Height, Theme.S(1000)));
         using (var ico = typeof(MainForm).Assembly.GetManifestResourceStream("asmdbg.ico"))
             if (ico != null) Icon = new Icon(ico);
-        HandleCreated += (_, _) => Theme.DarkTitleBar(this);
+        HandleCreated += (_, _) => Theme.TitleBar(this);
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Panel, Padding = new Padding(Theme.S(10), Theme.S(6), Theme.S(10), Theme.S(6)), WrapContents = false };
         top.Controls.Add(new Label { Text = "Ir para:", AutoSize = true, ForeColor = Theme.Mut, Font = Theme.UiSmall, Margin = new Padding(0, Theme.S(9), Theme.S(6), 0) });

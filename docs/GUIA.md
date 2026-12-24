@@ -290,11 +290,14 @@ Especificação completa (definição, onde reporta, o que não reporta, supress
 
 ## Interface desktop
 
-Visual synthwave "Outrun + Vetor" (mockup em `docs/design/asmdbg Synthwave Layouts v2.html`,
+Três temas: Synthwave (padrão), Light e Dark, escolhidos em Menu → Configurações. A troca vale na próxima vez que
+o asmdbg abrir, e o TimeFlow segue o mesmo tema. Light e Dark não têm sol, grade nem brilhos.
+
+O Synthwave é o visual "Outrun + Vetor" (mockup em `docs/design/asmdbg Synthwave Layouts v2.html`,
 direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
 `ui/AsmdbgUI/Fonts/`). Ícone: `ui/AsmdbgUI/asmdbg.ico`, gerado por `ui/make_icon.ps1`.
 
-- Topo: sol listrado que reage ao estado (parado / executando / crash / sem processo), botões em
+- Topo: sol listrado que reage ao estado (parado / executando / crash / sem processo; só no Synthwave), botões em
   grupos (os rótulos viram só ícone quando falta largura; a dica mostra o nome e o atalho) e a
   pílula de estado.
 - Esquerda: Arquivos (só o código, com o número de achados de cada um), Funções e Projeto (todas
@@ -353,8 +356,9 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   como aviso no alto, e o painel com os detalhes já está aberto quando você sai do foco. Ctrl+Shift+F e Shift+F12
   saem do foco sozinhos, porque o resultado fica na aba Busca. A UI sempre abre fora do foco.
 - Os vãos entre os painéis são arrastáveis (o tamanho fica salvo). Na barra de status,
-  `decoração` liga/desliga sol, grade, estrelas, horizonte e a tela de abertura, e `movimento`
-  liga/desliga as animações (preferências em `%LOCALAPPDATA%\asmdbg\ui-settings.json`).
+  `decoração` (só no Synthwave) liga/desliga sol, grade, estrelas, horizonte e a tela de abertura, e
+  `movimento` liga/desliga as animações; os dois também estão em Configurações (preferências em
+  `%LOCALAPPDATA%\asmdbg\ui-settings.json`).
 - Executar (F5, e também Reiniciar) funciona como o Debug de uma IDE: salva os arquivos alterados,
   confere as ferramentas (se faltar alguma, abre a aba Ferramentas e oferece o download), configura
   o CMake na primeira vez (`cmake -G Ninja`), roda `cmake --build` (só recompila o que mudou) e só
@@ -362,7 +366,7 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   executa. Sem `CMakeLists.txt` (`asmdbg.toml` ou só o executável) executa direto. `Compilar` é
   limpar e compilar: apaga a pasta de build do projeto (`cmake-build-…`), configura de novo e compila
   tudo. Opções de cache do CMake mudadas à mão nessa pasta se perdem: deixe-as no `CMakeLists.txt`.
-- Menu (primeiro botão da barra): Sobre o asmdbg (versão da interface e do núcleo, ferramentas baixadas, licenças) e Tela
+- Menu (primeiro botão da barra): Configurações (tema e efeitos), Sobre o asmdbg (versão da interface e do núcleo, ferramentas baixadas, licenças) e Tela
   inicial: projetos recentes (os que sumiram do disco aparecem apagados), Novo projeto e Abrir
   pasta; abre sozinha quando a UI começa sem projeto.
 - Configuração (botão `Debug`/`Release` na barra; clique alterna), salva em `.asmdbg/run.toml` (`build_type`); cada uma

@@ -158,7 +158,7 @@ public sealed class NewProjectDialog : Form
         tip.SetToolTip(_sample, "Com exemplo: CLI imprime uma linha com puts; GUI abre uma janela em branco com o laço de eventos do SDL3 (traz o platform.inc). Sem: projeto em branco, só a configuração de build e os fontes vazios já ligados no CMake, sem nenhum código.");
         tip.SetToolTip(_gui, "SDL3 obtido pelo CMake: no Windows o pacote oficial para MinGW (SHA256 fixo, DLL copiada para o lado do exe); no Linux o do sistema ou, sem ele, o fonte oficial");
         tip.SetToolTip(_toml, "Grava o asmdbg.toml com a ABI do projeto (sem ele o asmdbg detecta sozinho)");
-        HandleCreated += (_, _) => Theme.DarkTitleBar(this);
+        HandleCreated += (_, _) => Theme.TitleBar(this);
         Changed();
     }
 

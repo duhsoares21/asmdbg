@@ -134,7 +134,7 @@ public sealed class TimeFlowOptionsDialog : Form
         }
         _ok.Click += (_, _) => { DialogResult = DialogResult.OK; Close(); };
         _cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
-        HandleCreated += (_, _) => Theme.DarkTitleBar(this);
+        HandleCreated += (_, _) => Theme.TitleBar(this);
         Refresh2();
     }
 
@@ -376,7 +376,7 @@ public sealed class FrameLineDialog : Form
         var lineLab = new Label { Text = "Linha", AutoSize = false, Bounds = new Rectangle(Theme.S(16), Theme.S(58), Theme.S(90), Theme.S(22)), ForeColor = Theme.Mut };
         _file.Location = new Point(Theme.S(110), Theme.S(10));
         _line.Bounds = new Rectangle(Theme.S(110), Theme.S(58), Theme.S(100), Theme.S(24));
-        Theme.DarkNative(_line);
+        Theme.NativeBox(_line);
         _line.Text = Math.Max(1, line).ToString(CultureInfo.InvariantCulture);
         _error.Bounds = new Rectangle(Theme.S(16), Theme.S(92), Theme.S(488), Theme.S(22));
         _error.ForeColor = Theme.Warn;
@@ -399,7 +399,7 @@ public sealed class FrameLineDialog : Form
         };
         _ok.Click += (_, _) => Accept();
         _line.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Accept(); } };
-        HandleCreated += (_, _) => Theme.DarkTitleBar(this);
+        HandleCreated += (_, _) => Theme.TitleBar(this);
     }
 
     public string? ChosenFile { get; private set; }

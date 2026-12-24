@@ -39,7 +39,7 @@ public sealed class AboutDialog : Form
         AddFolder(bar, "Licenças do asmdbg", LicenseFolder(AppContext.BaseDirectory));
         Controls.Add(_text);
         Controls.Add(bar);
-        HandleCreated += (_, _) => Theme.DarkTitleBar(this);
+        HandleCreated += (_, _) => Theme.TitleBar(this);
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
     }
 

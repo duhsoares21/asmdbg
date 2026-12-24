@@ -78,7 +78,7 @@ public sealed class RunSettingsDialog : Form
                 if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await Submit(); }
                 else if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); }
             };
-        HandleCreated += (_, _) => Theme.DarkTitleBar(this);
+        HandleCreated += (_, _) => Theme.TitleBar(this);
     }
 
     public TextBox ArgsBox => _args;

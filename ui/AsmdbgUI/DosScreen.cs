@@ -303,7 +303,7 @@ public sealed class DosScreenForm : Form
         Location = new Point(area.Right - Width - Theme.S(24), area.Top + Theme.S(80));
         using (var ico = typeof(MainForm).Assembly.GetManifestResourceStream("asmdbg.ico"))
             if (ico != null) Icon = new Icon(ico);
-        HandleCreated += (_, _) => Theme.DarkTitleBar(this);
+        HandleCreated += (_, _) => Theme.TitleBar(this);
         Controls.Add(_view);
         Controls.Add(_bar);
         Controls.Add(_status);

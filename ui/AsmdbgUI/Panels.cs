@@ -173,7 +173,7 @@ public sealed class RegisterView : ScrollPainted
         var rf = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1);
         float rad = Theme.S(6);
         if (changed) Theme.Glow(g, Theme.Hot, rf, rad, Theme.S(4), 0.25);
-        Theme.FillRound(g, isRsp ? Theme.Alpha(Theme.Acc2, 0.07) : Color.FromArgb(4, 255, 255, 255), rf, rad);
+        Theme.FillRound(g, isRsp ? Theme.Alpha(Theme.Acc2, 0.07) : Theme.Tint, rf, rad);
         if (changed && flash > 0) Theme.FillRound(g, Theme.Alpha(Theme.Hot, 0.45 * flash), rf, rad);
         if (changed) Theme.InnerGlow(g, Theme.Hot, rf, rad, Theme.S(10), 0.35);
         Theme.DrawRound(g, changed ? Theme.Hot : isRsp ? Theme.Alpha(Theme.Acc2, 0.55) : Theme.Line, rf, rad);
@@ -198,7 +198,7 @@ public sealed class RegisterView : ScrollPainted
         {
             if (text.Length == 0) continue;
             Color c = changed && color != Theme.Dim ? Theme.Hot : color;
-            if (changed && color != Theme.Dim) Theme.Text(g, text, vf, Theme.Alpha(Theme.Hot, 0.35), x, vy + 1);
+            if (Theme.Neon && changed && color != Theme.Dim) Theme.Text(g, text, vf, Theme.Alpha(Theme.Hot, 0.35), x, vy + 1);
             Theme.Text(g, text, vf, c, x, vy);
             x += Theme.Measure(text, vf).Width;
         }
@@ -287,8 +287,8 @@ public sealed class StackTower : ScrollPainted
             int h = Theme.S(c.Note.Length > 0 ? 38 : 24);
             var r = new RectangleF(padX + 0.5f, y + 0.5f, w - 1, h - 1);
             if (top) Theme.Glow(g, Theme.Acc2, r, Theme.S(5), Theme.S(5), 0.25);
-            Theme.FillRound(g, Color.FromArgb(4, 255, 255, 255), r, Theme.S(5));
-            Theme.DrawRound(g, ret ? Theme.Alpha(Theme.Acc, 0.7) : Theme.Line, r, Theme.S(5));
+            Theme.FillRound(g, top && !Theme.Neon ? Theme.Sel : Theme.Tint, r, Theme.S(5));
+            Theme.DrawRound(g, ret ? Theme.Alpha(Theme.Acc, 0.7) : top && !Theme.Neon ? Theme.Acc2 : Theme.Line, r, Theme.S(5));
             if (top)
             {
                 using var b = new SolidBrush(Theme.Acc2);

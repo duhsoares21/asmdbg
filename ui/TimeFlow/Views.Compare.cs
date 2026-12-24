@@ -141,7 +141,7 @@ public sealed class CompareLanes : NeonControl
                 if (s == null) continue;
                 bool isCur = i == _current && side == _side;
                 var box = new RectangleF(x, Yof(s, side) - h / 2, Math.Max(Theme.Sf(4), step - Theme.S(4)), h);
-                Theme.FillRound(g, isCur ? Theme.Rgb(0xffe3f3) : Theme.Alpha(color, i == _current ? 1.0 : 0.75), box, Theme.S(3));
+                Theme.FillRound(g, isCur ? Theme.Current.Mark : Theme.Alpha(color, i == _current ? 1.0 : 0.75), box, Theme.S(3));
                 if (isCur)
                 {
                     Theme.Glow(g, color, box, Theme.S(3), Theme.S(5), 0.6);

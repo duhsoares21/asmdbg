@@ -190,13 +190,11 @@ public static class RegisterCatalog
     /// <summary>Largura -> cor do mapa (64 azul, 32 verde, 16 roxo, 8 laranja; vetores por largura).</summary>
     public static Color ColorOf(int bits) => bits switch
     {
-        64 => Theme.Rgb(0x4d8dff),
-        32 => Theme.Rgb(0x3dffb0),
-        16 => Theme.Rgb(0xb07bff),
-        8 => Theme.Rgb(0xffa04d),
-        512 => Theme.Rgb(0x4d8dff),
-        256 => Theme.Rgb(0xb07bff),
-        128 => Theme.Rgb(0x3ddfc8),
+        64 or 512 => Theme.Current.Width64,
+        32 => Theme.Current.Width32,
+        16 or 256 => Theme.Current.Width16,
+        8 => Theme.Current.Width8,
+        128 => Theme.Current.Width128,
         _ => Theme.Acc2,
     };
 }

@@ -173,7 +173,7 @@ public sealed partial class TimeFlowForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        Theme.DarkTitleBar(this);
+        Theme.TitleBar(this);
     }
 
     protected override async void OnShown(EventArgs e)
@@ -355,13 +355,13 @@ public sealed partial class TimeFlowForm : Form
         };
         var lab = new Label { Text = label, AutoSize = false, Bounds = new Rectangle(Theme.S(12), Theme.S(10), Theme.S(436), Theme.S(22)), ForeColor = Theme.Mut };
         var box = new TextBox { Bounds = new Rectangle(Theme.S(12), Theme.S(38), Theme.S(436), Theme.S(26)) };
-        Theme.DarkNative(box);
+        Theme.NativeBox(box);
         var ok = new NeonButton("✓", button) { Location = new Point(Theme.S(360), Theme.S(76)) };
         ok.Click += (_, _) => { f.DialogResult = DialogResult.OK; f.Close(); };
         f.AcceptButton = null;
         box.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; f.DialogResult = DialogResult.OK; f.Close(); } };
         f.Controls.AddRange([lab, box, ok]);
-        f.HandleCreated += (_, _) => Theme.DarkTitleBar(f);
+        f.HandleCreated += (_, _) => Theme.TitleBar(f);
         return f.ShowDialog(this) == DialogResult.OK ? box.Text : null;
     }
 

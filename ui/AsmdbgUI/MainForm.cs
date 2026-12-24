@@ -105,7 +105,7 @@ public sealed partial class MainForm : Form
             string[]? others = null, BarButton?[]? menu = null) =>
             new(icon, label, tip, act, kbd, pri, over) { OtherLabels = others ?? [], Menu = menu ?? [] };
         BarButton home = null!;
-        home = B(BarIcon.Menu, "Menu", "Menu: tela inicial (projetos recentes) e Sobre o asmdbg", () => ShowHomeMenu(home), "", 1);
+        home = B(BarIcon.Menu, "Menu", "Menu: tela inicial (projetos recentes), Configurações e Sobre o asmdbg", () => ShowHomeMenu(home), "", 1);
         _btnFocus = B(BarIcon.Focus, "Foco", FocusTip, () => { SetFocusMode(!_shell!.FocusMode); return Task.CompletedTask; }, "", 1);
         var newProj = B(BarIcon.NewProject, "Novo", "Novo projeto (asm, C + asm ou só C) com CMake pronto para Windows e/ou Linux (Ctrl+N)", NewProject, "", 2, 7);
         var openExe = B(BarIcon.Executable, "Executável", "Escolher o executável a depurar", OpenExeDialog, "", 1);
@@ -288,7 +288,7 @@ public sealed partial class MainForm : Form
         if (args.Length == 0) _startPage = _editorTabs.Add("Início", _start);
         SetRun(RunState.None);
         UpdateButtons();
-        HandleCreated += (_, _) => { Theme.DarkTitleBar(this); StartBackend(args); };
+        HandleCreated += (_, _) => { Theme.TitleBar(this); StartBackend(args); };
         Shown += (_, _) => ShowBoot(args);
     }
 
@@ -300,7 +300,7 @@ public sealed partial class MainForm : Form
             Dock = DockStyle.Fill, Multiline = true, ReadOnly = readOnly, ScrollBars = ScrollBars.Both, WordWrap = false,
             Font = Theme.Data,
         };
-        Theme.DarkNative(t);
+        Theme.NativeBox(t);
         return t;
     }
 
@@ -1721,11 +1721,18 @@ public sealed partial class MainForm : Form
     {
         var menu = Theme.MakeMenu();
         menu.Items.Add("Tela inicial (projetos recentes)", null, async (_, _) => await Guard(ShowStart));
+        menu.Items.Add("Configurações…", null, (_, _) => ShowSettings());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Sobre o asmdbg…", null, async (_, _) => await Guard(ShowAbout));
         menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
         menu.Show(_top, new Point(button.Bounds.Left, button.Bounds.Bottom));
         return Task.CompletedTask;
+    }
+
+    private void ShowSettings()
+    {
+        using var dlg = new SettingsDialog();
+        dlg.ShowDialog(this);
     }
 
     private async Task ShowAbout()
@@ -2293,7 +2300,7 @@ public sealed partial class MainForm : Form
             Text = title, Width = Theme.S(360), Height = Theme.S(160), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
             MinimizeBox = false, MaximizeBox = false, BackColor = Theme.Panel, ForeColor = Theme.Ink, Font = Theme.Ui,
         };
-        f.HandleCreated += (_, _) => Theme.DarkTitleBar(f);
+        f.HandleCreated += (_, _) => Theme.TitleBar(f);
         var tb = new TextBox();
         var field = new Field(tb, Theme.S(316)) { Left = Theme.S(14), Top = Theme.S(36) };
         var ok = new NeonButton("", "OK") { Left = Theme.S(196), Top = Theme.S(74) };
@@ -2424,7 +2431,7 @@ internal sealed class Field : Panel
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         BackColor = Theme.Panel;
         box.Font = Theme.Value;
-        Theme.DarkNative(box);
+        Theme.NativeBox(box);
         box.BackColor = Theme.Panel2;
         Height = Theme.S(28);
         if (width > 0) Width = width;

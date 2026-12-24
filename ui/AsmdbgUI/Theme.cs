@@ -9,20 +9,42 @@ namespace AsmdbgUI;
 /// <summary>Estado de execucao exibido pelo sol, pela pilula de estado e pela barra de status.</summary>
 public enum RunState { None, Stopped, Running, Crash }
 
-/// <summary>Visual aprovado "E · Outrun+Vetor" (docs/design/asmdbg Synthwave Layouts v2.html):
-/// tokens de cor e fonte, escala de DPI, preferencias (decoracao/movimento) e o relogio das animacoes.</summary>
+/// <summary>Visual aprovado "E · Outrun+Vetor" (docs/design/asmdbg Synthwave Layouts v2.html): tokens de cor (do tema
+/// em uso, ver Palette) e fonte, escala de DPI, preferencias (tema/decoracao/movimento) e o relogio das animacoes.</summary>
 internal static class Theme
 {
+    // ── tema: escolhido nas preferencias e carregado uma vez no Init; trocar vale na proxima abertura ──
+    /// <summary>Tema em uso nesta execucao.</summary>
+    public static Palette Current { get; private set; } = Palette.Synthwave;
+
+    /// <summary>Troca as cores em uso. So o Init e os testes chamam: controles prontos guardam cores do tema.</summary>
+    internal static void Use(Palette palette) => Current = palette;
+
     // ── tokens (mesmos nomes do CSS do mockup) ──
-    public static readonly Color Bg = Rgb(0x0b0418), Panel = Rgb(0x120726), Panel2 = Rgb(0x170a31);
-    public static readonly Color Ink = Rgb(0xf2e9ff), Mut = Rgb(0xb9a9dc), Dim = Rgb(0x8571b0), Line = Rgb(0x2d1655);
-    public static readonly Color Acc = Rgb(0xff3ea5), Acc2 = Rgb(0x22e4ff), Hot = Rgb(0xff3ea5);
-    public static readonly Color Ok = Rgb(0x3dffb0), Warn = Rgb(0xffb347), Err = Rgb(0xff4d6d);
-    public static readonly Color Num = Rgb(0xffd166), Lab = Rgb(0xc792ff), Str = Rgb(0x7ee8c7);
-    /// <summary>--cur: rgba(255,62,165,.16) e --sel: rgba(34,228,255,.14).</summary>
-    public static readonly Color Cur = Color.FromArgb(41, Acc), Sel = Color.FromArgb(36, Acc2);
+    public static Color Bg => Current.Bg;
+    public static Color Panel => Current.Panel;
+    public static Color Panel2 => Current.Panel2;
+    public static Color Ink => Current.Ink;
+    public static Color Mut => Current.Mut;
+    public static Color Dim => Current.Dim;
+    public static Color Line => Current.Line;
+    public static Color Acc => Current.Acc;
+    public static Color Acc2 => Current.Acc2;
+    public static Color Hot => Current.Acc;
+    public static Color Ok => Current.Ok;
+    public static Color Warn => Current.Warn;
+    public static Color Err => Current.Err;
+    public static Color Num => Current.Num;
+    public static Color Lab => Current.Lab;
+    public static Color Str => Current.Str;
+    public static Color Cur => Current.Cur;
+    public static Color Sel => Current.Sel;
+    public static Color Strong => Current.Strong;
+    public static Color Tint => Current.Tint;
+    /// <summary>Brilhos e gradientes de fundo (so no Synthwave).</summary>
+    public static bool Neon => Current.Neon;
     /// <summary>Borda de linha de tabela: color-mix(--line 45%).</summary>
-    public static readonly Color RowLine = Mix(Panel, Line, 0.45f);
+    public static Color RowLine => Mix(Panel, Line, 0.45f);
 
     public static Color Rgb(int v) => Color.FromArgb(255, (v >> 16) & 255, (v >> 8) & 255, v & 255);
     public static Color Alpha(Color c, double a) => Color.FromArgb((int)Math.Clamp(a * 255, 0, 255), c.R, c.G, c.B);
@@ -64,6 +86,7 @@ internal static class Theme
     {
         Scale = Math.Max(1f, dpi / 96f);
         LoadSettings();
+        Use(Palette.Find(_settings.ThemeName));
         try
         {
             Load(MonoFonts, "JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf", "JetBrainsMono-SemiBold.ttf", "JetBrainsMono-Italic.ttf");
@@ -142,9 +165,10 @@ internal static class Theme
         }
     }
 
-    // ── preferencias: decoracao e movimento desligaveis ──
+    // ── preferencias: tema, decoracao e movimento ──
     private sealed class Settings
     {
+        public string ThemeName { get; set; } = Palette.Synthwave.Id;
         public bool Decoration { get; set; } = true;
         public bool Motion { get; set; } = true;
         public Dictionary<string, int> Layout { get; set; } = [];
@@ -187,9 +211,17 @@ internal static class Theme
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "asmdbg", "ui-settings.json");
     public static event Action? SettingsChanged;
 
+    /// <summary>Tema escolhido para a proxima abertura; nesta execucao continua o Current.</summary>
+    public static Palette Chosen
+    {
+        get => Palette.Find(_settings.ThemeName);
+        set { _settings.ThemeName = value.Id; WriteSettings(); }
+    }
+
+    /// <summary>Sol, grade, estrelas, horizonte e tela de abertura: so existem no Synthwave.</summary>
     public static bool Decoration
     {
-        get => _settings.Decoration;
+        get => Neon && _settings.Decoration;
         set { _settings.Decoration = value; SaveSettings(); SettingsChanged?.Invoke(); }
     }
 
@@ -243,7 +275,14 @@ internal static class Theme
 
     public static int LayoutValue(string key, int fallback) => _settings.Layout.TryGetValue(key, out int v) ? v : fallback;
     public static void SetLayoutValue(string key, int value) { _settings.Layout[key] = value; }
+    /// <summary>Grava as preferencias. O tema fica o do arquivo: outra janela do asmdbg pode te-lo trocado.</summary>
     public static void SaveSettings()
+    {
+        if (ReadSettings() is { } saved) _settings.ThemeName = saved.ThemeName;
+        WriteSettings();
+    }
+
+    private static void WriteSettings()
     {
         try
         {
@@ -255,13 +294,16 @@ internal static class Theme
 
     private static void LoadSettings()
     {
-        try
-        {
-            if (File.Exists(SettingsPath)) _settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(SettingsPath)) ?? new();
-            else _settings.Motion = SystemInformation.UIEffectsEnabled;
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { _settings = new(); }
+        if (File.Exists(SettingsPath)) _settings = ReadSettings() ?? new();
+        else _settings.Motion = SystemInformation.UIEffectsEnabled;
         _settings.Layout ??= [];
+    }
+
+    /// <summary>As preferencias do disco, ou null se nao ha arquivo legivel.</summary>
+    private static Settings? ReadSettings()
+    {
+        try { return File.Exists(SettingsPath) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(SettingsPath)) : null; }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return null; }
     }
 
     // ── relogio das animacoes: um timer para a janela toda, parado com "movimento" desligado ──
@@ -314,9 +356,10 @@ internal static class Theme
         g.DrawPath(pen, p);
     }
 
-    /// <summary>Brilho externo (box-shadow/drop-shadow aproximado por contornos concentricos).</summary>
+    /// <summary>Brilho externo (box-shadow/drop-shadow aproximado por contornos concentricos); so no Synthwave.</summary>
     public static void Glow(Graphics g, Color c, RectangleF r, float radius, float spread, double strength = 0.35)
     {
+        if (!Neon) return;
         int steps = Math.Max(2, (int)(spread / Sf(2)));
         for (int i = steps; i >= 1; i--)
         {
@@ -328,9 +371,10 @@ internal static class Theme
         }
     }
 
-    /// <summary>Brilho interno (inset box-shadow).</summary>
+    /// <summary>Brilho interno (inset box-shadow); so no Synthwave.</summary>
     public static void InnerGlow(Graphics g, Color c, RectangleF r, float radius, float spread, double strength = 0.35)
     {
+        if (!Neon) return;
         int steps = Math.Max(2, (int)(spread / Sf(2)));
         for (int i = 0; i < steps; i++)
         {
@@ -397,10 +441,7 @@ internal static class Theme
         g.DrawPath(pen, p);
     }
 
-    /// <summary>Menu de contexto escuro (fonte da UI, desabilitado em --mut).</summary>
-    /// <summary>Fundo do item de menu sob o mouse (escuro, para o texto branco ter contraste alto).</summary>
-    public static readonly Color MenuHover = Mix(Panel2, Acc, 0.38f);
-
+    /// <summary>Menu de contexto nas cores do tema (fonte da UI, desabilitado em --mut).</summary>
     public static ContextMenuStrip MakeMenu() =>
         new() { Renderer = new MenuRenderer(), BackColor = Panel2, ForeColor = Ink, Font = UiSmall, ShowImageMargin = false };
 
@@ -408,7 +449,7 @@ internal static class Theme
     {
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = !e.Item.Enabled ? Alpha(Mut, 0.7) : e.Item.Selected ? Color.White : Ink;
+            e.TextColor = !e.Item.Enabled ? Alpha(Mut, 0.7) : e.Item.Selected ? Strong : Ink;
             base.OnRenderItemText(e);
         }
 
@@ -418,7 +459,7 @@ internal static class Theme
         {
             if (!e.Item.Selected || !e.Item.Enabled) return;
             var r = new Rectangle(S(2), 0, e.Item.Width - S(4), e.Item.Height - 1);
-            using (var b = new SolidBrush(MenuHover)) e.Graphics.FillRectangle(b, r);
+            using (var b = new SolidBrush(Current.MenuHover)) e.Graphics.FillRectangle(b, r);
             using var pen = new Pen(Acc);
             e.Graphics.DrawRectangle(pen, r);
         }
@@ -442,7 +483,7 @@ internal static class Theme
         public override Color ImageMarginGradientEnd => Panel2;
     }
 
-    /// <summary>ToolTip escuro (o padrao do Windows e claro).</summary>
+    /// <summary>ToolTip nas cores do tema.</summary>
     public static ToolTip MakeToolTip()
     {
         var tip = new ToolTip { OwnerDraw = true, AutoPopDelay = 20000, InitialDelay = 350, ReshowDelay = 100 };
@@ -462,16 +503,16 @@ internal static class Theme
         return tip;
     }
 
-    // ── controles nativos (TextBox) em modo escuro ──
+    // ── controles nativos (TextBox) e barra de titulo nas cores do tema ──
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
     private static extern int SetWindowTheme(IntPtr hwnd, string? app, string? idList);
 
-    public static void DarkNative(Control c)
+    public static void NativeBox(Control c)
     {
         c.BackColor = Panel;
         c.ForeColor = Ink;
         if (c is TextBoxBase tb) tb.BorderStyle = BorderStyle.None;
-        void Apply() { try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch (EntryPointNotFoundException) { } }
+        void Apply() { try { SetWindowTheme(c.Handle, Current.Light ? "Explorer" : "DarkMode_Explorer", null); } catch (EntryPointNotFoundException) { } }
         if (c.IsHandleCreated) Apply();
         else c.HandleCreated += (_, _) => Apply();
     }
@@ -479,13 +520,13 @@ internal static class Theme
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
-    /// <summary>Barra de titulo escura (Windows 10 20H1+ / 11) com a cor do fundo.</summary>
-    public static void DarkTitleBar(Form f)
+    /// <summary>Barra de titulo com a cor do fundo, clara ou escura como o tema (Windows 10 20H1+ / 11).</summary>
+    public static void TitleBar(Form f)
     {
         try
         {
-            int on = 1;
-            DwmSetWindowAttribute(f.Handle, 20, ref on, sizeof(int));
+            int dark = Current.Light ? 0 : 1;
+            DwmSetWindowAttribute(f.Handle, 20, ref dark, sizeof(int));
             int color = Bg.R | (Bg.G << 8) | (Bg.B << 16);
             DwmSetWindowAttribute(f.Handle, 35, ref color, sizeof(int)); // DWMWA_CAPTION_COLOR (Windows 11)
         }

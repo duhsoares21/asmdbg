@@ -1199,9 +1199,16 @@ public sealed partial class CodeView : Control
         }
     }
 
-    /// <summary>Linha atual em gradiente magenta→ciano, com filetes e o rastro de luz a cada passo.</summary>
+    /// <summary>Linha atual: no Synthwave, gradiente magenta→ciano com filetes e o rastro de luz a cada passo; nos outros
+    /// temas, fundo liso.</summary>
     private void DrawCurrentRow(Graphics g, Rectangle r, double now)
     {
+        if (!Theme.Neon)
+        {
+            using var flat = new SolidBrush(Theme.Cur);
+            g.FillRectangle(flat, r);
+            return;
+        }
         using (var lg = new LinearGradientBrush(r, Color.Transparent, Color.Transparent, 0f))
         {
             lg.InterpolationColors = new ColorBlend
