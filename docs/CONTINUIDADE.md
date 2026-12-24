@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.20 (2026-12-24)
+Versão do documento: 2.22 (2026-12-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -467,8 +467,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX4e | TimeFlow: seletor do marcador de frame no ▾ do Gravar (laços da análise + arquivo e linha manual) e overlay da tela (valores fixados e mudanças ao lado da captura, com linhas ligando ao objeto na tela) | Concluída e aprovada |
 | FX5 | Regra preditiva de estado não restaurado (estática, sem gravar; a simulação foi descartada): FX5a medição, FX5b regra — ver "FX5" em FX — TimeFlow | Concluída e aprovada (2026-12-24; FX5a medição, FX5b regra LOOP001, release 0.8.0) |
 | CM1 | Comercial: correções — "Limpar e compilar" apaga a pasta de build e reconfigura; tela de registradores (valores reais dos XMM, um bloco vetorial só, sem a caixa "Uma arquitetura. Várias visões."); "Sobre o asmdbg" com a versão | Concluída (aprovada em 2026-12-24) |
-| CM2 | Comercial: modo foco (só o código e a barra de ações; o mesmo botão devolve tudo) e abas de tamanho fixo com ‹ › e lista ▾ | Feita, aguardando revisão (2026-12-24) |
-| CM3a | Comercial: design (claude-design) da barra de ações e dos temas Light e Dark, sem código | Planejada |
+| CM2 | Comercial: modo foco (só o código e a barra de ações; o mesmo botão devolve tudo) e abas de tamanho fixo com ‹ › e lista ▾ | Concluída (aprovada em 2026-12-24) |
+| CM3a | Comercial: design (claude-design) da barra de ações e dos temas Light e Dark, sem código | Concluída (aprovada em 2026-12-24: barra C, Light e Dark): `docs/design/asmdbg Barra e Temas.html` |
 | CM3b | Comercial: barra de ações com ícones vetoriais próprios, conforme o design aprovado | Planejada |
 | CM4 | Comercial: temas Light e Dark (Synthwave padrão), tela de Configurações, troca vale ao reiniciar (com aviso) | Planejada |
 | CM5a | Comercial: terminal, parte 1 — ConPTY + emulador VT próprio (núcleo testável) | Planejada |
@@ -4594,3 +4594,31 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Pendências: clique e roda do mouse conferidos por eventos simulados, não com o mouse de verdade. Sem mudança de
   versão nem instalador novo.
 - Próximo passo: o usuário revisa e aprova a CM2; depois "Iniciar CM3a" (design da barra e dos temas, sem código).
+
+### Sessão CM3a — 2026-12-24 (documento 2.21), design da barra de ações e dos temas, sem código
+
+- O usuário aprovou a CM2 e pediu "Iniciar CM3"; a sessão fez só a CM3a (a CM3b depende da escolha abaixo).
+- Mockup: `docs/design/asmdbg Barra e Temas.html` (abre no navegador; usa as fontes de `ui/AsmdbgUI/Fonts`). A faixa
+  de cima troca tema, barra, estado, largura e projeto x64/DOS; há folhas de ícones e de cores.
+- **Barra**, três opções com os mesmos ícones: A = os 31 botões e a ordem de hoje; B (recomendada) = grupos por
+  tarefa, ações menos usadas em menus ▾ (Projeto: Executável, Anexar; Analisar: Alinhamento; Executar: Sem depurar,
+  Execução; Gravar: opções, TimeFlow) e botões de DOS só em projeto DOS; C = grupos da B com o rótulo embaixo.
+- **Falta de espaço** (todas): somem atalhos, depois rótulos por prioridade, por fim ações vão para um menu ⋯. Hoje
+  a barra passa por baixo da pílula de estado quando nem os ícones cabem.
+- **Ícones**: grade 24×24, traço 1,75, a 20 px; só linha, Bézier, arco, círculo e retângulo (GDI+ direto). Nos passos,
+  ponto = linha e traço = instrução.
+- **Temas**: Synthwave igual; Light e Dark em cinzas neutros com magenta e ciano menos saturados, sem sol, horizonte
+  nem brilho; mesmo layout e fontes. Todo texto e ícone deles tem contraste calculado de 4,5 ou mais nos cinco fundos
+  usados. No Synthwave atual o `Dim` fica abaixo (4,44 no painel 2, 3,83 na linha atual, 3,58 na seleção); não foi mudado.
+- Para a CM4: tokens novos `Icon`, `Tint` e `Width64/32/16/8`. Há cores fixas fora do Theme a trocar por tokens em
+  Panels.cs (branco translúcido), RegisterCatalog.cs, RegisterMap.cs (inclusive `Color.White` em texto selecionado),
+  Chrome.cs e no menu do próprio Theme.cs. `BackColor`/pincéis guardados em `static readonly` precisam ser criados
+  depois de carregar o tema. A Tela DOS continua preta nos três.
+- Verificado no navegador: 216 combinações (barra, estado, 1600/1280/1024, x64/DOS, os três temas) sem botão cortado
+  nem ação perdida (fora as de DOS em projeto x64, de propósito), e capturas conferidas nos três temas.
+- Nenhum código da UI mudou.
+- **Decisão do usuário (2026-12-24)**: barra **C** (rótulo embaixo do ícone, grupos por tarefa, menus ▾, botões de DOS
+  só em projeto DOS). Light e Dark aprovados como no mockup. O Synthwave não muda em nada, inclusive o `Dim`.
+- Para a CM3b: no mockup os rótulos da C somem todos juntos quando não cabem (em 1280 px já não aparecem). A barra é
+  implementada ainda no Synthwave, com as cores atuais; os temas entram na CM4.
+- Próximo passo: "Iniciar CM3b".

@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>asmdbg — Barra de ações e temas (mockup CM3a)</title>
+<style>
+@font-face{font-family:JBM;src:url(../../ui/AsmdbgUI/Fonts/JetBrainsMono-Regular.ttf)}
+@font-face{font-family:JBM;font-weight:600;src:url(../../ui/AsmdbgUI/Fonts/JetBrainsMono-SemiBold.ttf)}
+@font-face{font-family:JBM;font-weight:700;src:url(../../ui/AsmdbgUI/Fonts/JetBrainsMono-Bold.ttf)}
+@font-face{font-family:JBM;font-style:italic;src:url(../../ui/AsmdbgUI/Fonts/JetBrainsMono-Italic.ttf)}
+@font-face{font-family:Orb;font-weight:700;src:url(../../ui/AsmdbgUI/Fonts/Orbitron-Bold.ttf)}
+@font-face{font-family:Orb;font-weight:900;src:url(../../ui/AsmdbgUI/Fonts/Orbitron-Black.ttf)}
+/* tokens gerados a partir de THEMES (JS); --cur/--sel/--tint são translúcidos */
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:12.5px/1.35 JBM,Consolas,monospace;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible{outline:2px solid var(--acc2);outline-offset:1px}
+*{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+svg.i{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+svg.i .f{fill:currentColor}
+
+/* faixa do mockup: fora do app */
+#dock{position:fixed;inset:0 0 auto 0;height:40px;display:flex;align-items:center;gap:14px;padding:0 12px;background:#101114;color:#b6bac3;font-size:11px;white-space:nowrap;overflow-x:auto;z-index:5}
+#dock label{display:flex;align-items:center;gap:6px}
+.seg{display:flex;border:1px solid #3a3e47;border-radius:5px;overflow:hidden}
+.seg button{padding:4px 9px}
+.seg button[aria-pressed=true]{background:#e3e6eb;color:#101114;font-weight:700}
+
+#view{position:fixed;inset:40px 0 0 0;overflow:auto}
+#app{height:100%;min-height:600px;margin:0 auto;display:grid;gap:8px;padding:0 8px 8px;position:relative;
+ grid-template:58px minmax(0,1.5fr) minmax(0,1fr) 24px / 210px minmax(0,1fr) 330px 250px;
+ grid-template-areas:"top top top top" "side code regs stack" "side bottom frames stack" "stat stat stat stat"}
+#app.narrow{grid-template:58px minmax(0,1.5fr) minmax(0,1fr) 24px / 170px minmax(0,1fr) 290px;
+ grid-template-areas:"top top top" "side code regs" "side bottom frames" "stat stat stat"}
+#app.narrow #stack{display:none}
+
+/* ── barra ── */
+#top{grid-area:top;display:flex;align-items:center;height:54px;min-width:0;padding:0 4px;position:relative}
+body[data-deco="1"] #top::after{content:"";position:absolute;left:-8px;right:-8px;bottom:-3px;height:1px;background:linear-gradient(90deg,transparent,var(--acc) 20%,var(--acc2) 80%,transparent);opacity:.5}
+.sun{display:none;width:42px;height:42px;border-radius:50%;margin:0 0 0 6px;flex:none;
+ background:linear-gradient(#ffe14d,#ff8a3d 50%,#ff3ea5);box-shadow:0 0 16px rgba(255,62,165,.45);
+ -webkit-mask:linear-gradient(#000 48%,transparent 48%),repeating-linear-gradient(transparent 0 3px,#000 3px 8px)}
+body[data-deco="1"] .sun{display:block}
+.logo{font:900 22px Orb,sans-serif;letter-spacing:.16em;transform:skewX(-11deg);margin:0 10px 0 10px;flex:none}
+body[data-theme=synth] .logo{background:linear-gradient(#fff,#c9f4ff 25%,#38c8ff 48%,#2a0b4a 52%,#7a2cff 70%,#ff3ea5);-webkit-background-clip:text;background-clip:text;color:transparent}
+.groups{display:flex;align-items:center;gap:6px;min-width:0;flex:1}
+.g{display:flex;align-items:center;gap:2px;height:38px;padding:0 3px;border:1px solid var(--line);border-radius:8px;background:var(--panel);flex:none}
+.b{display:flex;align-items:center;justify-content:center;gap:6px;height:32px;min-width:32px;padding:0 6px;border-radius:5px;color:var(--icon);font-size:11.5px;white-space:nowrap;position:relative}
+.b.lab{padding:0 9px 0 7px}
+.b .t{color:var(--ink)}
+.b kbd{font:10.5px JBM,monospace;color:var(--mut);border:1px solid var(--line);border-radius:3px;padding:0 3px}
+.b:hover:not(:disabled),.b.hov{background:var(--sel)}
+.b:active:not(:disabled){background:color-mix(in srgb,var(--acc2) 24%,transparent)}
+.b.on{background:color-mix(in srgb,var(--acc2) 16%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc2) 60%,transparent)}
+.b:disabled{cursor:default;opacity:.34}
+.b.go{color:var(--ok)} .b.stop:not(:disabled),.b.rec{color:var(--err)}
+.b.car{min-width:18px;width:18px;padding:0;margin-left:-2px;color:var(--mut)}
+/* C: rótulo embaixo */
+.C .g{height:46px}
+.C .b{flex-direction:column;gap:2px;height:42px;min-width:46px;padding:2px 5px 0;font-size:9.5px;line-height:12px}
+.C .b.car{min-width:16px;width:16px;height:42px;padding:0}
+.C .b.nolab{min-width:34px}
+.pill{margin-left:12px;flex:none;display:flex;align-items:center;gap:9px;height:32px;padding:0 14px 0 12px;border:1px solid var(--line);border-radius:16px;background:var(--panel);font:700 11px Orb,sans-serif;letter-spacing:.1em;white-space:nowrap}
+body[data-deco="1"] .pill{border-color:color-mix(in srgb,var(--acc) 50%,transparent);box-shadow:inset 0 0 12px color-mix(in srgb,var(--acc) 22%,transparent)}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+body[data-deco="1"] .pill i{box-shadow:0 0 9px var(--c)}
+#menu{position:fixed;display:none;z-index:9;min-width:230px;background:var(--panel2);border:1px solid var(--line);padding:4px;font-size:11.5px;box-shadow:0 6px 18px rgba(0,0,0,.28)}
+#menu button{display:flex;align-items:center;gap:9px;width:100%;padding:5px 8px;text-align:left;color:var(--ink)}
+#menu button svg{color:var(--icon)}
+#menu button span{flex:1}
+#menu button kbd{font:10.5px JBM;color:var(--mut)}
+#menu button:hover:not(:disabled){background:color-mix(in srgb,var(--acc) 22%,var(--panel2));box-shadow:inset 0 0 0 1px var(--acc)}
+#menu button:disabled{opacity:.45;cursor:default}
+#menu hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+#tip{position:fixed;display:none;z-index:10;background:var(--panel2);color:var(--ink);border:1px solid color-mix(in srgb,var(--acc2) 60%,transparent);padding:5px 9px;font-size:11.5px;max-width:420px;pointer-events:none}
+
+/* ── painéis (iguais aos atuais) ── */
+.p{background:var(--panel);border:1px solid var(--line);border-radius:6px;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.h{flex:none;height:28px;display:flex;align-items:center;gap:10px;padding:0 10px;border-bottom:1px solid var(--line);font:700 10.5px Orb,sans-serif;letter-spacing:.12em;white-space:nowrap;overflow:hidden}
+.h small{margin-left:auto;font:10.5px JBM;letter-spacing:.06em;color:var(--mut)}
+.tabs{flex:none;display:flex;height:30px;border-bottom:1px solid var(--line);font-size:11.5px;color:var(--mut);white-space:nowrap;overflow:hidden}
+.tabs span{padding:7px 10px 0;height:30px;flex:none}
+.tabs .a{color:var(--ink);background:var(--sel);box-shadow:inset 0 -2px var(--acc)}
+.tabs em{font:700 10px JBM;background:var(--acc);color:var(--panel);border-radius:7px;padding:0 5px;margin-left:5px}
+.sc{flex:1;overflow:auto;min-height:0}
+.tree div{padding:3px 10px;font-size:12px} .tree .d{color:var(--mut)} .tree .a{background:var(--sel)}
+#code .sc{font-size:13px;line-height:20px}
+.l{display:flex;white-space:pre}.l .n{width:44px;flex:none;text-align:right;color:var(--dim);padding-right:8px;font-size:11.5px}
+.l .m{width:22px;flex:none;color:var(--acc);text-align:center}
+.l.cur{background:var(--cur)} .l.cur .n{color:var(--ink)} .l.crash .m{color:var(--err)}
+.l.hit{background:var(--sel)}
+.rg{color:var(--acc)}.mn{color:var(--acc2);font-weight:600}.lb{color:var(--lab);font-weight:700}.dr{color:var(--lab)}.md{color:var(--mut)}.nu{color:var(--num)}.st{color:var(--str)}.co{color:var(--dim);font-style:italic}
+.regs{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:7px}
+.r{border:1px solid var(--line);border-radius:5px;padding:4px 7px;background:var(--tint)}
+.r b{font-size:11px;color:var(--acc2)} .r small{float:right;color:var(--dim);font-size:10px} .r div{font-size:12px;white-space:nowrap}
+.r.ch div{color:var(--num);font-weight:700} .r.sp{border-color:var(--acc2)}
+table{border-collapse:collapse;width:100%;font-size:11.5px} td,th{padding:4px 9px;text-align:left;border-bottom:1px solid color-mix(in srgb,var(--line) 45%,transparent);white-space:nowrap}
+th{color:var(--mut);font-weight:400} tr.s{background:var(--cur)}
+.sev{font-weight:700}
+.tw{padding:7px;font-size:11.5px}.tw .fr{font:700 9.5px Orb;letter-spacing:.12em;color:var(--mut);margin:8px 2px 4px}
+.tw .s{display:flex;justify-content:space-between;border:1px solid var(--line);border-radius:4px;padding:3px 7px;margin-bottom:3px;background:var(--tint)}
+.tw .s span{color:var(--mut)} .tw .ret{border-color:var(--acc)} .tw .top{border-color:var(--acc2);background:var(--sel)}
+#stat{grid-area:stat;display:flex;align-items:center;gap:18px;padding:0 10px;font-size:11px;color:var(--mut);background:linear-gradient(90deg,color-mix(in srgb,var(--acc) 12%,transparent),color-mix(in srgb,var(--acc2) 8%,transparent));border-radius:4px;white-space:nowrap;overflow:hidden}
+#stat b{font-weight:400;color:var(--ink)} #stat .x{margin-left:auto;color:var(--dim)}
+.none{padding:12px;color:var(--mut)}
+
+/* ── folhas ── */
+.sheet{max-width:1240px;margin:0 auto;padding:22px 24px 40px}
+.sheet h1{font:700 16px Orb;letter-spacing:.08em;margin:0 0 6px}
+.sheet h2{font:700 11px Orb;letter-spacing:.12em;margin:28px 0 8px}
+.sheet p{max-width:86ch;color:var(--mut);margin:0 0 12px}
+.ics{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));border-top:1px solid var(--line)}
+.ics>div{display:flex;align-items:center;gap:12px;padding:8px 6px;border-bottom:1px solid var(--line);color:var(--icon)}
+.ics span{color:var(--ink)} .ics span small{display:block;color:var(--dim);font-size:10.5px}
+.sw{display:inline-block;width:34px;height:18px;border:1px solid var(--line);border-radius:3px;vertical-align:middle;margin-right:8px}
+.bad{color:var(--err);font-weight:700}
+</style></head>
+<body>
+<div id="dock"></div><div id="view"></div><div id="menu" role="menu"></div><div id="tip"></div>
+<script>
+const THEMES={"synth": {"bg": "0b0418", "panel": "120726", "panel2": "170a31", "ink": "f2e9ff", "mut": "b9a9dc", "dim": "8571b0", "line": "2d1655", "acc": "ff3ea5", "acc2": "22e4ff", "ok": "3dffb0", "warn": "ffb347", "err": "ff4d6d", "num": "ffd166", "lab": "c792ff", "str": "7ee8c7", "icon": "22e4ff", "r64": "4d8dff", "r32": "3dffb0", "r16": "b07bff", "r8": "ffa04d"}, "dark": {"bg": "15171b", "panel": "1c1f24", "panel2": "252930", "ink": "e4e7ec", "mut": "b0b7c3", "dim": "969faf", "line": "363c47", "acc": "ec7fae", "acc2": "62b8dc", "ok": "5fc78f", "warn": "e0a94f", "err": "f2777a", "num": "dcbf7a", "lab": "b9a0ea", "str": "8cc9a5", "icon": "c5cbd6", "r64": "7aa7f0", "r32": "5fc78f", "r16": "b9a0ea", "r8": "e39a62"}, "light": {"bg": "e9ebef", "panel": "ffffff", "panel2": "f3f4f7", "ink": "1b1f27", "mut": "4a5262", "dim": "5f6776", "line": "cdd2db", "acc": "b3246b", "acc2": "0a6785", "ok": "1a7340", "warn": "8a5400", "err": "bd2530", "num": "85560a", "lab": "6b3fb0", "str": "1f6f5c", "icon": "3b4454", "r64": "2458b8", "r32": "1a7340", "r16": "6b3fb0", "r8": "9c4a08"}}, NAMES={"bg": "Bg", "panel": "Panel", "panel2": "Panel2", "ink": "Ink", "mut": "Mut", "dim": "Dim", "line": "Line", "acc": "Acc / Hot", "acc2": "Acc2", "ok": "Ok", "warn": "Warn", "err": "Err", "num": "Num", "lab": "Lab", "str": "Str", "icon": "Icon (novo)", "r64": "Width64 (novo)", "r32": "Width32 (novo)", "r16": "Width16 (novo)", "r8": "Width8 (novo)"}, FILES={"game.asm": "; crashdemo - laco do jogo em NASM chamando C pela ABI Win64.\nbits 64\ndefault rel\n\nglobal GameLoop\nextern Render\n\nsection .bss\n    frames resd 1\n    current resd 1\n\nsection .text\n\n; ecx = numero de quadros\nGameLoop:\n    push rbx\n    sub rsp, 32                         ; push + 32 = 40: alinhado e com shadow space\n    mov [frames], ecx\n    mov dword [current], 0\n    .loop:\n        mov ecx, [current]\n        call Render\n        call Step\n        inc dword [current]\n        mov eax, [current]\n        cmp eax, [frames]\n        jl .loop\n    add rsp, 32\n    pop rbx\n    ret\n\n; quadro extra de animacao\nStep:\n    sub rsp, 32                         ; bug: devia ser 40 (entra com e = 8)\n    mov ecx, 100\n    call Render                         ; RSP desalinhado aqui\n    add rsp, 32\n    ret\n", "main.c": "/*\n * crashdemo - segundo projeto de exemplo do asmdbg (Win64 direto, sem wrappers SysV).\n * GameLoop (asm) chama Render (C) com RSP desalinhado em um dos caminhos (Step). Render\n * guarda um vetor SSE num buffer alinhado da pilha com movaps, como o codigo SSE do\n * harfbuzz: com RSP desalinhado a instrucao falha (a classe de crash que motivou o asmdbg).\n */\n#include <stdio.h>\n#include <emmintrin.h>\n\nvolatile float sink;\n\n__attribute__((noinline)) void Render(int frame)\n{\n    __attribute__((aligned(16))) float buf[4];\n    __m128 v = _mm_set1_ps((float)frame);\n    __asm__ volatile(\"movaps %1, %0\" : \"=m\"(buf) : \"x\"(v));\n    sink = buf[0];\n    printf(\"frame %d\\n\", frame);\n}\n\nextern void GameLoop(int frames);\n\nint main(void)\n{\n    setvbuf(stdout, NULL, _IONBF, 0);\n    GameLoop(3);\n    puts(\"fim\");\n    return 0;\n}\n"};
+const ALPHA={synth:{cur:.16,sel:.14,tint:'rgba(255,255,255,.016)'},dark:{cur:.16,sel:.14,tint:'rgba(255,255,255,.02)'},light:{cur:.10,sel:.12,tint:'rgba(0,0,0,.02)'}};
+const TNAME={synth:'Synthwave',light:'Light',dark:'Dark'};
+
+/* Ícones: grade 24×24, traço 1.75, pontas redondas. Só primitivas com equivalente direto no GDI+:
+   p = caminho com M/L/C/Z absolutos (AddLine/AddBezier/CloseFigure), c = círculo, r = retângulo arredondado,
+   a = arco cx,cy,raio,início,varredura em graus (DrawArc). '!' no tipo = preenchido. */
+const ICON={
+menu:[['p','M4 7L20 7M4 12L20 12M4 17L20 17']],
+focus:[['p','M4 9L4 4L9 4M15 4L20 4L20 9M20 15L20 20L15 20M9 20L4 20L4 15']],
+novo:[['p','M11 21L5 21L5 3L13 3L18 8L18 11M13 3L13 8L18 8M17.5 14L17.5 21M14 17.5L21 17.5']],
+open:[['p','M3 19L3 5L9 5L11 8L19 8L19 11M3 19L6 11L22 11L19 19Z']],
+exe:[['r',3,4,18,16,2],['p','M3 8.5L21 8.5'],['p!','M10 11.5L15 14.25L10 17Z']],
+check:[['c',10.5,10.5,6.5],['p','M15.5 15.5L21 21M7.5 10.7L9.8 13L13.6 8.4']],
+save:[['p','M4 4L16 4L20 8L20 20L4 20ZM8 4L8 9L15 9L15 4M7 20L7 14L17 14L17 20']],
+build:[['p','M9.5 8L14 3.5L20.5 10L16 14.5ZM12.7 11.3L4 20']],
+run:[['p!','M7 4.5L19 12L7 19.5Z']],
+nodbg:[['p','M7 4.5L19 12L7 19.5Z']],
+record:[['c',12,12,8.5],['c!',12,12,4]],
+recopts:[['p','M8 10L12 14L16 10']],
+restart:[['a',12,12,8,0,300],['p','M11.6 5.9L16 5.07L14.5 .8']],
+pause:[['r!',6.5,5,3.5,14,1],['r!',14,5,3.5,14,1]],
+stop:[['r!',6,6,12,12,1.5]],
+runcfg:[['p','M4 7L20 7M4 17L20 17'],['c!',15,7,2.4],['c!',9,17,2.4]],
+type:[['p','M12 4L21 9L12 14L3 9ZM3 14L12 19L21 14']],
+step:[['p','M12 3L12 14M7.5 9.5L12 14L16.5 9.5'],['c!',12,19.5,1.8]],
+next:[['p','M4 13C5 5 17 4 19.5 12M20.6 6.4L19.5 12L14.2 10.4'],['c!',12,18.5,1.8]],
+finish:[['p','M12 14L12 3M7.5 7.5L12 3L16.5 7.5'],['c!',12,19.5,1.8]],
+stepi:[['p','M12 3L12 14M7.5 9.5L12 14L16.5 9.5M6 19.5L18 19.5']],
+nexti:[['p','M4 13C5 5 17 4 19.5 12M20.6 6.4L19.5 12L14.2 10.4M6 18.5L18 18.5']],
+back:[['p','M20 13C19 5 7 4 4.5 12M3.4 6.4L4.5 12L9.8 10.4'],['c!',12,18.5,1.8]],
+backto:[['p','M5 5L5 19'],['p!','M19 5L8.5 12L19 19Z']],
+align:[['p','M4 3L4 21'],['r',8,5,12,5,1],['r',8,14,7,5,1]],
+attach:[['p','M9 3L9 8M15 3L15 8M6 8L18 8L18 12C18 15.5 15.5 17.5 12 17.5C8.5 17.5 6 15.5 6 12ZM12 17.5L12 21.5']],
+regs:[['r',6,6,12,12,2],['p','M9.5 2.5L9.5 6M14.5 2.5L14.5 6M9.5 18L9.5 21.5M14.5 18L14.5 21.5M2.5 9.5L6 9.5M2.5 14.5L6 14.5M18 9.5L21.5 9.5M18 14.5L21.5 14.5']],
+timeflow:[['p','M6 3L18 3M6 21L18 21M7.5 3C7.5 9.5 16.5 14.5 16.5 21M16.5 3C16.5 9.5 7.5 14.5 7.5 21']],
+dos:[['r',3,4,18,13,2],['p','M8 21L16 21M7 8L10 10.5L7 13M12.5 13L16.5 13']],
+tools:[['r',3,8,18,12,2],['p','M9 8L9 4L15 4L15 8M3 13L21 13M12 11.5L12 15']],
+docs:[['p','M12 6C10 4 6 4 3 5L3 19C6 18 10 18 12 20C14 18 18 18 21 19L21 5C18 4 14 4 12 6ZM12 6L12 20']],
+more:[['c!',5.5,12,1.7],['c!',12,12,1.7],['c!',18.5,12,1.7]]};
+function svg(id,px){let s='';for(const e of ICON[id]){const f=e[0].endsWith('!')?' class="f"':'';const k=e[0][0];
+ if(k==='p')s+=`<path${f} d="${e[1]}"/>`;
+ if(k==='c')s+=`<circle${f} cx="${e[1]}" cy="${e[2]}" r="${e[3]}"/>`;
+ if(k==='r')s+=`<rect${f} x="${e[1]}" y="${e[2]}" width="${e[3]}" height="${e[4]}" rx="${e[5]}"/>`;
+ if(k==='a'){const R=Math.PI/180,q=t=>`${e[1]+e[3]*Math.cos(t*R)} ${e[2]+e[3]*Math.sin(t*R)}`;s+=`<path d="M${q(e[4])}A${e[3]} ${e[3]} 0 ${e[5]>180?1:0} 1 ${q(e[4]+e[5])}"/>`}}
+ return `<svg class="i" width="${px||20}" height="${px||20}" viewBox="0 0 24 24" aria-hidden="true">${s}</svg>`}
+
+/* As 31 ações de MainForm.cs. pri = prioridade do rótulo; ov = ordem de ida para o menu ⋯ (0 nunca vai) */
+const ACT={
+menu:['Menu','Menu: tela inicial (projetos recentes) e Sobre o asmdbg','',0,0],
+focus:['Foco','Modo foco: só o código e a barra de ações (Shift+Alt+Enter)','',0,0],
+novo:['Novo','Novo projeto (Ctrl+N)','',2,8],
+open:['Projeto','Abrir projeto: pasta (CMake) ou asmdbg.toml (Ctrl+O)','',3,0],
+exe:['Executável','Escolher o executável a depurar','',0,2],
+save:['Salvar','Salvar arquivo atual (Ctrl+S)','',0,9],
+build:['Compilar','Limpar e compilar: apaga a pasta de build, configura e compila tudo de novo','',2,10],
+type:['Debug','Configuração do build: Debug ou Release','',4,7],
+check:['Analisar','Rodar o analisador estático (asmdbg check)','',5,11],
+align:['Alinhamento','Verificar alinhamento: confere RSP mod 16 em cada função e call externo','',1,3],
+run:['Executar','Executar (compila antes o que mudou) / continuar (F5)','F5',9,0],
+nodbg:['Sem depurar','Executar sem o depurador, no console do programa','^F5',0,6],
+restart:['Reiniciar','Compilar o que mudou e iniciar do começo','',0,0],
+pause:['Pausar','Interromper o programa','',0,0],
+stop:['Parar','Encerrar o processo (Shift+F5)','',0,0],
+runcfg:['Execução','Argumentos e pasta de trabalho do programa','',0,4],
+step:['Entrar','Entrar: uma linha, entrando em calls','F11',7,0],
+next:['Passar','Passar: uma linha, sem entrar em calls','F10',7,0],
+finish:['Sair','Sair da função','⇧F11',7,0],
+stepi:['Instr','Uma instrução, entrando em calls','F7',1,12],
+nexti:['Instr →','Uma instrução, sem entrar em calls','F8',0,12],
+back:['Voltar','Voltar uma linha no tempo (programas DOS)','⇧F10',2,13],
+backto:['Voltar até','Voltar até o breakpoint anterior ou a última escrita do watchpoint (programas DOS)','',0,13],
+record:['Gravar','Gravar a execução para o TimeFlow','F6',6,0],
+recopts:['Opções do Gravar','Opções do Gravar','',0,0],
+timeflow:['TimeFlow','Abre o TimeFlow com a última gravação desta sessão','',1,5],
+attach:['Anexar','Anexar a um processo em execução (PID)','',0,1],
+regs:['Registradores','Mapa interativo dos registradores x86-64','',1,6],
+dos:['Tela DOS','Tela e teclado do programa DOS no emulador','',0,5],
+tools:['Ferramentas','Ferramentas de build e depuração: o que foi achado e o que falta','',0,4],
+docs:['Docs','Documentação offline (NASM, C, SDL3 e Win32)','F1',1,9]};
+/* item = 'id' ou ['id',[menu ▾]]; '-' = separador no menu */
+const COMPACT=[
+ ['menu','focus'],
+ ['novo',['open',['exe','attach']],'save'],
+ ['build','type',['check',['align']]],
+ [['run',['nodbg','-','runcfg']],'restart','pause','stop'],
+ ['step','next','finish','stepi','nexti','back','backto'],
+ [['record',['recopts','timeflow']]],
+ ['regs','dos','tools','docs']];
+const BARS={
+ A:{name:'A · Mesmos botões',groups:[
+  ['menu','focus','novo','open','exe','check','save','build'],
+  ['run','nodbg','record','recopts','restart','pause','stop','runcfg','type'],
+  ['step','next','finish','stepi','nexti','back','backto'],
+  ['align','attach','regs','timeflow','dos','tools','docs']]},
+ B:{name:'B · Por tarefa',groups:COMPACT,dosOnly:true},
+ C:{name:'C · Rótulo embaixo',groups:COMPACT,dosOnly:true,under:true}};
+const DOS=['back','backto','dos'];
+
+const S={view:'app',theme:'synth',bar:'B',state:'stopped',w:'full',dos:0};
+try{Object.assign(S,JSON.parse(localStorage.getItem('cm3a')||'{}'))}catch(e){}
+const q=new URLSearchParams(location.search);for(const k in S)if(q.has(k))S[k]=k==='dos'?+q.get(k):q.get(k);
+
+function enabled(id){const st=S.state,stopped=st==='stopped'||st==='crash',busy=st==='running',has=!busy;
+ if(['run','restart','build'].includes(id))return has;
+ if(id==='pause')return busy; if(id==='stop')return stopped||busy;
+ if(['step','next','finish','stepi','nexti'].includes(id))return has;
+ if(id==='back'||id==='backto')return stopped&&!!S.dos;
+ if(id==='record')return !busy; return true}
+const label=id=>id==='run'&&(S.state==='stopped'||S.state==='crash')?'Continuar':ACT[id][0];
+const tone=id=>id==='run'?' go':id==='stop'?' stop':id==='record'?' rec':'';
+let menus=[];
+function btn(it,o){const id=Array.isArray(it)?it[0]:it,sub=Array.isArray(it)?it[1]:null,a=ACT[id];
+ let h='';
+ if(id==='recopts'&&!sub)h=`<button class="b car" data-id="recopts" aria-label="${a[0]}">${svg('recopts',14)}</button>`;
+ else{const under=BARS[S.bar].under,show=under?o.th<9:a[3]>o.th,kbd=!under&&show&&o.kbd&&a[2];
+  h=`<button class="b${show?' lab':' nolab'}${tone(id)}" data-id="${id}" aria-label="${label(id)}"${enabled(id)?'':' disabled'}>${svg(id,under?18:20)}${show?`<span class="t">${label(id)}</span>`:''}${kbd?`<kbd>${a[2]}</kbd>`:''}</button>`}
+ if(sub){const l=sub.filter(x=>S.dos||!DOS.includes(x));menus.push(l);h+=`<button class="b car" data-menu="${menus.length-1}" aria-label="Mais opções: ${label(id)}">${svg('recopts',14)}</button>`}
+ return h}
+function groupsHtml(o){menus=[];const B=BARS[S.bar];const over=[];let h='';
+ for(const g of B.groups){const items=g.filter(it=>{const id=Array.isArray(it)?it[0]:it;
+   if(B.dosOnly&&!S.dos&&DOS.includes(id))return false;
+   if(ACT[id][4]&&ACT[id][4]<=o.ov){over.push(id);if(Array.isArray(it))over.push(...it[1].filter(x=>x!=='-'));return false}return true});
+  if(items.length)h+=`<div class="g">${items.map(i=>btn(i,o)).join('')}</div>`}
+ if(over.length){menus.push(over);h+=`<div class="g"><button class="b" data-menu="${menus.length-1}" aria-label="Mais ações">${svg('more')}</button></div>`}
+ return h}
+/* sem espaço: atalhos, depois rótulos (menor prioridade primeiro), por fim o menu ⋯ — nada é cortado */
+function fitBar(){const el=document.querySelector('.groups');if(!el)return;const o={kbd:true,th:0,ov:0};
+ const fits=()=>{el.innerHTML=groupsHtml(o);const l=el.lastElementChild;return l.offsetLeft+l.offsetWidth<=el.offsetLeft+el.clientWidth};
+ while(!fits()){if(o.kbd)o.kbd=false;else if(o.th<9)o.th++;else if(o.ov<13)o.ov++;else break}
+ window.__fit={...o,ok:fits()}}
+
+const REG=/^(r[abcd]x|e[abcd]x|[abcd]x|r[sd]i|r[sb]p|r\d+d?|xmm\d+)$/i,DIR=/^(bits|default|global|extern|section|resd|resq|dd|dq|dword|qword|rel)$/i;
+const CK=/^(int|void|float|char|return|extern|volatile|const|if|for|while)$/;
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+function hl(s,asm){let first=true;const re=asm?/(;.*)|("[^"]*")|(\b\d\w*)|([.%]?[A-Za-z_]\w*:?)|([\s\S])/g:/(\/\/.*)|("[^"]*")|(\b\d\w*)|(#?[A-Za-z_]\w*)|([\s\S])/g;
+ return s.replace(re,(m,co,st,nu,id)=>{const w=(c)=>`<span class="${c}">${esc(m)}</span>`;
+  if(co)return w('co');if(st)return w('st');if(nu)return w('nu');if(!id)return esc(m);
+  const f=first;first=false;
+  if(!asm)return m[0]==='#'?w('dr'):CK.test(m)?w('mn'):esc(m);
+  if(m.endsWith(':'))return w('lb');if(DIR.test(m))return w(f?'dr':'md');if(REG.test(m))return w('rg');
+  if(m[0]==='.')return w('lb');return f?w('mn'):esc(m)})}
+function code(){const crash=S.state==='crash',asm=!crash,src=(asm?FILES['game.asm']:FILES['main.c']).replace(/\n+$/,'').split('\n');
+ const cur=S.state==='stopped'?36:crash?15:0;let blk=false;
+ return src.map((t,i)=>{const n=i+1;let h;if(!asm&&(blk||t.startsWith('/*'))){blk=!t.includes('*/');h=`<span class="co">${esc(t)}</span>`}else h=hl(t,asm);
+  const mk=n===cur?'▶':asm&&n===24?'●':'';return `<div class="l${n===cur?' cur'+(crash?' crash':''):''}"><span class="n">${n}</span><span class="m">${mk}</span><span>${h||' '}</span></div>`}).join('')}
+function panels(){const live=S.state==='stopped'||S.state==='crash',crash=S.state==='crash',run=S.state==='running';
+ const sp=crash?'00000000005ffd98':'00000000005ffdf8',wait=`<div class="none">${run?'O programa está em execução. Pause para ver os valores.':'Nenhum processo. Execute para ver os valores.'}</div>`;
+ const R=[['RAX','0000000000000008','8'],['RBX','0000000000000000','0'],['RCX','0000000000000064','100','ch'],['RDX','0000000000010000','65536'],['RSI','0000000000000000','0'],['RDI','0000000000000000','0'],['RBP','00000000005ffde8',''],['RSP',sp,'mod16 = 8','sp'],['R8','7ffffffffffffffc',''],['R9','0000000000000000','0'],['R10','0000000000000000','0'],['R11','00000000005ffc10','']];
+ const fr=[['Render','main.c:15'],['Step','game.asm:36'],['GameLoop','game.asm:23'],['main','main.c:27']].slice(crash?0:1);
+ const slot=(o,v,c)=>`<div class="s ${c||''}"><span>rsp+${o}</span>${v}</div>`;
+ const msg='Call para Render com RSP desalinhado (8 mod 16)';
+ return `<section class="p" id="side" style="grid-area:side"><div class="tabs"><span class="a">Arquivos</span><span>Funções</span><span>Projeto</span></div><div class="sc tree"><div class="d">CRASHDEMO/</div><div class="${crash?'':'a'}">&nbsp; game.asm <span class="err" style="color:var(--err);float:right">1</span></div><div class="${crash?'a':''}">&nbsp; main.c</div></div></section>
+ <section class="p" id="code" style="grid-area:code"><div class="tabs"><span class="${crash?'':'a'}">game.asm ×</span><span class="${crash?'a':''}">main.c ×</span></div><div class="sc">${code()}</div></section>
+ <section class="p" style="grid-area:regs"><div class="h">REGISTRADORES<small>mudou = destaque</small></div><div class="sc">${live?`<div class="regs">${R.map(r=>`<div class="r ${r[3]||''}"><b>${r[0]}</b><small>${r[2]}</small><div>${r[1]}</div></div>`).join('')}</div>`:wait}</div></section>
+ <section class="p" style="grid-area:frames"><div class="h">PILHA DE CHAMADAS<small>atravessa asm</small></div><div class="sc">${live?`<table><tr><th>#</th><th>Função</th><th>Onde</th></tr>${fr.map((f,i)=>`<tr class="${i?'':'s'}"><td>${i}</td><td>${f[0]}</td><td>${f[1]}</td></tr>`).join('')}</table>`:wait}</div></section>
+ <section class="p" id="stack" style="grid-area:stack"><div class="h">PILHA · RSP</div><div class="sc">${live?`<div class="tw">${crash?'<div class="fr">FRAME · RENDER</div>'+slot(0,'0x0','top')+slot(80,'0x5ffdf0')+slot(88,'0x7ff79f27185d','ret'):''}<div class="fr">FRAME · STEP</div>${crash?slot(96,'0x2')+slot(128,'0x7ff79f271835','ret'):slot(0,'0x2','top')+slot(8,'0x0')+slot(16,'0x0')+slot(24,'0x0')+slot(32,'0x7ff79f271835','ret')}<div class="fr">FRAME · GAMELOOP</div>${crash?slot(136,'0x0')+slot(176,'0x7ff79f2717f1','ret'):slot(40,'0x0')+slot(80,'0x7ff79f2717f1','ret')}</div>`:wait}</div></section>
+ <section class="p" style="grid-area:bottom"><div class="tabs"><span class="${crash?'':'a'}">Achados<em>1</em></span><span>Variáveis</span><span>Saída</span><span>Erros</span><span>Disassembly</span><span>Memória</span><span class="${crash?'a':''}">Explicação do crash</span></div><div class="sc">${crash?`<div class="none"><div style="color:var(--err);font-weight:700;margin-bottom:6px">O programa parou: SIGSEGV (Segmentation fault)</div><span style="color:var(--ink)">movaps exige endereço múltiplo de 16; o acessado é 8 mod 16.<br>Culpado provável: game.asm:36 (call Render) em Step.</span></div>`:`<table><tr><th>Sev.</th><th>ID</th><th>Arquivo:linha</th><th>Mensagem</th></tr><tr class="s"><td class="sev" style="color:var(--err)">erro</td><td>STK001</td><td>game.asm:36</td><td>${msg}</td></tr></table>`}</div></section>
+ <footer id="stat"><b>${{none:'pronto',stopped:'parado no passo',running:'executando',crash:'sinal SIGSEGV (Segmentation fault)'}[S.state]}</b>${live?`<span>${crash?'main.c:15':'game.asm:36'}</span><span style="color:var(--err)">RSP mod 16 = 8</span>`:''}<span class="x">gdb/mi · crashdemo</span></footer>`}
+
+const hex=s=>[0,2,4].map(i=>parseInt(s.slice(i,i+2),16)),lum=c=>{const f=c.map(v=>{v/=255;return v<=.03928?v/12.92:((v+.055)/1.055)**2.4});return .2126*f[0]+.7152*f[1]+.0722*f[2]};
+const cr=(a,b)=>{const[x,y]=[lum(a),lum(b)].sort((p,q)=>p-q);return(y+.05)/(x+.05)};
+const mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
+function backs(n){const t=THEMES[n],p=hex(t.panel);return{painel:p,'painel 2':hex(t.panel2),fundo:hex(t.bg),'linha atual':mix(p,hex(t.acc),ALPHA[n].cur),'seleção':mix(p,hex(t.acc2),ALPHA[n].sel)}}
+function sheetTokens(){const ks=Object.keys(NAMES),n=S.theme,bk=backs(n);
+ return `<div class="sheet"><h1>Tokens dos temas</h1><p>Mesmos nomes de Theme.cs. O Synthwave não muda. Light e Dark mantêm os dois matizes da marca (magenta e ciano) com menos saturação, sobre cinzas neutros; layout, fontes e medidas são iguais. Sol, horizonte e brilhos ficam desligados neles.</p>
+ <table><tr><th>Token</th>${Object.values(TNAME).map(x=>`<th>${x}</th>`).join('')}</tr>${ks.map(k=>`<tr><td>${NAMES[k]}</td>${Object.keys(TNAME).map(t=>`<td><i class="sw" style="background:#${THEMES[t][k]}"></i>#${THEMES[t][k]}</td>`).join('')}</tr>`).join('')}
+ <tr><td>Cur (Acc translúcido)</td>${Object.keys(TNAME).map(t=>`<td>${Math.round(ALPHA[t].cur*100)}%</td>`).join('')}</tr><tr><td>Sel (Acc2 translúcido)</td>${Object.keys(TNAME).map(t=>`<td>${Math.round(ALPHA[t].sel*100)}%</td>`).join('')}</tr><tr><td>Tint (novo)</td>${Object.keys(TNAME).map(t=>`<td>${ALPHA[t].tint}</td>`).join('')}</tr></table>
+ <h2>CONTRASTE NO TEMA ${TNAME[n].toUpperCase()}</h2><p>Razão calculada em cada fundo onde o texto aparece. Mínimo adotado: 4,5. Abaixo disso, em vermelho.</p>
+ <table><tr><th>Token</th>${Object.keys(bk).map(b=>`<th>${b}</th>`).join('')}</tr>${ks.filter(k=>!['bg','panel','panel2','line'].includes(k)).map(k=>`<tr><td>${NAMES[k]}</td>${Object.values(bk).map(b=>{const v=cr(hex(THEMES[n][k]),b);return`<td class="${v<4.5?'bad':''}">${v.toFixed(2).replace('.',',')}</td>`}).join('')}</tr>`).join('')}</table></div>`}
+function sheetIcons(){return `<div class="sheet"><h1>Ícones da barra</h1><p>Grade 24×24, traço 1,75, pontas redondas; na barra saem a 20 px. Todos usam só linhas, curvas de Bézier, arcos, círculos e retângulos, que o GDI+ desenha direto. Nos passos, ponto embaixo = uma linha; traço embaixo = uma instrução.</p>
+ <div class="ics">${Object.keys(ICON).map(id=>`<div>${svg(id,16)}${svg(id,20)}${svg(id,40)}<span>${id==='more'?'Mais ações':ACT[id][0]}<small>${id==='more'?'só quando falta espaço':ACT[id][2]||'&nbsp;'}</small></span></div>`).join('')}</div>
+ <h2>ESTADOS DO BOTÃO</h2><div class="g" style="display:inline-flex;gap:8px;padding:0 8px">${[['normal',''],['sob o mouse','hov'],['ligado','on']].map(([t,c])=>`<button class="b lab ${c}">${svg('save')}<span class="t">${t}</span></button>`).join('')}<button class="b lab" disabled>${svg('save')}<span class="t">desabilitado</span></button></div></div>`}
+
+const $=s=>document.querySelector(s);
+function seg(k,opts){return `<span class="seg">${opts.map(([v,t])=>`<button data-k="${k}" data-v="${v}" aria-pressed="${String(S[k])===String(v)}">${t}</button>`).join('')}</span>`}
+function render(){const t=THEMES[S.theme],a=ALPHA[S.theme],st=document.documentElement.style;
+ for(const k in t)st.setProperty('--'+k,'#'+t[k]);
+ st.setProperty('--cur',`rgba(${hex(t.acc)},${a.cur})`);st.setProperty('--sel',`rgba(${hex(t.acc2)},${a.sel})`);st.setProperty('--tint',a.tint);
+ st.colorScheme=S.theme==='light'?'light':'dark';
+ document.body.dataset.theme=S.theme;document.body.dataset.deco=S.theme==='synth'?1:0;
+ $('#dock').innerHTML=seg('view',[['app','Janela'],['icons','Ícones'],['tokens','Cores']])+`<label>Tema ${seg('theme',Object.entries(TNAME))}</label>`+(S.view==='app'?`<label>Barra ${seg('bar',Object.entries(BARS).map(([k,b])=>[k,b.name]))}</label><label>Estado ${seg('state',[['none','sem processo'],['stopped','parado'],['running','executando'],['crash','crash']])}</label><label>Largura ${seg('w',[['full','toda'],['1280','1280'],['1024','1024']])}</label><label>Projeto ${seg('dos',[[0,'x64'],[1,'DOS']])}</label>`:'');
+ if(S.view==='app'){const pc={none:['SEM PROCESSO','--dim'],stopped:['PARADO','--warn'],running:['EXECUTANDO','--ok'],crash:['CRASH','--err']}[S.state];
+  $('#view').innerHTML=`<div id="app" class="${S.bar}" style="${S.w==='full'?'':`width:${S.w}px`}"><header id="top"><div class="sun"></div><div class="logo">ASMDBG</div><div class="groups"></div><div class="pill" style="--c:var(${pc[1]})"><i></i>${pc[0]}</div></header>${panels()}</div>`;
+  $('#app').classList.toggle('narrow',$('#app').clientWidth<1200);fitBar();const c=$('.l.cur');if(c){const s=$('#code .sc');s.scrollTop=c.offsetTop-s.offsetTop-s.clientHeight/2}}
+ else $('#view').innerHTML=S.view==='icons'?sheetIcons():sheetTokens();
+ try{localStorage.setItem('cm3a',JSON.stringify(S))}catch(e){}}
+const hide=()=>{$('#menu').style.display='none'};
+document.addEventListener('click',e=>{const d=e.target.closest('[data-k]'),mb=e.target.closest('[data-menu]');hide();
+ if(d){S[d.dataset.k]=d.dataset.k==='dos'?+d.dataset.v:d.dataset.v;render();return}
+ if(mb){const r=mb.getBoundingClientRect(),M=$('#menu');$('#tip').style.display='none';M.innerHTML=menus[mb.dataset.menu].map(id=>id==='-'?'<hr>':`<button role="menuitem"${enabled(id)?'':' disabled'}>${svg(id==='recopts'?'runcfg':id,16)}<span>${label(id)}</span><kbd>${ACT[id][2]}</kbd></button>`).join('');
+  M.style.display='block';M.style.left=Math.min(r.left,innerWidth-M.offsetWidth-6)+'px';M.style.top=r.bottom+5+'px';return}
+ const b=e.target.closest('#top [data-id]');if(!b)return;const id=b.dataset.id;
+ if(['run','restart','step','next','finish','stepi','nexti'].includes(id)){S.state=id==='run'?'running':'stopped';render()}
+ if(id==='pause'){S.state='stopped';render()} if(id==='stop'){S.state='none';render()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')hide()});
+document.addEventListener('mouseover',e=>{const b=e.target.closest('#top [data-id]'),T=$('#tip');if(!b){T.style.display='none';return}
+ const a=ACT[b.dataset.id],r=b.getBoundingClientRect();T.textContent=a[1]+(a[2]&&!a[1].includes(a[2])?` (${a[2]})`:'');T.style.display='block';T.style.left=Math.min(r.left,innerWidth-T.offsetWidth-6)+'px';T.style.top=r.bottom+6+'px'});
+addEventListener('resize',render);
+render();document.fonts.ready.then(render);
+</script></body></html>
