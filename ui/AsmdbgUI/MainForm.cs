@@ -82,7 +82,7 @@ public sealed partial class MainForm : Form
     private readonly BarButton _btnBuildType;
     private string _buildType = "Debug";
     private readonly BarButton _btnRun, _btnRestart, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish, _btnRebuild, _btnBack, _btnBackCont;
-    private readonly BarButton _btnRecord;
+    private readonly BarButton _btnRecord, _btnFocus;
 
     public MainForm(string[] args)
     {
@@ -105,6 +105,7 @@ public sealed partial class MainForm : Form
             new(icon, label, tip, act, kbd, pri, prime);
         BarButton home = null!;
         home = B("☰", "Menu", "Menu: tela inicial (projetos recentes) e Sobre o asmdbg", () => ShowHomeMenu(home), "", 0);
+        _btnFocus = B("⛶", "Foco", FocusTip, () => { SetFocusMode(!_shell!.FocusMode); return Task.CompletedTask; }, "", 1);
         var newProj = B("✚", "Novo", "Novo projeto (asm, C + asm ou só C) com CMake pronto para Windows e/ou Linux (Ctrl+N)", NewProject, "", 4);
         var open = B("⌂", "Projeto", "Abrir projeto: pasta (CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog, "", 5);
         var openExe = B("▣", "Executável", "Escolher o executável a depurar", OpenExeDialog, "", 0);
@@ -135,7 +136,7 @@ public sealed partial class MainForm : Form
         var toolsBtn = B("⚒", "Ferramentas", "Ferramentas de build e depuração do asmdbg (baixadas uma vez): o que foi achado e o que falta", OpenTools, "", 1);
         var docsBtn = B("?", "Docs", "Documentação offline (NASM, C, SDL3 e Win32); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2);
         _top.SetGroups([
-            [home, newProj, open, openExe, check, save, _btnRebuild],
+            [home, _btnFocus, newProj, open, openExe, check, save, _btnRebuild],
             [_btnRun, runNoDbg, _btnRecord, recordOpts, _btnRestart, _btnPause, _btnStop, runCfg, _btnBuildType],
             [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI, _btnBack, _btnBackCont],
             [alignBtn, attach, regMap, timeFlowBtn, dosBtn, toolsBtn, docsBtn],
@@ -476,6 +477,7 @@ public sealed partial class MainForm : Form
 
     private void OpenProjectSearch()
     {
+        SetFocusMode(false); // a busca fica nas abas de baixo
         _bottomTabs.Select(_tabSearch);
         string sel = CurrentView?.SelectedText ?? "";
         if (sel.Length > 0 && !sel.Contains('\n')) _searchBox.Text = sel;
@@ -558,7 +560,7 @@ public sealed partial class MainForm : Form
     private async Task Guard(Func<Task> act)
     {
         try { await act(); }
-        catch (BackendException ex) { Log("erro: " + ex.Message); SetState("erro: " + ex.Message); }
+        catch (BackendException ex) { Log("erro: " + ex.Message); Announce("erro: " + ex.Message); }
         catch (Exception ex) { Log("erro: " + ex.Message); MessageBox.Show(this, ex.Message, "asmdbg", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
@@ -568,6 +570,28 @@ public sealed partial class MainForm : Form
     }
 
     private void SetState(string s) => _statusView.Set(state: s);
+
+    /// <summary>Resposta que o usuario precisa ver: no modo foco a barra de status some, entao vai tambem como aviso.</summary>
+    private void Announce(string s)
+    {
+        SetState(s);
+        if (_shell.FocusMode) _toast.Show(Clip(s.Split('\n')[0]), 2600);
+    }
+
+    private const string FocusTip = "Modo foco: só o código e esta barra (Shift+Alt+Enter)";
+    private const string LeaveFocusTip = "Sair do modo foco: devolve os painéis (Shift+Alt+Enter)";
+
+    private void SetFocusMode(bool on)
+    {
+        if (_shell.FocusMode == on) return;
+        // esconder o painel que tem o teclado jogaria o foco num controle qualquer
+        bool editorHadFocus = _paneCode.ContainsFocus;
+        _shell.FocusMode = on;
+        _btnFocus.Active = on;
+        _btnFocus.Tip = on ? LeaveFocusTip : FocusTip;
+        _top.Refresh();
+        if (on && !editorHadFocus) _editorTabs.Selected?.Content.Focus();
+    }
 
     private void SetRun(RunState s)
     {
@@ -779,14 +803,14 @@ public sealed partial class MainForm : Form
     {
         if (_backend == null || CurrentView is not CodeView view) return;
         string? word = view.WordAtCaret();
-        if (string.IsNullOrEmpty(word)) { SetState("F12: coloque o cursor num nome"); return; }
+        if (string.IsNullOrEmpty(word)) { Announce("F12: coloque o cursor num nome"); return; }
         var res = await _backend.Call("definition", new { file = view.FilePath, line = view.CaretLine, col = view.CaretColumn, word }) as JsonObject;
         var defs = res?["defs"]?.AsArray().Select(d => d!.AsObject()).ToList() ?? [];
         string name = res?["word"]?.GetValue<string>() ?? word;
         if (defs.Count == 0)
         {
             var ext = res?["externs"]?.AsArray().FirstOrDefault()?.AsObject();
-            SetState(ext != null ? $"{name} é externo (declarado com extern; definido fora do projeto) — F1 abre a documentação"
+            Announce(ext != null ? $"{name} é externo (declarado com extern; definido fora do projeto) — F1 abre a documentação"
                                  : $"definição de {name} não encontrada no projeto");
             return;
         }
@@ -806,7 +830,7 @@ public sealed partial class MainForm : Form
     {
         if (_backend == null || CurrentView is not CodeView view) return;
         string? word = view.WordAtCaret();
-        if (string.IsNullOrEmpty(word)) { SetState("Shift+F12: coloque o cursor num nome"); return; }
+        if (string.IsNullOrEmpty(word)) { Announce("Shift+F12: coloque o cursor num nome"); return; }
         var res = await _backend.Call("references", new { file = view.FilePath, line = view.CaretLine, col = view.CaretColumn, word }) as JsonObject;
         var hits = res?["hits"]?.AsArray().Select(h => h!.AsObject()).ToList() ?? [];
         string name = res?["word"]?.GetValue<string>() ?? word;
@@ -840,6 +864,7 @@ public sealed partial class MainForm : Form
         _tabSearch.Badge = rows.Count > 0 ? rows.Count.ToString(CultureInfo.InvariantCulture) : null;
         _bottomTabs.Refresh(_tabSearch);
         _searchInfo.Text = title + $": {rows.Count}";
+        SetFocusMode(false); // a lista fica nas abas de baixo
         _bottomTabs.Select(_tabSearch);
     }
 
@@ -2293,7 +2318,8 @@ public sealed partial class MainForm : Form
         base.OnKeyDown(e);
         // edicao/busca: valem tambem com o programa rodando
         bool editKey = true;
-        if (e.Control && e.Shift && e.KeyCode == Keys.F) OpenProjectSearch();
+        if (e.Alt && e.Shift && !e.Control && e.KeyCode == Keys.Enter) SetFocusMode(!_shell.FocusMode);
+        else if (e.Control && e.Shift && e.KeyCode == Keys.F) OpenProjectSearch();
         else if (e.Control && !e.Shift && e.KeyCode == Keys.F && CurrentView != null) _findBar.Open(replace: false);
         else if (e.Control && e.KeyCode == Keys.H && CurrentView != null) _findBar.Open(replace: true);
         else if (e.KeyCode == Keys.F3 && CurrentView != null)
@@ -2360,6 +2386,7 @@ public sealed partial class MainForm : Form
     private async Task InstallDocs()
     {
         if (_backend == null) return;
+        SetFocusMode(false); // o andamento sai na aba Saida
         SetState("docs: baixando e indexando…");
         _bottomTabs.Select(_tabOutput);
         Log("[docs] asmdbg docs build");

@@ -343,6 +343,10 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   somem da lista e das marcas no código; o botão "suprimidos (n)" mostra os suprimidos
   esmaecidos, e no botão direito de um deles fica "Remover supressão". Supressão escrita no
   `asmdbg.toml` aparece, mas só se remove editando esse arquivo.
+- Modo foco (⛶ ao lado do ☰, ou Shift+Alt+Enter): deixa só o código e a barra de ações; o mesmo botão devolve os
+  painéis como estavam. Compilar, executar e depurar continuam funcionando: um crash ou um build que falhou aparece
+  como aviso no alto, e o painel com os detalhes já está aberto quando você sai do foco. Ctrl+Shift+F e Shift+F12
+  saem do foco sozinhos, porque o resultado fica na aba Busca. A UI sempre abre fora do foco.
 - Os vãos entre os painéis são arrastáveis (o tamanho fica salvo). Na barra de status,
   `decoração` liga/desliga sol, grade, estrelas, horizonte e a tela de abertura, e `movimento`
   liga/desliga as animações (preferências em `%LOCALAPPDATA%\asmdbg\ui-settings.json`).
@@ -409,12 +413,15 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
 - Ferramentas (barra de cima): tabela com cada ferramenta do asmdbg (versão, caminho, ok/falta), "Baixar o que falta" com o
   progresso, a pasta de build do projeto e as licenças.
 - Teclas: F5 executar/continuar, Ctrl+F5 executar sem depurar, Shift+F5 parar, F10 passar, F11 entrar, Shift+F11 sair da
-  função, F7/F8 uma instrução (entrando/sem entrar), Ctrl+O abrir projeto, Ctrl+S salvar.
+  função, F7/F8 uma instrução (entrando/sem entrar), Ctrl+O abrir projeto, Ctrl+S salvar,
+  Shift+Alt+Enter modo foco.
   Duplo clique numa palavra seleciona e abre a memória do símbolo.
 - Editor:
   - Abas: o X ou o clique do meio fecham a aba; o clique direito abre Fechar esta aba / outras abas /
     abas à direita / abas à esquerda / todas as abas. Arquivo com alteração não salva pergunta antes
     (Sim salva, Não descarta, Cancelar mantém tudo aberto); os breakpoints continuam valendo.
+    A largura não encolhe com muitos arquivos: quando não cabem, ‹ › (ou a roda do mouse na faixa) andam pelas
+    abas e ▾ lista todas. A aba escolhida sempre aparece.
   - Seleção: Shift + setas/Home/End/PgUp/PgDn, Ctrl+Shift+←/→ por palavra, Ctrl+A tudo,
     Ctrl+L linha (repetir estende), arrastar com o mouse, Shift+clique. Home alterna entre o
     início do texto e a coluna 0; Ctrl+Home/End vão ao início/fim do arquivo.

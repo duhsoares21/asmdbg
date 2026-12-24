@@ -424,8 +424,10 @@ internal static partial class Program
 
     private static void TestTabCloseButtonFitsWhenNarrow()
     {
-        var (tabs, it, _) = Tabs(width: 220);
-        foreach (var i in it)
+        var (tabs, it, _) = Tabs(width: Theme.S(220));
+        var shown = it.Where(i => !tabs.TabBounds(i).IsEmpty).ToList();
+        if (shown.Count == 0) throw new Exception("nenhuma aba visivel na faixa estreita");
+        foreach (var i in shown)
             if (!tabs.TabBounds(i).Contains(tabs.CloseBounds(i))) throw new Exception($"X fora da aba estreita {i.Text}");
     }
 

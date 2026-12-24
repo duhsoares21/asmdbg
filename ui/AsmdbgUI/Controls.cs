@@ -241,12 +241,13 @@ public sealed class NeonTabs : NeonControl
     {
         if (!_closable) return Rectangle.Empty;
         LayoutTabs();
+        if (it.Bounds.IsEmpty) return Rectangle.Empty;
         int sz = Theme.S(16);
         var r = it.Bounds;
         return new Rectangle(r.Right - Theme.S(6) - sz, r.Y + (r.Height - sz) / 2, sz, sz);
     }
 
-    /// <summary>Area da aba na faixa (calculada sem pintar).</summary>
+    /// <summary>Area da aba na faixa (calculada sem pintar; vazia se ela esta fora da parte visivel).</summary>
     public Rectangle TabBounds(TabItem it) { LayoutTabs(); return it.Bounds; }
 
     private int CloseW => _closable ? Theme.S(20) : 0;
@@ -268,6 +269,7 @@ public sealed class NeonTabs : NeonControl
         content.Visible = false;
         Controls.Add(content);
         _items.Add(item);
+        _reveal = true;
         PerformLayout();
         if (_selected == null) Select(item);
         Invalidate();
@@ -279,6 +281,7 @@ public sealed class NeonTabs : NeonControl
         int idx = _items.IndexOf(item);
         if (idx < 0) return;
         _items.RemoveAt(idx);
+        _reveal = true;
         Controls.Remove(item.Content);
         if (_selected == item)
         {
@@ -291,7 +294,8 @@ public sealed class NeonTabs : NeonControl
 
     public void Select(TabItem item)
     {
-        if (_selected == item) return;
+        _reveal = true;
+        if (_selected == item) { InvalidateHeader(); return; }
         _selected = item;
         foreach (var it in _items) it.Content.Visible = it == item;
         PerformLayout();
@@ -299,7 +303,17 @@ public sealed class NeonTabs : NeonControl
         SelectedChanged?.Invoke();
     }
 
-    public void Refresh(TabItem _) => Invalidate(new Rectangle(0, 0, Width, HeaderH));
+    public void Refresh(TabItem item)
+    {
+        if (item == _selected) _reveal = true; // o texto mudou de largura: a ativa nao pode sair da faixa
+        InvalidateHeader();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        _reveal = true;
+        base.OnResize(e);
+    }
 
     protected override void OnLayout(LayoutEventArgs levent)
     {
@@ -312,32 +326,144 @@ public sealed class NeonTabs : NeonControl
         if (_scanning && Visible) Invalidate(new Rectangle(0, HeaderH - Theme.S(3), Width, Theme.S(4)));
     }
 
+    // ── faixa: abas inteiras de _first em diante; sem espaco para todas, ‹ › e a lista ▾ ──
+    /// <summary>Largura minima e maxima de uma aba que fecha (px do mockup). As fixas usam a largura do texto.</summary>
+    public const int TabMinWidth = 110, TabMaxWidth = 220;
+
+    /// <summary>Botoes da faixa quando as abas nao cabem.</summary>
+    public enum StripButton { None, Previous, Next, List }
+
+    private bool _overflow;
+    private bool _reveal = true; // trazer a aba ativa de volta no proximo calculo
+    private int _first, _maxFirst;
+    private Rectangle _previousButton, _nextButton, _listButton;
+    private StripButton _hoverButton;
+
+    /// <summary>Area do botao na faixa (vazia quando todas as abas cabem).</summary>
+    public Rectangle ButtonBounds(StripButton button)
+    {
+        LayoutTabs();
+        return button switch
+        {
+            StripButton.Previous => _previousButton,
+            StripButton.Next => _nextButton,
+            StripButton.List => _listButton,
+            _ => Rectangle.Empty,
+        };
+    }
+
+    private int TabWidth(TabItem it)
+    {
+        int natural = Theme.Measure(it.Text, Theme.UiSmall).Width + 2 * Theme.S(TabPadding) + BadgeWidth(it) + CloseW;
+        return _closable ? Math.Clamp(natural, Theme.S(TabMinWidth), Theme.S(TabMaxWidth)) : natural;
+    }
+
     private void LayoutTabs()
     {
-        int padX = Theme.S(TabPadding), gap = Theme.S(2), x = Theme.S(6);
+        int gap = Theme.S(2), left = Theme.S(6), h = Theme.S(26);
         int noteW = _note.Length > 0 ? Theme.SpacedWidth(_note.ToUpperInvariant(), Theme.UiTiny, 0.08) + Theme.S(20) : 0;
-        int avail = Width - x - Theme.S(6) - noteW;
-        var natural = _items.Select(it => Theme.Measure(it.Text, Theme.UiSmall).Width + 2 * padX + BadgeWidth(it) + CloseW).ToArray();
-        int room = avail - gap * Math.Max(0, _items.Count - 1);
-        // sem espaco: corta primeiro as abas mais largas (teto comum), as curtas ficam inteiras
-        int cap = natural.Length == 0 ? 0 : natural.Max();
-        if (natural.Sum() > room && natural.Length > 0)
+        int right = Width - Theme.S(6) - noteW;
+        var widths = _items.Select(TabWidth).ToArray();
+        int Span(int from, int to) // largura das abas from..to, com os vaos entre elas
         {
-            int lo = Theme.S(28) + CloseW, hi = cap;
-            while (lo < hi)
-            {
-                int mid = (lo + hi + 1) / 2;
-                if (natural.Sum(w => Math.Min(w, mid)) <= room) lo = mid; else hi = mid - 1;
-            }
-            cap = lo;
+            int w = gap * (to - from);
+            for (int i = from; i <= to; i++) w += widths[i];
+            return w;
         }
-        int h = Theme.S(26);
-        for (int i = 0; i < _items.Count; i++)
+
+        int last = _items.Count - 1;
+        _overflow = last > 0 && Span(0, last) > right - left;
+        if (_overflow)
         {
-            int w = Math.Min(natural[i], cap);
-            _items[i].Bounds = new Rectangle(x, HeaderH - h, w, h);
-            x += w + gap;
+            int bw = Theme.S(20), y = HeaderH - h;
+            _previousButton = new Rectangle(left, y, bw, h);
+            _listButton = new Rectangle(right - bw, y, bw, h);
+            _nextButton = new Rectangle(_listButton.X - bw, y, bw, h);
+            left = _previousButton.Right + gap;
+            right = _nextButton.X - gap;
         }
+        else _previousButton = _nextButton = _listButton = Rectangle.Empty;
+
+        int room = Math.Max(Theme.S(28) + CloseW, right - left);
+        for (int i = 0; i <= last; i++) widths[i] = Math.Min(widths[i], room);
+        _maxFirst = Math.Max(0, last);
+        while (_maxFirst > 0 && Span(_maxFirst - 1, last) <= room) _maxFirst--;
+        int active = _selected == null ? -1 : _items.IndexOf(_selected);
+        if (_reveal && active >= 0)
+        {
+            _first = Math.Min(_first, active);
+            while (Span(_first, active) > room) _first++;
+        }
+        _reveal = false;
+        _first = Math.Clamp(_first, 0, _maxFirst);
+
+        int x = left;
+        for (int i = 0; i <= last; i++)
+        {
+            bool shown = i >= _first && Span(_first, i) <= room;
+            _items[i].Bounds = shown ? new Rectangle(x, HeaderH - h, widths[i], h) : Rectangle.Empty;
+            if (shown) x += widths[i] + gap;
+        }
+    }
+
+    private void InvalidateHeader() => Invalidate(new Rectangle(0, 0, Width, HeaderH));
+
+    /// <summary>Anda na faixa sem trocar a aba ativa.</summary>
+    private void ScrollTabs(int count)
+    {
+        LayoutTabs();
+        int first = Math.Clamp(_first + count, 0, _maxFirst);
+        if (first == _first) return;
+        _first = first;
+        InvalidateHeader();
+    }
+
+    private StripButton HitButton(Point p) =>
+        ButtonBounds(StripButton.Previous).Contains(p) ? StripButton.Previous
+        : _nextButton.Contains(p) ? StripButton.Next
+        : _listButton.Contains(p) ? StripButton.List
+        : StripButton.None;
+
+    /// <summary>Todas as abas na ordem da faixa, a ativa com ●; nomes repetidos levam a pasta do arquivo.</summary>
+    public ContextMenuStrip BuildListMenu()
+    {
+        var menu = Theme.MakeMenu();
+        foreach (var it in _items)
+        {
+            string text = it.Text;
+            if (it.Tip != null && _items.Any(o => o != it && o.Text.TrimEnd(' ', '*') == it.Text.TrimEnd(' ', '*')))
+                text += "  ·  " + Path.GetFileName(Path.GetDirectoryName(it.Tip));
+            var mi = new ToolStripMenuItem((it == _selected ? "●  " : "    ") + text.Replace("&", "&&"));
+            mi.Click += (_, _) => Select(it);
+            menu.Items.Add(mi);
+        }
+        return menu;
+    }
+
+    private void PressButton(StripButton button)
+    {
+        if (button != StripButton.List) { ScrollTabs(button == StripButton.Next ? 1 : -1); return; }
+        var menu = BuildListMenu();
+        menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
+        menu.Show(this, new Point(_listButton.Right, _listButton.Bottom), ToolStripDropDownDirection.BelowLeft);
+    }
+
+    private void PaintButton(Graphics g, StripButton button, Rectangle r)
+    {
+        bool enabled = button switch { StripButton.Previous => _first > 0, StripButton.Next => _first < _maxFirst, _ => true };
+        bool hot = enabled && button == _hoverButton;
+        if (hot) Theme.FillRound(g, Theme.Sel, Rectangle.Inflate(r, -Theme.S(1), -Theme.S(3)), Theme.S(4));
+        Color c = !enabled ? Theme.Alpha(Theme.Dim, 0.45) : hot ? Theme.Ink : Theme.Mut;
+        float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f, k = Theme.Sf(3.5);
+        if (button == StripButton.List)
+        {
+            using var b = new SolidBrush(c);
+            g.FillPolygon(b, [new PointF(cx - k, cy - k / 2), new PointF(cx + k, cy - k / 2), new PointF(cx, cy + k * 0.7f)]);
+            return;
+        }
+        float d = button == StripButton.Next ? k / 2 : -k / 2;
+        using var pen = new Pen(c, Math.Max(1f, Theme.Sf(1.6)));
+        g.DrawLines(pen, [new PointF(cx - d, cy - k), new PointF(cx + d, cy), new PointF(cx - d, cy + k)]);
     }
 
     private static int BadgeWidth(TabItem it) =>
@@ -353,6 +479,7 @@ public sealed class NeonTabs : NeonControl
         {
             var it = _items[i];
             var r = it.Bounds;
+            if (r.IsEmpty) continue;
             bool sel = it == _selected;
             if (sel)
             {
@@ -369,7 +496,7 @@ public sealed class NeonTabs : NeonControl
             }
             int bw = BadgeWidth(it);
             var tr = new Rectangle(r.X + Theme.S(TabPadding), r.Y, r.Width - Theme.S(2 * TabPadding) - bw - CloseW, r.Height);
-            Theme.Text(g, it.Text, Theme.UiSmall, sel ? Theme.Ink : Theme.Mut, tr);
+            PaintText(g, it.Text, sel ? Theme.Ink : Theme.Mut, tr);
             if (bw > 0)
             {
                 int tw = Math.Min(tr.Width, Theme.Measure(it.Text, Theme.UiSmall).Width);
@@ -378,6 +505,12 @@ public sealed class NeonTabs : NeonControl
                 Theme.Text(g, it.Badge!, Theme.Badge, Theme.Bg, br, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
             if (_closable) PaintClose(g, CloseBounds(it), i == _hoverClose, sel || i == _hover);
+        }
+        if (_overflow)
+        {
+            PaintButton(g, StripButton.Previous, _previousButton);
+            PaintButton(g, StripButton.Next, _nextButton);
+            PaintButton(g, StripButton.List, _listButton);
         }
         g.SmoothingMode = SmoothingMode.None;
         using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, 0, HeaderH - 1, Width, HeaderH - 1);
@@ -404,6 +537,20 @@ public sealed class NeonTabs : NeonControl
             };
             g.FillRectangle(lg, br);
         }
+    }
+
+    /// <summary>Texto da aba; o " *" de arquivo nao salvo continua visivel quando o nome e cortado.</summary>
+    private static void PaintText(Graphics g, string text, Color color, Rectangle r)
+    {
+        const string Unsaved = " *";
+        if (text.EndsWith(Unsaved, StringComparison.Ordinal) && Theme.Measure(text, Theme.UiSmall).Width > r.Width)
+        {
+            int w = Theme.Measure(Unsaved, Theme.UiSmall).Width;
+            Theme.Text(g, Unsaved, Theme.UiSmall, color, new Rectangle(r.Right - w, r.Y, w, r.Height));
+            text = text[..^Unsaved.Length];
+            r.Width -= w;
+        }
+        Theme.Text(g, text, Theme.UiSmall, color, r);
     }
 
     internal static GraphicsPath TopRound(Rectangle r, int radius)
@@ -442,15 +589,30 @@ public sealed class NeonTabs : NeonControl
     {
         int h = e.Y < HeaderH ? HitTab(e.Location) : -1;
         int hc = h >= 0 && CloseBounds(_items[h]).Contains(e.Location) ? h : -1;
-        if (h != _hover || hc != _hoverClose) { _hover = h; _hoverClose = hc; Invalidate(new Rectangle(0, 0, Width, HeaderH)); }
-        string? tip = hc >= 0 ? "Fechar (clique do meio na aba também fecha)" : h >= 0 ? (_items[h].Tip ?? _items[h].Text) : null;
+        var hb = HitButton(e.Location);
+        if (h != _hover || hc != _hoverClose || hb != _hoverButton) { _hover = h; _hoverClose = hc; _hoverButton = hb; InvalidateHeader(); }
+        string? tip = hb switch
+        {
+            StripButton.Previous => "Abas à esquerda (a roda do mouse na faixa também anda)",
+            StripButton.Next => "Abas à direita (a roda do mouse na faixa também anda)",
+            StripButton.List => "Lista de abas",
+            _ => hc >= 0 ? "Fechar (clique do meio na aba também fecha)" : h >= 0 ? (_items[h].Tip ?? _items[h].Text) : null,
+        };
         if (tip != _tipText) { _tipText = tip; _tip.SetToolTip(this, tip); }
     }
 
-    protected override void OnMouseLeave(EventArgs e) { _hover = -1; _hoverClose = -1; Invalidate(new Rectangle(0, 0, Width, HeaderH)); base.OnMouseLeave(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = -1; _hoverClose = -1; _hoverButton = StripButton.None; InvalidateHeader(); base.OnMouseLeave(e); }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (e.Y < HeaderH && e.Delta != 0) ScrollTabs(e.Delta > 0 ? -1 : 1);
+        base.OnMouseWheel(e);
+    }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
+        var button = HitButton(e.Location);
+        if (button != StripButton.None) { if (e.Button == MouseButtons.Left) PressButton(button); return; }
         int h = HitTab(e.Location);
         if (h < 0) return;
         var it = _items[h];

@@ -241,7 +241,7 @@ public sealed partial class MainForm
     private void LaunchTimeFlowLive(string program, int ringMb, int screen, IReadOnlyList<string> args)
     {
         var exe = FindTimeFlow();
-        if (exe == null) { SetState("TimeFlow.exe não encontrado ao lado do asmdbg (reinstale o asmdbg)"); return; }
+        if (exe == null) { Announce("TimeFlow.exe não encontrado ao lado do asmdbg (reinstale o asmdbg)"); return; }
         var psi = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! };
         foreach (var a in new[] { "--live", program, "--ring", ringMb.ToString(System.Globalization.CultureInfo.InvariantCulture), "--screen", screen.ToString(System.Globalization.CultureInfo.InvariantCulture) })
             psi.ArgumentList.Add(a);
@@ -264,7 +264,7 @@ public sealed partial class MainForm
         var exe = FindTimeFlow();
         if (exe == null)
         {
-            SetState("TimeFlow.exe não encontrado ao lado do asmdbg (reinstale o asmdbg)");
+            Announce("TimeFlow.exe não encontrado ao lado do asmdbg (reinstale o asmdbg)");
             Log("[TimeFlow] TimeFlow.exe não encontrado" + (file != null ? $"; a gravação está em {file}" : ""));
             return;
         }

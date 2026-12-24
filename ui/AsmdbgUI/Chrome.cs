@@ -20,6 +20,8 @@ public sealed class BarButton
     public int LabelPriority { get; }
     public bool Prime { get; }
     public bool Enabled { get; set; } = true;
+    /// <summary>Alternancia ligada (ex.: modo foco).</summary>
+    public bool Active { get; set; }
     internal Rectangle Bounds;
     internal bool ShowLabel, ShowKbd;
 }
@@ -204,6 +206,11 @@ public sealed class TopBar : NeonControl
     private void DrawButton(Graphics g, BarButton b)
     {
         var r = b.Bounds;
+        if (b.Active)
+        {
+            Theme.FillRound(g, Theme.Alpha(Theme.Acc2, 0.16), r, Theme.S(5));
+            Theme.DrawRound(g, Theme.Alpha(Theme.Acc2, 0.6), new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), Theme.S(5));
+        }
         if (b.Enabled && (b == _hover || b == _down))
             Theme.FillRound(g, b == _down ? Theme.Alpha(Theme.Acc2, 0.24) : Theme.Sel, r, Theme.S(5));
         int x = r.X + Theme.S(b.ShowLabel ? 10 : 9);
@@ -601,6 +608,23 @@ public sealed class ShellLayout : Control
     private int _dragValue;
     private Point _offset;
     private Rectangle _rSide, _rCode, _rRegs, _rFrames, _rStack, _rBottom;
+    private bool _focusMode;
+
+    /// <summary>Modo foco: so a barra de acoes e o codigo. Os tamanhos dos outros paineis ficam guardados.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool FocusMode
+    {
+        get => _focusMode;
+        set
+        {
+            if (_focusMode == value) return;
+            _focusMode = value;
+            SuspendLayout();
+            foreach (Control c in new Control[] { _side, _regs, _frames, _stack, _bottom, _status }) c.Visible = !value;
+            ResumeLayout(false);
+            PerformLayout();
+        }
+    }
 
     public ShellLayout(TopBar top, StatusView status, Pane side, Pane code, Pane regs, Pane frames, Pane stack, Pane bottom)
     {
@@ -640,6 +664,15 @@ public sealed class ShellLayout : Control
         }
         int codeW = Math.Max(Theme.S(120), W - sideW - rightW - stackW - 3 * gap);
         int mainTop = pad + topH + gap;
+        if (_focusMode)
+        {
+            _rSide = _rRegs = _rFrames = _rStack = _rBottom = Rectangle.Empty;
+            _rCode = new Rectangle(pad + _offset.X, mainTop + _offset.Y, W, Math.Max(Theme.S(200), Height - pad - mainTop));
+            _top.Bounds = new Rectangle(pad + _offset.X, pad + _offset.Y, W, topH + Theme.S(9));
+            _code.Bounds = _rCode;
+            FinishLayout();
+            return;
+        }
         int statusTop = Height - pad - statusH;
         int contentH = Math.Max(Theme.S(200), statusTop - gap - mainTop);
         int bottomH = Math.Clamp(Theme.S(_bottomH), Theme.S(90), Math.Max(Theme.S(90), contentH - Theme.S(140)));
@@ -655,6 +688,11 @@ public sealed class ShellLayout : Control
         _top.Bounds = new Rectangle(pad + _offset.X, pad + y0, W, topH + Theme.S(9));
         _status.Bounds = new Rectangle(pad + _offset.X, statusTop + y0, W, statusH);
         _side.Bounds = _rSide; _code.Bounds = _rCode; _regs.Bounds = _rRegs; _frames.Bounds = _rFrames; _stack.Bounds = _rStack; _bottom.Bounds = _rBottom;
+        FinishLayout();
+    }
+
+    private void FinishLayout()
+    {
         _top.SendToBack();
         foreach (Control c in Controls) if (c is Toast t) { t.Top0 = Theme.S(150); t.Place(); }
         _bg?.Dispose();
@@ -684,6 +722,7 @@ public sealed class ShellLayout : Control
         // sombra dos paineis: 0 8px 30px rgba(0,0,0,.35) + anel magenta .05
         foreach (var r in new[] { _rSide, _rCode, _rRegs, _rFrames, _rStack, _rBottom })
         {
+            if (r.IsEmpty) continue; // escondido no modo foco
             for (int i = 6; i >= 1; i--)
             {
                 float k = Theme.Sf(30) * i / 6f / 2;
@@ -720,6 +759,7 @@ public sealed class ShellLayout : Control
     // ── divisores (vaos entre paineis) ──
     private string? HitGap(Point p)
     {
+        if (_focusMode) return null;
         int gap = Gap;
         if (p.Y >= _rSide.Y && p.Y < _rSide.Bottom && p.X >= _rSide.Right && p.X < _rSide.Right + gap) return "side";
         if (p.Y >= _rCode.Y && p.Y < _rCode.Bottom && p.X >= _rCode.Right && p.X < _rCode.Right + gap) return "right";

@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.19 (2026-12-24)
+Versão do documento: 2.20 (2026-12-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -466,8 +466,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX4d | TimeFlow: correções pedidas pelo usuário (sair do A × B volta à gravação inteira; arquivo salvo depois de comparar reabre inteiro; clique nos nós do FLUXO) e A × B na gravação inteira com as duas passagens marcadas | Concluída e aprovada (2026-12-23; complemento 0.7.2 incluído) |
 | FX4e | TimeFlow: seletor do marcador de frame no ▾ do Gravar (laços da análise + arquivo e linha manual) e overlay da tela (valores fixados e mudanças ao lado da captura, com linhas ligando ao objeto na tela) | Concluída e aprovada |
 | FX5 | Regra preditiva de estado não restaurado (estática, sem gravar; a simulação foi descartada): FX5a medição, FX5b regra — ver "FX5" em FX — TimeFlow | Concluída e aprovada (2026-12-24; FX5a medição, FX5b regra LOOP001, release 0.8.0) |
-| CM1 | Comercial: correções — "Limpar e compilar" apaga a pasta de build e reconfigura; tela de registradores (valores reais dos XMM, um bloco vetorial só, sem a caixa "Uma arquitetura. Várias visões."); "Sobre o asmdbg" com a versão | Feita, aguardando revisão (2026-12-24) |
-| CM2 | Comercial: modo foco (só o código e a barra de ações; o mesmo botão devolve tudo) e abas de tamanho fixo com ‹ › e lista ▾ | Planejada |
+| CM1 | Comercial: correções — "Limpar e compilar" apaga a pasta de build e reconfigura; tela de registradores (valores reais dos XMM, um bloco vetorial só, sem a caixa "Uma arquitetura. Várias visões."); "Sobre o asmdbg" com a versão | Concluída (aprovada em 2026-12-24) |
+| CM2 | Comercial: modo foco (só o código e a barra de ações; o mesmo botão devolve tudo) e abas de tamanho fixo com ‹ › e lista ▾ | Feita, aguardando revisão (2026-12-24) |
 | CM3a | Comercial: design (claude-design) da barra de ações e dos temas Light e Dark, sem código | Planejada |
 | CM3b | Comercial: barra de ações com ícones vetoriais próprios, conforme o design aprovado | Planejada |
 | CM4 | Comercial: temas Light e Dark (Synthwave padrão), tela de Configurações, troca vale ao reiniciar (com aviso) | Planejada |
@@ -4572,3 +4572,25 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - O usuário perguntou por que a tela só lê 128 bits; medido que o limite é do gdb no Windows, não da CPU. Ele pediu
   para registrar a leitura dos YMM/ZMM como fase futura: CM8a (medição) e CM8b (tela).
 - Próximo passo: o usuário revisa e aprova a CM1; depois "Iniciar CM2" (ou a CM8a, se quiser adiantar).
+
+### Sessão CM2 — 2026-12-24 (documento 2.20), modo foco e abas
+
+- O usuário aprovou a CM1.
+- **Modo foco** (`ShellLayout.FocusMode`, `MainForm.SetFocusMode`): botão ⛶ ao lado do ☰ (no começo da barra para
+  nunca ser cortado em janela estreita) e Shift+Alt+Enter. Some tudo menos a barra de ações e o painel do código; os
+  tamanhos dos painéis são preservados. Não fica salvo: a UI abre sempre fora do foco.
+- Decisões de comportamento: o que acontece sozinho (crash, build que falhou, fim da análise) não tira do foco, só
+  mostra o aviso no alto; o que o usuário pede e só existe num painel escondido tira (Ctrl+Shift+F, Shift+F12, F12
+  com várias definições, instalar a documentação). Erros e respostas do F12 que iam só para a barra de status viram
+  aviso no foco (`Announce`).
+- **Abas** (`NeonTabs`): as do editor têm entre 110 e 220 px; as fixas (esquerda e de baixo) usam a largura do texto.
+  Nenhuma encolhe mais: sem espaço, a faixa mostra só abas inteiras, com ‹ › nas pontas (a roda do mouse também anda)
+  e ▾ com a lista (● na ativa; nomes repetidos levam a pasta). Escolher, fechar ou redimensionar traz a ativa de
+  volta; andar com as setas não troca a aba. O ` *` de não salvo aparece mesmo com o nome cortado.
+- Verificado: `ui/AsmdbgUI.Tests` 111/111 (testes novos em `LayoutTests.cs`), `test_ui_editor.py`,
+  `test_docs_sync.py`, `test_timeflow_ui.py`; TimeFlow compila. Na janela real (MainForm fora da tela, projeto no
+  scratch com 18 arquivos): atalho, botão, F1, busca, crash e build que falhou em foco, e capturas conferidas. O
+  resto da suíte não foi rodado: o núcleo não mudou.
+- Pendências: clique e roda do mouse conferidos por eventos simulados, não com o mouse de verdade. Sem mudança de
+  versão nem instalador novo.
+- Próximo passo: o usuário revisa e aprova a CM2; depois "Iniciar CM3a" (design da barra e dos temas, sem código).
