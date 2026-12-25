@@ -1,0 +1,345 @@
+diff --git a/core/CMakeLists.txt b/core/CMakeLists.txt
+index faddd78..ece0edb 100644
+--- a/core/CMakeLists.txt
++++ b/core/CMakeLists.txt
+@@ -45,9 +45,10 @@ add_library(asmdbg_base STATIC
+ )
+ target_include_directories(asmdbg_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+ # WinHTTP for downloads, CNG (bcrypt) for SHA-256, the registry and message boxes, the
+-# compression API (cabinet), window captures (gdi32) and the shell notice after a file
++# compression API (cabinet), window captures (gdi32, dwmapi) and the shell notice after a file
+ # association changes (shell32): all ship with Windows.
+-target_link_libraries(asmdbg_base PUBLIC winhttp bcrypt advapi32 user32 gdi32 cabinet shell32)
++target_link_libraries(asmdbg_base PUBLIC winhttp bcrypt advapi32 user32 gdi32 dwmapi cabinet
++    shell32)
+ 
+ # timeflow: TimeFlow recordings and the questions asked of them, for any machine (phase FX1a).
+ add_library(asmdbg_timeflow STATIC
+diff --git a/core/base/clock.c b/core/base/clock.c
+index 6a99278..186b524 100644
+--- a/core/base/clock.c
++++ b/core/base/clock.c
+@@ -7,11 +7,15 @@
+ #include <windows.h>
+ 
+ double clock_seconds(void) {
+-    LARGE_INTEGER frequency;
+     LARGE_INTEGER counter;
+-    QueryPerformanceFrequency(&frequency);
+     QueryPerformanceCounter(&counter);
+-    return (double)counter.QuadPart / (double)frequency.QuadPart;
++    return clock_counter_seconds((uint64_t)counter.QuadPart);
++}
++
++double clock_counter_seconds(uint64_t counter) {
++    LARGE_INTEGER frequency;
++    QueryPerformanceFrequency(&frequency);
++    return (double)counter / (double)frequency.QuadPart;
+ }
+ 
+ void clock_sleep(double seconds) {
+diff --git a/core/base/clock.h b/core/base/clock.h
+index faaec28..17a2d0e 100644
+--- a/core/base/clock.h
++++ b/core/base/clock.h
+@@ -7,9 +7,14 @@
+  */
+ #pragma once
+ 
++#include <stdint.h>
++
+ /* Seconds since an arbitrary fixed point, never going backwards; for measuring intervals. */
+ double clock_seconds(void);
+ 
++/* A QueryPerformanceCounter value (any process's) on the scale of clock_seconds. */
++double clock_counter_seconds(uint64_t counter);
++
+ /* Blocks the calling thread for about `seconds`. */
+ void clock_sleep(double seconds);
+ 
+diff --git a/core/base/window_capture.c b/core/base/window_capture.c
+index 5682cf3..8de73c1 100644
+--- a/core/base/window_capture.c
++++ b/core/base/window_capture.c
+@@ -11,6 +11,7 @@
+ #undef WINVER
+ #define WINVER 0x0A00
+ #include <windows.h>
++#include <dwmapi.h>
+ 
+ #ifndef PW_RENDERFULLCONTENT
+ #define PW_RENDERFULLCONTENT 0x00000002
+@@ -132,6 +133,18 @@ bool window_capture_grab(WindowCapture *capture) {
+     return PrintWindow(capture->window, capture->dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT);
+ }
+ 
++double window_capture_delay(void) {
++    constexpr double DELIVERY = 0.004;          /* from the composition to the caller */
++    constexpr double USUAL_REFRESH = 1.0 / 60;
++    DWM_TIMING_INFO timing = { .cbSize = sizeof timing };
++    LARGE_INTEGER frequency;
++    if (FAILED(DwmGetCompositionTimingInfo(nullptr, &timing)) || timing.qpcRefreshPeriod == 0
++        || !QueryPerformanceFrequency(&frequency)) {
++        return USUAL_REFRESH + DELIVERY;
++    }
++    return (double)timing.qpcRefreshPeriod / (double)frequency.QuadPart + DELIVERY;
++}
++
+ void window_capture_close(WindowCapture *capture) {
+     release_bitmap(capture);
+     capture->window = nullptr;
+diff --git a/core/base/window_capture.h b/core/base/window_capture.h
+index cb4a3a7..8a424c7 100644
+--- a/core/base/window_capture.h
++++ b/core/base/window_capture.h
+@@ -40,4 +40,9 @@ bool window_capture_is_alive(const WindowCapture *capture);
+    is gone, minimized (empty client area) or the capture failed. */
+ bool window_capture_grab(WindowCapture *capture);
+ 
++/* How long before window_capture_grab returned its image was on the screen, in seconds: the
++   image is what Windows composed one display refresh earlier, not what the program drew
++   last (measured at 144 Hz: docs/timeflow/CAPTURA.md). */
++double window_capture_delay(void);
++
+ void window_capture_close(WindowCapture *capture);
+diff --git a/core/server/timeflow_capture.c b/core/server/timeflow_capture.c
+index 552d701..5fd7cad 100644
+--- a/core/server/timeflow_capture.c
++++ b/core/server/timeflow_capture.c
+@@ -6,11 +6,12 @@
+  * The thread wakes 30 or 60 times a second, reads the frame counter the program's recorder
+  * publishes (the passes through the frame marker), and captures the window only when a new
+  * frame began since the last capture: a program slower than the rate gets at most one
+- * capture per frame, and a paused program none. The capture is tagged with the frame
+- * running when it returned: PrintWindow waits until the program's window thread answers
+- * (measured: about a whole frame of a program at 10 fps), so the image comes from that
+- * frame, not from the one running when the capture was asked. Captures are compressed (base/compress) into the server's
+- * TfScreens, whose budget is the part of the ring the user gave to the screen.
++ * capture per frame, and a paused program none. PrintWindow waits until the program's window
++ * thread answers (about a whole frame of a program at 10 fps) and gives what was on the
++ * screen a moment before (window_capture_delay), so the capture is tagged with the frame
++ * running at that moment, from the times the recorder publishes. One that still shows the
++ * frame of the last capture is dropped. Captures are compressed (base/compress) into the
++ * server's TfScreens, whose budget is the part of the ring the user gave to the screen.
+  */
+ #include "server/timeflow.h"
+ 
+@@ -37,7 +38,8 @@ static void capture_loop(void *argument) {
+     double next = clock_seconds();
+     double next_find = 0;
+     bool has_frame = false;
+-    uint64_t last_frame = 0;
++    uint64_t last_asked = 0;       /* the counter when the last capture was asked */
++    uint64_t last_frame = 0;       /* the frame the last capture shows */
+     Arena scratch;
+     arena_init(&scratch, 1u << 20);
+     while (!server->flow_x64_capture_stop) {
+@@ -53,7 +55,7 @@ static void capture_loop(void *argument) {
+             break;
+         }
+         uint64_t before = header->frames;
+-        if (header->paused != 0 || (has_frame && before == last_frame)) {
++        if (header->paused != 0 || (has_frame && before == last_asked)) {
+             mutex_lock(&server->flow_x64_capture_lock);
+             server->flow_x64_captures_skipped += header->paused == 0;
+             mutex_unlock(&server->flow_x64_capture_lock);
+@@ -70,13 +72,21 @@ static void capture_loop(void *argument) {
+         }
+         double began = clock_seconds();
+         bool is_grabbed = window_capture_grab(&capture);
++        uint64_t frame = tfx_frame_at_time(header, clock_seconds() - window_capture_delay());
++        if (is_grabbed && has_frame && frame <= last_frame) {
++            last_asked = before;
++            mutex_lock(&server->flow_x64_capture_lock);
++            server->flow_x64_capture_seconds += clock_seconds() - began;
++            server->flow_x64_captures_skipped += 1;
++            mutex_unlock(&server->flow_x64_capture_lock);
++            continue;
++        }
+         Str packed = { 0 };
+         Error ignored;
+         size_t size = (size_t)capture.width * (size_t)capture.height * 4;
+         bool is_packed = is_grabbed
+                          && compress_fast(&scratch, capture.pixels, size, &packed, &ignored);
+         double spent = clock_seconds() - began;
+-        uint64_t frame = header->frames;
+         uint32_t milliseconds = (uint32_t)((began - server->flow_x64_started) * 1000.0);
+         mutex_lock(&server->flow_x64_capture_lock);
+         server->flow_x64_capture_seconds += spent;
+@@ -86,6 +96,7 @@ static void capture_loop(void *argument) {
+             server->flow_x64_captures_taken += 1;
+             server->flow_x64_screen_bytes += packed.length;
+             has_frame = true;
++            last_asked = before;
+             last_frame = frame;
+         } else {
+             server->flow_x64_capture_failures += 1;
+diff --git a/core/tests/test_timeflow_x64.c b/core/tests/test_timeflow_x64.c
+index 17b017d..94d0a75 100644
+--- a/core/tests/test_timeflow_x64.c
++++ b/core/tests/test_timeflow_x64.c
+@@ -11,10 +11,12 @@
+  */
+ #include <string.h>
+ 
++#include "base/clock.h"
+ #include "nasm/preprocess.h"
+ #include "tests/check.h"
+ #include "timeflow/x64_instrument.h"
+ #include "timeflow/x64_layout.h"
++#include "timeflow/x64_ring.h"
+ 
+ static const char FILE_NAME[] = "C:/p/main.asm";
+ 
+@@ -171,9 +173,31 @@ static void test_frame_marker(void) {
+     arena_free(&arena);
+ }
+ 
++/* The frame running at a moment, from the times the recorder publishes. */
++static void test_frame_at_time(void) {
++    static TfxHeader header;
++    CHECK(tfx_frame_at_time(&header, clock_counter_seconds(5000)) == 0);
++    for (uint64_t frame = 1; frame <= 3; frame++) {     /* they begin at 1000, 2000, 3000 */
++        header.frame_times[frame] = frame * 1000;
++    }
++    header.frames = 3;
++    CHECK(tfx_frame_at_time(&header, clock_counter_seconds(500)) == 0);
++    CHECK(tfx_frame_at_time(&header, clock_counter_seconds(1000)) == 1);
++    CHECK(tfx_frame_at_time(&header, clock_counter_seconds(2999)) == 2);
++    CHECK(tfx_frame_at_time(&header, clock_counter_seconds(9000)) == 3);
++    for (uint64_t frame = 4; frame <= 1000; frame++) {
++        header.frame_times[frame % TFX_FRAME_TIMES] = frame * 1000;
++    }
++    header.frames = 1000;
++    CHECK(tfx_frame_at_time(&header, clock_counter_seconds(990500)) == 990);
++    /* too long ago: the oldest time the program cannot be writing over */
++    CHECK(tfx_frame_at_time(&header, clock_counter_seconds(1)) == 1000 - TFX_FRAME_TIMES + 2);
++}
++
+ int main(void) {
+     test_stores();
+     test_blocks();
+     test_frame_marker();
++    test_frame_at_time();
+     return check_exit_code();
+ }
+diff --git a/core/timeflow/target/tf_runtime.c b/core/timeflow/target/tf_runtime.c
+index 32b1d7a..d1c69d5 100644
+--- a/core/timeflow/target/tf_runtime.c
++++ b/core/timeflow/target/tf_runtime.c
+@@ -538,7 +538,12 @@ __attribute__((used)) void tf_frame_reached(void) {
+     if (header == nullptr || GetCurrentThreadId() != runtime.main_thread) {
+         return;
+     }
+-    header->frames += 1;
++    LARGE_INTEGER now;
++    QueryPerformanceCounter(&now);
++    uint64_t frame = header->frames + 1;
++    header->frame_times[frame % TFX_FRAME_TIMES] = (uint64_t)now.QuadPart;
++    MemoryBarrier();
++    header->frames = frame;
+     header->position = slot_value(TFX_SLOT_POINTER);
+     if (header->pause_request) {
+         MemoryBarrier();
+diff --git a/core/timeflow/x64_layout.h b/core/timeflow/x64_layout.h
+index 310b274..96bf320 100644
+--- a/core/timeflow/x64_layout.h
++++ b/core/timeflow/x64_layout.h
+@@ -47,10 +47,11 @@
+ #include <stdint.h>
+ 
+ #define TFX_MAGIC 0x5846544742444D41ull     /* "AMDBGTFX" */
+-#define TFX_VERSION 1u
++#define TFX_VERSION 2u
+ #define TFX_HEADER_BYTES 65536u
+ #define TFX_GUARD_BYTES 4096u
+ #define TFX_MAX_CHUNKS 1024u
++#define TFX_FRAME_TIMES 256u                /* a power of two */
+ #define TFX_MAP_MAGIC 0x314D4654u           /* "TFM1" */
+ 
+ /* The first u32 of a record: below TFX_WRITE it is a block. */
+@@ -120,6 +121,10 @@ typedef struct {
+     uint64_t own_size;              /* memory: only it writes them (phase FX4b2) */
+     uint64_t reserved[5];
+     TfxChunk chunks[TFX_MAX_CHUNKS];
++    /* When the last frames began (QueryPerformanceCounter): frame n is at n % TFX_FRAME_TIMES,
++       written before `frames` reaches n. A capture of the window shows an earlier moment than
++       the one it arrives at, and this tells which frame that was. */
++    volatile uint64_t frame_times[TFX_FRAME_TIMES];
+ } TfxHeader;
+ 
+ enum {
+diff --git a/core/timeflow/x64_ring.c b/core/timeflow/x64_ring.c
+index b834898..8ecc01c 100644
+--- a/core/timeflow/x64_ring.c
++++ b/core/timeflow/x64_ring.c
+@@ -6,6 +6,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
++#include "base/clock.h"
+ #include "base/file.h"
+ #include "base/map.h"
+ 
+@@ -523,6 +524,17 @@ void tfx_ring_close(TfxRing *ring) {
+     ring->header = nullptr;
+ }
+ 
++uint64_t tfx_frame_at_time(const TfxHeader *header, double seconds) {
++    /* The program may be writing the time of the next frame, over the oldest one. */
++    uint64_t frame = header->frames;
++    uint64_t oldest = frame >= TFX_FRAME_TIMES ? frame - TFX_FRAME_TIMES + 2 : 0;
++    while (frame > oldest
++           && clock_counter_seconds(header->frame_times[frame % TFX_FRAME_TIMES]) > seconds) {
++        frame -= 1;
++    }
++    return frame;
++}
++
+ typedef struct {
+     TfRecording *recording;
+     const TfxMap *map;
+diff --git a/core/timeflow/x64_ring.h b/core/timeflow/x64_ring.h
+index 0e97591..613fd37 100644
+--- a/core/timeflow/x64_ring.h
++++ b/core/timeflow/x64_ring.h
+@@ -90,6 +90,10 @@ Str tfx_ring_name(Arena *arena, uint32_t process_id);
+ [[nodiscard]] bool tfx_ring_open(Str name, TfxRing *ring, Error *error);
+ void tfx_ring_close(TfxRing *ring);
+ 
++/* The frame running at `seconds` (the clock_seconds scale): the last one that began at or
++   before it; the oldest known when all of them began later, 0 before the first. */
++uint64_t tfx_frame_at_time(const TfxHeader *header, double seconds);
++
+ typedef struct {
+     uint64_t blocks;            /* block records read */
+     uint64_t writes;            /* write and fill records */
+diff --git a/tests/test_core_timeflow_screen.py b/tests/test_core_timeflow_screen.py
+index b909ba9..b051636 100644
+--- a/tests/test_core_timeflow_screen.py
++++ b/tests/test_core_timeflow_screen.py
+@@ -107,9 +107,11 @@ def check_captures(screens: list[tuple[int, dict]], max_lag: int) -> set[int]:
+             if shown != screen["capture_frame"]:
+                 wrong[screen["capture_frame"]] = shown
+     assert tags == sorted(set(tags))                      # in order, each frame once
+-    # The capture shows its frame; the rare miss is the frame before (the window thread
+-    # answered PrintWindow just before painting).
+-    assert len(wrong) <= max(1, len(tags) // 10), (wrong, len(tags))
++    # The capture shows its frame. The example answers PrintWindow right after painting, so
++    # sometimes the image already has the next frame: measured up to 14% of the captures,
++    # one frame away, rarely two at 144 fps (docs/timeflow/CAPTURA.md).
++    assert all(shown is not None and abs(shown - tag) <= 2 for tag, shown in wrong.items()), wrong
++    assert len(wrong) <= max(1, len(tags) // 4), (wrong, len(tags))
+     return set(tags)
+ 
+ 
+@@ -140,8 +142,7 @@ def test_program_slower_than_the_rate(gui):
+         live, paused = got["live"], got["paused"]
+         assert live["capture_failures"] == 0
+         assert live["captures_taken"] <= live["frames"]     # at most one capture per frame
+-        assert live["captures_skipped"] > 0                 # the rest had no new frame
+-        assert live["captures_taken"] >= live["frames"] // 3
++        assert live["captures_taken"] >= live["frames"] * 3 // 4   # nearly every frame has its own
+         screens = screens_by_pass(serve, paused)
+         tags = check_captures(screens, max_lag=3)
+         assert len(tags) == serve.ok("flow_status")["captures"]

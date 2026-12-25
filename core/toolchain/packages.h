@@ -51,7 +51,7 @@ extern const ToolchainPackage TOOLCHAIN_PACKAGES[];
 extern const size_t TOOLCHAIN_PACKAGE_COUNT;
 
 /* The toolchain folder: ASMDBG_TOOLCHAIN_DIR when set, otherwise
-   %LOCALAPPDATA%\asmdbg\toolchain. */
+   toolchain in asmdbg's folder (base/app_folder). */
 Str toolchain_folder(Arena *arena);
 
 /* <root>\<key>-<version>. */

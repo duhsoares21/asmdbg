@@ -3,6 +3,7 @@
  */
 #include "toolchain/language_servers.h"
 
+#include "base/app_folder.h"
 #include "base/file.h"
 #include "base/process.h"
 
@@ -129,9 +130,7 @@ Str language_servers_folder(Arena *arena) {
         && folder.length > 0) {
         return file_full_path(arena, folder);
     }
-    Str local = STR_LIT("");
-    (void)process_environment_variable(arena, STR_LIT("LOCALAPPDATA"), &local);
-    return file_full_path(arena, file_join(arena, local, STR_LIT("asmdbg\\servers")));
+    return file_join(arena, app_folder(arena), STR_LIT("servers"));
 }
 
 static void set_text(Arena *arena, Value *row, Str key, const char *text) {

@@ -97,6 +97,7 @@ docs/                    GUIA, REGRAS, LINKER e este documento
 | `%LOCALAPPDATA%\asmdbg\ui` | UI publicada por `asmdbg ui --build` | `ui/app.py` |
 | `%LOCALAPPDATA%\Programs\asmdbg` | instalação do instalador | `AsmdbgSetup` |
 | `<projeto>/.asmdbg/suppress.toml`, `run.toml` | supressões feitas pela UI; argumentos/pasta do programa | `config.py` |
+| `%LOCALAPPDATA%\Packages\<família>\LocalCache\Local\asmdbg` | num pacote MSIX, no lugar de `%LOCALAPPDATA%\asmdbg` | `core/base/app_folder.c`, `ui/AsmdbgUI/AppFolder.cs` |
 | `%TEMP%\asmdbg-ui.log` | exceções não tratadas da UI | `ui/AsmdbgUI/Program.cs` |
 
 ### 2.2 Variáveis de ambiente úteis

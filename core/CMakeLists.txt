@@ -16,6 +16,7 @@ add_compile_options(
 
 # base: the building blocks every other part of the core uses (phase C1).
 add_library(asmdbg_base STATIC
+    base/app_folder.c
     base/arena.c
     base/clock.c
     base/compress.c

@@ -22,9 +22,8 @@ public sealed partial class MainForm
     private bool _flowRecording, _flowStopAsked, _flowFinishing;
     private string? _lastRecording;
 
-    /// <summary>Pasta das gravacoes temporarias (%LOCALAPPDATA%\asmdbg\timeflow).</summary>
-    internal static string RecordingsFolder =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "asmdbg", "timeflow");
+    /// <summary>Pasta das gravacoes temporarias (timeflow, em AppFolder).</summary>
+    internal static string RecordingsFolder => Path.Combine(AppFolder.Root, "timeflow");
 
     internal static string NewRecordingPath(string folder, string program, DateTime now) =>
         Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(program)}-{now:yyyyMMdd-HHmmss}.tflow");

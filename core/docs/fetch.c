@@ -3,6 +3,7 @@
  */
 #include "docs/fetch.h"
 
+#include "base/app_folder.h"
 #include "base/file.h"
 #include "base/http.h"
 #include "base/process.h"
@@ -17,13 +18,7 @@ Str docs_fetch_folder(Arena *arena) {
         && folder.length > 0) {
         return folder;
     }
-    Str local;
-    if (!process_environment_variable(arena, STR_LIT("LOCALAPPDATA"), &local) || local.length == 0) {
-        Str home = STR_LIT("");
-        (void)process_environment_variable(arena, STR_LIT("USERPROFILE"), &home);
-        local = file_join(arena, home, STR_LIT("AppData\\Local"));
-    }
-    return file_join(arena, local, STR_LIT("asmdbg\\docs"));
+    return file_join(arena, app_folder(arena), STR_LIT("docs"));
 }
 
 static void report(DocsProgress *progress, void *context, Str message) {

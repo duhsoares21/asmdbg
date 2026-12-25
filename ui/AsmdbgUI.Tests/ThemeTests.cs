@@ -45,6 +45,13 @@ internal static partial class Program
         }
     }
 
+    private static void TestDataFolderInsideAndOutsideAPackage()
+    {
+        string outside = AppFolder.In(@"C:\U\Local", null), inside = AppFolder.In(@"C:\U\Local", "asmdbg.IDE_05n");
+        if (outside != @"C:\U\Local\asmdbg") throw new Exception(outside);
+        if (inside != @"C:\U\Local\Packages\asmdbg.IDE_05n\LocalCache\Local\asmdbg") throw new Exception(inside);
+    }
+
     private static void TestThemeChoiceIsSavedForNextStart()
     {
         var running = Theme.Current;

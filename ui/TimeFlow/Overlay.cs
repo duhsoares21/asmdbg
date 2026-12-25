@@ -83,7 +83,7 @@ public sealed class ViewState
 }
 
 /// <summary>Estados da janela por programa (o executavel gravado), num arquivo proprio ao lado das preferencias:
-/// %LOCALAPPDATA%\asmdbg\timeflow-views.json, ou, quando ASMDBG_UI_SETTINGS aponta outro arquivo (testes), ao lado
+/// timeflow-views.json em AppFolder, ou, quando ASMDBG_UI_SETTINGS aponta outro arquivo (testes), ao lado
 /// dele. Lido e regravado a cada mudanca (o asmdbg e outro TimeFlow podem estar abertos).</summary>
 public static class ViewStore
 {
@@ -93,7 +93,7 @@ public static class ViewStore
         {
             if (Environment.GetEnvironmentVariable("ASMDBG_UI_SETTINGS") is { Length: > 0 } settings)
                 return settings + ".timeflow-views.json";
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "asmdbg", "timeflow-views.json");
+            return Path.Combine(AppFolder.Root, "timeflow-views.json");
         }
     }
 

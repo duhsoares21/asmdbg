@@ -242,7 +242,7 @@ internal static class Theme
 
     private static Settings _settings = new();
     private static string SettingsPath => Environment.GetEnvironmentVariable("ASMDBG_UI_SETTINGS") is { Length: > 0 } p ? p
-        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "asmdbg", "ui-settings.json");
+        : Path.Combine(AppFolder.Root, "ui-settings.json");
     public static event Action? SettingsChanged;
 
     /// <summary>Tema escolhido para a proxima abertura; nesta execucao continua o Current.</summary>

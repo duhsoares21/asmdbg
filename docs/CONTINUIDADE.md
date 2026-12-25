@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.31 (2026-12-24)
+Versão do documento: 2.33 (2026-12-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -477,7 +477,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | CM6b | Comercial: cliente LSP (autocompletar, erros, hover, definição) e registro de language servers (PATH + comando configurável; download só de binários únicos) | Concluída (aprovada em 2026-12-24) |
 | CM6c | Comercial: botão "Abrir no navegador" no Modo Editor (URL por projeto ou o .html atual) | Feita, aguardando revisão (2026-12-24; o usuário mandou seguir para a CM6d) |
 | CM6d | Comercial: aba Achados no Modo Editor com os lints dos language servers (filtro, supressão, correções rápidas, um segundo server de lint por linguagem) | Feita, aguardando revisão (2026-12-24) |
-| CM7a | Comercial: medição — asmdbg empacotado em MSIX (download da toolchain, build, gdb, TimeFlow, terminal, associação `.tflow`) | Planejada |
+| CM7a | Comercial: medição — asmdbg empacotado em MSIX (download da toolchain, build, gdb, TimeFlow, terminal, associação `.tflow`) | Feita, aguardando revisão (2026-12-24): `docs/msix/MEDICAO.md` |
+| CM7a2 | Comercial: pasta de dados do asmdbg dentro de um pacote MSIX (caminho real, no núcleo e na UI) | Feita, aguardando revisão (2026-12-24) |
 | CM7b | Comercial: licença — chave assinada para o canal do site e licença da conta no canal Microsoft Store; período de avaliação | Planejada (modelo decidido: ver "Licença" na seção CM) |
 | CM7c | Comercial: atualização automática no canal do site (manifesto assinado, instalador verificado); na Store a atualização é da própria Store | Planejada |
 | CM8a | Comercial: medição — ler os YMM (e ZMM/K0–K7, quando a CPU tem) do programa parado no gdb, direto do Windows (XSTATE) | Planejada |
@@ -598,7 +599,7 @@ Implicações a resolver na CM7b (propostas, não decididas):
 - Contrato da API do servidor de ativação (ativar, renovar, desativar, avaliação) definido na CM7b; o servidor
   em si fica fora deste repositório.
 
-Ordem combinada: CM1 → CM2 → CM3a → CM3b → CM4 → CM5a → CM5b → CM6a → CM6b → CM6c → CM6d → CM7a → CM7b → CM7c. A CM8a/CM8b (AVX) não depende das outras e pode ser adiantada.
+Ordem combinada: CM1 → CM2 → CM3a → CM3b → CM4 → CM5a → CM5b → CM6a → CM6b → CM6c → CM6d → CM7a → CM7a2 → CM7b → CM7c. A CM8a/CM8b (AVX) não depende das outras e pode ser adiantada.
 
 ## Depois da migração
 
@@ -4812,3 +4813,35 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Pendências: não conferido com teclado e mouse de verdade; supressão por linha não acompanha o código que muda de lugar (igual aos projetos);
   renomear um arquivo não atualiza as supressões dele. Sem mudança de versão nem instalador novo.
 - Próximo passo: o usuário revisa e aprova a CM6c e a CM6d; depois "Iniciar CM7a" (medição do MSIX).
+
+### Sessão CM7a — 2026-12-24 (documento 2.32), medição do MSIX, sem código de produção
+
+- Resultado completo em `docs/msix/MEDICAO.md`; scripts em `docs/msix/spike/`.
+- **O asmdbg roda empacotado, mas falta uma mudança**: numa máquina que nunca teve o asmdbg, as ferramentas baixam e nenhum projeto compila.
+  O Windows desvia a pasta nova de `%LOCALAPPDATA%` para dentro do pacote, e o cmake e o gcc, que rodam fora dele, não a encontram.
+- **Correção recomendada** (testada por variável de ambiente, sem mudar o código): usar o caminho real da pasta de dados quando houver
+  identidade de pacote, no núcleo e na UI. Não pede capacidade restrita além de `runFullTrust`.
+- Com esse caminho passaram: criar, compilar, analisar, depurar e gravar com o TimeFlow. Também no pacote: 169/169 testes da UI, `.rc`, console
+  próprio, download de language server e abertura de `.tflow` pela associação.
+- **Achado à parte**: 2 testes de `test_core_timeflow_screen.py` falham também fora do pacote (a captura mostra um frame anterior ao marcado).
+- O pacote de teste e os dados dele foram removidos; `%LOCALAPPDATA%\asmdbg` do usuário ficou igual (tamanho e data de cada arquivo).
+- Pendências: pacote assinado e instalado em `WindowsApps` e kit de certificação (exigem administrador); Windows 10 e Windows 11 estável.
+- Próximo passo: o usuário revisa a CM7a e decide onde entra a correção da pasta de dados (proposta: fase própria, CM7a2, antes da CM7b) e se
+  a falha da captura é investigada antes.
+
+### Sessão CM7a2 — 2026-12-24 (documento 2.33), pasta de dados no pacote e investigação da captura
+
+- O usuário aceitou as recomendações da CM7a: investigar a captura, corrigir a pasta de dados e deixar o pacote assinado para quando
+  a conta da Store existir.
+- **Pasta de dados**: `core/base/app_folder` e `ui/AsmdbgUI/AppFolder.cs` seguem a mesma regra: `%LOCALAPPDATA%\asmdbg`; num pacote,
+  `%LOCALAPPDATA%\Packages\<família>\LocalCache\Local\asmdbg`. Usam a função: toolchain, documentação, language servers, preferências, gravações
+  temporárias e estados do TimeFlow. Fora do pacote o caminho é o mesmo de antes. Mudou só o caso sem `LOCALAPPDATA`: a toolchain agora
+  cai em `AppData\Local` do usuário, como a documentação, e não mais em `.local\share`.
+- Verificado no pacote, sem variável de ambiente e com a pasta dele vazia: baixar as ferramentas, criar, compilar, analisar e depurar (C e
+  Assembly), gravar com o TimeFlow, instalar o ruff, abrir a UI e um `.tflow`. `%LOCALAPPDATA%\asmdbg` do usuário ficou igual.
+- Regressão: 46/46 testes C, 170/170 da UI; toolchain, documentação, desinstalador, projetos novos, servidor e TimeFlow (`x64` e `ui`) passaram.
+  Não rodei a suíte inteira.
+- **Captura do TimeFlow**: `docs/timeflow/CAPTURA.md`. O Windows entrega a imagem com cerca de 2 ms ou 11 ms de atraso, conforme um estado da máquina cujo
+  gatilho não foi achado (suspeita: tela desligada). Uma correção por atraso fixo foi feita, medida e retirada, porque só trocava o
+  estado em que erra. Com a máquina em uso, `test_program_faster_than_the_rate` ainda falha às vezes (2 de 3 rodadas), por 1 frame.
+- Próximo passo: o usuário revisa a CM7a e a CM7a2; confirmar a suspeita da tela desligada; depois CM7b (antes dela, resolver a Dúvida CM).

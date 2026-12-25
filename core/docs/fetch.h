@@ -18,7 +18,8 @@
 /* Receives one progress line ("baixando URL") while a source is fetched. */
 typedef void DocsProgress(void *context, Str message);
 
-/* The documentation folder: ASMDBG_DOCS_DIR when set, otherwise %LOCALAPPDATA%\asmdbg\docs. */
+/* The documentation folder: ASMDBG_DOCS_DIR when set, otherwise
+   docs in asmdbg's folder (base/app_folder). */
 Str docs_fetch_folder(Arena *arena);
 
 /* Makes sure the files of `source` are in `folder` (a downloads folder), downloading what is

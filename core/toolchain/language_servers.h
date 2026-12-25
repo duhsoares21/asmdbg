@@ -5,7 +5,8 @@
  * core only installs it). asmdbg offers the ones that come as a program that runs by itself;
  * those that need Node, Python or an SDK are up to the user. They are packages like the
  * build tools (toolchain/packages: pinned URL and SHA-256, same installation), in a folder of
- * their own: ASMDBG_SERVERS_DIR when set, otherwise %LOCALAPPDATA%\asmdbg\servers.
+ * their own: ASMDBG_SERVERS_DIR when set, otherwise servers in asmdbg's folder
+ * (base/app_folder).
  */
 #pragma once
 

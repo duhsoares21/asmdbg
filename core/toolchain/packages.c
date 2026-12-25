@@ -6,6 +6,7 @@
 
 #include <string.h>
 
+#include "base/app_folder.h"
 #include "base/clock.h"
 #include "base/file.h"
 #include "base/http.h"
@@ -149,13 +150,7 @@ Str toolchain_folder(Arena *arena) {
         && folder.length > 0) {
         return windows_path(arena, folder);
     }
-    Str local;
-    if (process_environment_variable(arena, STR_LIT("LOCALAPPDATA"), &local) && local.length > 0) {
-        return file_join(arena, windows_path(arena, local), STR_LIT("asmdbg\\toolchain"));
-    }
-    Str home = STR_LIT("");
-    (void)process_environment_variable(arena, STR_LIT("USERPROFILE"), &home);
-    return file_join(arena, windows_path(arena, home), STR_LIT(".local\\share\\asmdbg\\toolchain"));
+    return file_join(arena, app_folder(arena), STR_LIT("toolchain"));
 }
 
 Str toolchain_package_folder(Arena *arena, const ToolchainPackage *package, Str root) {
