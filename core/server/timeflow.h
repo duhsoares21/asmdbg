@@ -65,7 +65,9 @@
  *     flow_x64_resume                                  -> {resumed}
  *     flow_x64_stop                                    -> status
  *     flow_x64_live   {after?, max_width?, max_height?} -> status + {seconds, captures, ...,
- *                                                          capture?}   (phase FX3b)
+ *                                                          capture?}   (phase FX3b);
+ *                                                          capture_method: "stream" |
+ *                                                          "printwindow" (FX6b)
  *     flow_x64_mark   {label?}                         -> {frame, pending}
  *     flow_x64_suggest                                 -> {file, line, label, shows, span,
  *                                                          candidates: [{file, line, label,
@@ -249,6 +251,10 @@ bool timeflow_suggest_align(Server *server, Arena *arena, const Value *args, Val
 /* Starts the capture thread (`rate` a second; 0: none) with `budget` bytes of images. */
 void timeflow_capture_start(Server *server, int rate, size_t budget);
 void timeflow_capture_stop(Server *server);
+/* The same before the program ends, when the images come by base/window_stream (which ends
+   better while the window is there); PrintWindow has to wait for the end of a paused program,
+   and nothing is done. */
+void timeflow_capture_stop_stream(Server *server);
 
 /* The ticks of the passes through the view's frame marker (uint64_t, in order; empty
    without a marker), kept until the recording changes. */

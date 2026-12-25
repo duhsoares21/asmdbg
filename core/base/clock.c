@@ -14,6 +14,12 @@ double clock_seconds(void) {
     return (double)counter.QuadPart / (double)frequency.QuadPart;
 }
 
+uint64_t clock_counter(void) {
+    LARGE_INTEGER counter;
+    QueryPerformanceCounter(&counter);
+    return (uint64_t)counter.QuadPart;
+}
+
 void clock_sleep(double seconds) {
     if (seconds > 0) {
         Sleep((DWORD)(seconds * 1000.0 + 0.5));

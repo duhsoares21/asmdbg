@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "nasm/shows_frame.h"
 #include "timeflow/x64_layout.h"
 
 /* ------------------------------------------------------------------ registers */
@@ -238,6 +239,47 @@ TfxStore tfx_classify(const NasmOperation *op) {
     return store;
 }
 
+/* ------------------------------------------------------------------ painting calls */
+
+static const char IMPORT_PREFIX[] = "__imp_";
+
+/* The symbol `operand` names: a branch's target or the variable of a memory operand. */
+static Str operand_symbol(const NasmOperand *operand) {
+    const NasmNode *root = operand->kind == NASM_OPERAND_IMMEDIATE ? operand->expr.root
+                           : operand->kind == NASM_OPERAND_MEMORY
+                                   && operand->memory.displacement != nullptr
+                               ? operand->memory.displacement->root
+                               : nullptr;
+    return root != nullptr && root->kind == NASM_NODE_SYMBOL ? root->text : (Str){ 0 };
+}
+
+bool tfx_is_painting_call(TfxCalls *calls, const NasmOperation *op) {
+    if (op->operand_count == 0) {
+        return false;
+    }
+    const NasmOperand *first = &op->operands[0];
+    int reg = first->kind == NASM_OPERAND_REGISTER ? gpr_index(&first->reg) : -1;
+    if (!str_equal(op->word, STR_LIT("call"))) {
+        if (reg >= 0) {         /* it may be written: what it pointed to is forgotten */
+            bool is_load = str_equal(op->word, STR_LIT("mov")) && op->operand_count == 2
+                           && op->operands[1].kind == NASM_OPERAND_MEMORY;
+            Str symbol = is_load ? operand_symbol(&op->operands[1]) : (Str){ 0 };
+            bool is_import = str_starts_with(symbol, STR_LIT(IMPORT_PREFIX));
+            calls->pointed[reg] = is_import ? symbol : (Str){ 0 };
+        }
+        return false;
+    }
+    Str name = reg >= 0 ? calls->pointed[reg] : operand_symbol(first);
+    if (str_starts_with(name, STR_LIT(IMPORT_PREFIX))) {
+        name = str_slice(name, sizeof IMPORT_PREFIX - 1, name.length);
+    }
+    static const int VOLATILE[] = { 0, 1, 2, 8, 9, 10, 11 };    /* rax, rcx, rdx, r8-r11 */
+    for (size_t i = 0; i < sizeof VOLATILE / sizeof VOLATILE[0]; i++) {
+        calls->pointed[VOLATILE[i]] = (Str){ 0 };
+    }
+    return paints_window(name);
+}
+
 /* ------------------------------------------------------------------ output */
 
 void tfx_writer_init(TfxWriter *writer, Arena *arena, TfxSyntax syntax) {
@@ -297,6 +339,10 @@ static void load_slot(TfxWriter *writer, const char *reg, unsigned slot) {
 
 void tfx_add_frame(TfxWriter *writer) {
     tfx_add(writer, "call __tf_frame");
+}
+
+void tfx_add_painted(TfxWriter *writer) {
+    tfx_add(writer, "call __tf_painted");
 }
 
 void tfx_add_block(TfxWriter *writer, size_t label) {

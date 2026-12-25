@@ -52,6 +52,17 @@ bool tfx_is_jump(Str word);
 /* An instruction after which a new basic block starts (jumps, calls, returns...). */
 bool tfx_ends_block(Str word);
 
+/* Which imported function each general register points to: gcc calls a DLL's function through
+   a register it loaded before (`mov rax, [rel __imp_SwapBuffers]` / `call rax`). */
+typedef struct {
+    Str pointed[16];
+} TfxCalls;
+
+/* Follows `op` and says whether it is a call that shows or paints the window
+   (nasm/shows_frame.h), by the function's name, its import (`call [rel __imp_X]`) or a
+   register. Zero `calls` at the start of each function. */
+bool tfx_is_painting_call(TfxCalls *calls, const NasmOperation *op);
+
 typedef struct {
     Arena *arena;
     TfxSyntax syntax;
@@ -74,6 +85,8 @@ void tfx_add(TfxWriter *writer, const char *format, ...);
 Str tfx_label(TfxWriter *writer, size_t label);
 
 void tfx_add_frame(TfxWriter *writer);
+/* Goes right after a painting call. */
+void tfx_add_painted(TfxWriter *writer);
 void tfx_add_block(TfxWriter *writer, size_t label);
 void tfx_add_fill(TfxWriter *writer, const TfxStore *store);
 /* `address` is the memory operand's address in the writer's syntax, without a size:

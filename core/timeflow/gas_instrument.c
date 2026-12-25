@@ -237,6 +237,7 @@ TfxGasOutput tfx_instrument_gas(Arena *arena, Str text, Str source, const TfxOpt
 
     NasmLineParser parser;
     nasm_parser_init(&parser, arena);
+    TfxCalls calls = { 0 };
     bool block_pending = true;
     bool in_inline_asm = false;
     bool has_frame = options->frame_file.length > 0;
@@ -270,6 +271,9 @@ TfxGasOutput tfx_instrument_gas(Arena *arena, Str text, Str source, const TfxOpt
         }
         if (line.kind == GAS_LINE_LABEL) {
             block_pending = block_pending || (in_code && is_jump_label(line.name));
+            if (!str_starts_with(line.name, STR_LIT(".L"))) {
+                calls = (TfxCalls){ 0 };
+            }
             if (unit.section != SECTION_DEBUG) {
                 str_builder_append_format(&unit.analysis, "%.*s:\n",
                                           STR_PRINT(gas_nasm_name(arena, line.name)));
@@ -316,6 +320,10 @@ TfxGasOutput tfx_instrument_gas(Arena *arena, Str text, Str source, const TfxOpt
             Str operand = *(Str *)vec_at(&instruction.operands, store.memory_index);
             tfx_add_write(writer, &store, gas_address(operand));
             stats->writes += 1;
+        }
+        if (tfx_is_painting_call(&calls, op)) {
+            tfx_add_painted(writer);
+            stats->paints += 1;
         }
         tfx_count(stats, &store);
         tfx_map_entry(writer, label, unit.site.file, unit.site.line,

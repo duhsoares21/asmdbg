@@ -5,26 +5,7 @@
 
 #include <string.h>
 
-/* Functions that put a finished frame on the screen. */
-static const char *const SHOWS_FRAME[] = {
-    "SDL_RenderPresent", "SDL_GL_SwapWindow", "SDL_UpdateWindowSurface", "SwapBuffers",
-    "wglSwapBuffers",    "glfwSwapBuffers",   "eglSwapBuffers",
-};
-
-/* One of SHOWS_FRAME, also under a wrapper's name made by adding a suffix after '_' or '@'
-   (a `%define SDL_RenderPresent SDL_RenderPresent_sysv` turns every call into the
-   wrapper's; stdcall decorations end in "@8"). */
-static Str shown_by(Str name) {
-    for (size_t i = 0; i < sizeof SHOWS_FRAME / sizeof SHOWS_FRAME[0]; i++) {
-        Str shows = str_from_cstr(SHOWS_FRAME[i]);
-        if (str_equal(name, shows)
-            || (name.length > shows.length + 1 && str_starts_with(name, shows)
-                && (name.data[shows.length] == '_' || name.data[shows.length] == '@'))) {
-            return name;
-        }
-    }
-    return (Str){ 0 };
-}
+#include "nasm/shows_frame.h"
 
 static bool goes_back(Str word) {
     return (word.length >= 2 && word.data[0] == 'j') || str_starts_with(word, STR_LIT("loop"));
@@ -74,8 +55,10 @@ void frame_marker_candidates(const Program *program, Arena *arena, Vec *out) {
                         continue;
                     }
                     has_call = true;
-                    Str found = shown_by(program_branch_symbol(call));
-                    shown = shown.length > 0 ? shown : found;
+                    Str function = program_branch_symbol(call);
+                    if (shown.length == 0 && shows_frame(function)) {
+                        shown = function;
+                    }
                 }
                 if (!has_call) {
                     continue;

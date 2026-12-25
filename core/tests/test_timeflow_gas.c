@@ -215,6 +215,27 @@ static void test_frame_marker(void) {
     arena_free(&arena);
 }
 
+/* gcc loads a DLL's function into a register and calls it. */
+static void test_painting_call(void) {
+    static const char CALL[] =
+        "\t.text\n\"f\":\n"
+        "\tmov\trax, QWORD PTR __imp_ReleaseDC[rip]\n"
+        "\tcall\trax\n"
+        "\tcall\t\"SDL_RenderPresent\"\n"
+        "\tmov\trax, QWORD PTR __imp_GetDC[rip]\n"
+        "\tcall\trax\n";
+    Arena arena;
+    arena_init(&arena, 64 * 1024);
+    TfxStats stats;
+    TfxOptions options = { 0 };
+    Str out = tfx_instrument_gas(&arena, str_from_cstr(CALL), STR_LIT(SOURCE), &options, &stats)
+                  .assembly;
+    CHECK(stats.paints == 2 && count_of(out, "\tcall __tf_painted\n") == 2);
+    CHECK(has(out, "\tcall\trax\n\tcall __tf_painted\n"));
+    CHECK(has(out, "\tcall\t\"SDL_RenderPresent\"\n\tcall __tf_painted\n"));
+    arena_free(&arena);
+}
+
 static void test_analysis_text(void) {
     Arena arena;
     arena_init(&arena, 64 * 1024);
@@ -237,6 +258,7 @@ int main(void) {
     test_translate();
     test_records();
     test_frame_marker();
+    test_painting_call();
     test_analysis_text();
     return check_exit_code();
 }

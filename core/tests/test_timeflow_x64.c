@@ -15,6 +15,7 @@
 #include "tests/check.h"
 #include "timeflow/x64_instrument.h"
 #include "timeflow/x64_layout.h"
+#include "timeflow/x64_ring.h"
 
 static const char FILE_NAME[] = "C:/p/main.asm";
 
@@ -171,7 +172,75 @@ static void test_frame_marker(void) {
     arena_free(&arena);
 }
 
+/* The return of a call that shows or paints is noted, however the call is written. */
+static void test_painting_calls(void) {
+    static const char CALLS[] =
+        "f:\n"
+        "    call SDL_RenderPresent_sysv\n"         /* 2: a wrapper's name */
+        "    test eax, eax\n"
+        "    call [rel __imp_SwapBuffers]\n"        /* 4: the import itself */
+        "    mov rax, [rel __imp_EndPaint]\n"
+        "    mov edx, 1\n"
+        "    call rax\n"                            /* 7: a register loaded from it */
+        "    call rax\n"                            /* 8: a call loses rax */
+        "    mov rbx, [rel __imp_GdiFlush]\n"
+        "    call Update\n"                         /* 10: another function */
+        "    call rbx\n"                            /* 11: kept over the call */
+        "    mov rbx, [rel __imp_Sleep]\n"
+        "    call rbx\n"                            /* 13 */
+        "    call SDL_RenderPresentation\n"         /* 14 */
+        "    mov rsi, [rel __imp_GdiFlush]\n"
+        "g:\n"
+        "    call rsi\n";                           /* 17: another function's register */
+    Arena arena;
+    arena_init(&arena, 64 * 1024);
+    TfxStats stats;
+    Str out = instrument(&arena, CALLS, 0, &stats);
+    CHECK(stats.paints == 4);
+    static const int LINES[] = { 2, 4, 7, 11 };
+    for (size_t i = 0; i < sizeof LINES / sizeof LINES[0]; i++) {
+        Str added = str_format(&arena, "%%line %d+0 %s\n call __tf_painted\n", LINES[i],
+                               FILE_NAME);
+        CHECK(has(out, added.data));
+    }
+    CHECK(has(out, " call SDL_RenderPresent_sysv\n%line 2+0 C:/p/main.asm\n call __tf_painted\n"));
+    arena_free(&arena);
+}
+
+static void note(TfxMoments *moments, uint64_t frame, uint64_t time) {
+    moments->frame[moments->count % TFX_MOMENTS] = frame;
+    moments->time[moments->count % TFX_MOMENTS] = time;
+    moments->count += 1;
+}
+
+/* The frame an image that arrived at a moment is tagged with. */
+static void test_frame_painted_by(void) {
+    static TfxHeader header;
+    CHECK(tfx_frame_painted_by(&header, 5000) == 0);
+    for (uint64_t frame = 1; frame <= 3; frame++) {
+        note(&header.began, frame, frame * 1000);
+    }
+    /* no painting call known: the frame that had begun */
+    CHECK(tfx_frame_painted_by(&header, 500) == 0);
+    CHECK(tfx_frame_painted_by(&header, 2999) == 2);
+    CHECK(tfx_frame_painted_by(&header, 9000) == 3);
+    /* frame 2 painted nothing */
+    note(&header.painted, 1, 1500);
+    note(&header.painted, 3, 3500);
+    CHECK(tfx_frame_painted_by(&header, 1400) == 0);
+    CHECK(tfx_frame_painted_by(&header, 3400) == 1);
+    CHECK(tfx_frame_painted_by(&header, 3500) == 3);
+    for (uint64_t frame = 4; frame <= 1000; frame++) {
+        note(&header.painted, frame, frame * 1000);
+    }
+    CHECK(tfx_frame_painted_by(&header, 990500) == 990);
+    /* too long ago: the oldest one the program cannot be writing over */
+    CHECK(tfx_frame_painted_by(&header, 1) == 1000 - TFX_MOMENTS + 2);
+}
+
 int main(void) {
+    test_painting_calls();
+    test_frame_painted_by();
     test_stores();
     test_blocks();
     test_frame_marker();

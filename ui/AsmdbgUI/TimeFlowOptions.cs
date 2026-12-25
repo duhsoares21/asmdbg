@@ -61,7 +61,8 @@ public sealed class TimeFlowOptionsDialog : Form
     public const string FrameInfo = "O TimeFlow conta frames pelas passagens por uma linha do programa (o marcador) e liga a elas as capturas da janela; "
         + "Pausar e revisar espera o programa nessa linha. O sugerido é um laço do código que volta ao início chamando uma função que mostra o frame "
         + "(ou o laço mais externo com chamadas). \"Nenhum\" = só tempo: sem tela e sem pausar no meio: a gravação abre ao Parar ou quando o programa termina.";
-    public const string ScreenInfo = "Captura da janela de fora do processo (PrintWindow), independente do fps do programa; cada captura fica ligada ao frame em que foi feita. "
+    public const string ScreenInfo = "Captura da janela de fora do processo, independente do fps do programa; cada captura fica ligada ao último frame pintado quando ela chegou. "
+        + "A imagem pode ser de um frame vizinho (acima de 100 fps, até uns três). No Windows 10 pode aparecer uma borda em volta da janela durante a gravação. "
         + "Programa de console: sem janela, o TimeFlow mostra os dados (o diário de escritas em volta de cada ponto).";
     public const string RingInfo = "Gravação contínua desde o início: o mais antigo é descartado quando enche. O tamanho vale para tudo o que é guardado (blocos, escritas e capturas).";
 

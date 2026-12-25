@@ -294,8 +294,8 @@ public sealed partial class TimeFlowForm
             {
                 _paneScreen.Chip = $"janela · frame {of.ToString("N0", pt)}";
                 _screenCaption.Text = lag > 0
-                    ? $"frame {frame.ToString("N0", pt)}: a captura mais próxima é do frame {of.ToString("N0", pt)} (−{lag}); o programa roda mais rápido que a taxa de captura"
-                    : $"frame {frame.ToString("N0", pt)}: captura da janela feita de fora do processo neste frame";
+                    ? $"frame {frame.ToString("N0", pt)}: a captura mais próxima é do frame {of.ToString("N0", pt)}, ou de um vizinho (−{lag}); o programa roda mais rápido que a taxa de captura"
+                    : $"frame {frame.ToString("N0", pt)}: captura da janela feita de fora do processo (a imagem pode ser de um frame vizinho)";
             }
             else
             {

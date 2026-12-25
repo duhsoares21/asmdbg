@@ -1,6 +1,9 @@
 # De qual frame é a imagem da janela
 
 2026-12-24, Windows 11 build 26300, tela de 144 Hz. Programa: `examples/timeflowgui`, que pinta a janela com o número do frame.
+**Atualização de 2026-12-25 (FX6, `MEDICAO6.md`):** a tela escurecida ou desligada causa a "imagem antiga" em janelas GDI, mas a
+imagem também erra o frame com a tela ligada e a janela visível a 144 fps. O texto abaixo é o da investigação original.
+
 Investigação da falha de `test_core_timeflow_screen.py`. **O código do asmdbg não mudou.**
 
 ## O que acontece

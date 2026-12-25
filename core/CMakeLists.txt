@@ -42,13 +42,16 @@ add_library(asmdbg_base STATIC
     base/vec.c
     base/win32.c
     base/window_capture.c
+    base/window_stream.c
     base/zip.c
 )
 target_include_directories(asmdbg_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # WinHTTP for downloads, CNG (bcrypt) for SHA-256, the registry and message boxes, the
-# compression API (cabinet), window captures (gdi32) and the shell notice after a file
-# association changes (shell32): all ship with Windows.
-target_link_libraries(asmdbg_base PUBLIC winhttp bcrypt advapi32 user32 gdi32 cabinet shell32)
+# compression API (cabinet), window captures (gdi32, dwmapi, runtimeobject; Direct3D is loaded
+# when used) and the shell notice after a file association changes (shell32): all ship with
+# Windows.
+target_link_libraries(asmdbg_base PUBLIC winhttp bcrypt advapi32 user32 gdi32 dwmapi
+    runtimeobject cabinet shell32)
 
 # timeflow: TimeFlow recordings and the questions asked of them, for any machine (phase FX1a).
 add_library(asmdbg_timeflow STATIC
@@ -75,6 +78,7 @@ add_library(asmdbg_nasm STATIC
     nasm/preprocess.c
     nasm/registers.c
     nasm/reserved.c
+    nasm/shows_frame.c
     nasm/srcmap.c
     nasm/symbols.c
     nasm/text.c

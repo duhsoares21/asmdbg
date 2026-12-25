@@ -7,8 +7,13 @@
  */
 #pragma once
 
+#include <stdint.h>
+
 /* Seconds since an arbitrary fixed point, never going backwards; for measuring intervals. */
 double clock_seconds(void);
+
+/* The counter behind clock_seconds, the same in every process (QueryPerformanceCounter). */
+uint64_t clock_counter(void);
 
 /* Blocks the calling thread for about `seconds`. */
 void clock_sleep(double seconds);

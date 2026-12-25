@@ -47,10 +47,11 @@
 #include <stdint.h>
 
 #define TFX_MAGIC 0x5846544742444D41ull     /* "AMDBGTFX" */
-#define TFX_VERSION 1u
+#define TFX_VERSION 2u
 #define TFX_HEADER_BYTES 65536u
 #define TFX_GUARD_BYTES 4096u
 #define TFX_MAX_CHUNKS 1024u
+#define TFX_MOMENTS 64u
 #define TFX_MAP_MAGIC 0x314D4654u           /* "TFM1" */
 
 /* The first u32 of a record: below TFX_WRITE it is a block. */
@@ -86,6 +87,15 @@ typedef struct {
     uint64_t ticks;                 /* instructions run before its first record */
 } TfxChunk;
 
+/* When the last frames reached some point (QueryPerformanceCounter). Entry n (from 0) is at
+   n % TFX_MOMENTS and is written before `count` goes past it; the last one's time moves
+   forward while its frame goes on. */
+typedef struct {
+    volatile uint64_t count;
+    volatile uint64_t frame[TFX_MOMENTS];
+    volatile uint64_t time[TFX_MOMENTS];
+} TfxMoments;
+
 typedef struct {
     uint64_t magic;
     uint32_t version;
@@ -120,6 +130,11 @@ typedef struct {
     uint64_t own_size;              /* memory: only it writes them (phase FX4b2) */
     uint64_t reserved[5];
     TfxChunk chunks[TFX_MAX_CHUNKS];
+    /* A captured image of the window arrives some milliseconds after it was painted; these
+       tell which frame was already painted by then (phase FX6b). */
+    TfxMoments began;               /* the frame marker was reached */
+    TfxMoments painted;             /* a call that shows or paints returned (none: the
+                                       program has no such call the instrumenter knows) */
 } TfxHeader;
 
 enum {

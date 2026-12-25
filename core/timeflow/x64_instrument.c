@@ -96,12 +96,13 @@ Str tfx_instrument(Arena *arena, const Vec *lines, const TfxOptions *options, Tf
 
     NasmLineParser parser;
     nasm_parser_init(&parser, arena);
+    TfxCalls calls = { 0 };
     bool in_code = true;
     bool block_pending = true;
     bool frame_pending = false;     /* the marker named a line with no instruction (a label):
                                        the next instruction is the marker */
     bool has_frame = options->frame_file.length > 0;
-    str_builder_append(&writer.out, STR_LIT("extern __tf_frame\n"));
+    str_builder_append(&writer.out, STR_LIT("extern __tf_frame\nextern __tf_painted\n"));
 
     for (size_t i = 0; i < lines->count; i++) {
         const NasmLine *line = vec_at(lines, i);
@@ -114,6 +115,9 @@ Str tfx_instrument(Arena *arena, const Vec *lines, const TfxOptions *options, Tf
             block_pending = true;
         }
         bool is_label = statement.label != nullptr && !statement.label->is_special;
+        if (is_label && !statement.label->is_local) {
+            calls = (TfxCalls){ 0 };
+        }
         bool is_marked_line = has_frame && line->site.line == options->frame_line
                               && file_same_path(line->site.file, options->frame_file);
         if (!in_code || op->kind != NASM_OP_INSTRUCTION) {
@@ -165,6 +169,11 @@ Str tfx_instrument(Arena *arena, const Vec *lines, const TfxOptions *options, Tf
             begin_added(&writer, line->position);
             tfx_add_write(&writer, &store, bracketed(store.memory->text));
             stats->writes += 1;
+        }
+        if (tfx_is_painting_call(&calls, op)) {
+            begin_added(&writer, line->position);
+            tfx_add_painted(&writer);
+            stats->paints += 1;
         }
         tfx_count(stats, &store);
         tfx_map_entry(&writer, label, line->site.file, line->site.line,

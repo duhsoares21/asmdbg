@@ -166,6 +166,7 @@ typedef struct Server {
     bool has_flow_x64_capture;
     Thread flow_x64_capture_thread;
     volatile bool flow_x64_capture_stop;
+    volatile bool flow_x64_capture_streams;     /* by base/window_stream, not PrintWindow */
     int flow_x64_screen_rate;       /* captures a second; 0: none */
     double flow_x64_started;        /* clock_seconds() at the start */
     uint64_t flow_x64_captures_taken;

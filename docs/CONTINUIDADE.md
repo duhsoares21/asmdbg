@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.34 (2026-12-25)
+Versão do documento: 2.36 (2026-12-25)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -466,7 +466,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX4d | TimeFlow: correções pedidas pelo usuário (sair do A × B volta à gravação inteira; arquivo salvo depois de comparar reabre inteiro; clique nos nós do FLUXO) e A × B na gravação inteira com as duas passagens marcadas | Concluída e aprovada (2026-12-23; complemento 0.7.2 incluído) |
 | FX4e | TimeFlow: seletor do marcador de frame no ▾ do Gravar (laços da análise + arquivo e linha manual) e overlay da tela (valores fixados e mudanças ao lado da captura, com linhas ligando ao objeto na tela) | Concluída e aprovada |
 | FX5 | Regra preditiva de estado não restaurado (estática, sem gravar; a simulação foi descartada): FX5a medição, FX5b regra — ver "FX5" em FX — TimeFlow | Concluída e aprovada (2026-12-24; FX5a medição, FX5b regra LOOP001, release 0.8.0) |
-| FX6 | TimeFlow: medição — captura da janela pelo Windows Graphics Capture, que informa a hora de cada imagem, para marcar o frame certo (`docs/timeflow/CAPTURA.md`) | Planejada: próxima, antes da CM7b |
+| FX6 | TimeFlow: medição — captura da janela pelo Windows Graphics Capture, que informa a hora de cada imagem, para marcar o frame certo (`docs/timeflow/MEDICAO6.md`) | Concluída (2026-12-25; o usuário aprovou a troca, feita na FX6b) |
+| FX6b | TimeFlow: captura da janela pelo Windows Graphics Capture (`PrintWindow` de reserva), hora da pintura publicada pelo gravador, imagem tratada como "do frame ou de um vizinho" na janela e nos testes | Concluída (aguardando aprovação) |
 | CM1 | Comercial: correções — "Limpar e compilar" apaga a pasta de build e reconfigura; tela de registradores (valores reais dos XMM, um bloco vetorial só, sem a caixa "Uma arquitetura. Várias visões."); "Sobre o asmdbg" com a versão | Concluída (aprovada em 2026-12-24) |
 | CM2 | Comercial: modo foco (só o código e a barra de ações; o mesmo botão devolve tudo) e abas de tamanho fixo com ‹ › e lista ▾ | Concluída (aprovada em 2026-12-24) |
 | CM3a | Comercial: design (claude-design) da barra de ações e dos temas Light e Dark, sem código | Concluída (aprovada em 2026-12-24: barra C, Light e Dark): `docs/design/asmdbg Barra e Temas.html` |
@@ -600,7 +601,7 @@ Implicações a resolver na CM7b (propostas, não decididas):
 - Contrato da API do servidor de ativação (ativar, renovar, desativar, avaliação) definido na CM7b; o servidor
   em si fica fora deste repositório.
 
-Ordem combinada: CM1 → CM2 → CM3a → CM3b → CM4 → CM5a → CM5b → CM6a → CM6b → CM6c → CM6d → CM7a → CM7a2 → FX6 (captura do TimeFlow) → CM7b → CM7c. A CM8a/CM8b (AVX) não depende das outras e pode ser adiantada.
+Ordem combinada: CM1 → CM2 → CM3a → CM3b → CM4 → CM5a → CM5b → CM6a → CM6b → CM6c → CM6d → CM7a → CM7a2 → FX6 e FX6b (captura do TimeFlow) → CM7b → CM7c. A CM8a/CM8b (AVX) não depende das outras e pode ser adiantada.
 
 ## Depois da migração
 
@@ -662,7 +663,7 @@ Objetivo: uma tela no nível da de registradores para **acompanhar o fluxo da ap
   mostra dados. DOS: tela do emulador (já existe). x86-64 com janela: `PrintWindow(PW_CLIENTONLY|
   PW_RENDERFULLCONTENT)` de fora do processo (único método com imagem correta; ~11 ms por captura, até ~89–100/s,
   sem impacto a 144 fps; BitBlt e PrintWindow simples dão preto; DXGI falhou com acesso negado; Graphics Capture
-  não medido). **Taxa de captura: 30 ou 60 por segundo, opção do usuário**, independente do fps do programa: cada
+  medido na FX6 e em uso desde a FX6b, com o `PrintWindow` de reserva: `MEDICAO6.md`). **Taxa de captura: 30 ou 60 por segundo, opção do usuário**, independente do fps do programa: cada
   captura guarda o número do frame da gravação lido no momento (associar ao frame anterior: 80% exato no teste);
   se o programa roda abaixo da taxa, capturas sem frame novo são descartadas (sem duplicata); se roda acima, os
   frames intermediários mostram a captura mais próxima anterior com a defasagem indicada. Sem marcador de frame,
@@ -4859,3 +4860,41 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   (patch em `docs/timeflow/spike_captura/`), dá o frame certo nos dois estados da máquina? Aparece borda na janela gravada? Qual a versão
   mínima do Windows? Registrar a ociosidade em cada medição. Só depois decidir se troca o `PrintWindow`.
 - Próximo passo: "Iniciar FX6".
+
+### Sessão FX6 — 2026-12-25 (documento 2.35), medição do Windows Graphics Capture, sem código de produção
+
+- Feito: `docs/timeflow/MEDICAO6.md` e `docs/timeflow/spike6/` (alvo em GDI, Direct3D 11 e SDL3; captura por WGC e `PrintWindow`; 160 gravações com a
+  tela ligada, escurecida e desligada, e a ociosidade registrada em cada uma).
+- Resultado: o WGC funciona de outro processo e com a janela coberta, a 0,7 ms por imagem (`PrintWindow`: 15 ms), e chega às 60 por segundo pedidas. **A hora
+  que ele informa não dá o frame certo sozinha**: o atraso muda com o tipo de janela. Frame exato com a tela ligada: 70% hoje, 86% com WGC,
+  chegada da imagem e hora da pintura (100% com até 1 frame de erro).
+- Suspeita da CM7a2 confirmada em parte: a tela escurecida ou desligada faz os dois testes de captura falharem, mas há erro também com ela ligada.
+- Verificado: `test_core_timeflow_screen.py -k "faster or slower"` falha com a tela desligada, sem mudança no núcleo. Não rodei o resto da suíte: nada de
+  produção mudou.
+- Pendente: o usuário decide se troca o `PrintWindow` (recomendado: WGC com `PrintWindow` de reserva, hora da pintura publicada pelo gravador e
+  testes com tolerância de 1 frame). Seria uma fase nova, FX6b.
+- Próximo passo: essa decisão; depois CM7b (antes dela, resolver a Dúvida CM).
+
+### Sessão FX6b — 2026-12-25 (documento 2.36), captura pelo Windows Graphics Capture
+
+- Decisão do usuário: fazer as três partes recomendadas na FX6 antes da CM7b.
+- Núcleo:
+  - `base/window_stream` (novo): imagens da janela pelo WGC, em C puro; sem borda onde o Windows deixa. `base/window_capture` (`PrintWindow`) fica de
+    reserva quando o WGC não abre ou a placa de vídeo some. `flow_x64_live` ganhou `capture_method` (`stream` | `printwindow`);
+    `ASMDBG_TF_CAPTURE=printwindow` força a reserva (testes).
+  - Instrumentador: `call __tf_painted` depois de cada chamada que mostra ou pinta (`nasm/shows_frame`: SDL, OpenGL e GDI; nome direto, wrapper,
+    `__imp_` ou registrador carregado dele). `TfxHeader` versão 2: horas em que os últimos 64 frames começaram e foram pintados. A regra do CMake leva
+    `--recorder=N`, então objetos de uma versão antiga são refeitos.
+  - `server/timeflow_capture`: a imagem recebe o último frame pintado quando ela chegou (`tfx_frame_painted_by`); sem chamada conhecida, o último começado.
+- Janela: as legendas e a ajuda das opções dizem que a imagem pode ser de um frame vizinho. GUIA atualizado.
+- Defeitos do WGC achados e contornados (detalhes em `MEDICAO6.md`): fechar a captura de uma janela que acabou de sumir travava; `GraphicsCapture.dll`
+  descarregada em uso derrubava o núcleo. Depois, 180 gravações seguidas sem falha.
+- **Correção da FX6:** o erro de até 1 frame só vale a 60 fps ou menos. A 144 fps, 9% das imagens ficaram a 2 frames. Os testes aceitam até 20 ms de atraso
+  (1 frame a 10 fps, 3 a 144) e são pulados com a tela desligada (`tests/display_state.py`; o pulo foi visto com a tela escurecida de verdade).
+- Verificado: ctest 46/46; suíte Python (com `test_newproject.py` à parte): só 3 falhas, os testes de captura que rodaram com a tela escurecida porque o
+  detector da tela tinha um defeito; corrigido, 5 passam e 4 são pulados nesse estado, e com a tela ligada os 9 passam; cópia do Brick Smash (`ASMDBG_TEST_BRICKSMASH=1`): o caso real passa e as pinturas pela SDL são
+  detectadas. `test_original_is_untouched` falha porque já existe um `build-timeflow/` no projeto original, anterior a esta sessão.
+- Pendente: não testado em Windows 10, outra placa de vídeo ou dentro do pacote MSIX (a borda pode exigir a capacidade
+  `graphicsCaptureWithoutBorder`: conferir na CM7b). Direct3D direto (`IDXGISwapChain::Present`) não tem nome na chamada: usa o frame começado.
+  Versão do produto não mudou (0.8.0); o instalador não foi refeito.
+- Próximo passo: o usuário revisa a FX6 e a FX6b; depois CM7b (antes dela, resolver a Dúvida CM).

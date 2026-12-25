@@ -14,7 +14,9 @@
  *     (base or index rsp/rbp), with the address and the new bytes read back from memory, so
  *     read-modify-write instructions (inc, add...) record their result;
  *   - a fill record before `stos` / `rep stos` (destination, count and value);
- *   - a call to the runtime's __tf_frame before the frame marker's instruction.
+ *   - a call to the runtime's __tf_frame before the frame marker's instruction;
+ *   - a call to its __tf_painted after each call that shows a frame or paints the window
+ *     (nasm/shows_frame.h), in the units of the project (phase FX6b).
  *
  * No register is reserved and the flags are never touched: the added code saves the two
  * registers it needs in TEB slots (mov to gs:, no push, so code that keeps data below rsp
@@ -47,6 +49,7 @@ typedef struct {
     size_t stack;               /* stores to the stack, not recorded */
     size_t unseen;              /* stores the journal does not see */
     size_t frames;              /* frame marker calls added (0 or 1 per unit) */
+    size_t paints;              /* painting calls whose return is noted */
 } TfxStats;
 
 /* The instrumented text of `lines` (NasmLine). Never fails: what it cannot instrument it

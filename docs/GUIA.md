@@ -590,7 +590,9 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
 
 Na revisão: o fluxo por bloco e por frame, o código de cada ponto, o Estado (valor das variáveis naquele
 ponto e a última escrita de cada uma), a tela do frame (ou, num programa de console, as escritas em volta
-do ponto). **⚑ Marcar** (M) divide a gravação em trechos; **⇄ A × B** (C) compara dois trechos da mesma
+do ponto). A tela vem de capturas da janela feitas de fora do programa: a imagem pode ser de um frame vizinho
+(acima de 100 fps, até uns três), enquanto os valores são sempre os do ponto exato. No Windows 10 pode aparecer uma
+borda em volta da janela durante a gravação. **⚑ Marcar** (M) divide a gravação em trechos; **⇄ A × B** (C) compara dois trechos da mesma
 gravação (por exemplo, a primeira partida e a reiniciada) e mostra onde um valor lido diverge e de onde ele
 veio. Escritas que o código do projeto não faz (DLLs, sistema) aparecem como "escrita fora do código do
 projeto", com os possíveis escritores; o valor delas é exato no ponto pausado ao vivo.

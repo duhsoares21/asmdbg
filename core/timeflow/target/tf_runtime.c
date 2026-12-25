@@ -14,7 +14,8 @@
  *     recorded);
  *   - moves to the next chunk when a record reaches the guard page after the current one
  *     (vectored exception handler), keeping the base valid at the oldest record left;
- *   - counts frames and holds the program at the frame marker while asmdbg asks for a pause.
+ *   - counts frames and holds the program at the frame marker while asmdbg asks for a pause;
+ *   - notes when each frame began and when it was last painted.
  *
  * It must not change what the program sees: no CRT (it runs before the CRT starts), no
  * change to the thread's last error in the hot paths, every register and flag kept by the
@@ -532,12 +533,36 @@ __attribute__((section(".CRT$XLB"), used)) const PIMAGE_TLS_CALLBACK tf_tls_call
 
 /* ------------------------------------------------------------------ the frame marker */
 
+/* Notes that `frame` is at the point of `moments` now. */
+static void note_moment(TfxMoments *moments, uint64_t frame) {
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    uint64_t count = moments->count;
+    if (count > 0 && moments->frame[(count - 1) % TFX_MOMENTS] == frame) {
+        moments->time[(count - 1) % TFX_MOMENTS] = (uint64_t)now.QuadPart;
+        return;
+    }
+    moments->frame[count % TFX_MOMENTS] = frame;
+    moments->time[count % TFX_MOMENTS] = (uint64_t)now.QuadPart;
+    MemoryBarrier();
+    moments->count = count + 1;
+}
+
+/* Called by __tf_painted (below) after each call that shows or paints. */
+__attribute__((used)) void tf_window_painted(void) {
+    TfxHeader *header = runtime.header;
+    if (header != nullptr && GetCurrentThreadId() == runtime.main_thread) {
+        note_moment(&header->painted, header->frames);
+    }
+}
+
 /* Called by __tf_frame (below) each time the program passes the frame marker. */
 __attribute__((used)) void tf_frame_reached(void) {
     TfxHeader *header = runtime.header;
     if (header == nullptr || GetCurrentThreadId() != runtime.main_thread) {
         return;
     }
+    note_moment(&header->began, header->frames + 1);
     header->frames += 1;
     header->position = slot_value(TFX_SLOT_POINTER);
     if (header->pause_request) {
@@ -550,45 +575,49 @@ __attribute__((used)) void tf_frame_reached(void) {
     }
 }
 
-/* The instrumentation calls this at the frame marker: every register and the flags are
-   kept; the stack may be at any alignment. */
-__asm__(".text\n"
-        ".globl __tf_frame\n"
-        "__tf_frame:\n"
-        "    pushfq\n"
-        "    cld\n"
-        "    pushq %rax\n"
-        "    pushq %rcx\n"
-        "    pushq %rdx\n"
-        "    pushq %r8\n"
-        "    pushq %r9\n"
-        "    pushq %r10\n"
-        "    pushq %r11\n"
-        "    pushq %rbp\n"
-        "    movq %rsp, %rbp\n"
-        "    andq $-16, %rsp\n"
-        "    subq $128, %rsp\n"
-        "    movdqu %xmm0, 32(%rsp)\n"
-        "    movdqu %xmm1, 48(%rsp)\n"
-        "    movdqu %xmm2, 64(%rsp)\n"
-        "    movdqu %xmm3, 80(%rsp)\n"
-        "    movdqu %xmm4, 96(%rsp)\n"
-        "    movdqu %xmm5, 112(%rsp)\n"
-        "    call tf_frame_reached\n"
-        "    movdqu 32(%rsp), %xmm0\n"
-        "    movdqu 48(%rsp), %xmm1\n"
-        "    movdqu 64(%rsp), %xmm2\n"
-        "    movdqu 80(%rsp), %xmm3\n"
-        "    movdqu 96(%rsp), %xmm4\n"
-        "    movdqu 112(%rsp), %xmm5\n"
-        "    movq %rbp, %rsp\n"
-        "    popq %rbp\n"
-        "    popq %r11\n"
-        "    popq %r10\n"
-        "    popq %r9\n"
-        "    popq %r8\n"
-        "    popq %rdx\n"
-        "    popq %rcx\n"
-        "    popq %rax\n"
-        "    popfq\n"
-        "    ret\n");
+/* The instrumentation calls these at the frame marker and after a painting call: every
+   register and the flags are kept; the stack may be at any alignment. */
+#define TF_HOOK(name, function)                                   \
+    __asm__(".text\n"                                             \
+            ".globl " name "\n"                                   \
+            name ":\n"                                            \
+            "    pushfq\n"                                        \
+            "    cld\n"                                           \
+            "    pushq %rax\n"                                    \
+            "    pushq %rcx\n"                                    \
+            "    pushq %rdx\n"                                    \
+            "    pushq %r8\n"                                     \
+            "    pushq %r9\n"                                     \
+            "    pushq %r10\n"                                    \
+            "    pushq %r11\n"                                    \
+            "    pushq %rbp\n"                                    \
+            "    movq %rsp, %rbp\n"                               \
+            "    andq $-16, %rsp\n"                               \
+            "    subq $128, %rsp\n"                               \
+            "    movdqu %xmm0, 32(%rsp)\n"                        \
+            "    movdqu %xmm1, 48(%rsp)\n"                        \
+            "    movdqu %xmm2, 64(%rsp)\n"                        \
+            "    movdqu %xmm3, 80(%rsp)\n"                        \
+            "    movdqu %xmm4, 96(%rsp)\n"                        \
+            "    movdqu %xmm5, 112(%rsp)\n"                       \
+            "    call " function "\n"                             \
+            "    movdqu 32(%rsp), %xmm0\n"                        \
+            "    movdqu 48(%rsp), %xmm1\n"                        \
+            "    movdqu 64(%rsp), %xmm2\n"                        \
+            "    movdqu 80(%rsp), %xmm3\n"                        \
+            "    movdqu 96(%rsp), %xmm4\n"                        \
+            "    movdqu 112(%rsp), %xmm5\n"                       \
+            "    movq %rbp, %rsp\n"                               \
+            "    popq %rbp\n"                                     \
+            "    popq %r11\n"                                     \
+            "    popq %r10\n"                                     \
+            "    popq %r9\n"                                      \
+            "    popq %r8\n"                                      \
+            "    popq %rdx\n"                                     \
+            "    popq %rcx\n"                                     \
+            "    popq %rax\n"                                     \
+            "    popfq\n"                                         \
+            "    ret\n")
+
+TF_HOOK("__tf_frame", "tf_frame_reached");
+TF_HOOK("__tf_painted", "tf_window_painted");

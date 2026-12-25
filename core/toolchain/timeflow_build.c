@@ -48,11 +48,15 @@ static bool parse_frame(Str value, Str *file, int *line) {
     return number > 0;
 }
 
-/* The --frame=FILE:LINE and --units=FILE options in front of the tool; `first` = the tool's
+/* The --recorder=N, --frame=FILE:LINE and --units=FILE options in front of the tool (the
+   first only makes the rule differ between versions of the instrumentation); `first` = the tool's
    index. `units` (may be nullptr) gets the list of the project's units, empty without one. */
 static bool read_frame_options(Arena *arena, const Str *arguments, size_t argument_count,
                                size_t *first, TfxOptions *options, Str *units, Error *error) {
     for (; *first < argument_count; *first += 1) {
+        if (str_starts_with(arguments[*first], STR_LIT("--recorder="))) {
+            continue;
+        }
         if (str_starts_with(arguments[*first], STR_LIT("--units="))) {
             if (units != nullptr) {
                 *units = str_slice(arguments[*first], 8, arguments[*first].length);
@@ -654,6 +658,8 @@ bool toolchain_timeflow_build(Arena *arena, const Toolset *toolset, const Timefl
                                build->frame_line);
         frame = str_format(arena, "%.*s ", STR_PRINT(command_path(arena, value)));
     }
+    /* a changed rule compiles the objects of an older asmdbg again */
+    frame = str_format(arena, "--recorder=%u %.*s", TFX_VERSION, STR_PRINT(frame));
     Str definitions[] = {
         str_format(arena,
                    "-DCMAKE_ASM_NASM_COMPILE_OBJECT=%.*s tf-nasm %.*s<CMAKE_ASM_NASM_COMPILER> "

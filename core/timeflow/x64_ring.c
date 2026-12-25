@@ -523,6 +523,19 @@ void tfx_ring_close(TfxRing *ring) {
     ring->header = nullptr;
 }
 
+uint64_t tfx_frame_painted_by(const TfxHeader *header, uint64_t counter) {
+    const TfxMoments *moments = header->painted.count > 0 ? &header->painted : &header->began;
+    uint64_t count = moments->count;
+    /* the program may be writing the next entry, over the oldest one */
+    uint64_t oldest = count >= TFX_MOMENTS ? count - TFX_MOMENTS + 1 : 0;
+    for (uint64_t n = count; n > oldest; n--) {
+        if (moments->time[(n - 1) % TFX_MOMENTS] <= counter) {
+            return moments->frame[(n - 1) % TFX_MOMENTS];
+        }
+    }
+    return oldest > 0 ? moments->frame[oldest % TFX_MOMENTS] : 0;
+}
+
 typedef struct {
     TfRecording *recording;
     const TfxMap *map;

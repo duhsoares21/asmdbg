@@ -3,8 +3,9 @@
 examples/timeflowgui paints its whole window, every frame, with a colour that encodes the
 frame number (red = frame & 255, green = frame >> 8), at the frame rate given on its command
 line. While it records, the server captures the window from outside the process
-(PrintWindow) 30 or 60 times a second and tags each capture with a frame; the oracle is the
-image itself: the colour read back from a capture must be the frame it is tagged with.
+(Windows Graphics Capture, or PrintWindow where it is not available) up to 30 or 60 times a second
+and tags each capture with a frame; the oracle is the image itself: the colour read back from a
+capture must be the frame it is tagged with, give or take one (docs/timeflow/MEDICAO6.md).
 
 Criterion of the phase: a program faster than the capture rate (144 fps) and one slower
 (10 fps) are recorded without error — every capture has its own frame (no duplicates), in
@@ -18,6 +19,7 @@ Skipped without the asmdbg toolchain.
 from __future__ import annotations
 
 import base64
+import ctypes
 import shutil
 import subprocess
 import time
@@ -28,11 +30,24 @@ import pytest
 from tests.test_core_base import BUILD, built_core  # noqa: F401 - builds core/
 from tests.test_core_server import pytestmark  # noqa: F401 - same skip
 from tests.test_core_timeflow_x64 import Serve, line_of
+from tests.display_state import display_is_on
 
 REPO = Path(__file__).resolve().parents[1]
 GUI = REPO / "examples" / "timeflowgui"
 CONSOLE = REPO / "examples" / "timeflow64"
 ASMDBG = BUILD / "asmdbg.exe"
+
+
+@pytest.fixture
+def display_on() -> None:
+    if not display_is_on():
+        pytest.skip("tela desligada ou escurecida: as imagens da janela chegam atrasadas")
+
+
+@pytest.fixture(params=["stream", "printwindow"])
+def method(request, monkeypatch) -> str:
+    monkeypatch.setenv("ASMDBG_TF_CAPTURE", request.param)
+    return request.param
 
 
 def timeflow_build(root: Path, source: Path, label: str) -> Path:
@@ -90,7 +105,7 @@ def screens_by_pass(serve: Serve, paused: dict) -> list[tuple[int, dict]]:
     return out
 
 
-def check_captures(screens: list[tuple[int, dict]], max_lag: int) -> set[int]:
+def check_captures(screens: list[tuple[int, dict]], max_lag: int, fps: int) -> set[int]:
     tags: list[int] = []
     wrong: dict[int, int] = {}
     for frame, screen in screens:
@@ -107,24 +122,28 @@ def check_captures(screens: list[tuple[int, dict]], max_lag: int) -> set[int]:
             if shown != screen["capture_frame"]:
                 wrong[screen["capture_frame"]] = shown
     assert tags == sorted(set(tags))                      # in order, each frame once
-    # The capture shows its frame; the rare miss is the frame before (the window thread
-    # answered PrintWindow just before painting).
-    assert len(wrong) <= max(1, len(tags) // 10), (wrong, len(tags))
+    # The capture shows its frame or a neighbour. An image can take some 20 ms to arrive, which
+    # is up to three frames at 144 fps (docs/timeflow/MEDICAO6.md, "Na FX6b").
+    close = max(1, 20 * fps // 1000 + 1)
+    far = [tag for tag, shown in wrong.items() if shown is None or abs(shown - tag) > close]
+    assert len(far) <= max(1, len(tags) // 20), (wrong, len(tags))
+    assert len(wrong) <= len(tags) // 2, (wrong, len(tags))
     return set(tags)
 
 
-def test_program_faster_than_the_rate(gui):
+def test_program_faster_than_the_rate(gui, display_on, method):
     _, program = gui
     serve = Serve()
     try:
         got = record(program, 144, 30, 2.5, serve)
         live, paused = got["live"], got["paused"]
         assert live["capture"]["shown_width"] == 160 and live["capture"]["width"] == 320
+        assert live["capture_method"] == method
         assert live["capture_failures"] == 0 and live["captures"] == live["captures_taken"]
         assert 30 <= live["captures_taken"] <= 30 * live["seconds"] + 2
         assert live["frames"] > 2 * live["captures_taken"]   # faster: frames between captures
         screens = screens_by_pass(serve, paused)
-        tags = check_captures(screens, max_lag=3 * 144 // 30)
+        tags = check_captures(screens, max_lag=3 * 144 // 30, fps=144)
         assert len(tags) >= live["captures_taken"] - 2
         assert any(s["kind"] == "capture" and s["lag"] > 0 for _, s in screens)
         serve.ok("flow_x64_stop")
@@ -132,7 +151,7 @@ def test_program_faster_than_the_rate(gui):
         serve.close()
 
 
-def test_program_slower_than_the_rate(gui):
+def test_program_slower_than_the_rate(gui, display_on, method):
     _, program = gui
     serve = Serve()
     try:
@@ -140,11 +159,55 @@ def test_program_slower_than_the_rate(gui):
         live, paused = got["live"], got["paused"]
         assert live["capture_failures"] == 0
         assert live["captures_taken"] <= live["frames"]     # at most one capture per frame
-        assert live["captures_skipped"] > 0                 # the rest had no new frame
-        assert live["captures_taken"] >= live["frames"] // 3
+        if method == "stream":                              # Windows gives every frame painted
+            assert live["captures_taken"] >= live["frames"] * 3 // 4
+        else:                                               # asking takes about a frame each time
+            assert live["captures_skipped"] > 0             # the rest had no new frame
+            assert live["captures_taken"] >= live["frames"] // 3
         screens = screens_by_pass(serve, paused)
-        tags = check_captures(screens, max_lag=3)
+        tags = check_captures(screens, max_lag=3, fps=10)
         assert len(tags) == serve.ok("flow_status")["captures"]
+        serve.ok("flow_x64_stop")
+    finally:
+        serve.close()
+
+
+def test_captures_follow_the_size_of_the_window(gui, monkeypatch):
+    """FX6b: the stream's images have a fixed size; a window that changes it gets new ones."""
+    _, program = gui
+    monkeypatch.setenv("ASMDBG_TF_CAPTURE", "stream")
+    user = ctypes.WinDLL("user32")
+    serve = Serve()
+    try:
+        started = serve.ok("flow_x64_start", program=str(program), args=["60", "0"], ring_mb=64,
+                           screen=60)
+        time.sleep(1.0)
+        first = serve.ok("flow_x64_live")
+        assert (first["capture"]["width"], first["capture"]["height"]) == (320, 240)
+        found: list[int] = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+        def look(window, _):
+            owner = ctypes.c_ulong()
+            user.GetWindowThreadProcessId(ctypes.c_void_p(window), ctypes.byref(owner))
+            if owner.value == started["pid"] and user.IsWindowVisible(ctypes.c_void_p(window)):
+                found.append(window)
+            return 1
+
+        user.EnumWindows(look, None)
+        assert len(found) == 1
+        no_move_no_order_no_focus = 0x0002 | 0x0004 | 0x0010
+        assert user.SetWindowPos(ctypes.c_void_p(found[0]), None, 0, 0, 700, 500,
+                                 no_move_no_order_no_focus)
+        time.sleep(0.6)
+        live = serve.ok("flow_x64_live")
+        assert live["capture_method"] == "stream" and live["capture_failures"] == 0
+        assert live["captures_taken"] > first["captures_taken"] + 10
+        width, height = live["capture"]["width"], live["capture"]["height"]
+        assert 600 < width < 700 and 400 < height < 500
+        pixels = base64.b64decode(live["capture"]["bgra"])
+        corners = [0, width - 1, (height // 2) * width, (height // 2) * width + width - 1]
+        assert all(pixels[4 * at] == 128 for at in corners)     # only the client area, all of it
         serve.ok("flow_x64_stop")
     finally:
         serve.close()

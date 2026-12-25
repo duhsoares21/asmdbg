@@ -3,14 +3,14 @@
  * thread that captures its window while it runs, the frame each tick belongs to, and the
  * capture shown at a tick. See timeflow.h and timeflow/screens.h.
  *
- * The thread wakes 30 or 60 times a second, reads the frame counter the program's recorder
- * publishes (the passes through the frame marker), and captures the window only when a new
- * frame began since the last capture: a program slower than the rate gets at most one
- * capture per frame, and a paused program none. The capture is tagged with the frame
- * running when it returned: PrintWindow waits until the program's window thread answers
- * (measured: about a whole frame of a program at 10 fps), so the image comes from that
- * frame, not from the one running when the capture was asked. Captures are compressed (base/compress) into the server's
- * TfScreens, whose budget is the part of the ring the user gave to the screen.
+ * The images come from Windows as it composes the window (base/window_stream), at most 30 or
+ * 60 a second, or, where that is not available, from PrintWindow (base/window_capture),
+ * asked as often. Each is tagged with the last frame the program had painted when it arrived
+ * (tfx_frame_painted_by): the image is of that frame or, in a fast program whose images wait
+ * in a queue, of the one before (docs/timeflow/MEDICAO6.md). An image of the frame already
+ * captured is dropped, so a program slower than the rate gets at most one per frame. The
+ * captures are compressed (base/compress) into the server's TfScreens, whose budget is the
+ * part of the ring the user gave to the screen.
  */
 #include "server/timeflow.h"
 
@@ -20,82 +20,215 @@
 #include "base/compress.h"
 #include "base/file.h"
 #include "base/window_capture.h"
+#include "base/window_stream.h"
 #include "server/protocol.h"
 #include "timeflow/replay.h"
 #include "timeflow/tflow.h"
 
 /* Looks for the window again at most this often while there is none. */
-constexpr double FIND_PERIOD = 0.25;
+constexpr double FIND_PERIOD = 0.05;
+/* The longest wait for an image: the thread looks at the program's end and at the stop request
+   in between. */
+constexpr double LONGEST_WAIT = 0.02;
+
+typedef struct {
+    Server *server;
+    const TfxHeader *header;
+    WindowCapture window;       /* the window, and its images by PrintWindow */
+    WindowStream *stream;       /* nullptr: PrintWindow */
+    bool can_stream;
+    double period;
+    double next;                /* when the next capture is due */
+    double next_find;
+    bool has_frame;
+    uint64_t last_frame;        /* of the last capture kept */
+    bool is_waiting;            /* the stream has an image, of `waiting_frame`, not read yet */
+    uint64_t waiting_frame;
+    double waiting_since;
+} Capturer;
+
+/* Whether a capture may be taken now, up to half a period early: the images of a program at
+   the capture rate do not come at exact times, and the average stays at the rate. */
+static bool take_turn(Capturer *capturer, double now) {
+    if (now < capturer->next - capturer->period / 2) {
+        return false;
+    }
+    double after = capturer->next + capturer->period;
+    capturer->next = after > now ? after : now + capturer->period / 2;
+    return true;
+}
+
+static void count_skipped(Server *server) {
+    mutex_lock(&server->flow_x64_capture_lock);
+    server->flow_x64_captures_skipped += 1;
+    mutex_unlock(&server->flow_x64_capture_lock);
+}
+
+/* Compresses and keeps an image of `frame`, captured from `began` on (`pixels` nullptr: the
+   capture failed). */
+static void keep_image(Capturer *capturer, const uint8_t *pixels, int width, int height,
+                       uint64_t frame, double began, double spent_reading) {
+    Server *server = capturer->server;
+    Arena scratch;
+    arena_init(&scratch, 1u << 20);
+    double start = clock_seconds();
+    Str packed = { 0 };
+    Error ignored;
+    bool is_packed = pixels != nullptr
+                     && compress_fast(&scratch, pixels, (size_t)width * (size_t)height * 4,
+                                      &packed, &ignored);
+    uint32_t milliseconds = (uint32_t)((began - server->flow_x64_started) * 1000.0);
+    mutex_lock(&server->flow_x64_capture_lock);
+    server->flow_x64_capture_seconds += spent_reading + clock_seconds() - start;
+    if (is_packed) {
+        (void)tf_screens_add(&server->flow_x64_screens, frame, milliseconds, (uint32_t)width,
+                             (uint32_t)height, packed);
+        server->flow_x64_captures_taken += 1;
+        server->flow_x64_screen_bytes += packed.length;
+        capturer->has_frame = true;
+        capturer->last_frame = frame;
+    } else {
+        server->flow_x64_capture_failures += 1;
+    }
+    mutex_unlock(&server->flow_x64_capture_lock);
+    arena_free(&scratch);
+}
+
+static void close_stream(Capturer *capturer) {
+    if (capturer->stream != nullptr) {
+        window_stream_close(capturer->stream);
+        capturer->stream = nullptr;
+    }
+    capturer->is_waiting = false;
+}
+
+/* Finds the program's window when there is none, and starts its stream. */
+static bool has_window(Capturer *capturer) {
+    if (window_capture_is_alive(&capturer->window)) {
+        return true;
+    }
+    close_stream(capturer);
+    double now = clock_seconds();
+    if (now < capturer->next_find) {
+        return false;
+    }
+    capturer->next_find = now + FIND_PERIOD;
+    if (!window_capture_find(&capturer->window,
+                             process_id(&capturer->server->flow_x64_process))) {
+        return false;
+    }
+    if (capturer->can_stream) {
+        capturer->stream = window_stream_open(capturer->window.window);
+        capturer->can_stream = capturer->stream != nullptr;
+    }
+    capturer->server->flow_x64_capture_streams = capturer->stream != nullptr;
+    return true;
+}
+
+/* Keeps the newest image of the stream once its turn comes (or at the end, `is_last`). */
+static void capture_from_stream(Capturer *capturer, bool is_last) {
+    double turn = capturer->next - capturer->period / 2 - clock_seconds();
+    double wait = is_last ? 0 : capturer->is_waiting && turn < LONGEST_WAIT ? turn : LONGEST_WAIT;
+    uint64_t arrived;
+    if (window_stream_wait(capturer->stream, wait, &arrived)) {
+        capturer->is_waiting = true;
+        capturer->waiting_frame = tfx_frame_painted_by(capturer->header, arrived);
+        capturer->waiting_since = clock_seconds();
+    }
+    if (!capturer->is_waiting) {
+        return;
+    }
+    if (capturer->has_frame && capturer->waiting_frame <= capturer->last_frame) {
+        capturer->is_waiting = false;
+        count_skipped(capturer->server);
+        return;
+    }
+    if (!take_turn(capturer, clock_seconds()) && !is_last) {
+        return;
+    }
+    capturer->is_waiting = false;
+    double began = clock_seconds();
+    WindowImage image;
+    WindowStreamResult result = window_stream_read(capturer->stream, &image);
+    double spent = clock_seconds() - began;
+    if (result == WINDOW_STREAM_READ) {
+        keep_image(capturer, image.pixels, image.width, image.height,
+                   tfx_frame_painted_by(capturer->header, image.arrived),
+                   capturer->waiting_since, spent);
+    } else if (result == WINDOW_STREAM_LOST) {
+        close_stream(capturer);
+        capturer->can_stream = false;
+        capturer->server->flow_x64_capture_streams = false;
+    }
+}
+
+/* Asks the window for its image when it is time and the program painted a new frame.
+   PrintWindow waits until the program's window thread answers, so a paused program is never
+   asked. */
+static void capture_by_asking(Capturer *capturer) {
+    double now = clock_seconds();
+    if (!take_turn(capturer, now)) {
+        double wait = capturer->next - capturer->period / 2 - now;
+        clock_sleep(wait < 0.002 ? wait : 0.002);
+        return;
+    }
+    const TfxHeader *header = capturer->header;
+    if (header->paused != 0) {
+        return;
+    }
+    if (capturer->has_frame
+        && tfx_frame_painted_by(header, clock_counter()) <= capturer->last_frame) {
+        count_skipped(capturer->server);
+        return;
+    }
+    WindowCapture *window = &capturer->window;
+    double began = clock_seconds();
+    bool is_grabbed = window_capture_grab(window);
+    uint64_t frame = tfx_frame_painted_by(header, clock_counter());
+    keep_image(capturer, is_grabbed ? window->pixels : nullptr, window->width, window->height,
+               frame, began, clock_seconds() - began);
+}
+
+/* ASMDBG_TF_CAPTURE=printwindow leaves the stream out (the tests of the other way). */
+static bool wants_stream(void) {
+    Arena scratch;
+    arena_init(&scratch, 256);
+    Str value;
+    bool is_off = process_environment_variable(&scratch, STR_LIT("ASMDBG_TF_CAPTURE"), &value)
+                  && str_equal(value, STR_LIT("printwindow"));
+    arena_free(&scratch);
+    return !is_off;
+}
 
 static void capture_loop(void *argument) {
     Server *server = argument;
     window_capture_thread_setup();
-    WindowCapture capture = { 0 };
-    const TfxHeader *header = server->flow_x64_ring.header;
-    uint32_t process = process_id(&server->flow_x64_process);
-    double period = 1.0 / server->flow_x64_screen_rate;
-    double next = clock_seconds();
-    double next_find = 0;
-    bool has_frame = false;
-    uint64_t last_frame = 0;
-    Arena scratch;
-    arena_init(&scratch, 1u << 20);
+    Capturer capturer = {
+        .server = server,
+        .header = server->flow_x64_ring.header,
+        .can_stream = wants_stream(),
+        .period = 1.0 / server->flow_x64_screen_rate,
+        .next = clock_seconds(),
+    };
     while (!server->flow_x64_capture_stop) {
-        double now = clock_seconds();
-        if (now < next) {
-            double wait = next - now;
-            clock_sleep(wait < 0.002 ? wait : 0.002);
-            continue;
-        }
-        next = next + period > now ? next + period : now + period;
         int exit_code;
-        if (header->exited != 0 || process_has_exited(&server->flow_x64_process, &exit_code)) {
+        if (capturer.header->exited != 0
+            || process_has_exited(&server->flow_x64_process, &exit_code)) {
             break;
         }
-        uint64_t before = header->frames;
-        if (header->paused != 0 || (has_frame && before == last_frame)) {
-            mutex_lock(&server->flow_x64_capture_lock);
-            server->flow_x64_captures_skipped += header->paused == 0;
-            mutex_unlock(&server->flow_x64_capture_lock);
-            continue;
-        }
-        if (!window_capture_is_alive(&capture)) {
-            if (now < next_find) {
-                continue;
-            }
-            next_find = now + FIND_PERIOD;
-            if (!window_capture_find(&capture, process)) {
-                continue;
-            }
-        }
-        double began = clock_seconds();
-        bool is_grabbed = window_capture_grab(&capture);
-        Str packed = { 0 };
-        Error ignored;
-        size_t size = (size_t)capture.width * (size_t)capture.height * 4;
-        bool is_packed = is_grabbed
-                         && compress_fast(&scratch, capture.pixels, size, &packed, &ignored);
-        double spent = clock_seconds() - began;
-        uint64_t frame = header->frames;
-        uint32_t milliseconds = (uint32_t)((began - server->flow_x64_started) * 1000.0);
-        mutex_lock(&server->flow_x64_capture_lock);
-        server->flow_x64_capture_seconds += spent;
-        if (is_packed) {
-            (void)tf_screens_add(&server->flow_x64_screens, frame, milliseconds,
-                                 (uint32_t)capture.width, (uint32_t)capture.height, packed);
-            server->flow_x64_captures_taken += 1;
-            server->flow_x64_screen_bytes += packed.length;
-            has_frame = true;
-            last_frame = frame;
+        if (!has_window(&capturer)) {
+            clock_sleep(0.01);
+        } else if (capturer.stream != nullptr) {
+            capture_from_stream(&capturer, false);
         } else {
-            server->flow_x64_capture_failures += 1;
+            capture_by_asking(&capturer);
         }
-        mutex_unlock(&server->flow_x64_capture_lock);
-        arena_free(&scratch);
-        arena_init(&scratch, 1u << 20);
     }
-    arena_free(&scratch);
-    window_capture_close(&capture);
+    if (capturer.stream != nullptr) {
+        capture_from_stream(&capturer, true);
+    }
+    close_stream(&capturer);
+    window_capture_close(&capturer.window);
 }
 
 void timeflow_capture_start(Server *server, int rate, size_t budget) {
@@ -106,6 +239,7 @@ void timeflow_capture_start(Server *server, int rate, size_t budget) {
     server->flow_x64_capture_failures = 0;
     server->flow_x64_capture_seconds = 0;
     server->flow_x64_capture_stop = false;
+    server->flow_x64_capture_streams = false;
     if (rate > 0) {
         thread_start(&server->flow_x64_capture_thread, capture_loop, server);
         server->has_flow_x64_capture = true;
@@ -117,6 +251,12 @@ void timeflow_capture_stop(Server *server) {
         server->flow_x64_capture_stop = true;
         thread_join(&server->flow_x64_capture_thread);
         server->has_flow_x64_capture = false;
+    }
+}
+
+void timeflow_capture_stop_stream(Server *server) {
+    if (server->flow_x64_capture_streams) {
+        timeflow_capture_stop(server);
     }
 }
 

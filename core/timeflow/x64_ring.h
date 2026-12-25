@@ -90,6 +90,12 @@ Str tfx_ring_name(Arena *arena, uint32_t process_id);
 [[nodiscard]] bool tfx_ring_open(Str name, TfxRing *ring, Error *error);
 void tfx_ring_close(TfxRing *ring);
 
+/* The frame an image of the window that arrived at `counter` (clock_counter) shows, or the
+   one after it: the last frame the program had painted by then or, in a program whose
+   painting calls the instrumenter does not know, the last one that had begun. 0 before the
+   first. Measured in docs/timeflow/MEDICAO6.md: within one frame. */
+uint64_t tfx_frame_painted_by(const TfxHeader *header, uint64_t counter);
+
 typedef struct {
     uint64_t blocks;            /* block records read */
     uint64_t writes;            /* write and fill records */

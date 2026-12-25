@@ -45,6 +45,7 @@ void timeflow_x64_close(Server *server) {
     if (!server->has_flow_x64) {
         return;
     }
+    timeflow_capture_stop_stream(server);
     int exit_code;
     if (!process_has_exited(&server->flow_x64_process, &exit_code)) {
         server->flow_x64_ring.header->pause_request = 0;
@@ -473,13 +474,14 @@ bool timeflow_x64_stop(Server *server, Arena *arena, [[maybe_unused]] const Valu
     if (is_waiting) {
         timeflow_rates_measure(server, arena, server->flow_x64_paused_at);
     }
+    timeflow_capture_stop_stream(server);
     if (!process_has_exited(&server->flow_x64_process, &exit_code)) {
         process_kill(&server->flow_x64_process);
         Error ignored;
         (void)process_wait(&server->flow_x64_process, &exit_code, &ignored);
     }
     remote_thread_resume(&thread);
-    /* After the end: a capture in progress waits for the window, which is gone now. */
+    /* After the end: a PrintWindow in progress waits for the window, which is gone now. */
     timeflow_capture_stop(server);
     *result = program_status(server, arena);
     if (is_read && server->has_flow_x64_recording) {
@@ -513,6 +515,9 @@ bool timeflow_x64_live(Server *server, Arena *arena, const Value *args, Value **
     protocol_set_unsigned(*result, arena, "ring_used", kept * header->chunk_size);
     protocol_set_bool(*result, arena, "ring_wrapped", started > header->chunk_count);
     protocol_set_integer(*result, arena, "screen", server->flow_x64_screen_rate);
+    protocol_set_string(*result, arena, "capture_method",
+                        server->flow_x64_capture_streams ? STR_LIT("stream")
+                                                         : STR_LIT("printwindow"));
     protocol_set_unsigned(*result, arena, "marks", server->flow_x64_pending_marks.count);
     mutex_lock(&server->flow_x64_capture_lock);
     const TfScreens *screens = &server->flow_x64_screens;
