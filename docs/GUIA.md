@@ -22,6 +22,7 @@ Três peças:
   `Novo` da UI).
 - `asmdbg tools` — ferramentas de build e depuração próprias (MinGW-w64 GCC + binutils + GDB, CMake,
   Ninja, NASM), baixadas uma vez com versão e SHA256 fixos.
+- `asmdbg servers` — language servers do Modo Editor que o asmdbg baixa (`list`, `install clangd`).
 - `asmdbg docs` — documentação offline (manual do NASM, referência C do cppreference, SDL Wiki:
   SDL3, SDL3_ttf, SDL3_image, SDL3_mixer, Win32 básico de janelas e botões, documentos técnicos do MS-DOS
   2.0 e a lista de interrupções x86/MS-DOS de Ralf Brown), também na aba Docs da UI.
@@ -39,7 +40,7 @@ Docs. Modo silencioso: `asmdbg-setup-0.8.0.exe /S [/D=pasta] [/noshortcut]`.
 
 Desinstalar: pela entrada em Aplicativos ou pelo `uninstall.exe` da pasta instalada (`/S` = sem
 perguntar). Ele apaga tudo o que o asmdbg pôs no computador: a pasta do programa,
-`%LOCALAPPDATA%\asmdbg` (ferramentas, documentação, configurações e as gravações temporárias), o
+`%LOCALAPPDATA%\asmdbg` (ferramentas, language servers, documentação, configurações e as gravações temporárias), o
 atalho, a entrada em Aplicativos e a associação dos arquivos `.tflow`. Os seus projetos e as gravações
 salvas por você não são tocados.
 
@@ -158,7 +159,7 @@ pipx install .            # ou: python -m pip install .
 python -m asmdbg ui --build # compila e instala a UI em %LOCALAPPDATA%\asmdbg\ui (uma vez)
 ```
 
-Variáveis opcionais: `ASMDBG_TOOLCHAIN_DIR` (pasta das ferramentas), `ASMDBG_GDB` (gdb), `ASMDBG_UI` (executável da UI), `ASMDBG_PYTHON`
+Variáveis opcionais: `ASMDBG_TOOLCHAIN_DIR` (pasta das ferramentas), `ASMDBG_SERVERS_DIR` (pasta dos language servers), `ASMDBG_GDB` (gdb), `ASMDBG_UI` (executável da UI), `ASMDBG_PYTHON`
 (Python usado pela UI), `ASMDBG_GCC` (só para montar o exemplo).
 
 ## Configuração (`asmdbg.toml`)
@@ -344,6 +345,42 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
     asmdbg encerra o que estiver rodando no terminal, sem perguntar.
   - Ao abrir outro projeto, os terminais abertos continuam na pasta em que estavam, e a aba passa a mostrar o nome dela.
   - As 16 cores do terminal seguem o tema, e um texto com pouco contraste é clareado ou escurecido até ficar legível.
+- Modo Editor: abre qualquer pasta, em qualquer linguagem, só para editar. Fica no ▾ do botão `Projeto`
+  (`Abrir no Modo Editor…`, Ctrl+Shift+O) e na tela inicial; os projetos recentes lembram o modo em que cada pasta foi aberta.
+  - Ficam a árvore da pasta, as abas de arquivos, a busca e os terminais. Compilar, executar, depurar, analisar e gravar não
+    existem nesse modo. Para voltar, abra um projeto (Ctrl+O).
+  - Autocompletar, erros, dica do mouse e F12 vêm de um language server, um programa separado para cada linguagem. O asmdbg liga
+    o server quando você abre o primeiro arquivo da linguagem, e a barra de status mostra o estado dele (um clique ali abre a
+    configuração).
+    - Autocompletar: aparece ao digitar ou com Ctrl+Espaço; Enter ou Tab aceita, e o import que o item precisar entra junto.
+      Ctrl+Shift+Espaço mostra os parâmetros da chamada.
+    - Erros, avisos e lints: sublinhados no texto e juntos na aba Achados, com ou sem salvar. Os botões do alto filtram por gravidade, e a
+      coluna Origem diz quem achou.
+    - Correções rápidas: Ctrl+. na linha, ou botão direito no achado. O arquivo muda no editor e não é salvo; Ctrl+Z desfaz.
+    - Suprimir: botão direito no achado (nesta linha, no arquivo ou no projeto inteiro). Fica em `.asmdbg/lints.json` da pasta, que pode ir
+      para o Git; sem nenhuma supressão, o arquivo não existe. O mesmo menu abre a página da regra, quando o server informa uma.
+    - F12 vai à definição, Shift+F12 lista os usos, Alt+← volta.
+  - Lint à parte, junto com o server da linguagem: ruff em Python, e ESLint em JavaScript e TypeScript (só em projeto com `eslint.config.*` ou
+    `.eslintrc` e o pacote `eslint`). As regras ficam no arquivo de cada um (`ruff.toml`, `eslint.config.js`…); ao salvar esse arquivo no asmdbg,
+    o lint reinicia com as regras novas.
+  - Menu → `Language servers…` mostra o que cada linguagem usa. O asmdbg baixa clangd (C e C++), rust-analyzer, lua-language-server,
+    taplo (TOML) e ruff, com versão e SHA256 fixos, para `%LOCALAPPDATA%\asmdbg\servers`. Os outros são por sua conta: a tela diz como
+    instalar, e o asmdbg os acha no PATH. Ali também se define outro comando, desliga ou reinicia.
+  - Na primeira vez em cada pasta, o asmdbg pergunta se pode ligar os language servers, porque alguns executam código da própria
+    pasta. O Sim fica lembrado; com Não, o resto do editor funciona igual.
+  - Sem server, a cor de sintaxe continua, e F12 avisa o que falta. Arquivos com mais de 4 milhões de caracteres ficam sem server.
+  - Botão `Navegador` (Ctrl+F5), que só existe nesse modo: salva o que mudou e abre no navegador padrão o endereço do projeto ou, sem
+    endereço, o `.html` atual. No ▾, `Endereço do projeto…` guarda o endereço da pasta (basta `3000` para `http://localhost:3000/`;
+    vazio apaga) e `Abrir este .html` mostra o arquivo do editor mesmo com um endereço definido. O asmdbg não liga o servidor do seu
+    projeto: faça isso no terminal.
+  - Cor de sintaxe, comentar (Ctrl+/) e recolher blocos seguem a linguagem, reconhecida pelo nome do arquivo: C, C++, C#, Java,
+    Kotlin, Swift, Dart, Go, Rust, Zig, JavaScript, TypeScript, Python, Ruby, PHP, Lua, Shell, PowerShell, Batch, SQL, HTML, XML, CSS,
+    JSON, YAML, TOML, INI, Markdown, CMake, Makefile, Dockerfile, GLSL/HLSL e NASM. Os outros abrem como texto.
+  - A barra de status mostra linha e coluna, linguagem, codificação e quebra de linha, também no modo foco.
+  - A busca (Ctrl+Shift+F) lê todos os arquivos de texto da pasta, menos `.git`, `.hg`, `.svn`, `.vs`, `.idea`, `node_modules`,
+    `__pycache__` e `.venv`.
+- Codificação: o arquivo é salvo como foi lido (UTF-8 com ou sem BOM, UTF-16 com BOM ou Windows-1252). Se você digitar um caractere
+  que o Windows-1252 não tem, ele passa a UTF-8, com aviso.
 - Botão `Registradores` (barra de cima): mapa interativo dos registradores x86-64, com o conteúdo de
   `docs/register-map.jpeg` (GPR e seus aliases de 32/16/8 bits, R8–R15, notas, SIMD XMM/YMM/ZMM com
   um registrador vetorial por vez, escolhido em ◀ ▶ (0–31), K0–K7, MXCSR, RIP, RFLAGS, segmentos, CR, DR, x87, referência rápida,
@@ -360,10 +397,10 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   esmaecidos, e no botão direito de um deles fica "Remover supressão". Supressão escrita no
   `asmdbg.toml` aparece, mas só se remove editando esse arquivo.
 - Barra de ações: ícone com o nome embaixo, em grupos por tarefa; a dica do mouse mostra o atalho. O ▾ ao lado de um
-  botão tem as ações ligadas a ele: Projeto (`Executável`, `Anexar`), Analisar (`Alinhamento`), Executar (`Sem depurar`,
+  botão tem as ações ligadas a ele: Projeto (`Abrir no Modo Editor…`, `Executável`, `Anexar`), Analisar (`Alinhamento`), Executar (`Sem depurar`,
   `Execução`) e Gravar (`Opções do Gravar`, `TimeFlow`). Em janela estreita somem primeiro os nomes dos botões
   secundários, depois as ações menos usadas vão para o menu ⋯. `Voltar`, `Voltar até` e `Tela DOS` só aparecem em
-  projeto DOS.
+  projeto DOS, e `Navegador` só no Modo Editor.
 - Modo foco (botão `Foco`, ao lado do `Menu`, ou Shift+Alt+Enter): deixa só o código e a barra de ações; o mesmo botão devolve os
   painéis como estavam. Compilar, executar e depurar continuam funcionando: um crash ou um build que falhou aparece
   como aviso no alto, e o painel com os detalhes já está aberto quando você sai do foco. Ctrl+Shift+F e Shift+F12
@@ -380,8 +417,8 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   limpar e compilar: apaga a pasta de build do projeto (`cmake-build-…`), configura de novo e compila
   tudo. Opções de cache do CMake mudadas à mão nessa pasta se perdem: deixe-as no `CMakeLists.txt`.
 - Menu (primeiro botão da barra): Configurações (tema e efeitos), Sobre o asmdbg (versão da interface e do núcleo, ferramentas baixadas, licenças) e Tela
-  inicial: projetos recentes (os que sumiram do disco aparecem apagados), Novo projeto e Abrir
-  pasta; abre sozinha quando a UI começa sem projeto.
+  inicial: projetos recentes (os que sumiram do disco aparecem apagados), Novo projeto, Abrir
+  projeto e Abrir no Modo Editor; abre sozinha quando a UI começa sem projeto.
 - Configuração (botão `Debug`/`Release` na barra; clique alterna), salva em `.asmdbg/run.toml` (`build_type`); cada uma
   tem a pasta de build dela (`cmake-build-debug`/`cmake-build-release`, ou `cmake-build-asmdbg[-release]`
   quando a padrão foi configurada com outro compilador). Linha de comando: `asmdbg tools build --release`.
@@ -434,14 +471,14 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   argumentos, na pasta do executável.
 - Ferramentas (barra de cima): tabela com cada ferramenta do asmdbg (versão, caminho, ok/falta), "Baixar o que falta" com o
   progresso, a pasta de build do projeto e as licenças.
-- Teclas: F5 executar/continuar, Ctrl+F5 executar sem depurar, Shift+F5 parar, F10 passar, F11 entrar, Shift+F11 sair da
-  função, F7/F8 uma instrução (entrando/sem entrar), Ctrl+O abrir projeto, Ctrl+S salvar,
+- Teclas: F5 executar/continuar, Ctrl+F5 executar sem depurar (no Modo Editor, abrir no navegador), Shift+F5 parar, F10 passar, F11 entrar, Shift+F11 sair da
+  função, F7/F8 uma instrução (entrando/sem entrar), Ctrl+O abrir projeto, Ctrl+Shift+O abrir no Modo Editor, Ctrl+S salvar,
   Shift+Alt+Enter modo foco, Ctrl+' terminal.
   Duplo clique numa palavra seleciona e abre a memória do símbolo.
 - Editor:
   - Abas: o X ou o clique do meio fecham a aba; o clique direito abre Fechar esta aba / outras abas /
     abas à direita / abas à esquerda / todas as abas. Arquivo com alteração não salva pergunta antes
-    (Sim salva, Não descarta, Cancelar mantém tudo aberto); os breakpoints continuam valendo.
+    (Sim salva, Não descarta, Cancelar mantém tudo aberto), também ao abrir outra pasta e ao fechar o asmdbg; os breakpoints continuam valendo.
     A largura não encolhe com muitos arquivos: quando não cabem, ‹ › (ou a roda do mouse na faixa) andam pelas
     abas e ▾ lista todas. A aba escolhida sempre aparece.
   - Seleção: Shift + setas/Home/End/PgUp/PgDn, Ctrl+Shift+←/→ por palavra, Ctrl+A tudo,
@@ -451,7 +488,7 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
     ou tab, conforme o arquivo); Enter mantém a indentação; Backspace na indentação volta até a
     parada de tab anterior; Ctrl+Backspace/Delete apaga palavra.
   - Linhas: Ctrl+D duplica, Ctrl+Shift+K apaga, Alt+↑/↓ move, Ctrl+/ comenta/descomenta (`;` em
-    asm, `//` em C). Ctrl+C/X sem seleção copiam/recortam a linha. Ctrl+Z/Ctrl+Y desfazem/refazem.
+    asm, `//` em C, a marca da linguagem nos outros). Ctrl+C/X sem seleção copiam/recortam a linha. Ctrl+Z/Ctrl+Y desfazem/refazem.
   - Ctrl+F busca no arquivo (contador "n de m", todas as ocorrências destacadas, `Aa` diferencia
     maiúsculas, Enter/F3 próxima, Shift+Enter/Shift+F3 anterior, Esc fecha), Ctrl+H substitui
     (uma ou todas; Ctrl+Z desfaz), Ctrl+G vai para a linha.

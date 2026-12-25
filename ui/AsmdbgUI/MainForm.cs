@@ -94,10 +94,14 @@ public sealed partial class MainForm : Form
         KeyPreview = true;
         using (var ico = typeof(MainForm).Assembly.GetManifestResourceStream("asmdbg.ico"))
             Icon = ico != null ? new Icon(ico) : SystemIcons.Application;
+        AskUnsaved = (text, title) => MessageBox.Show(this, text, title, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+        AskTrust = AskTrustDialog;
+        AskAddress = (label, value) => Prompt("Navegador", label, value, width: 520);
+        _statusView.ServerClicked += ShowLanguageServers;
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
         Font = Theme.Ui;
-        Activated += async (_, _) => { _project.RefreshFromDisk(); await Guard(RefreshOpenFiles); };
+        Activated += async (_, _) => { _project.RefreshFromDisk(); _servers?.ReloadSuppressions(); await Guard(RefreshOpenFiles); };
         Resize += (_, _) => Theme.SetPaused(WindowState == FormWindowState.Minimized);
 
         // barra superior: grupos por tarefa; pri = quanto o rotulo resiste a falta de espaco, over = ordem de ida para o ⋯
@@ -110,7 +114,8 @@ public sealed partial class MainForm : Form
         var newProj = B(BarIcon.NewProject, "Novo", "Novo projeto (asm, C + asm ou só C) com CMake pronto para Windows e/ou Linux (Ctrl+N)", NewProject, "", 2, 7);
         var openExe = B(BarIcon.Executable, "Executável", "Escolher o executável a depurar", OpenExeDialog, "", 1);
         var attach = B(BarIcon.Attach, "Anexar", "Anexar a um processo em execução (PID)", AttachDialog, "", 1);
-        var open = B(BarIcon.Open, "Projeto", "Abrir projeto: pasta (CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog, "", 4, menu: [openExe, attach]);
+        var openEditor = B(BarIcon.Editor, OpenEditorText, "Abre qualquer pasta no Modo Editor: " + EditorModeHint + " (Ctrl+Shift+O)", OpenEditorDialog, "^⇧O", 1);
+        var open = B(BarIcon.Open, "Projeto", "Abrir projeto: pasta (CMake) ou asmdbg.toml (Ctrl+O)", OpenProjectDialog, "", 4, menu: [openEditor, null, openExe, attach]);
         var alignBtn = B(BarIcon.Align, "Alinhamento", "Verificar alinhamento: executa com breakpoints silenciosos conferindo RSP mod 16 em cada função e call externo", RunAlignCheck, "", 1);
         var check = B(BarIcon.Analyze, "Analisar", "Rodar o analisador estático (asmdbg check)", RunCheck, "", 5, 11, menu: [alignBtn]);
         var save = B(BarIcon.Save, "Salvar", "Salvar arquivo atual (Ctrl+S)", SaveCurrentFile, "", 1, 9);
@@ -136,15 +141,22 @@ public sealed partial class MainForm : Form
         _btnDos = B(BarIcon.DosScreen, "Tela DOS", "Tela e teclado do programa DOS (.COM) no emulador do asmdbg", () => { ShowDosScreen(); return Task.CompletedTask; }, "", 2, 5);
         var toolsBtn = B(BarIcon.Tools, "Ferramentas", "Ferramentas de build e depuração do asmdbg (baixadas uma vez): o que foi achado e o que falta", OpenTools, "", 1, 4);
         var docsBtn = B(BarIcon.Docs, "Docs", "Documentação offline (NASM, C, SDL3 e Win32); F1 numa palavra do editor abre a página dela", () => OpenDocs(null), "F1", 2, 8);
+        _btnBrowserPage = B(BarIcon.Browser, "Abrir este .html", "Abre no navegador o arquivo do editor, mesmo com um endereço definido", OpenPageInBrowser);
+        var browserAddress = B(BarIcon.RunSettings, "Endereço do projeto…", "Endereço que o botão Navegador abre nesta pasta", EditBrowserAddress);
+        _btnBrowser = B(BarIcon.Browser, "Navegador", BrowserTip, OpenBrowser, "^F5", 5, 10, menu: [_btnBrowserPage, null, browserAddress]);
+        _btnBrowser.Visible = false; // so no Modo Editor (ApplyMode)
         _top.SetGroups([
             [home, _btnFocus],
             [newProj, open, save],
+            [_btnBrowser],
             [_btnRebuild, _btnBuildType, check],
             [_btnRun, _btnRestart, _btnPause, _btnStop],
             [_btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI, _btnBack, _btnBackCont],
             [_btnRecord],
             [regMap, _btnDos, toolsBtn, docsBtn],
         ]);
+        _projectButtons = [openExe, attach, _btnRebuild, _btnBuildType, check, _btnRun, _btnRestart, _btnPause, _btnStop,
+            _btnStep, _btnNext, _btnFinish, _btnStepI, _btnNextI, _btnRecord, regMap, toolsBtn];
         _top.ButtonClicked += async b => await Guard(b.Action);
 
         // esquerda: arquivos | funcoes
@@ -229,7 +241,7 @@ public sealed partial class MainForm : Form
         _errors.AddColumn("Mensagem", 500, flex: true);
         _errors.ItemActivate += async (_, _) => await Guard(JumpToBuildError);
         _tabErrors = _bottomTabs.Add("Erros", _errors);
-        _tabErrors.Tip = "Erros e avisos do último build (nasm, gcc, ld); Enter ou duplo clique abre o arquivo na linha";
+        _tabErrors.Tip = BuildErrorsTip;
         _terminals = BuildTerminals();
         _tabTerminal = _bottomTabs.Add("Terminal", _terminals);
         _tabTerminal.Tip = "Terminais na pasta do projeto (Ctrl+' vai e volta; Ctrl+Shift+' abre outro)";
@@ -270,6 +282,7 @@ public sealed partial class MainForm : Form
         _tabAlign = _bottomTabs.Add("Alinhamento", _align);
         _tabAlign.Tip = "Alinhamento (runtime): violações de RSP mod 16 achadas executando o programa";
         _paneBottom.Controls.Add(_bottomTabs);
+        (_leftItems, _bottomItems) = ([.. _leftTabs.Items], [.. _bottomTabs.Items]);
 
         // montagem
         _shell = new ShellLayout(_top, _statusView, _paneSide, _paneCode, _paneRegs, _paneFrames, _paneStack, _paneBottom) { Dock = DockStyle.Fill };
@@ -285,10 +298,11 @@ public sealed partial class MainForm : Form
                 { Theme.RemoveRecentProject(p); _start.Reload(); }
                 return;
             }
-            await Guard(() => OpenTarget(p));
+            await Guard(() => Theme.IsEditorFolder(p) ? OpenInEditorMode(p) : OpenTarget(p));
         };
         _start.NewRequested += () => Guard(NewProject);
         _start.BrowseRequested += () => Guard(OpenProjectDialog);
+        _start.EditorRequested += () => Guard(OpenEditorDialog);
         if (args.Length == 0) _startPage = _editorTabs.Add("Início", _start);
         SetRun(RunState.None);
         UpdateButtons();
@@ -420,19 +434,33 @@ public sealed partial class MainForm : Form
             if (!sup) shown++;
             string where = $"{f["location"]!["file"]!.GetValue<string>()}:{f["location"]!["line"]!.GetValue<int>()}";
             rows.Add(sup
-                ? new GridRow("suprim.", f["id"]!.GetValue<string>(), where, f["function"]?.GetValue<string>() ?? "",
-                      $"[suprimido por {f["suppressed"]}] {f["message"]}") { Tag = f, Fore = Theme.Dim }
+                ? new GridRow("suprim.", f["id"]!.GetValue<string>(), where, (f["function"] ?? f["source"])?.GetValue<string>() ?? "",
+                      $"[suprimido por {f["suppressed"]}] {f["message"]}".Replace('\n', ' ')) { Tag = f, Fore = Theme.Dim }
                 : new GridRow(NeonGrid.SeverityLabel(sev), f["id"]!.GetValue<string>(), where,
-                      f["function"]?.GetValue<string>() ?? "", f["message"]!.GetValue<string>())
+                      (f["function"] ?? f["source"])?.GetValue<string>() ?? "", f["message"]!.GetValue<string>().Replace('\n', ' '))
                   { Tag = f, Severity = sev, CellFore = [null, Theme.Ink, Theme.Ink, Theme.Mut, Theme.Ink] });
         }
-        _findingsList.SetRows(rows);
-        int idx = keep == null ? -1 : _findingsList.Rows.ToList().FindIndex(r => ReferenceEquals(r.Tag, keep));
-        if (idx < 0 && _findingsList.Rows.Count > 0) idx = 0;
-        if (idx >= 0) _findingsList.SelectedIndex = idx;
-        else _findingDetail.SetBlocks([new DocBlock(activeTotal == 0 ? "Nenhum achado." : "Nenhum achado com esse filtro.", Theme.Ui, activeTotal == 0 ? Theme.Ok : Theme.Mut)]);
+        // os servers mandam a lista inteira a cada mudanca: a selecao segue o mesmo achado, e a rolagem fica
+        _findingsList.UpdateRows(rows, shownRows => keep == null ? 0 : IndexOfFinding(shownRows, (JsonObject)keep));
+        if (rows.Count == 0) _findingDetail.SetBlocks([new DocBlock(activeTotal == 0 ? "Nenhum achado." : "Nenhum achado com esse filtro.", Theme.Ui, activeTotal == 0 ? Theme.Ok : Theme.Mut)]);
         _tabFindings.Badge = shown == activeTotal ? activeTotal.ToString(CultureInfo.InvariantCulture) : $"{shown}/{activeTotal}";
         _bottomTabs.Refresh(_tabFindings);
+    }
+
+    /// <summary>Linha do achado, ou a do mesmo achado mais perto (o texto pode ter andado); 0 se sumiu.</summary>
+    private static int IndexOfFinding(IReadOnlyList<GridRow> rows, JsonObject wanted)
+    {
+        string Key(JsonObject f) => $"{f["id"]}|{f["path"]}|{f["message"]}";
+        int Line(JsonObject f) => f["location"]!["line"]!.GetValue<int>();
+        string key = Key(wanted);
+        int line = Line(wanted), best = -1, distance = int.MaxValue;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (rows[i].Tag is not JsonObject f) continue;
+            if (ReferenceEquals(f, wanted)) return i;
+            if (Math.Abs(Line(f) - line) is var far && far < distance && Key(f) == key) (best, distance) = (i, far);
+        }
+        return Math.Max(best, 0);
     }
 
     private Control BuildSearchTab()
@@ -498,25 +526,30 @@ public sealed partial class MainForm : Form
         string q = _searchBox.Text;
         if (q.Length == 0) return;
         bool matchCase = _searchCase.Active;
+        string? folder = OpenFolder, walk = _editorFolder;
         // arquivos abertos entram com o texto do editor (inclusive o que ainda nao foi salvo)
         var open = _editors.ToDictionary(kv => kv.Key, kv => kv.Value.View.SourceText, StringComparer.OrdinalIgnoreCase);
-        var files = _projectFiles.Select(Path.GetFullPath).Concat(open.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var known = _projectFiles.Select(Path.GetFullPath).ToList();
         _searchInfo.Text = "buscando…";
         const int limit = 5000;
-        var (hits, fileCount) = await Task.Run(() =>
+        var (hits, fileCount, total) = await Task.Run(() =>
         {
-            var list = new List<SearchHit>();
-            int withHits = 0;
+            var files = (walk != null ? FolderFiles.Enumerate(walk) : known).Concat(open.Keys).Distinct(StringComparer.OrdinalIgnoreCase);
+            var list = new List<(SearchHit Hit, string Text)>();
+            int withHits = 0, read = 0;
             var cmp = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
             foreach (var path in files)
             {
+                if (list.Count >= limit) break;
                 string text;
                 if (!open.TryGetValue(path, out var t))
                 {
-                    try { text = File.ReadAllText(path); }
+                    if (walk != null && !PathOps.LooksLikeText(path)) continue; // imagem, executavel...
+                    try { text = TextFile.Read(path).Text; }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
                 }
                 else text = t;
+                read++;
                 bool any = false;
                 var lines = text.Replace("\r\n", "\n").Split('\n');
                 for (int n = 0; n < lines.Length && list.Count < limit; n++)
@@ -524,34 +557,47 @@ public sealed partial class MainForm : Form
                     string line = lines[n];
                     for (int i = line.IndexOf(q, cmp); i >= 0 && list.Count < limit; i = line.IndexOf(q, i + q.Length, cmp))
                     {
-                        int lead = CodeView.VisualCol(line, line.Length - line.TrimStart().Length);
-                        int v0 = CodeView.VisualCol(line, i) - lead;
-                        list.Add(new SearchHit(path, n + 1, i, q.Length, v0, CodeView.VisualCol(line, i + q.Length) - lead - v0));
+                        var (shown, v0, vlen) = SearchExcerpt(line, i, q.Length);
+                        list.Add((new SearchHit(path, n + 1, i, q.Length, v0, vlen), shown));
                         any = true;
                     }
                 }
                 if (any) withHits++;
             }
-            return (list, withHits);
+            return (list, withHits, read);
         });
-        var cache = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        if (folder != OpenFolder) return; // outra pasta aberta enquanto buscava
         var rows = new List<GridRow>();
-        foreach (var h in hits)
+        foreach (var (h, text) in hits)
         {
-            if (!cache.TryGetValue(h.Path, out var lines))
-            {
-                string text = open.TryGetValue(h.Path, out var t) ? t : File.ReadAllText(h.Path);
-                cache[h.Path] = lines = text.Replace("\r\n", "\n").Split('\n');
-            }
-            string rel = _root != null && h.Path.StartsWith(_root, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(_root, h.Path).Replace('\\', '/') : Path.GetFileName(h.Path);
-            rows.Add(new GridRow($"{rel}:{h.Line}", CodeView.ExpandTabs(lines[h.Line - 1]).TrimStart()) { Tag = h, CellFore = [Theme.Mut, null] });
+            string rel = folder != null && h.Path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(folder, h.Path).Replace('\\', '/') : Path.GetFileName(h.Path);
+            rows.Add(new GridRow($"{rel}:{h.Line}", text) { Tag = h, CellFore = [Theme.Mut, null] });
         }
         _searchResults.SetRows(rows);
         if (rows.Count > 0) _searchResults.SelectedIndex = 0;
         _tabSearch.Badge = rows.Count > 0 ? (rows.Count >= limit ? $"{limit}+" : rows.Count.ToString(CultureInfo.InvariantCulture)) : null;
         _bottomTabs.Refresh(_tabSearch);
-        _searchInfo.Text = rows.Count == 0 ? $"nada encontrado em {files.Count} arquivos"
+        _searchInfo.Text = rows.Count == 0 ? $"nada encontrado em {total} arquivos"
             : $"{rows.Count}{(rows.Count >= limit ? "+ (limite)" : "")} ocorrência{(rows.Count == 1 ? "" : "s")} em {fileCount} arquivo{(fileCount == 1 ? "" : "s")}";
+    }
+
+    /// <summary>Texto da linha para a lista, sem a indentacao, e onde a ocorrencia cai nele. Linha enorme (arquivo
+    /// minificado) vira so o trecho em volta.</summary>
+    internal static (string Text, int VisualCol, int VisualLength) SearchExcerpt(string line, int col, int length)
+    {
+        const int before = 60, max = 400;
+        string prefix = "";
+        if (line.Length > max)
+        {
+            int from = Math.Max(0, col - before);
+            line = line.Substring(from, Math.Min(max, line.Length - from));
+            col -= from;
+            length = Math.Min(length, line.Length - col);
+            if (from > 0) prefix = "…";
+        }
+        int lead = CodeView.VisualCol(line, line.Length - line.TrimStart().Length);
+        int v0 = CodeView.VisualCol(line, col) - lead;
+        return (prefix + CodeView.ExpandTabs(line).TrimStart(), v0 + prefix.Length, CodeView.VisualCol(line, col + length) - lead - v0);
     }
 
     private void GoToLineDialog()
@@ -583,7 +629,7 @@ public sealed partial class MainForm : Form
     private void Announce(string s)
     {
         SetState(s);
-        if (_shell.FocusMode) _toast.Show(Clip(s.Split('\n')[0]), 2600);
+        if (_shell.FocusMode && !EditorMode) _toast.Show(Clip(s.Split('\n')[0]), 2600);
     }
 
     private const string FocusTip = "Modo foco: só o código e esta barra (Shift+Alt+Enter)";
@@ -639,12 +685,14 @@ public sealed partial class MainForm : Form
     private void UpdateCodeHeader()
     {
         var view = CurrentView;
+        if (view == null) UpdateEditorStatus();
         if (view == null && _docsPage != null && _editorTabs.Selected == _docsPage) { _paneCode.Title = "Documentação"; _paneCode.Note = ""; return; }
         if (view == null && _toolsPage != null && _editorTabs.Selected == _toolsPage) { _paneCode.Title = "Ferramentas"; _paneCode.Note = ""; return; }
         if (view == null && _startPage != null && _editorTabs.Selected == _startPage) { _paneCode.Title = "Início"; _paneCode.Note = ""; return; }
+        UpdateEditorStatus();
         if (view == null) { _paneCode.Title = "Código"; _paneCode.Note = ""; _files.ActivePath = null; _project.ActivePath = null; return; }
         string path = view.FilePath;
-        _paneCode.Title = _root != null && path.StartsWith(_root, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(_root, path).Replace('\\', '/') : Path.GetFileName(path);
+        _paneCode.Title = OpenFolder is { } folder && path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(folder, path).Replace('\\', '/') : Path.GetFileName(path);
         int line = string.Equals(path, _curFile, StringComparison.OrdinalIgnoreCase) && _curLine > 0 ? _curLine : view.MarkedLine > 0 ? view.MarkedLine : view.CaretLine;
         _paneCode.Note = FunctionAt(path, line) ?? "";
         _files.ActivePath = path;
@@ -783,7 +831,7 @@ public sealed partial class MainForm : Form
                 return null;
             }
             catch (BackendException ex) { return ex.Message; }
-        }, _root != null ? Path.GetDirectoryName(_root) ?? Theme.NewProjectDir : Theme.NewProjectDir);
+        }, OpenFolder != null ? Path.GetDirectoryName(OpenFolder) ?? Theme.NewProjectDir : Theme.NewProjectDir);
         if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Result == null || created == null) return;
         Theme.NewProjectDir = dlg.Result.Location;
         string root = created["root"]!.GetValue<string>();
@@ -810,6 +858,7 @@ public sealed partial class MainForm : Form
     /// <summary>F12: definicao do simbolo sob o cursor (label, local, struc/campo, macro, funcao C).</summary>
     private async Task GoToDefinition()
     {
+        if (EditorMode) { await NavigateWithServer(references: false); return; }
         if (_backend == null || CurrentView is not CodeView view) return;
         string? word = view.WordAtCaret();
         if (string.IsNullOrEmpty(word)) { Announce("F12: coloque o cursor num nome"); return; }
@@ -837,6 +886,7 @@ public sealed partial class MainForm : Form
     /// <summary>Shift+F12: usos do simbolo sob o cursor na aba Busca.</summary>
     private async Task FindReferences()
     {
+        if (EditorMode) { await NavigateWithServer(references: true); return; }
         if (_backend == null || CurrentView is not CodeView view) return;
         string? word = view.WordAtCaret();
         if (string.IsNullOrEmpty(word)) { Announce("Shift+F12: coloque o cursor num nome"); return; }
@@ -865,7 +915,7 @@ public sealed partial class MainForm : Form
             int lead = CodeView.VisualCol(raw, raw.Length - raw.TrimStart().Length);
             int v0 = CodeView.VisualCol(raw, Math.Min(col, raw.Length)) - lead;
             var hit = new SearchHit(path, line, col, len, v0, CodeView.VisualCol(raw, Math.Min(col + len, raw.Length)) - lead - v0);
-            string rel = _root != null && path.StartsWith(_root, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(_root, path).Replace('\\', '/') : Path.GetFileName(path);
+            string rel = OpenFolder is { } folder && PathOps.IsUnder(path, folder) ? Path.GetRelativePath(folder, path).Replace('\\', '/') : Path.GetFileName(path);
             bool def = isDef != null && isDef[k];
             rows.Add(new GridRow($"{rel}:{line}" + (def ? "  (definição)" : ""), CodeView.ExpandTabs(raw).TrimStart()) { Tag = hit, CellFore = [def ? Theme.Acc2 : Theme.Mut, null] });
         }
@@ -896,9 +946,16 @@ public sealed partial class MainForm : Form
     private async Task Open(object args)
     {
         if (_backend == null) return;
+        if (!ConfirmUnsaved(_editors.ToList(), "Abrir projeto")) return;
         SetState("abrindo…");
         var res = await _backend.Call("open", args) as JsonObject;
         if (res == null) return;
+        ClearEditors();
+        _editorFolder = null;
+        StopLanguageServers();
+        ApplyCheckResult(null);
+        _buildDiags = [];
+        ApplyMode();
         _root = res["root"]?.GetValue<string>();
         _target = res["target"]?.GetValue<string>();
         _comOutput = res["output"]?.GetValue<string>();
@@ -909,9 +966,6 @@ public sealed partial class MainForm : Form
         if (_startPage != null) { _editorTabs.Remove(_startPage); _startPage = null; }
         foreach (var n in res["notes"]?.AsArray() ?? []) Log(n?.GetValue<string>() ?? "");
         Text = $"asmdbg — {(_root ?? _program ?? "")}";
-        foreach (var page in _editors.Values) _editorTabs.Remove(page.Page);
-        _editors.Clear();
-        _bpIds.Clear();
         _project.SetRoot(_root ?? (_program != null ? Path.GetDirectoryName(_program) : null));
         ApplyProjectInfo(res);
         SetState(IsComProject ? (_target == "exe" ? "projeto DOS .EXE: Executar compila (nasm -f obj + linker) e roda no emulador de DOS"
@@ -932,7 +986,7 @@ public sealed partial class MainForm : Form
             catch (BackendException ex) { SetState("análise indisponível: " + ex.Message); Log("[análise] " + ex.Message); }
         }
         var first = res["files"]?.AsArray().FirstOrDefault()?.GetValue<string>();
-        if (first != null) await OpenFile(first, 0);
+        if (first != null && !EditorMode) await OpenFile(first, 0); // o Modo Editor pode ter sido aberto durante a analise
     }
 
     /// <summary>Lista de codigo (aba Arquivos) e funcoes a partir da resposta de open/reload.</summary>
@@ -971,6 +1025,7 @@ public sealed partial class MainForm : Form
         JsonObject? res;
         try { res = await _backend.Call("check") as JsonObject; }
         finally { _bottomTabs.Scanning = false; }
+        if (EditorMode) return; // aberto no meio da analise
         var (errors, warns, suppressed) = ApplyCheckResult(res);
         SetState("análise concluída");
         _toast.Show($"ANÁLISE COMPLETA · {errors} ERRO{(errors == 1 ? "" : "S")} · {warns} AVISO{(warns == 1 ? "" : "S")}"
@@ -984,13 +1039,15 @@ public sealed partial class MainForm : Form
         _suppressFile = res?["suppress_file"]?.GetValue<string>();
         var active = ActiveFindings.ToList();
         // severidade que sumiu dos achados nao fica escondida para a proxima vez
-        _hiddenSeverities.IntersectWith(_findings.Select(f => f["severity"]?.GetValue<string>() ?? "?"));
+        // (no Modo Editor a lista muda a cada tecla: o filtro fica ate trocar de pasta)
+        if (res == null) _hiddenSeverities.Clear();
+        else if (!EditorMode) _hiddenSeverities.IntersectWith(_findings.Select(f => f["severity"]?.GetValue<string>() ?? "?"));
         UpdateSeverityBar();
         RebuildFindingRows();
         int errors = active.Count(f => f["severity"]!.GetValue<string>() == "error");
         int suppressed = _findings.Count - active.Count;
-        _tabFindings.BadgeColor = Theme.Acc;
-        _tabFindings.Tip = $"Achados do analisador: {active.Count} ({errors} erro{(errors == 1 ? "" : "s")})"
+        _tabFindings.BadgeColor = !EditorMode ? Theme.Acc : errors > 0 ? Theme.Err : Theme.Warn;
+        _tabFindings.Tip = $"{(EditorMode ? "Erros, avisos e lints dos language servers" : "Achados do analisador")}: {active.Count} ({errors} erro{(errors == 1 ? "" : "s")})"
                            + (suppressed > 0 ? $"; {suppressed} suprimido{(suppressed == 1 ? "" : "s")}" : "");
         _bottomTabs.Refresh(_tabFindings);
         _files.SetBadges(active.Select(f => (Path.GetFullPath(f["path"]!.GetValue<string>()), f["severity"]!.GetValue<string>())));
@@ -1002,6 +1059,7 @@ public sealed partial class MainForm : Form
     {
         ApplyBuildErrors(path, view);
         view.Findings.Clear();
+        if (EditorMode) { view.Invalidate(); return; } // ja marcados no trecho exato (view.Diagnostics)
         foreach (var f in ActiveFindings)
         {
             if (!string.Equals(f["path"]?.GetValue<string>(), path, StringComparison.OrdinalIgnoreCase)) continue;
@@ -1020,8 +1078,8 @@ public sealed partial class MainForm : Form
         if (_findingsList.SelectedRow?.Tag is not JsonObject f) return;
         var blocks = new List<DocBlock>
         {
-            new($"{f["id"]} · {f["title"]}", Theme.UiBold, Theme.Ink),
-            new($"{f["location"]!["file"]}:{f["location"]!["line"]}" + (f["function"] != null ? $" · {f["function"]}" : "") + $" · {(f["severity"]?.GetValue<string>() == "error" ? "erro" : "aviso")}", Theme.UiSmall, Theme.Mut),
+            new(f["title"]?.ToString() is { Length: > 0 } title ? $"{f["id"]} · {title}" : $"{f["id"]}", Theme.UiBold, Theme.Ink),
+            new($"{f["location"]!["file"]}:{f["location"]!["line"]}" + (f["function"] != null ? $" · {f["function"]}" : "") + $" · {NeonGrid.SeverityLabel(f["severity"]?.GetValue<string>() ?? "?")}", Theme.UiSmall, Theme.Mut),
             new(f["message"]!.GetValue<string>(), Theme.Ui, Theme.Ink, SpaceBefore: 6),
         };
         var chain = f["chain"]?.AsArray();
@@ -1037,22 +1095,32 @@ public sealed partial class MainForm : Form
         if (!string.IsNullOrEmpty(hint)) blocks.Add(new DocBlock(hint, Theme.UiSmall, Theme.Mut, SpaceBefore: 8, Boxed: true, BoxTitle: "Como corrigir"));
         if (IsSuppressed(f))
             blocks.Insert(0, new DocBlock(f["suppressed_local"]?.GetValue<bool>() == true
-                ? $"Suprimido por \"{f["suppressed"]}\" em .asmdbg/suppress.toml (botão direito → Remover supressão)."
+                ? $"Suprimido por \"{f["suppressed"]}\" em {SuppressName} (botão direito → Remover supressão)."
                 : $"Suprimido por \"{f["suppressed"]}\" no [suppress] do asmdbg.toml (remova editando esse arquivo).",
                 Theme.UiSmall, Theme.Warn, SpaceBefore: 0));
         _findingDetail.SetBlocks(blocks);
     }
 
-    private async Task JumpToFinding()
+    private async Task JumpToFinding() { if (_findingsList.SelectedRow?.Tag is JsonObject f) await OpenFinding(f); }
+
+    private async Task OpenFinding(JsonObject f)
     {
-        if (_findingsList.SelectedRow?.Tag is not JsonObject f) return;
+        if (_lints.TryGetValue(f, out var lint))
+        {
+            string file = f["path"]!.GetValue<string>();
+            if (!File.Exists(file)) { Announce("arquivo não encontrado: " + file); return; }
+            if (await OpenFile(file, 0) is not { } target) return;
+            target.Select(lint.Line + 1, lint.Col, 0);
+            target.Focus();
+            return;
+        }
         await OpenFile(f["path"]!.GetValue<string>(), f["location"]!["line"]!.GetValue<int>(), mark: true);
     }
 
     // ───────────────────────── editores ─────────────────────────
     private async Task<CodeView?> OpenFile(string path, int line, bool mark = false)
     {
-        if (_backend == null) return null;
+        if (_backend == null && !EditorMode) return null;
         path = Path.GetFullPath(path);
         while (_opening.TryGetValue(path, out var pending)) await pending;
         if (!_editors.TryGetValue(path, out var ed))
@@ -1060,40 +1128,31 @@ public sealed partial class MainForm : Form
             // assincrono: quem espera so retoma depois deste OpenFile registrar o editor (sem await ate la)
             var loading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _opening[path] = loading.Task;
-            JsonObject? res;
-            try { res = await _backend.Call("source", new { path }) as JsonObject; }
+            (string Text, System.Text.Encoding Encoding, int[] CodeLines)? source;
+            try { source = await ReadSource(path); }
             finally { _opening.Remove(path); loading.SetResult(); }
-            if (res == null) return null;
-            var view = new CodeView { Dock = DockStyle.Fill };
-            view.SetText(path, res["text"]!.GetValue<string>(), res["code_lines"]!.AsArray().Select(n => n!.GetValue<int>()));
+            if (source is not { } src) return null;
+            var view = new CodeView { Dock = DockStyle.Fill, EditorOnly = EditorMode, FileEncoding = src.Encoding };
+            view.SetText(path, src.Text, src.CodeLines);
             view.BreakpointToggled += async l => await Guard(() => ToggleBreakpoint(view, l));
-            view.WordActivated += async w => { _memAddr.Text = w; _bottomTabs.Select(_tabMemory); await Guard(ReadMemory); };
+            if (!EditorMode) view.WordActivated += async w => { _memAddr.Text = w; _bottomTabs.Select(_tabMemory); await Guard(ReadMemory); };
             foreach (var ((p, l), _) in _bpIds) if (string.Equals(p, path, StringComparison.OrdinalIgnoreCase)) view.Breakpoints.Add(l);
             if (_lastGp != null) view.SetRegisterValues(_lastGp, _lastXmm);
             var page = _editorTabs.Add(Path.GetFileName(path), view);
             page.Tip = path;
             view.ContentChanged += () => { page.Text = Path.GetFileName(view.FilePath) + " *"; _editorTabs.Refresh(page); ScheduleLiveCheck(); };
             view.CaretMoved += UpdateCodeHeader;
-            _ = new CompletionController(view, () => _backend == null || _root == null ? null : (cmd, a) => _backend.Call(cmd, a));
+            if (!EditorMode && (view.IsAsm || view.Language == Language.C)) _ = new CompletionController(view, () => _backend == null || _root == null ? null : (cmd, a) => _backend.Call(cmd, a));
             ed = (page, view);
             _editors[path] = ed;
             RememberFileState(path);
             ApplyFindings(path, view);
             ApplyFrameMarkers();
+            if (_servers != null) { _servers.Attach(view); UpdateServerStatus(); }
         }
         else if (FileChangedExternally(path))
         {
-            var res = await _backend.Call("source", new { path }) as JsonObject;
-            if (res != null)
-            {
-                string diskText = res["text"]!.GetValue<string>();
-                if (!string.Equals(ed.View.SourceText, diskText, StringComparison.Ordinal))
-                {
-                    ed.View.SetText(path, diskText, res["code_lines"]!.AsArray().Select(n => n!.GetValue<int>()));
-                    ApplyFindings(path, ed.View);
-                }
-                RememberFileState(path);
-            }
+            await ReloadFromDisk(path, ed.View);
         }
         _editorTabs.Select(ed.Page);
         if (line > 0)
@@ -1128,26 +1187,9 @@ public sealed partial class MainForm : Form
         }
         var closing = _editors.Where(kv => pages.Contains(kv.Value.Page)).ToList();
         if (closing.Count == 0) return;
-        var dirty = closing.Where(kv => kv.Value.View.IsDirty).ToList();
-        bool saved = false;
-        if (dirty.Count > 0)
-        {
-            string names = string.Join(Environment.NewLine, dirty.Select(kv => "  " + Path.GetFileName(kv.Key)));
-            string msg = dirty.Count == 1
-                ? $"Salvar as alterações em {Path.GetFileName(dirty[0].Key)} antes de fechar?"
-                : $"{dirty.Count} arquivos têm alterações não salvas:{Environment.NewLine}{names}{Environment.NewLine}{Environment.NewLine}Salvar antes de fechar?";
-            var answer = MessageBox.Show(this, msg, "Fechar abas", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-            if (answer == DialogResult.Cancel) return;
-            if (answer == DialogResult.Yes)
-                foreach (var (path, ed) in dirty)
-                {
-                    File.WriteAllText(path, ed.View.SourceText);
-                    RememberFileState(path);
-                    ed.View.MarkSaved();
-                    ForgetBuildDiagnostics(path);
-                    saved = true;
-                }
-        }
+        bool saved = closing.Any(kv => kv.Value.View.IsDirty);
+        if (!ConfirmUnsaved(closing, "Fechar abas")) return;
+        saved &= closing.All(kv => !kv.Value.View.IsDirty); // descartadas continuam com alteracao
         foreach (var (path, ed) in closing)
         {
             _editors.Remove(path);
@@ -1164,19 +1206,31 @@ public sealed partial class MainForm : Form
 
     private async Task RefreshOpenFiles()
     {
-        if (_backend == null) return;
+        if (_backend == null && !EditorMode) return;
         foreach (var (path, ed) in _editors.ToArray())
         {
             if (!FileChangedExternally(path)) continue;
-            var res = await _backend.Call("source", new { path }) as JsonObject;
-            if (res == null) continue;
-            string diskText = res["text"]!.GetValue<string>();
-            RememberFileState(path);
-            if (string.Equals(ed.View.SourceText, diskText, StringComparison.Ordinal)) continue;
-            ed.View.SetText(path, diskText, res["code_lines"]!.AsArray().Select(n => n!.GetValue<int>()));
-            ApplyFindings(path, ed.View);
+            await ReloadFromDisk(path, ed.View);
         }
     }
+
+    /// <summary>Texto novo do disco; com alteracao nao salva no editor, so avisa (salvar sobrescreve).</summary>
+    private async Task ReloadFromDisk(string path, CodeView view)
+    {
+        if (await ReadSource(path) is not { } src) return;
+        RememberFileState(path);
+        if (string.Equals(view.SourceText, src.Text, StringComparison.Ordinal)) return;
+        if (view.IsDirty) { WarnChangedOutside(path); return; }
+        int line = view.CaretLine;
+        view.FileEncoding = src.Encoding;
+        view.SetText(path, src.Text, src.CodeLines);
+        view.Select(Math.Min(line, view.LineCount), 0, 0);
+        ForgetBuildDiagnostics(path);
+        ApplyFindings(path, view);
+    }
+
+    private void WarnChangedOutside(string path) =>
+        SetState($"{Path.GetFileName(path)} mudou no disco; salvar vai sobrescrever a versão de fora");
 
     private bool FileChangedExternally(string path)
     {
@@ -1196,31 +1250,24 @@ public sealed partial class MainForm : Form
     private async Task SaveCurrentFile()
     {
         if (CurrentView is not CodeView view || !view.IsDirty) return;
-        File.WriteAllText(view.FilePath, view.SourceText);
-        RememberFileState(view.FilePath);
-        view.MarkSaved();
-        ForgetBuildDiagnostics(view.FilePath);
-        var page = _editorTabs.Selected!;
-        page.Text = Path.GetFileName(view.FilePath);
-        _editorTabs.Refresh(page);
-        SetState("arquivo salvo; atualizando análise…");
-        if (_root != null) await RunCheck();
+        SaveEditor(view.FilePath, (_editorTabs.Selected!, view));
+        UpdateEditorStatus(); // a codificacao pode ter mudado
+        if (_root != null)
+        {
+            SetState("arquivo salvo; atualizando análise…");
+            await RunCheck();
+        }
         else SetState($"salvo: {view.FilePath}");
     }
 
-    /// <summary>Salva todos os editores com alteracao antes de compilar.</summary>
+    /// <summary>Salva todos os editores com alteracao antes de compilar ou de abrir o navegador.</summary>
     private void SaveAllDirty()
     {
         foreach (var (path, ed) in _editors)
         {
             if (!ed.View.IsDirty) continue;
-            File.WriteAllText(path, ed.View.SourceText);
-            RememberFileState(path);
-            ed.View.MarkSaved();
-            ForgetBuildDiagnostics(path);
-            ed.Page.Text = Path.GetFileName(path);
-            _editorTabs.Refresh(ed.Page);
-            Log($"[build] salvo: {path}");
+            SaveEditor(path, ed);
+            Log($"[{(EditorMode ? "editor" : "build")}] salvo: {path}");
         }
     }
 
@@ -1455,6 +1502,7 @@ public sealed partial class MainForm : Form
     /// <summary>Arquivo salvo ou recarregado: os erros do build anterior nele ja nao valem (o build seguinte confere).</summary>
     private void ForgetBuildDiagnostics(string path)
     {
+        if (EditorMode) return; // o language server manda os novos
         var rest = BuildDiagnostics.WithoutFile(_buildDiags, path);
         if (rest.Count == _buildDiags.Count) return;
         _buildDiags = rest;
@@ -1466,8 +1514,8 @@ public sealed partial class MainForm : Form
         var rows = new List<GridRow>();
         foreach (var d in _buildDiags.OrderBy(d => NeonGrid.SeverityRank(d.Severity)))
         {
-            string where = d.File == null ? "" : (_root != null && d.File.StartsWith(_root, StringComparison.OrdinalIgnoreCase)
-                ? Path.GetRelativePath(_root, d.File).Replace('\\', '/') : d.File) + (d.Line > 0 ? $":{d.Line}" : "");
+            string where = d.File == null ? "" : (OpenFolder is { } folder && d.File.StartsWith(folder, StringComparison.OrdinalIgnoreCase)
+                ? Path.GetRelativePath(folder, d.File).Replace('\\', '/') : d.File) + (d.Line > 0 ? $":{d.Line}" : "");
             string msg = d.Message + (d.Notes.Count > 0 ? "  (" + string.Join("; ", d.Notes) + ")" : "");
             rows.Add(new GridRow("", where, msg) { Tag = d, Severity = d.Severity, CellFore = [null, d.File == null ? Theme.Dim : Theme.Mut, null] });
         }
@@ -1526,9 +1574,30 @@ public sealed partial class MainForm : Form
         _watcher = null;
         if (root == null || !Directory.Exists(root)) return;
         _watcher = new FileSystemWatcher(root) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size };
-        _watcher.Changed += (_, e) => BeginInvoke(() => ReloadIfChanged(e.FullPath));
-        _watcher.Renamed += (_, e) => BeginInvoke(() => ReloadIfChanged(e.FullPath));
+        _watcher.Changed += (_, e) => QueueChanged(e.FullPath);
+        _watcher.Renamed += (_, e) => QueueChanged(e.FullPath);
         _watcher.EnableRaisingEvents = true;
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _changed = new();
+    private int _changedPosted;
+
+    /// <summary>Do thread do watcher para o da janela, juntando os eventos: um `npm install` manda dezenas de milhares.</summary>
+    private void QueueChanged(string path)
+    {
+        _changed.Enqueue(path);
+        if (Interlocked.Exchange(ref _changedPosted, 1) == 1) return;
+        try
+        {
+            BeginInvoke(() =>
+            {
+                Interlocked.Exchange(ref _changedPosted, 0);
+                var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                while (_changed.TryDequeue(out var p)) paths.Add(p);
+                foreach (string p in paths) ReloadIfChanged(p);
+            });
+        }
+        catch (InvalidOperationException) { Interlocked.Exchange(ref _changedPosted, 0); } // sem janela (abrindo ou fechando)
     }
 
     /// <summary>Arquivo aberto alterado fora do asmdbg: sem alteracao no editor recarrega (mantem a linha);
@@ -1539,16 +1608,18 @@ public sealed partial class MainForm : Form
         try { full = Path.GetFullPath(path); } catch (Exception) { return; }
         if (!_editors.TryGetValue(full, out var ed)) return;
         string disk;
-        try { disk = File.ReadAllText(full); }
-        catch (IOException) { return; }           // ainda sendo gravado: o proximo evento pega
+        System.Text.Encoding encoding;
+        try { (disk, encoding) = TextFile.Read(full); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }           // ainda sendo gravado: o proximo evento pega
         var view = ed.View;
         if (disk == view.SourceText) return;      // o proprio Salvar
         if (view.IsDirty)
         {
-            SetState($"{Path.GetFileName(full)} mudou no disco; salvar vai sobrescrever a versão de fora");
+            WarnChangedOutside(full);
             return;
         }
         int line = view.CaretLine;
+        view.FileEncoding = encoding;
         view.SetText(full, disk, view.CodeLines);
         view.MarkSaved();
         ForgetBuildDiagnostics(full);
@@ -1560,6 +1631,8 @@ public sealed partial class MainForm : Form
     private void ApplyBuildErrors(string path, CodeView view)
     {
         view.BuildErrors.Clear();
+        view.Diagnostics = _servers?.DiagnosticsOf(path) ?? [];
+        if (EditorMode) return;
         foreach (var d in _buildDiags)
         {
             if (d.File == null || d.Line <= 0 || !string.Equals(Path.GetFullPath(d.File), path, StringComparison.OrdinalIgnoreCase)) continue;
@@ -1727,6 +1800,7 @@ public sealed partial class MainForm : Form
         var menu = Theme.MakeMenu();
         menu.Items.Add("Tela inicial (projetos recentes)", null, async (_, _) => await Guard(ShowStart));
         menu.Items.Add("Configurações…", null, (_, _) => ShowSettings());
+        menu.Items.Add("Language servers…", null, (_, _) => ShowLanguageServers());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Sobre o asmdbg…", null, async (_, _) => await Guard(ShowAbout));
         menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
@@ -2298,17 +2372,17 @@ public sealed partial class MainForm : Form
         UpdateButtons();
     }
 
-    private string? Prompt(string title, string label)
+    private string? Prompt(string title, string label, string value = "", int width = 360)
     {
         using var f = new Form
         {
-            Text = title, Width = Theme.S(360), Height = Theme.S(160), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            Text = title, Width = Theme.S(width), Height = Theme.S(160), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
             MinimizeBox = false, MaximizeBox = false, BackColor = Theme.Panel, ForeColor = Theme.Ink, Font = Theme.Ui,
         };
         f.HandleCreated += (_, _) => Theme.TitleBar(f);
-        var tb = new TextBox();
-        var field = new Field(tb, Theme.S(316)) { Left = Theme.S(14), Top = Theme.S(36) };
-        var ok = new NeonButton("", "OK") { Left = Theme.S(196), Top = Theme.S(74) };
+        var tb = new TextBox { Text = value };
+        var field = new Field(tb, Theme.S(width - 44)) { Left = Theme.S(14), Top = Theme.S(36) };
+        var ok = new NeonButton("", "OK") { Top = Theme.S(74) };
         var cancel = new NeonButton("", "Cancelar") { Top = Theme.S(74) };
         cancel.Left = field.Right - cancel.Width;
         ok.Left = cancel.Left - ok.Width - Theme.S(8);
@@ -2320,7 +2394,7 @@ public sealed partial class MainForm : Form
             else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; f.DialogResult = DialogResult.Cancel; f.Close(); }
         };
         f.Controls.AddRange([new Label { Text = label, Left = Theme.S(14), Top = Theme.S(12), AutoSize = true, ForeColor = Theme.Mut }, field, ok, cancel]);
-        f.Shown += (_, _) => tb.Focus();
+        f.Shown += (_, _) => { tb.Focus(); tb.SelectAll(); };
         return f.ShowDialog(this) == DialogResult.OK ? tb.Text : null;
     }
 
@@ -2348,6 +2422,7 @@ public sealed partial class MainForm : Form
             else _findBar.Open(replace: false);
         }
         else if (e.Control && e.KeyCode == Keys.G) GoToLineDialog();
+        else if (e.KeyCode == Keys.OemPeriod && e.Control && !e.Shift && !e.Alt && EditorMode && CurrentView != null) _ = Guard(ShowQuickFixes);
         else if (e.KeyCode == Keys.F1 && !e.Control && !e.Alt) _ = Guard(() => OpenDocs(CurrentView?.WordAtCaret()));
         else if (e.KeyCode == Keys.F12 && e.Shift && CurrentView != null) _ = Guard(FindReferences);
         else if (e.KeyCode == Keys.F12 && !e.Shift && CurrentView != null) _ = Guard(GoToDefinition);
@@ -2362,6 +2437,8 @@ public sealed partial class MainForm : Form
         }
         Func<Task>? act = e.KeyCode switch
         {
+            Keys.F5 when EditorMode && e.Control && !e.Shift && !e.Alt => OpenBrowser,
+            >= Keys.F5 and <= Keys.F11 when EditorMode => null,
             Keys.S when e.Control => SaveCurrentFile,
             Keys.F5 when e.Control && e.Shift => () => Back("cont"),
             Keys.F10 when e.Shift => () => Back("line"),
@@ -2375,6 +2452,7 @@ public sealed partial class MainForm : Form
             Keys.F7 => () => Exec("stepi"),
             Keys.F8 => () => Exec("nexti"),
             Keys.F6 when !e.Control && !e.Shift && !e.Alt => RecordFlow,
+            Keys.O when e.Control && e.Shift => OpenEditorDialog,
             Keys.O when e.Control => OpenProjectDialog,
             Keys.N when e.Control => NewProject,
             _ => null,
@@ -2392,6 +2470,7 @@ public sealed partial class MainForm : Form
     {
         string? library = null;
         // asm: NASM + bibliotecas chamadas por extern (SDL, Win32); C/H: referencia C + SDL + Win32
+        if (CurrentView is { IsAsm: false } other && other.Language != Language.C) word = null; // a documentacao e de asm e C
         if (CurrentView is CodeView view && word != null) library = IsComProject ? (view.IsAsm ? "nasm,dos*" : null) : view.IsAsm ? "nasm,sdl3*,win32" : "c,sdl3*,win32";
         _docsPage ??= _editorTabs.Add("Docs", _docs);
         _editorTabs.Select(_docsPage);
@@ -2423,6 +2502,15 @@ public sealed partial class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        bool leave;
+        try { leave = ConfirmUnsaved(_editors.ToList(), "Fechar o asmdbg"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, ex.Message, "Fechar o asmdbg", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            leave = false;
+        }
+        if (!leave) { e.Cancel = true; return; }
+        _servers?.DisposeAndWait();
         _backend?.Dispose();
         foreach (var view in _terminals.Views.ToList()) _terminals.Close(view);
         base.OnFormClosing(e);

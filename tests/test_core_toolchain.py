@@ -17,6 +17,7 @@ import io
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -200,6 +201,35 @@ def test_install_failures_match_python(tmp_path, http_folder, monkeypatch):
                                                   "url": base + "nao-existe.zip"})}
     actual = c_install(spec_file(tmp_path / "404.json", unreachable), tmp_path / "c-404", ["ninja"])
     assert actual == f"error: falha ao baixar {base}nao-existe.zip: HTTP Error 404"
+
+
+# ------------------------------------------------------------------ language servers (C only)
+
+def test_language_servers_list_and_install(tmp_path):
+    """The Editor Mode's servers live in a folder of their own, installed like the tools."""
+    env = {"ASMDBG_SERVERS_DIR": str(tmp_path / "s")}
+    rows = json.loads(core("servers", "list", "--json", env=env).stdout)
+    assert [r["key"] for r in rows] == ["clangd", "rust-analyzer", "lua-language-server", "taplo",
+                                      "ruff"]
+    assert all(r["path"] is None and r["size"] > 1_000_000 and r["license"] for r in rows)
+    table = (REPO / "core/toolchain/language_servers.c").read_text(encoding="utf-8")
+    sums = re.findall(r'\.sha256 = "([0-9a-f]{64})"', table)
+    assert len(sums) == len(rows)
+    # "installed" = the marker with the pinned SHA-256 and the program itself
+    taplo = tmp_path / "s" / "taplo-0.10.0"
+    taplo.mkdir(parents=True)
+    (taplo / ".asmdbg-package.json").write_text(json.dumps({"sha256": sums[3]}), encoding="utf-8")
+    assert json.loads(core("servers", "list", "--json", env=env).stdout)[3]["path"] is None
+    (taplo / "taplo.exe").write_bytes(b"")
+    assert json.loads(core("servers", "list", "--json", env=env).stdout)[3]["path"] == \
+        str(taplo / "taplo.exe")
+    assert "taplo.exe" in core("servers", "list", env=env).stdout
+    done = core("servers", "install", "taplo", env=env)
+    assert done.returncode == 0 and "nada (ja estava)" in done.stdout
+    assert core("servers", "install", "nada", env=env).returncode == 2
+    for args in ([], ["install"], ["list", "--x"], ["outro"]):
+        wrong = core("servers", *args, env=env)
+        assert wrong.returncode == 2 and "asmdbg servers install KEY" in wrong.stderr
 
 
 # ------------------------------------------------------------------ status and build folder

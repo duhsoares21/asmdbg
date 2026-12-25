@@ -6,6 +6,9 @@ using System.Text.RegularExpressions;
 
 namespace AsmdbgUI;
 
+/// <summary>Troca de um trecho (linhas e colunas a partir de 0).</summary>
+public readonly record struct TextEdit(int StartLine, int StartCol, int EndLine, int EndCol, string Text);
+
 /// <summary>Visualizador/editor de codigo (asm/C): numeros de linha, margem de breakpoints, linha atual com
 /// rastro de luz, marcadores de achados, valores de registradores na linha e grade synthwave ao fundo.
 /// Edicao basica: selecao por teclado e mouse, indentar/desindentar, operacoes de linha, comentar,
@@ -23,7 +26,8 @@ public sealed partial class CodeView : Control
     private bool _hoverGutter;
     private int _lineH = 20;
     private float _charW = 8;
-    private bool _isAsm = true;
+    private bool _isAsm => ReferenceEquals(Language, Language.Asm);
+    private int _indentSize = TabSize;
     private bool _useTabs;
     private int _caretLine;
     private int _caretColumn;
@@ -48,11 +52,26 @@ public sealed partial class CodeView : Control
     public event Action? ContentChanged;
     /// <summary>Cursor ou selecao mudou (atualiza a barra de busca e o cabecalho).</summary>
     public event Action? CaretMoved;
+    /// <summary>O texto foi trocado por fora da edicao (recarregado do disco) ou o arquivo mudou de nome.</summary>
+    public event Action? TextReplaced;
+    /// <summary>Posicao do texto debaixo do mouse (a partir de 0), quando muda; null = fora do texto.</summary>
+    public event Action<(int Line, int Col)?>? PointerMoved;
+    private (int Line, int Col)? _pointer;
 
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string FilePath { get; private set; } = "";
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public HashSet<int> Breakpoints { get; } = [];
+    /// <summary>Linguagem do arquivo (cor, comentario, recolhimento), pelo nome dele.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Language Language { get; private set; } = Language.Asm;
+    /// <summary>Codificacao em que o arquivo foi lido e volta a ser gravado.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Encoding FileEncoding { get; set; } = TextFile.Utf8;
+    /// <summary>Modo Editor: sem breakpoints, e arquivo de tipo desconhecido e texto (num projeto, e asm).</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool EditorOnly { get; init; }
+    public bool UsesCrlf => _newline == "\r\n";
     /// <summary>Linha do marcador de frame do TimeFlow neste arquivo (⧗ na margem); 0 = nenhuma.</summary>
     [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public int FrameMarkerLine { get; set; }
@@ -62,6 +81,14 @@ public sealed partial class CodeView : Control
     public Dictionary<int, List<(string Severity, string Text)>> Findings { get; } = [];
     /// <summary>Erros/avisos do ultimo build (E2): marca na margem e sublinhado ondulado na linha.</summary>
     public Dictionary<int, List<(string Severity, string Text)>> BuildErrors { get; } = [];
+    private Dictionary<int, List<LspDiagnostic>> _diagnostics = [];
+    /// <summary>Erros do language server: marca na margem e sublinhado so no trecho.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public IReadOnlyList<LspDiagnostic> Diagnostics
+    {
+        get => [.. _diagnostics.Values.SelectMany(d => d)];
+        set { _diagnostics = value.GroupBy(d => d.Line + 1).ToDictionary(g => g.Key, g => g.ToList()); Invalidate(); }
+    }
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int CurrentLine { get; private set; } = -1;
     /// <summary>Linha executada no passo anterior (mostra os valores depois da execucao).</summary>
@@ -77,8 +104,13 @@ public sealed partial class CodeView : Control
     public int CaretColumn => _caretColumn;
     public string CaretLineText => _lines.Length == 0 ? "" : _lines[_caretLine];
     /// <summary>Canto inferior esquerdo do cursor, em coordenadas do controle.</summary>
-    public Point CaretPoint => new(TextLeft + (int)((VisualCol(CaretLineText, _caretColumn) - _hbar.Value) * _charW),
-                                   (Row(_caretLine) - _vbar.Value + 1) * _lineH);
+    public Point CaretPoint => PointOf(_caretLine, _caretColumn);
+    /// <summary>Canto inferior esquerdo de uma posicao do texto (a partir de 0).</summary>
+    public Point PointOf(int line, int col)
+    {
+        line = Math.Clamp(line, 0, _lines.Length - 1);
+        return new(TextLeft + (int)((VisualCol(_lines[line], col) - _hbar.Value) * _charW), (Row(line) - _vbar.Value + 1) * _lineH);
+    }
     public int LineHeight => _lineH;
     /// <summary>Teclas antes do editor (lista de autocompletar aberta): true = consumida.</summary>
     [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -97,13 +129,6 @@ public sealed partial class CodeView : Control
     private static readonly Regex Token = new(
         @"(?<com>;.*$)|(?<str>""[^""]*""|'[^']*'|`[^`]*`)|(?<num>\b(?:0x[0-9a-fA-F]+|[0-9][0-9a-fA-F]*h|\d+(?:\.\d+)?)\b)|(?<id>[%.$@?A-Za-z_][\w.$@?#~]*)|(?<other>.)",
         RegexOptions.Compiled);
-    private static readonly Regex CToken = new(
-        @"(?<com>//.*$)|(?<str>""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*')|(?<num>\b\d[\w.]*\b)|(?<id>[#A-Za-z_]\w*)|(?<other>.)",
-        RegexOptions.Compiled);
-    private static readonly HashSet<string> CKeywords = [
-        "int", "char", "void", "float", "double", "bool", "long", "short", "unsigned", "signed", "const", "static",
-        "extern", "struct", "typedef", "enum", "union", "return", "if", "else", "for", "while", "do", "switch",
-        "case", "break", "continue", "sizeof", "volatile", "inline", "size_t", "uint8_t", "uint32_t", "uint64_t", "int32_t", "NULL"];
     private static readonly HashSet<string> Directives = [
         "section", "segment", "global", "extern", "bits", "default", "db", "dw", "dd", "dq", "dt", "do", "resb",
         "resw", "resd", "resq", "times", "equ", "struc", "endstruc", "istruc", "iend", "at", "align", "rel",
@@ -214,10 +239,10 @@ public sealed partial class CodeView : Control
     public void SetText(string path, string text, IEnumerable<int> codeLines)
     {
         FilePath = path;
-        _isAsm = !path.EndsWith(".c", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".h", StringComparison.OrdinalIgnoreCase);
+        Language = LanguageOf(path);
         _newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         SetContent(text.Replace("\r\n", "\n"));
-        _useTabs = _lines.Count(l => l.StartsWith('\t')) > _lines.Count(l => l.StartsWith("  ", StringComparison.Ordinal));
+        DetectIndent();
         _caretLine = _caretColumn = 0;
         _selectionStart = -1;
         _dirty = false;
@@ -226,6 +251,29 @@ public sealed partial class CodeView : Control
         CodeLines = [.. codeLines];
         UpdateScroll();
         Invalidate();
+        TextReplaced?.Invoke();
+    }
+
+    private Language LanguageOf(string path) => Language.ForPath(path) ?? (EditorOnly ? Language.Plain : Language.Asm);
+
+    /// <summary>Tab ou espacos conforme o arquivo; fora do asm e do C, tambem quantos espacos (muito JS e YAML usa 2).</summary>
+    private void DetectIndent()
+    {
+        int tabs = _lines.Count(l => l.StartsWith('\t')), spaces = _lines.Count(l => l.StartsWith("  ", StringComparison.Ordinal));
+        _useTabs = tabs > spaces || tabs + spaces == 0 && Language.Name is "Makefile" or "Go";
+        _indentSize = TabSize;
+        if (_isAsm || Language == Language.C) return;
+        var steps = new Dictionary<int, int>();
+        int previous = 0;
+        foreach (string l in _lines)
+        {
+            int n = 0;
+            while (n < l.Length && l[n] == ' ') n++;
+            if (n == l.Length || l[n] == '\t') continue;
+            if (n - previous is 2 or 3 or 4 or 8) steps[n - previous] = steps.GetValueOrDefault(n - previous) + 1;
+            previous = n;
+        }
+        if (steps.Count > 0) _indentSize = steps.MaxBy(s => s.Value).Key;
     }
 
     /// <summary>Texto normalizado (\n) para as linhas; a quebra final fica implicita, como no SetText.</summary>
@@ -243,7 +291,15 @@ public sealed partial class CodeView : Control
     public void MarkSaved() => _dirty = false;
 
     /// <summary>Arquivo renomeado/movido no disco: o editor passa a gravar no caminho novo (texto e alteracoes ficam).</summary>
-    public void Rename(string path) { FilePath = path; Invalidate(); }
+    public void Rename(string path)
+    {
+        FilePath = path;
+        Language = LanguageOf(path);
+        RecomputeFolds();
+        UpdateScroll();
+        Invalidate();
+        TextReplaced?.Invoke();
+    }
 
     public void SetCurrentLine(int line, bool scroll = true)
     {
@@ -331,7 +387,25 @@ public sealed partial class CodeView : Control
         }
         if ((ModifierKeys & Keys.Shift) != 0) _hbar.Value -= Math.Sign(e.Delta) * 6;
         else _vbar.Value -= Math.Sign(e.Delta) * 3;
+        SetPointer(null);
         Invalidate();
+    }
+
+    private void SetPointer((int Line, int Col)? at)
+    {
+        if (at == _pointer) return;
+        _pointer = at;
+        PointerMoved?.Invoke(at);
+    }
+
+    /// <summary>Caractere debaixo do ponto, ou null (margem, depois do fim da linha ou do arquivo).</summary>
+    private (int Line, int Col)? CharAt(int x, int y)
+    {
+        int line = LineAt(y) - 1;
+        if (x < TextLeft || y >= TextBottom || line < 0 || line >= _lines.Length) return null;
+        int v = (int)Math.Floor((x - TextLeft) / (double)_charW) + _hbar.Value, col = 0;
+        while (col < _lines[line].Length && VisualCol(_lines[line], col + 1) <= v) col++;
+        return col < _lines[line].Length ? (line, col) : null;
     }
 
     // ───────────────────────── posicoes e selecao ─────────────────────────
@@ -454,7 +528,8 @@ public sealed partial class CodeView : Control
         return text[a..b];
     }
 
-    private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '.' or '@' or '$' or '?';
+    /// <summary>No asm e no C de um projeto, `.loop` e `p.x` sao uma palavra so (vao assim para a aba Memoria).</summary>
+    private bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_' || c is '.' or '@' or '$' or '?' && (_isAsm || !EditorOnly && Language == Language.C);
 
     private (int Line, int Col) WordLeft(int line, int col)
     {
@@ -510,6 +585,46 @@ public sealed partial class CodeView : Control
         EndEdit();
     }
 
+    /// <summary>Aplica varias trocas de uma vez (um desfazer so). O cursor fica depois do texto da edicao `main`
+    /// (ou `caretInside` caracteres depois do comeco dele), ou acompanha o texto em que estava. Trocas que se sobrepoem nao sao aplicadas.</summary>
+    public bool ApplyEdits(IReadOnlyList<TextEdit> edits, int main = -1, int? caretInside = null)
+    {
+        string content = Content;
+        int Offset(int line, int col) => line >= _lines.Length ? content.Length : Flat(Math.Max(0, line), Math.Clamp(col, 0, _lines[Math.Max(0, line)].Length));
+        var spans = edits.Select((e, i) => (Start: Offset(e.StartLine, e.StartCol), End: Offset(e.EndLine, e.EndCol), Text: e.Text.Replace("\r\n", "\n"), Index: i))
+            .OrderBy(s => s.Start).ThenBy(s => s.End).ToList();
+        for (int i = 0; i < spans.Count; i++)
+            if (spans[i].End < spans[i].Start || i > 0 && spans[i].Start < spans[i - 1].End) return false;
+        if (spans.Count == 0) return true;
+        int caret = FlatCaret, delta = 0, target = -1, last = 0;
+        var result = new StringBuilder();
+        foreach (var s in spans)
+        {
+            result.Append(content, last, s.Start - last).Append(s.Text);
+            last = s.End;
+            if (main < 0 && s.End <= caret) target = caret + delta + s.Text.Length - (s.End - s.Start);
+            delta += s.Text.Length - (s.End - s.Start);
+            if (s.Index == main) target = result.Length - s.Text.Length + Math.Clamp(caretInside ?? s.Text.Length, 0, s.Text.Length);
+        }
+        result.Append(content, last, content.Length - last);
+        BeginEdit();
+        SetContent(result.ToString());
+        (_caretLine, _caretColumn) = Pos(Math.Clamp(target < 0 ? caret : target, 0, result.Length));
+        _selectionStart = -1;
+        EndEdit();
+        return true;
+    }
+
+    /// <summary>Palavra em volta de uma posicao (a partir de 0); fora de uma palavra, so o caractere.</summary>
+    public (int Line, int Col, int EndLine, int EndCol) WordRange(int line, int col)
+    {
+        string s = _lines[Math.Clamp(line, 0, _lines.Length - 1)];
+        int a = Math.Clamp(col, 0, s.Length), b = a;
+        while (a > 0 && (char.IsLetterOrDigit(s[a - 1]) || s[a - 1] == '_')) a--;
+        while (b < s.Length && (char.IsLetterOrDigit(s[b]) || s[b] == '_')) b++;
+        return (line, a, line, Math.Max(b, col + 1));
+    }
+
     /// <summary>Troca as linhas first..last (0-based) por outras e reposiciona cursor e ancora.</summary>
     private void ReplaceLines(int first, int last, IEnumerable<string> replacement, (int Line, int Col) caret, (int Line, int Col)? anchor)
     {
@@ -519,6 +634,7 @@ public sealed partial class CodeView : Control
         list.InsertRange(first, replacement);
         if (list.Count == 0) list.Add("");
         _lines = [.. list];
+        RecomputeFolds();
         _caretLine = Math.Clamp(caret.Line, 0, _lines.Length - 1);
         _caretColumn = Math.Clamp(caret.Col, 0, _lines[_caretLine].Length);
         if (anchor is { } an)
@@ -533,11 +649,11 @@ public sealed partial class CodeView : Control
 
     private (int Line, int Col)? AnchorPos => _selectionStart >= 0 ? Pos(_selectionStart) : null;
 
-    private string IndentUnit(int vcol) => _useTabs ? "\t" : new string(' ', TabSize - vcol % TabSize);
+    private string IndentUnit(int vcol) => _useTabs ? "\t" : new string(' ', _indentSize - vcol % _indentSize);
 
     private void IndentLines(int first, int last)
     {
-        string unit = _useTabs ? "\t" : new string(' ', TabSize);
+        string unit = _useTabs ? "\t" : new string(' ', _indentSize);
         var added = new int[_lines.Length];
         var repl = new List<string>();
         for (int i = first; i <= last; i++)
@@ -559,7 +675,7 @@ public sealed partial class CodeView : Control
             string s = _lines[i];
             int n = 0;
             if (s.StartsWith('\t')) n = 1;
-            else while (n < TabSize && n < s.Length && s[n] == ' ') n++;
+            else while (n < _indentSize && n < s.Length && s[n] == ' ') n++;
             removed[i] = n;
             repl.Add(s[n..]);
         }
@@ -571,7 +687,12 @@ public sealed partial class CodeView : Control
     private void ToggleComment()
     {
         var (first, last) = SelectedLines();
-        string mark = _isAsm ? ";" : "//";
+        if (Language.LineComments.Length == 0)
+        {
+            if (Language.Regions.FirstOrDefault(r => r.Kind == SyntaxKind.Comment) is { } block) ToggleBlockComment(first, last, block);
+            return;
+        }
+        string mark = Language.LineComments[0].TrimEnd();
         var lines = Enumerable.Range(first, last - first + 1).Select(i => _lines[i]).ToList();
         var nonEmpty = lines.Where(l => l.Trim().Length > 0).ToList();
         if (nonEmpty.Count == 0) return;
@@ -599,6 +720,23 @@ public sealed partial class CodeView : Control
         }
         (int, int) Shift((int Line, int Col) p) => (p.Line, p.Line >= first && p.Line <= last && p.Col >= indent ? Math.Max(indent, p.Col + delta[p.Line]) : p.Col);
         ReplaceLines(first, last, repl, Shift((_caretLine, _caretColumn)), AnchorPos is { } a ? Shift(a) : null);
+    }
+
+    /// <summary>Linguagem sem comentario de linha (CSS, HTML): cada linha entre as marcas de bloco.</summary>
+    private void ToggleBlockComment(int first, int last, SyntaxRegion block)
+    {
+        bool Commented(string l) => l.Trim() is var t && t.Length >= block.Open.Length + block.Close.Length
+            && t.StartsWith(block.Open, StringComparison.Ordinal) && t.EndsWith(block.Close, StringComparison.Ordinal);
+        var lines = _lines[first..(last + 1)];
+        if (lines.All(l => l.Trim().Length == 0)) return;
+        bool all = lines.All(l => l.Trim().Length == 0 || Commented(l));
+        var repl = lines.Select(l =>
+        {
+            string t = l.Trim(), indent = l[..(l.Length - l.TrimStart().Length)];
+            if (t.Length == 0) return l;
+            return indent + (all ? t[block.Open.Length..^block.Close.Length].Trim() : $"{block.Open} {t} {block.Close}");
+        }).ToList();
+        ReplaceLines(first, last, repl, (last, repl[^1].Length), HasSelection ? (first, 0) : null);
     }
 
     private void DuplicateLines()
@@ -833,7 +971,7 @@ public sealed partial class CodeView : Control
                 }
                 else if (!_useTabs && _caretColumn > 0 && line[.._caretColumn].All(ch => ch == ' '))
                 {
-                    int n = (_caretColumn - 1) % TabSize + 1; // volta ate a parada de tab anterior
+                    int n = (_caretColumn - 1) % _indentSize + 1; // volta ate a parada de tab anterior
                     _selectionStart = FlatCaret - n;
                 }
                 else if (FlatCaret > 0) _selectionStart = FlatCaret - 1;
@@ -942,7 +1080,7 @@ public sealed partial class CodeView : Control
         {
             // coluna do marcador: recolher/abrir o bloco que comeca na linha; resto da margem: breakpoint
             if (e.X >= BpCol + NumCol && ToggleFold(line)) return;
-            BreakpointToggled?.Invoke(line);
+            if (!EditorOnly) BreakpointToggled?.Invoke(line);
             return;
         }
         if (e.Button != MouseButtons.Left) return;
@@ -963,19 +1101,23 @@ public sealed partial class CodeView : Control
             MoveCaret(pos.Line, pos.Column, true);
         }
         bool gutter = e.X < GutterWidth;
-        Cursor = gutter ? Cursors.Hand : Cursors.IBeam;
+        SetPointer(_dragSelecting ? null : CharAt(e.X, e.Y));
+        Cursor = !gutter ? Cursors.IBeam : EditorOnly && e.X < BpCol + NumCol ? Cursors.Default : Cursors.Hand;
         int line = LineAt(e.Y);
         if (line == _hoverLine && gutter == _hoverGutter) return;
         _hoverLine = line;
         _hoverGutter = gutter;
         Invalidate(new Rectangle(0, 0, BpCol, ClientSize.Height));
         var tips = (Findings.TryGetValue(line, out var list) ? list : []).Concat(BuildErrors.TryGetValue(line, out var bel) ? bel : []).ToList();
+        // no texto, os erros do language server saem na dica dele, no trecho exato
+        if (gutter && _diagnostics.TryGetValue(line, out var ds)) tips.AddRange(ds.Select(d => (d.Severity, d.Message)));
         _tip.SetToolTip(this, tips.Count > 0 ? string.Join("\n", tips.Select(f => f.Text)) : null);
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
         _hoverLine = -1;
+        SetPointer(null);
         Invalidate(new Rectangle(0, 0, BpCol, ClientSize.Height));
         base.OnMouseLeave(e);
     }
@@ -1060,7 +1202,7 @@ public sealed partial class CodeView : Control
                 using var b = new SolidBrush(Theme.Err);
                 g.FillEllipse(b, cx - d / 2, cy - d / 2, d, d);
             }
-            else if (_hoverGutter && line == _hoverLine)
+            else if (_hoverGutter && line == _hoverLine && !EditorOnly)
             {
                 using var b = new SolidBrush(Theme.Alpha(Theme.Err, 0.4));
                 g.FillEllipse(b, cx - d / 2, cy - d / 2, d, d);
@@ -1079,14 +1221,16 @@ public sealed partial class CodeView : Control
             int mx = BpCol + NumCol;
             Findings.TryGetValue(line, out var fl);
             if (BuildErrors.TryGetValue(line, out var bl)) fl = fl == null ? bl : [.. fl, .. bl];
-            Color sevColor = fl != null && fl.Any(f => f.Severity == "error") ? Theme.Err : Theme.Warn;
+            _diagnostics.TryGetValue(line, out var dl);
+            bool marked = fl != null || dl != null;
+            Color sevColor = fl != null && fl.Any(f => f.Severity == "error") || dl != null && dl.Any(d => d.Severity == "error") ? Theme.Err : Theme.Warn;
             if (line == CurrentLine)
             {
                 using var b = new SolidBrush(Theme.Acc);
                 float ax = mx + Theme.Sf(2), ah = Theme.Sf(5);
                 g.FillPolygon(b, [new PointF(ax, cy - ah), new PointF(ax + Theme.Sf(8), cy), new PointF(ax, cy + ah)]);
             }
-            else if (fl != null)
+            else if (marked)
             {
                 using var b = new SolidBrush(sevColor);
                 float s = Theme.Sf(4.5);
@@ -1095,7 +1239,7 @@ public sealed partial class CodeView : Control
             }
             // bloco recolhivel: triangulo pequeno no canto do marcador (cheio = recolhido)
             bool foldStart = _foldRegions.Any(r => r.Start == idx);
-            if (foldStart && fl == null && line != CurrentLine)
+            if (foldStart && !marked && line != CurrentLine)
             {
                 bool folded = _folded.Contains(idx);
                 if (folded || line == _hoverLine || idx == _caretLine)
@@ -1125,12 +1269,14 @@ public sealed partial class CodeView : Control
             if (bl != null && raw.Trim().Length > 0)
             {
                 int v0 = VisualCol(raw, raw.Length - raw.TrimStart().Length), v1 = VisualCol(raw, raw.TrimEnd().Length);
-                float x0 = codeX + v0 * _charW, x1 = codeX + v1 * _charW, wy = y + _lineH - Theme.Sf(3);
-                using var wp = new Pen(bl.Any(f => f.Severity == "error") ? Theme.Err : Theme.Warn, Theme.Sf(1.2));
-                var pts = new List<PointF>();
-                float step = Theme.Sf(2.5);
-                for (float x = x0; x <= x1; x += step) pts.Add(new PointF(x, wy + ((int)((x - x0) / step) % 2 == 0 ? 0 : Theme.Sf(2))));
-                if (pts.Count > 1) { g.SmoothingMode = SmoothingMode.AntiAlias; g.DrawLines(wp, pts.ToArray()); g.SmoothingMode = SmoothingMode.None; }
+                DrawWave(g, codeX + v0 * _charW, codeX + v1 * _charW, y, bl.Any(f => f.Severity == "error") ? "error" : "warning");
+            }
+            // language server: so o trecho (ate o fim da linha se ele continua embaixo); o erro por cima do aviso
+            foreach (var diag in dl?.OrderByDescending(d => NeonGrid.SeverityRank(d.Severity)) ?? Enumerable.Empty<LspDiagnostic>())
+            {
+                int v0 = VisualCol(raw, diag.Col), v1 = VisualCol(raw, diag.EndLine > diag.Line ? raw.Length : diag.EndCol);
+                int from = Math.Max(v0, _hbar.Value), to = Math.Min(Math.Max(v1, v0 + 1), _hbar.Value + VisibleCols + 1);
+                DrawWave(g, codeX + from * _charW, codeX + to * _charW, y, diag.Severity);
             }
             // ocorrencias da busca
             if (_search != null)
@@ -1167,7 +1313,7 @@ public sealed partial class CodeView : Control
                 }
             }
             string shown = ExpandTabs(raw);
-            DrawCode(g, shown, codeX, y + textY, flags);
+            DrawCode(g, idx, shown, codeX, y + textY, flags);
             if (fl != null)
             {
                 using var pen = new Pen(Theme.Alpha(sevColor, 0.85));
@@ -1197,6 +1343,18 @@ public sealed partial class CodeView : Control
             using var b = new SolidBrush(BackColor);
             g.FillRectangle(b, right, TextBottom, _vbar.Width, _hbar.Height);
         }
+    }
+
+    private void DrawWave(Graphics g, float x0, float x1, int y, string severity)
+    {
+        using var pen = new Pen(Theme.SevColor(severity), Theme.Sf(1.2));
+        var points = new List<PointF>();
+        float step = Theme.Sf(2.5), wy = y + _lineH - Theme.Sf(3);
+        for (float x = x0; x <= x1; x += step) points.Add(new PointF(x, wy + ((int)((x - x0) / step) % 2 == 0 ? 0 : Theme.Sf(2))));
+        if (points.Count < 2) return;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.DrawLines(pen, points.ToArray());
+        g.SmoothingMode = SmoothingMode.None;
     }
 
     /// <summary>Linha atual: no Synthwave, gradiente magenta→ciano com filetes e o rastro de luz a cada passo; nos outros
@@ -1287,9 +1445,18 @@ public sealed partial class CodeView : Control
         g.SmoothingMode = old;
     }
 
-    private void DrawCode(Graphics g, string text, int x, int y, TextFormatFlags flags)
+    /// <summary>Linha maior que isto (arquivo minificado) sai sem cor, e so a parte visivel.</summary>
+    private const int LongLine = 5000;
+
+    private void DrawCode(Graphics g, int line, string text, int x, int y, TextFormatFlags flags)
     {
-        foreach (var (index, token, c, style) in Colorize(text, _isAsm))
+        if (text.Length > LongLine)
+        {
+            int from = Math.Clamp(_hbar.Value, 0, text.Length), n = Math.Min(VisibleCols + 2, text.Length - from);
+            TextRenderer.DrawText(g, text.Substring(from, n), Font, new Point(x + (int)Math.Round(_charW * from), y), Theme.Ink, flags);
+            return;
+        }
+        foreach (var (index, token, c, style) in _isAsm ? Colorize(text, true) : Colorize(text, Language, _states[line]))
         {
             Font f = style switch { 1 => _italic, 2 => _semi, 3 => _bold, _ => Font };
             TextRenderer.DrawText(g, token, f, new Point(x + (int)Math.Round(_charW * index), y), c, flags);
@@ -1300,9 +1467,13 @@ public sealed partial class CodeView : Control
     /// (0 normal, 1 italico, 2 semi, 3 negrito). Usado pelo editor e pelos blocos de codigo da documentacao.</summary>
     public static IEnumerable<(int Index, string Text, Color Color, int Style)> Colorize(string text, bool asm)
     {
-        var rx = asm ? Token : CToken;
+        if (!asm)
+        {
+            foreach (var t in Colorize(text, Language.C, 0)) yield return t;
+            yield break;
+        }
         bool firstId = true;
-        foreach (Match m in rx.Matches(text))
+        foreach (Match m in Token.Matches(text))
         {
             Color c = Theme.Ink;
             int style = 0;
@@ -1312,23 +1483,41 @@ public sealed partial class CodeView : Control
             else if (m.Groups["id"].Success)
             {
                 string w = m.Value;
-                if (asm)
-                {
-                    bool isLabelDef = firstId && text[(m.Index + m.Length)..].TrimStart().StartsWith(':');
-                    if (w.StartsWith('%')) c = Theme.Lab;
-                    else if (Directives.Contains(w.ToLowerInvariant())) c = firstId ? Theme.Lab : Theme.Mut;
-                    else if (Registers.Contains(w)) c = Theme.Acc;
-                    else if (isLabelDef) { c = Theme.Lab; style = 3; }
-                    else if (firstId) { c = Theme.Acc2; style = 2; }
-                    else if (w.StartsWith('.')) c = Theme.Lab;
-                    firstId = false;
-                }
-                else if (w.StartsWith('#')) c = Theme.Lab;
-                else if (CKeywords.Contains(w)) { c = Theme.Acc2; style = 2; }
+                bool isLabelDef = firstId && text[(m.Index + m.Length)..].TrimStart().StartsWith(':');
+                if (w.StartsWith('%')) c = Theme.Lab;
+                else if (Directives.Contains(w.ToLowerInvariant())) c = firstId ? Theme.Lab : Theme.Mut;
+                else if (Registers.Contains(w)) c = Theme.Acc;
+                else if (isLabelDef) { c = Theme.Lab; style = 3; }
+                else if (firstId) { c = Theme.Acc2; style = 2; }
+                else if (w.StartsWith('.')) c = Theme.Lab;
+                firstId = false;
             }
             else if (m.Value is "[" or "]") c = Theme.Mut;
             if (m.Value.Trim().Length == 0) continue;
             yield return (m.Index, m.Value, c, style);
+        }
+    }
+
+    /// <summary>Destaque de uma linha nas outras linguagens, com o estado que a linha anterior deixou.</summary>
+    internal static IEnumerable<(int Index, string Text, Color Color, int Style)> Colorize(string text, Language language, int state)
+    {
+        var tokens = new List<SyntaxToken>();
+        language.Lex(text, state, tokens);
+        foreach (var t in tokens)
+        {
+            var (color, style) = t.Kind switch
+            {
+                SyntaxKind.Comment => (Theme.Dim, 1),
+                SyntaxKind.String => (Theme.Str, 0),
+                SyntaxKind.Number => (Theme.Num, 0),
+                SyntaxKind.Keyword => (Theme.Acc2, 2),
+                SyntaxKind.Key => (Theme.Acc2, 0),
+                SyntaxKind.Directive => (Theme.Lab, 0),
+                SyntaxKind.Heading => (Theme.Lab, 3),
+                SyntaxKind.Bracket => (Theme.Mut, 0),
+                _ => (Theme.Ink, 0),
+            };
+            yield return (t.Index, text.Substring(t.Index, t.Length), color, style);
         }
     }
 

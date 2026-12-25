@@ -158,6 +158,7 @@ add_library(asmdbg_toolchain STATIC
     toolchain/cmake_build.c
     toolchain/dos_build.c
     toolchain/new_project.c
+    toolchain/language_servers.c
     toolchain/packages.c
     toolchain/project_cmake.c
     toolchain/project_sources.c

@@ -296,6 +296,24 @@ public sealed class NeonTabs : NeonControl
         Invalidate();
     }
 
+    /// <summary>Mostra so estas abas, nesta ordem. As outras ficam guardadas (o conteudo continua vivo) ate um novo Show.</summary>
+    public void Show(IReadOnlyList<TabItem> items)
+    {
+        if (_items.SequenceEqual(items)) return;
+        foreach (var it in _items.Except(items)) { it.Bounds = Rectangle.Empty; it.Content.Visible = false; }
+        _items.Clear();
+        _items.AddRange(items);
+        _reveal = true;
+        PerformLayout();
+        if (_selected == null || !_items.Contains(_selected))
+        {
+            _selected = null;
+            if (_items.Count > 0) Select(_items[0]);
+            else SelectedChanged?.Invoke();
+        }
+        Invalidate();
+    }
+
     public void Select(TabItem item)
     {
         _reveal = true;

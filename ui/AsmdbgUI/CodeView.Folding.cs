@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace AsmdbgUI;
 
 /// <summary>E6: recolher blocos. asm: funcao (label global ate o proximo label global), %macro/%endmacro,
-/// struc/endstruc, section ate a proxima; C: blocos entre chaves. As linhas recolhidas somem da tela
+/// struc/endstruc, section ate a proxima; C e parecidas: blocos entre chaves; Python, YAML...: pela indentacao. As linhas recolhidas somem da tela
 /// (linha visual != linha do arquivo); o cursor que cai numa linha escondida abre o bloco.</summary>
 public sealed partial class CodeView
 {
@@ -16,6 +16,7 @@ public sealed partial class CodeView
     private List<(int Start, int End)> _foldRegions = [];        // 0-based, End inclusivo
     private int[] _rowToLine = [];
     private int[] _lineToRow = [];
+    private int[] _states = [];                                  // estado da sintaxe no comeco de cada linha (menos asm)
 
     /// <summary>Blocos que podem ser recolhidos (linhas 1-based).</summary>
     public IReadOnlyList<(int Start, int End)> FoldRegions => _foldRegions.Select(r => (r.Start + 1, r.End + 1)).ToList();
@@ -78,38 +79,56 @@ public sealed partial class CodeView
             if (fn is int lf) { int e = lastCode(lf, _lines.Length - 1); if (e > lf) regions.Add((lf, e)); }
             if (sec is int ls) { int e = lastCode(ls, _lines.Length - 1); if (e > ls) regions.Add((ls, e)); }
         }
-        else
-        {
-            var stack = new Stack<int>();
-            bool block = false;
-            for (int i = 0; i < _lines.Length; i++)
-            {
-                string l = _lines[i];
-                bool str = false;
-                char q = '\0';
-                for (int c = 0; c < l.Length; c++)
-                {
-                    char ch = l[c];
-                    if (block) { if (ch == '*' && c + 1 < l.Length && l[c + 1] == '/') { block = false; c++; } continue; }
-                    if (str) { if (ch == '\\') c++; else if (ch == q) str = false; continue; }
-                    if (ch is '"' or '\'') { str = true; q = ch; continue; }
-                    if (ch == '/' && c + 1 < l.Length && l[c + 1] == '/') break;
-                    if (ch == '/' && c + 1 < l.Length && l[c + 1] == '*') { block = true; c++; continue; }
-                    if (ch == '{') stack.Push(i);
-                    else if (ch == '}' && stack.Count > 0)
-                    {
-                        int s = stack.Pop();
-                        // bloco que abre numa linha so com '{': recolhe a partir da linha de cima (assinatura)
-                        if (s > 0 && _lines[s].Trim() == "{" && _lines[s - 1].Trim().Length > 0) s--;
-                        if (i > s) regions.Add((s, i));
-                    }
-                }
-            }
-        }
+        else ScanLines(regions);
         _foldRegions = regions.Distinct().OrderBy(r => r.Item1).ThenByDescending(r => r.Item2).ToList();
         var starts = _foldRegions.Select(r => r.Start).ToHashSet();
         _folded.RemoveWhere(s => !starts.Contains(s));
         RebuildRows();
+    }
+
+    /// <summary>Le o arquivo com a linguagem dele: guarda o estado de cada linha para a pintura e acha os blocos.</summary>
+    private void ScanLines(List<(int, int)> regions)
+    {
+        _states = new int[_lines.Length];
+        var tokens = new List<SyntaxToken>();
+        var braces = new Stack<int>();
+        var indents = new Stack<(int Line, int Indent)>();
+        int state = 0, lastText = -1;
+        void CloseIndents(int indent)
+        {
+            while (indents.Count > 0 && indents.Peek().Indent >= indent)
+                if (indents.Pop().Line is var s && lastText > s) regions.Add((s, lastText));
+        }
+        for (int i = 0; i < _lines.Length; i++)
+        {
+            string l = _lines[i];
+            _states[i] = state;
+            if (l.Length > LongLine) continue;   // nao vale a pena: sai sem cor
+            int before = state;
+            tokens.Clear();
+            state = Language.Lex(l, state, tokens);
+            if (tokens.Count == 0) continue;
+            if (Language.Fold == FoldStyle.Indent)
+            {
+                // continuacao de um texto ou comentario que atravessa linhas: a indentacao dela nao conta
+                if (before == 0) { CloseIndents(VisualCol(l, tokens[0].Index)); indents.Push((i, VisualCol(l, tokens[0].Index))); }
+                lastText = i;
+            }
+            if (Language.Fold != FoldStyle.Braces) continue;
+            foreach (var t in tokens)
+            {
+                if (t.Kind != SyntaxKind.Text || t.Length != 1) continue;
+                if (l[t.Index] == '{') braces.Push(i);
+                else if (l[t.Index] == '}' && braces.Count > 0)
+                {
+                    int s = braces.Pop();
+                    // bloco que abre numa linha so com '{': recolhe a partir da linha de cima (assinatura)
+                    if (s > 0 && _lines[s].Trim() == "{" && _lines[s - 1].Trim().Length > 0) s--;
+                    if (i > s) regions.Add((s, i));
+                }
+            }
+        }
+        CloseIndents(0);
     }
 
     private void RebuildRows()

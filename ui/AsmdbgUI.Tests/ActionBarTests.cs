@@ -41,7 +41,7 @@ internal static partial class Program
             bar.Refresh(relayout: true);
             bar.Width = Theme.S(3000);
             var all = Reachable(bar);
-            Eq(dos ? 31 : 28, all.Count, "acoes");
+            Eq(dos ? 32 : 29, all.Count, "acoes");
             for (int width = 3000; width >= 760; width -= 20)
             {
                 bar.Width = Theme.S(width);

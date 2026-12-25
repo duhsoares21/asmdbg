@@ -9,7 +9,7 @@ public enum BarIcon
 {
     Menu, Focus, NewProject, Open, Executable, Analyze, Save, Build, Run, RunNoDebug, Record, Caret, Restart, Pause, Stop,
     RunSettings, BuildType, StepInto, StepOver, StepOut, InstructionInto, InstructionOver, Back, BackTo, Align, Attach,
-    Registers, TimeFlow, DosScreen, Tools, Docs, More,
+    Registers, TimeFlow, DosScreen, Tools, Docs, More, Editor, Browser,
 }
 
 /// <summary>Desenho vetorial dos icones: grade 24x24, traco 1,75 com pontas redondas, na cor pedida.
@@ -53,6 +53,8 @@ internal static class BarIcons
         [BarIcon.DosScreen] = ["r 3 4 18 13 2", "M8 21L16 21M7 8L10 10.5L7 13M12.5 13L16.5 13"],
         [BarIcon.Tools] = ["r 3 8 18 12 2", "M9 8L9 4L15 4L15 8M3 13L21 13M12 11.5L12 15"],
         [BarIcon.Docs] = ["M12 6C10 4 6 4 3 5L3 19C6 18 10 18 12 20C14 18 18 18 21 19L21 5C18 4 14 4 12 6ZM12 6L12 20"],
+        [BarIcon.Editor] = ["M8 7L3 12L8 17M16 7L21 12L16 17M13.5 4.5L10.5 19.5"],
+        [BarIcon.Browser] = ["c 12 12 9", "M3 12L21 12M12 3C7 8 7 16 12 21M12 3C17 8 17 16 12 21"],
         [BarIcon.More] = ["!c 5.5 12 1.7", "!c 12 12 1.7", "!c 18.5 12 1.7"],
     };
 

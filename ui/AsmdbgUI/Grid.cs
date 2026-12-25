@@ -6,10 +6,10 @@ namespace AsmdbgUI;
 public sealed class GridColumn
 {
     public GridColumn(string header, int width, bool flex) { Header = header; Width = width; Flex = flex; }
-    public string Header { get; }
+    public string Header { get; internal set; }
     /// <summary>Comparacao para ordenar pela coluna (clique no cabecalho); null = nao ordena.</summary>
     public Comparison<GridRow>? Sort { get; set; }
-    public int Width { get; }
+    public int Width { get; internal set; }
     public bool Flex { get; }
 }
 
@@ -78,6 +78,13 @@ public sealed class NeonGrid : NeonControl
     public void AddColumn(string header, int width, bool flex = false, Comparison<GridRow>? sort = null) =>
         _cols.Add(new GridColumn(header, width, flex) { Sort = sort });
 
+    /// <summary>Troca o titulo e a largura de uma coluna.</summary>
+    public void SetColumn(int col, string header, int width)
+    {
+        (_cols[col].Header, _cols[col].Width) = (header, width);
+        Invalidate();
+    }
+
     /// <summary>Ordenacao atual (coluna, decrescente); muda pelo clique no cabecalho.</summary>
     public event Action? SortChanged;
     public (int Column, bool Descending) SortOrder => (_sortCol, _sortDesc);
@@ -118,6 +125,17 @@ public sealed class NeonGrid : NeonControl
         UpdateScroll();
         _v.Value = 0;
         Invalidate();
+    }
+
+    /// <summary>Linhas novas da mesma lista: a rolagem fica onde estava, e a selecao vai para a linha pedida (-1 = nenhuma)
+    /// sem rolar ate ela.</summary>
+    public void UpdateRows(IEnumerable<GridRow> rows, Func<IReadOnlyList<GridRow>, int> select)
+    {
+        int scroll = _v.Value;
+        SetRows(rows);
+        _v.Value = Math.Clamp(scroll, 0, Math.Max(0, _rows.Count - VisibleRows));
+        _sel = Math.Clamp(select(_rows), -1, _rows.Count - 1);
+        SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void AddRow(GridRow row)

@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.26 (2026-12-24)
+Versão do documento: 2.31 (2026-12-24)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -472,10 +472,11 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | CM3b | Comercial: barra de ações com ícones vetoriais próprios, conforme o design aprovado (C: rótulo embaixo, menus ▾) | Concluída (aprovada em 2026-12-24) |
 | CM4 | Comercial: temas Light e Dark (Synthwave padrão), tela de Configurações, troca vale ao reiniciar (com aviso) | Concluída (aprovada em 2026-12-24) |
 | CM5a | Comercial: terminal, parte 1 — ConPTY + emulador VT próprio (núcleo testável) | Concluída (aprovada em 2026-12-24) |
-| CM5b | Comercial: terminal, parte 2 — abas de terminais na parte de baixo, sempre na pasta do projeto (PowerShell 7, Windows PowerShell, CMD) | Feita, aguardando revisão (2026-12-24) |
-| CM6a | Comercial: Modo Editor — abrir qualquer pasta só para editar (sem compilar/depurar/analisar), cor de sintaxe genérica | Planejada |
-| CM6b | Comercial: cliente LSP (autocompletar, erros, hover, definição) e registro de language servers (PATH + comando configurável; download só de binários únicos) | Planejada |
-| CM6c | Comercial: botão "Abrir no navegador" no Modo Editor (URL por projeto ou o .html atual) | Planejada |
+| CM5b | Comercial: terminal, parte 2 — abas de terminais na parte de baixo, sempre na pasta do projeto (PowerShell 7, Windows PowerShell, CMD) | Concluída (aprovada em 2026-12-24) |
+| CM6a | Comercial: Modo Editor — abrir qualquer pasta só para editar (sem compilar/depurar/analisar), cor de sintaxe genérica | Concluída (aprovada em 2026-12-24) |
+| CM6b | Comercial: cliente LSP (autocompletar, erros, hover, definição) e registro de language servers (PATH + comando configurável; download só de binários únicos) | Concluída (aprovada em 2026-12-24) |
+| CM6c | Comercial: botão "Abrir no navegador" no Modo Editor (URL por projeto ou o .html atual) | Feita, aguardando revisão (2026-12-24; o usuário mandou seguir para a CM6d) |
+| CM6d | Comercial: aba Achados no Modo Editor com os lints dos language servers (filtro, supressão, correções rápidas, um segundo server de lint por linguagem) | Feita, aguardando revisão (2026-12-24) |
 | CM7a | Comercial: medição — asmdbg empacotado em MSIX (download da toolchain, build, gdb, TimeFlow, terminal, associação `.tflow`) | Planejada |
 | CM7b | Comercial: licença — chave assinada para o canal do site e licença da conta no canal Microsoft Store; período de avaliação | Planejada (modelo decidido: ver "Licença" na seção CM) |
 | CM7c | Comercial: atualização automática no canal do site (manifesto assinado, instalador verificado); na Store a atualização é da própria Store | Planejada |
@@ -547,6 +548,14 @@ Decisões do usuário (2026-12-24):
   fixos, como a toolchain) só os que são binário único (clangd, rust-analyzer...). Servers que dependem de Node ou
   Python ficam por conta do usuário instalar.
 - **Navegador**: botão só no Modo Editor (CM6c), URL configurada por projeto ou o .html atual.
+- **Achados e lints no Modo Editor** (CM6d, pedido do usuário em 2026-12-24): os diagnósticos dos servers passam a aparecer na aba Achados,
+  com filtro e supressão que funcionem sem o núcleo (hoje os dois dependem de projeto aberto). As regras do asmdbg são de Assembly e C e
+  não valem para as outras linguagens; as de cada server continuam no arquivo de configuração dele. Lint de estilo costuma vir de outro
+  server (ruff, ESLint), e hoje o cliente liga um por linguagem.
+- **Depois do lançamento** (decisão do usuário em 2026-12-24): breakpoints no Modo Editor, numa atualização. Ideia: o GDB atual para C, C++,
+  Rust e Zig com símbolos DWARF (Rust e Zig não testados) e um cliente DAP para as outras linguagens, começando por Python (debugpy).
+- **Fora do plano**: TimeFlow no Modo Editor. Ele grava reescrevendo o Assembly do programa; as outras linguagens precisariam de um
+  gravador próprio cada uma.
 - **Distribuição**: dois canais. Microsoft Store (licença pela conta, atualização pela Store) e site próprio
   (licença por chave, atualização automática do asmdbg).
 
@@ -589,7 +598,7 @@ Implicações a resolver na CM7b (propostas, não decididas):
 - Contrato da API do servidor de ativação (ativar, renovar, desativar, avaliação) definido na CM7b; o servidor
   em si fica fora deste repositório.
 
-Ordem combinada: CM1 → CM2 → CM3a → CM3b → CM4 → CM5a → CM5b → CM6a → CM6b → CM6c → CM7a → CM7b → CM7c. A CM8a/CM8b (AVX) não depende das outras e pode ser adiantada.
+Ordem combinada: CM1 → CM2 → CM3a → CM3b → CM4 → CM5a → CM5b → CM6a → CM6b → CM6c → CM6d → CM7a → CM7b → CM7c. A CM8a/CM8b (AVX) não depende das outras e pode ser adiantada.
 
 ## Depois da migração
 
@@ -4718,3 +4727,88 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   programa de tela cheia que usa o mouse, nem em escala do Windows acima de 100%. Colar várias linhas não pede confirmação. Sem
   mudança de versão nem instalador novo.
 - Próximo passo: o usuário revisa e aprova a CM5b; depois "Iniciar CM6a" (Modo Editor).
+
+### Sessão CM6a — 2026-12-24 (documento 2.27), Modo Editor
+
+- O usuário commitou a CM5b e pediu a CM6a.
+- **Abrir**: ▾ do botão Projeto, Ctrl+Shift+O e tela inicial. Texto: "Abrir no Modo Editor…" + "qualquer linguagem, só edição (sem
+  compilar nem depurar)". Os recentes têm a coluna Modo e reabrem no último usado (`Theme.IsEditorFolder`).
+- **Janela** (`MainForm.EditorMode.cs`): `_editorFolder` preenchido e `_root`/`_program` nulos; o servidor não participa. Somem os botões de
+  projeto, registradores, pilhas e as abas que dependem do depurador ou da análise (`NeonTabs.Show`); ficam Projeto, Saída, Terminal e
+  Busca. Trocar de modo encerra o programa em depuração; durante um build ou uma gravação, pede para esperar.
+- **Cor de sintaxe** (`Language.cs`): tabela de 34 linguagens por nome ou extensão, com comentários e textos que atravessam linhas,
+  recolhimento por chaves ou indentação e a marca de comentário. O asm mantém as cores de antes.
+- **Muda também nos projetos**: o C usa a tabela nova (comentário `/* */` agora aparece como comentário, mais palavras-chave), e `.md`,
+  `.toml`, `CMakeLists.txt` etc. deixam de ser coloridos como asm e de abrir o autocompletar do asm.
+- **Perdas de texto antigas, corrigidas nos dois modos**: arquivo que não era UTF-8 perdia os acentos ao salvar (`TextFile.cs` guarda a
+  codificação); abrir outro projeto ou fechar o asmdbg descartava alterações sem perguntar (`ConfirmUnsaved`); e arquivo mudado no disco
+  sobrescrevia o que estava digitado ao voltar para a janela.
+- Outras: raiz de disco (`D:\`) funciona na árvore; linha com mais de 5000 caracteres sai sem cor, para não travar.
+- Verificado: `ui/AsmdbgUI.Tests` 156/156 (9 novos em `EditorModeTests.cs`), `test_ui_editor.py`, `test_docs_sync.py` e
+  `test_timeflow_ui.py`. O asmdbg estava aberto a partir de `ui/AsmdbgUI/bin/Release`: os testes do pytest usaram o harness compilado
+  em outra pasta. Na janela real (fora da tela, projeto novo no scratch): parado num breakpoint → Modo Editor (executável liberado) →
+  de volta ao projeto, que compilou e rodou; busca, foco, terminal na pasta e recarga pelo disco, com capturas nos três temas. O resto da
+  suíte não foi rodado: o núcleo não mudou.
+- Pendências: não conferido com teclado e mouse de verdade nem em escala acima de 100%. A cor é por linha, sem entender o programa: JS e
+  CSS dentro de HTML saem sem cor. Arquivo criado por fora (ou pelo terminal) só aparece na árvore ao voltar para a janela ou em
+  Atualizar, como já era. Sem mudança de versão nem instalador novo.
+- Próximo passo: o usuário revisa e aprova a CM6a; depois "Iniciar CM6b" (cliente LSP).
+
+### Sessão CM6b — 2026-12-24 (documento 2.28), language servers no Modo Editor
+
+- O usuário aprovou a CM6a (não commitada: a árvore de trabalho tem a CM6a e a CM6b juntas).
+- **Cliente** (`ui/AsmdbgUI/LanguageServer/`, sem bibliotecas): `JsonRpc` (mensagens), `LanguageClient` (processo e initialize),
+  `LanguageServerHost` (um server por linguagem na pasta, diagnósticos), `LanguageDocument` (um arquivo: texto, autocompletar,
+  assinatura, dica, F12), `ServerCatalog` (tabela e procura), `LanguageServersDialog` (tela). `MainForm.LanguageServers.cs` liga tudo.
+- **O que faz**: autocompletar (com o import do item), assinatura, erros no trecho exato e na aba Erros (agora também no Modo Editor), dica
+  do mouse, F12 e Shift+F12. Fora: renomear símbolo, formatar, correções rápidas e configurações próprias de cada server.
+- **Qual server**: comando configurado → baixado pelo asmdbg → PATH (lido do Windows na hora; programa dentro da pasta aberta nunca é
+  achado sozinho). 22 linhas conhecidas na tabela; as outras linguagens aceitam um comando.
+- **Download** (`asmdbg servers list|install`, `core/toolchain/language_servers.c`): clangd 23.1.0, rust-analyzer 2026-12-21,
+  lua-language-server 3.19.4 e taplo 0.10.0, em `%LOCALAPPDATA%\asmdbg\servers`. O taplo não publica SHA256: o fixado é o do arquivo
+  baixado nesta sessão. O zls ficou de fora porque tem de ser da mesma versão do Zig do usuário.
+- **Pergunta de confiança (mantida pelo usuário em 2026-12-24)**: na primeira vez em cada pasta o asmdbg pergunta se pode ligar os servers, porque alguns executam
+  código da própria pasta (build.rs, plugins, node_modules).
+- **Fatos medidos com os servers reais**: os do VS Code (HTML, CSS, JSON) só completam para quem declara snippets; o TypeScript 7
+  (`tsc --lsp --stdio`) só dá erros quando perguntado, e o typescript-language-server não funciona com ele (precisa do 5).
+- Verificado: `ui/AsmdbgUI.Tests` 165/165 (9 novos, com um server de mentira); `test_core_toolchain.py`, `test_docs_sync.py`,
+  `test_ui_editor.py`, `test_timeflow_ui.py` e `test_dist.py` (33 ok, 1 pulado). Com servers reais: clangd, pyright, tsc 7,
+  typescript-language-server, HTML, CSS, JSON, bash, yaml, lua, taplo e rust-analyzer, sem processo sobrando no fim. Download real dos quatro.
+  Janela real fora da tela com o pyright, nos três temas. O resto da suíte não foi rodado.
+- Pendências: não conferido com teclado e mouse de verdade, nem o botão Baixar clicado na tela. O rust-analyzer só foi testado sem o
+  Cargo (não há Rust nesta máquina). Os comandos de C#, Java, Dart, Go, Zig, Swift, PHP, Ruby, CMake, Markdown e Dockerfile vêm da
+  documentação de cada projeto e não foram executados. Sem mudança de versão nem instalador novo.
+- Próximo passo: o usuário revisa e aprova a CM6b; depois "Iniciar CM6c" (abrir no navegador) e, em seguida, a CM6d (achados + lints).
+
+### Sessão CM6c — 2026-12-24 (documento 2.30), abrir no navegador
+
+- O usuário aprovou a CM6b e a ordem CM6c → CM6d → CM7a. Nada commitado: CM6a, CM6b e CM6c estão juntas na árvore de trabalho.
+- **Botão `Navegador`** (Ctrl+F5), só no Modo Editor: `MainForm.Browser.cs` (fluxo) e `WebBrowserLauncher.cs` (endereço e navegador padrão).
+  Abre o endereço da pasta; sem ele, a página atual (.html, .htm, .xhtml, .svg); sem os dois, pergunta. No ▾: `Abrir este .html` e
+  `Endereço do projeto…`. Salva antes todos os arquivos alterados, como o Executar já faz.
+- O endereço fica em `ui-settings.json` (`BrowserAddresses`, por pasta), sem criar arquivo na pasta do usuário. Só http e https, sem usuário e
+  senha. Sem esquema: http para localhost, IP, rede local e endereço com porta; https para o resto.
+- Uma página do disco é aberta pelo programa do navegador padrão, e não pela associação do `.html`, que pode ser um editor de texto.
+- Verificado: `ui/AsmdbgUI.Tests` 167/167 (2 novos), `test_docs_sync.py` e `test_timeflow_ui.py` (10 ok); janela real fora da tela em
+  Synthwave e Light; o Edge (padrão desta máquina), sem janela, carregou a página pelo endereço gerado, com espaço, `#`, `%` e acento no caminho.
+- Pendências: o clique real abrindo a janela do navegador não foi feito, e só o Edge foi testado. Sem mudança de versão nem instalador novo.
+- Próximo passo: o usuário revisa e aprova a CM6c; depois "Iniciar CM6d" (achados + lints).
+
+### Sessão CM6d — 2026-12-24 (documento 2.31), achados e lints no Modo Editor
+
+- O usuário pediu "a cm6b", já aprovada; entendido como CM6d, a próxima da ordem. Nada commitado: CM6a a CM6d estão juntas na árvore.
+- **Uma lista só**: no Modo Editor a aba Achados substitui a aba Erros, com o filtro por gravidade, o detalhe e o menu dos projetos. As regras
+  do asmdbg (Assembly e C) continuam só nos projetos.
+- **Dois servers por arquivo**: `DocumentSync.cs` é o texto de um editor num server; `LanguageDocument` tem o da linguagem e o de lint
+  (`ServerCatalog.Lints`: ruff e ESLint). O lint só dá diagnósticos e correções. ESLint só liga com arquivo de configuração na pasta ou acima.
+- **Correções rápidas** (Ctrl+. ou menu do achado): CodeAction com edição, com `codeAction/resolve` ou com comando + `workspace/applyEdit`.
+  Uma correção para um texto que já mudou é recusada, assim como a que cria, renomeia ou apaga arquivos. Nada é salvo.
+- **Supressões** em `.asmdbg/lints.json`, com as chaves do `suppress.toml`, mas à parte: o núcleo recusa a análise se achar uma regra
+  desconhecida no `suppress.toml`. Arquivo com erro não esconde nada e não é sobrescrito.
+- **Download**: ruff 0.17.8 (SHA256 conferido com o publicado pelo projeto). O Biome ficou de fora: é um .exe solto de 105 MB, e o instalador
+  de pacotes só trata .zip.
+- Verificado: `ui/AsmdbgUI.Tests` 169/169 (2 novos), `test_core_toolchain.py`, `test_docs_sync.py`, `test_ui_editor.py` e `test_timeflow_ui.py`.
+  Na janela real, com correções aplicadas: pyright + ruff, tsc 7 + ESLint 10 e clangd. O resto da suíte não foi rodado.
+- Pendências: não conferido com teclado e mouse de verdade; supressão por linha não acompanha o código que muda de lugar (igual aos projetos);
+  renomear um arquivo não atualiza as supressões dele. Sem mudança de versão nem instalador novo.
+- Próximo passo: o usuário revisa e aprova a CM6c e a CM6d; depois "Iniciar CM7a" (medição do MSIX).

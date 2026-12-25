@@ -60,7 +60,7 @@ public sealed class ProjectTree : NeonControl
     public void SetRoot(string? root)
     {
         CancelEdit();
-        _root = root == null ? null : System.IO.Path.GetFullPath(root).TrimEnd('\\', '/');
+        _root = root == null ? null : Normal(root);
         _expanded.Clear();
         if (_root != null) _expanded.Add(_root);
         _sel = -1;
@@ -120,13 +120,19 @@ public sealed class ProjectTree : NeonControl
     }
 
     public static bool SamePath(string a, string b) =>
-        string.Equals(System.IO.Path.GetFullPath(a).TrimEnd('\\', '/'), System.IO.Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+        string.Equals(Normal(a), Normal(b), StringComparison.OrdinalIgnoreCase);
 
-    public bool IsExpanded(string dir) => _expanded.Contains(System.IO.Path.GetFullPath(dir).TrimEnd('\\', '/'));
+    /// <summary>Caminho completo sem a barra do fim, menos na raiz de um disco ("D:" seria a pasta atual do D).</summary>
+    private static string Normal(string path) => System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path));
+
+    /// <summary>Nome da pasta ou do arquivo; a raiz de um disco nao tem nome, entao vale o caminho.</summary>
+    public static string NameOf(string path) => System.IO.Path.GetFileName(path) is { Length: > 0 } name ? name : path;
+
+    public bool IsExpanded(string dir) => _expanded.Contains(Normal(dir));
 
     public void Toggle(string dir)
     {
-        dir = System.IO.Path.GetFullPath(dir).TrimEnd('\\', '/');
+        dir = Normal(dir);
         if (!_expanded.Remove(dir)) _expanded.Add(dir);
         Reload();
     }
@@ -137,7 +143,7 @@ public sealed class ProjectTree : NeonControl
         if (_root == null) return;
         path = System.IO.Path.GetFullPath(path);
         for (var d = System.IO.Path.GetDirectoryName(path); d != null && d.StartsWith(_root, StringComparison.OrdinalIgnoreCase); d = System.IO.Path.GetDirectoryName(d))
-            _expanded.Add(d.TrimEnd('\\', '/'));
+            _expanded.Add(Normal(d));
         Reload();
         Select(_rows.FindIndex(r => SamePath(r.Path, path)));
     }
@@ -168,7 +174,7 @@ public sealed class ProjectTree : NeonControl
     /// <summary>Linha de nome novo dentro de 'dir'; commit devolve null (ok) ou a mensagem de erro.</summary>
     public void BeginCreate(string dir, bool isDir, Func<string, string?> commit, string initial = "")
     {
-        dir = System.IO.Path.GetFullPath(dir).TrimEnd('\\', '/');
+        dir = Normal(dir);
         CancelEdit();
         _expanded.Add(dir);
         Reload();
@@ -322,7 +328,7 @@ public sealed class ProjectTree : NeonControl
                 Theme.Text(g, _expanded.Contains(n.Path) ? "▾" : "▸", Theme.Icon, Theme.Mut, new Rectangle(x, r.Y, Theme.S(14), r.Height));
             Theme.Text(g, n.IsDir ? "🗀" : "🗋", Theme.Icon, n.IsDir ? Theme.Acc2 : Theme.Dim, new Rectangle(x + Theme.S(14), r.Y, Theme.S(20), r.Height));
             if (n.IsNew) continue; // a caixa de texto cobre o nome
-            string name = System.IO.Path.GetFileName(n.Path);
+            string name = NameOf(n.Path);
             bool code = n.IsDir || CodeExt.Contains(System.IO.Path.GetExtension(n.Path)) || name.Equals("CMakeLists.txt", StringComparison.OrdinalIgnoreCase);
             var tr = new Rectangle(TextX(n), r.Y, r.Right - TextX(n) - Theme.S(6), r.Height);
             Theme.Text(g, n.Depth == 0 ? name.ToUpperInvariant() : name, n.Depth == 0 ? Theme.UiBold : Font, code ? Theme.Ink : Theme.Mut, tr);
@@ -434,6 +440,7 @@ public static class PathOps
             using var fs = info.OpenRead();
             var buf = new byte[8000];
             int n = fs.Read(buf, 0, buf.Length);
+            if (TextFile.BomOf(buf.AsSpan(0, n)) != null) return true; // UTF-16 tem bytes zero
             return Array.IndexOf(buf, (byte)0, 0, n) < 0;
         }
         catch (IOException) { return false; }

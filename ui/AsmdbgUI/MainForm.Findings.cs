@@ -8,6 +8,7 @@ public sealed partial class MainForm
 {
     private bool _showSuppressed;
     private string? _suppressFile;
+    private string SuppressName => EditorMode ? ".asmdbg/lints.json" : ".asmdbg/suppress.toml";
 
     private static bool IsSuppressed(JsonObject f) => f["suppressed"] != null;
     private IEnumerable<JsonObject> ActiveFindings => _findings.Where(f => !IsSuppressed(f));
@@ -50,6 +51,12 @@ public sealed partial class MainForm
         string message = f["message"]!.GetValue<string>();
         var menu = Theme.MakeMenu();
         menu.ShowItemToolTips = true;
+        if (_lints.TryGetValue(f, out var lint))
+        {
+            if (!IsSuppressed(f)) Item(menu, "Correções rápidas…", () => _ = Guard(() => FixFinding(f)), keys: "Ctrl+.");
+            if (WebBrowserLauncher.IsAddress(lint.Help)) Item(menu, $"Abrir a página da regra {id}", () => StartBrowser(lint.Help));
+            menu.Items.Add(new ToolStripSeparator());
+        }
         if (IsSuppressed(f))
         {
             string key = f["suppressed"]!.GetValue<string>();
@@ -66,7 +73,7 @@ public sealed partial class MainForm
             foreach (var (text, key, tip) in SuppressChoices(id, file, line, function, subject))
                 Item(menu, text, () => _ = Guard(() => Suppress(key, id, remove: false))).ToolTipText = $"{key} = \"{id}\" · {tip}";
         menu.Items.Add(new ToolStripSeparator());
-        Item(menu, "Ir para o código", () => _ = Guard(JumpToFinding));
+        Item(menu, "Ir para o código", () => _ = Guard(() => OpenFinding(f)));
         Item(menu, "Copiar mensagem", () => Clipboard.SetText(message));
         Item(menu, "Copiar ID", () => Clipboard.SetText(id));
         Item(menu, "Copiar arquivo:linha", () => Clipboard.SetText($"{file}:{line}"));
@@ -76,16 +83,16 @@ public sealed partial class MainForm
         Item(menu, $"{(_showSuppressed ? "Esconder" : "Mostrar")} suprimidos ({nSup})",
              () => { _showSuppressed = !_showSuppressed; UpdateSeverityBar(); RebuildFindingRows(); }, enabled: nSup > 0);
         if (_suppressFile != null && File.Exists(_suppressFile))
-            Item(menu, "Abrir arquivo de supressões (.asmdbg/suppress.toml)", () => _ = Guard(() => OpenFile(_suppressFile, 0)));
+            Item(menu, $"Abrir arquivo de supressões ({SuppressName})", () => _ = Guard(() => OpenFile(_suppressFile, 0)));
         ShowMenu(menu, _findingsList, at);
     }
 
     private async Task Suppress(string key, string id, bool remove)
     {
-        if (_backend == null) return;
-        var res = await _backend.Call("suppress", new { key, rule = id, remove }) as JsonObject;
-        ApplyCheckResult(res);
-        Log(remove ? $"[supressão] removida: \"{key}\" = \"{id}\"" : $"[supressão] \"{key}\" = \"{id}\" em .asmdbg/suppress.toml");
+        if (_servers != null) _servers.Suppress(key, id, remove);
+        else if (_backend == null) return;
+        else ApplyCheckResult(await _backend.Call("suppress", new { key, rule = id, remove }) as JsonObject);
+        Log(remove ? $"[supressão] removida: \"{key}\" = \"{id}\"" : $"[supressão] \"{key}\" = \"{id}\" em {SuppressName}");
         _toast.Show(remove ? $"SUPRESSÃO REMOVIDA · {id}" : $"{id} SUPRIMIDO · {key}", 2400);
     }
 }

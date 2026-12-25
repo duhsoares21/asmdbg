@@ -175,20 +175,54 @@ internal static class Theme
         public string DocsExampleLang { get; set; } = "c";
         public string NewProjectDir { get; set; } = "";
         public List<string> RecentProjects { get; set; } = [];
+        public List<string> EditorFolders { get; set; } = [];   // CM6a: os recentes abertos por ultimo no Modo Editor
         public int DosSpeed { get; set; }            // X6: % da velocidade de um 8086 de 4,77 MHz; 0 = maxima
         public bool DosSound { get; set; } = true;   // X6: alto-falante do PC na Tela DOS
         public Dictionary<string, TimeFlowRecordOptions> TimeFlow { get; set; } = [];  // FX3b: opcoes do Gravar por projeto
+        public Dictionary<string, ServerChoice> LanguageServers { get; set; } = [];             // CM6b: por ServerInfo.Key
+        public List<string> TrustedFolders { get; set; } = [];                                  // CM6b: onde os servers podem rodar
+        public Dictionary<string, string> BrowserAddresses { get; set; } = [];                  // CM6c: por pasta do Modo Editor
+    }
+
+    /// <summary>Comando ou desligamento escolhido para o language server de uma linguagem; null = automatico.</summary>
+    public static ServerChoice? ServerChoiceOf(string key) => _settings.LanguageServers.GetValueOrDefault(key);
+
+    public static void SetServerChoice(string key, ServerChoice choice)
+    {
+        if (choice is { Off: false, Command.Length: 0 }) _settings.LanguageServers.Remove(key);
+        else _settings.LanguageServers[key] = choice;
+        SaveSettings();
+    }
+
+    /// <summary>O usuario ja disse que confia nesta pasta ou numa acima dela.</summary>
+    public static bool IsTrusted(string folder) => _settings.TrustedFolders.Any(t => PathOps.IsUnder(folder, t));
+
+    public static void TrustFolder(string folder)
+    {
+        if (IsTrusted(folder)) return;
+        _settings.TrustedFolders.Add(folder);
+        SaveSettings();
+    }
+
+    /// <summary>Endereco que o botao Navegador abre nesta pasta, ou null se nao foi escolhido.</summary>
+    public static string? BrowserAddress(string folder) => _settings.BrowserAddresses.GetValueOrDefault(FolderKey(folder));
+
+    public static void SetBrowserAddress(string folder, string? address)
+    {
+        if (address == null) _settings.BrowserAddresses.Remove(FolderKey(folder));
+        else _settings.BrowserAddresses[FolderKey(folder)] = address;
+        SaveSettings();
     }
 
     /// <summary>Opcoes do Gravar (TimeFlow x86-64) do projeto `root`, ou null se ainda nao foram escolhidas.</summary>
     public static TimeFlowRecordOptions? TimeFlowOptions(string root) =>
-        _settings.TimeFlow.TryGetValue(TimeFlowKey(root), out var o) ? o : null;
+        _settings.TimeFlow.TryGetValue(FolderKey(root), out var o) ? o : null;
 
-    private static string TimeFlowKey(string root) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)).ToLowerInvariant();
+    private static string FolderKey(string root) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)).ToLowerInvariant();
 
     public static void SetTimeFlowOptions(string root, TimeFlowRecordOptions options)
     {
-        _settings.TimeFlow[TimeFlowKey(root)] = options;
+        _settings.TimeFlow[FolderKey(root)] = options;
         SaveSettings();
     }
 
@@ -234,18 +268,25 @@ internal static class Theme
     /// <summary>Projetos abertos por ultimo (pasta ou asmdbg.toml), o mais recente primeiro; ate 12.</summary>
     public static IReadOnlyList<string> RecentProjects => _settings.RecentProjects;
 
-    public static void AddRecentProject(string path)
+    /// <summary>O recente foi aberto por ultimo no Modo Editor (e volta a abrir nele).</summary>
+    public static bool IsEditorFolder(string path) => _settings.EditorFolders.Contains(path, StringComparer.OrdinalIgnoreCase);
+
+    public static void AddRecentProject(string path, bool editorMode = false)
     {
         string full = Path.GetFullPath(path);
         _settings.RecentProjects.RemoveAll(p => string.Equals(Path.GetFullPath(p), full, StringComparison.OrdinalIgnoreCase));
         _settings.RecentProjects.Insert(0, full);
         if (_settings.RecentProjects.Count > 12) _settings.RecentProjects.RemoveRange(12, _settings.RecentProjects.Count - 12);
+        _settings.EditorFolders.RemoveAll(p => string.Equals(p, full, StringComparison.OrdinalIgnoreCase));
+        if (editorMode) _settings.EditorFolders.Add(full);
+        _settings.EditorFolders.RemoveAll(p => !_settings.RecentProjects.Contains(p, StringComparer.OrdinalIgnoreCase));
         SaveSettings();
     }
 
     public static void RemoveRecentProject(string path)
     {
         _settings.RecentProjects.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        _settings.EditorFolders.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
         SaveSettings();
     }
 

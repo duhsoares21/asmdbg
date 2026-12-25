@@ -71,6 +71,11 @@ public sealed class TopBar : NeonControl
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public RunState State { get => _state; set { if (_state != value) { _state = value; _layoutDirty = true; Invalidate(); } } }
 
+    private bool _editorMode;
+    /// <summary>Modo Editor: nao ha processo, a pilula diz o modo.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool EditorMode { get => _editorMode; set { if (_editorMode != value) { _editorMode = value; _layoutDirty = true; Invalidate(); } } }
+
     public void SetGroups(IEnumerable<IEnumerable<BarButton>> groups)
     {
         _groups.Clear();
@@ -83,8 +88,9 @@ public sealed class TopBar : NeonControl
 
     protected override void OnResize(EventArgs e) { base.OnResize(e); _layoutDirty = true; }
 
-    private static string StateText(RunState s) => s switch
+    private string StateText(RunState s) => s switch
     {
+        _ when _editorMode => "MODO EDITOR",
         RunState.Stopped => "PARADO",
         RunState.Running => "EXECUTANDO",
         RunState.Crash => "CRASH",
@@ -103,7 +109,7 @@ public sealed class TopBar : NeonControl
         return Math.Max(Theme.S(MinLabeledW), text + Theme.S(10));
     }
 
-    private static int PillWidth(RunState s) => Theme.SpacedWidth(StateText(s), Theme.State, 0.1) + Theme.S(24) + Theme.S(16);
+    private int PillWidth(RunState s) => Theme.SpacedWidth(StateText(s), Theme.State, 0.1) + Theme.S(24) + Theme.S(16);
 
     /// <summary>Botoes que ficam na barra com este nivel de recolhimento; os outros vao para `overflowed`.</summary>
     private List<List<BarButton>> Fit(int overflow, List<BarButton> overflowed)
@@ -383,7 +389,7 @@ public sealed class TopBar : NeonControl
         Theme.FillRound(g, Theme.Panel, r, rad);
         Theme.InnerGlow(g, Theme.Acc, r, rad, Theme.S(12), 0.25);
         Theme.DrawRound(g, Theme.Neon ? Theme.Alpha(Theme.Acc, 0.5) : Theme.Line, r, rad);
-        Color dot = _state switch { RunState.Running => Theme.Ok, RunState.Crash => Theme.Err, RunState.Stopped => Theme.Warn, _ => Theme.Dim };
+        Color dot = _editorMode ? Theme.Acc2 : _state switch { RunState.Running => Theme.Ok, RunState.Crash => Theme.Err, RunState.Stopped => Theme.Warn, _ => Theme.Dim };
         float cx = _pill.X + Theme.S(16), cy = _pill.Y + _pill.Height / 2f, d = Theme.Sf(8);
         for (int i = Theme.Neon ? 4 : 0; i >= 1; i--)
         {
@@ -512,10 +518,10 @@ public sealed class TopBar : NeonControl
 /// <summary>Barra de status (gradiente magenta→ciano), com os interruptores de decoracao e movimento.</summary>
 public sealed class StatusView : NeonControl
 {
-    private string _state = "sem projeto", _loc = "", _rsp = "", _right = "gdb/mi · nasm";
-    private bool _rspBad;
+    private string _state = "sem projeto", _loc = "", _rsp = "", _right = "gdb/mi · nasm", _server = "";
+    private bool _rspBad, _serverProblem;
     private int _steps;
-    private Rectangle _decoChip, _motionChip;
+    private Rectangle _decoChip, _motionChip, _serverArea;
     private readonly ToolTip _tip = Theme.MakeToolTip();
 
     public StatusView()
@@ -535,6 +541,23 @@ public sealed class StatusView : NeonControl
     }
 
     public string StateText => _state;
+    public string LocationText => _loc;
+    public string DetailText => _rsp;
+    public string ServerText => _server;
+    /// <summary>Clique no estado do language server (Modo Editor).</summary>
+    public event Action? ServerClicked;
+
+    public void SetServer(string text, bool problem)
+    {
+        if (text == _server && problem == _serverProblem) return;
+        (_server, _serverProblem) = (text, problem);
+        Invalidate();
+    }
+
+    private bool _editorMode;
+    /// <summary>Modo Editor: sem a contagem de passos.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool EditorMode { get => _editorMode; set { _editorMode = value; Invalidate(); } }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -567,12 +590,14 @@ public sealed class StatusView : NeonControl
             _decoChip = Chip(g, ref rx, "decoração", Theme.Decoration, cy);
         }
         int limit = rx - Theme.S(18);
-        foreach (var (text, color) in new[] { (_state, Theme.Ink), (_loc, Theme.Mut), (_rsp, _rspBad ? Theme.Err : Theme.Mut), ($"passos: {_steps}", Theme.Mut) })
+        _serverArea = Rectangle.Empty;
+        foreach (var (text, color) in new[] { (_state, Theme.Ink), (_loc, Theme.Mut), (_rsp, _rspBad ? Theme.Err : Theme.Mut), (_editorMode ? _server : $"passos: {_steps}", _editorMode && _serverProblem ? Theme.Warn : Theme.Mut) })
         {
             if (text.Length == 0) continue;
             int w = Theme.Measure(text, Font).Width;
             if (x >= limit) break;
             Theme.Text(g, text, Font, color, new Rectangle(x, 0, Math.Min(w + 2, limit - x), Height));
+            if (_editorMode && ReferenceEquals(text, _server)) _serverArea = new Rectangle(x, 0, Math.Min(w, limit - x), Height);
             x += w + Theme.S(18);
         }
     }
@@ -589,12 +614,13 @@ public sealed class StatusView : NeonControl
     }
 
     protected override void OnMouseMove(MouseEventArgs e) =>
-        Cursor = _decoChip.Contains(e.Location) || _motionChip.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
+        Cursor = _decoChip.Contains(e.Location) || _motionChip.Contains(e.Location) || _serverArea.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
         if (_decoChip.Contains(e.Location)) Theme.Decoration = !Theme.Decoration;
         else if (_motionChip.Contains(e.Location)) Theme.Motion = !Theme.Motion;
+        else if (_serverArea.Contains(e.Location)) ServerClicked?.Invoke();
     }
 }
 
@@ -731,7 +757,7 @@ public sealed class ShellLayout : Control
     private int _dragValue;
     private Point _offset;
     private Rectangle _rSide, _rCode, _rRegs, _rFrames, _rStack, _rBottom;
-    private bool _focusMode;
+    private bool _focusMode, _editorMode;
 
     /// <summary>Modo foco: so a barra de acoes e o codigo. Os tamanhos dos outros paineis ficam guardados.</summary>
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -742,11 +768,32 @@ public sealed class ShellLayout : Control
         {
             if (_focusMode == value) return;
             _focusMode = value;
-            SuspendLayout();
-            foreach (Control c in new Control[] { _side, _regs, _frames, _stack, _bottom, _status }) c.Visible = !value;
-            ResumeLayout(false);
-            PerformLayout();
+            ShowPanes();
         }
+    }
+
+    /// <summary>Modo Editor: sem os paineis do depurador (registradores, pilha de chamadas e torre). A barra de status
+    /// continua visivel no foco: e ela que mostra a linha e a linguagem.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool EditorMode
+    {
+        get => _editorMode;
+        set
+        {
+            if (_editorMode == value) return;
+            _editorMode = value;
+            ShowPanes();
+        }
+    }
+
+    private void ShowPanes()
+    {
+        SuspendLayout();
+        foreach (var c in new Control[] { _side, _bottom }) c.Visible = !_focusMode;
+        foreach (var c in new Control[] { _regs, _frames, _stack }) c.Visible = !_focusMode && !_editorMode;
+        _status.Visible = !_focusMode || _editorMode;
+        ResumeLayout(false);
+        PerformLayout();
     }
 
     public ShellLayout(TopBar top, StatusView status, Pane side, Pane code, Pane regs, Pane frames, Pane stack, Pane bottom)
@@ -777,41 +824,56 @@ public sealed class ShellLayout : Control
         int pad = Pad, gap = Gap;
         int W = Width - 2 * pad;
         int topH = TopBar.BarH, statusH = Theme.S(24);
-        int sideW = Theme.S(_sideW), rightW = Theme.S(_rightW), stackW = Theme.S(_stackW);
+        int sideW = Theme.S(_sideW), rightW = _editorMode ? 0 : Theme.S(_rightW), stackW = _editorMode ? 0 : Theme.S(_stackW);
+        int gaps = (_editorMode ? 1 : 3) * gap; // um vao antes de cada painel ao lado do codigo
         int minCode = Theme.S(280);
-        int over = sideW + rightW + stackW + 3 * gap + minCode - W;
+        int over = sideW + rightW + stackW + gaps + minCode - W;
         if (over > 0)
         {
             double k = Math.Max(0.3, 1 - (double)over / Math.Max(1, sideW + rightW + stackW));
             sideW = (int)(sideW * k); rightW = (int)(rightW * k); stackW = (int)(stackW * k);
         }
-        int codeW = Math.Max(Theme.S(120), W - sideW - rightW - stackW - 3 * gap);
+        int codeW = Math.Max(Theme.S(120), W - sideW - rightW - stackW - gaps);
         int mainTop = pad + topH + gap;
+        int statusTop = Height - pad - statusH;
         if (_focusMode)
         {
             _rSide = _rRegs = _rFrames = _rStack = _rBottom = Rectangle.Empty;
-            _rCode = new Rectangle(pad + _offset.X, mainTop + _offset.Y, W, Math.Max(Theme.S(200), Height - pad - mainTop));
+            int codeBottom = _editorMode ? statusTop - gap : Height - pad;
+            _rCode = new Rectangle(pad + _offset.X, mainTop + _offset.Y, W, Math.Max(Theme.S(200), codeBottom - mainTop));
+            if (_editorMode) _status.Bounds = new Rectangle(pad + _offset.X, statusTop + _offset.Y, W, statusH);
             _top.Bounds = new Rectangle(pad + _offset.X, pad + _offset.Y, W, topH + Theme.S(9));
             _code.Bounds = _rCode;
             FinishLayout();
             return;
         }
-        int statusTop = Height - pad - statusH;
         int contentH = Math.Max(Theme.S(200), statusTop - gap - mainTop);
         int bottomH = Math.Clamp(Theme.S(_bottomH), Theme.S(90), Math.Max(Theme.S(90), contentH - Theme.S(140)));
         int midH = contentH - bottomH - gap;
         int x = pad + _offset.X, y0 = _offset.Y;
         _rSide = new Rectangle(x, mainTop + y0, sideW, contentH);
         _rCode = new Rectangle(_rSide.Right + gap, mainTop + y0, codeW, midH);
-        int regsH = Math.Clamp((midH - gap) * _regsPct / 1000, Theme.S(80), Math.Max(Theme.S(80), midH - gap - Theme.S(60)));
-        _rRegs = new Rectangle(_rCode.Right + gap, mainTop + y0, rightW, regsH);
-        _rFrames = new Rectangle(_rRegs.X, _rRegs.Bottom + gap, rightW, midH - regsH - gap);
-        _rStack = new Rectangle(_rRegs.Right + gap, mainTop + y0, stackW, contentH);
-        _rBottom = new Rectangle(_rCode.X, _rCode.Bottom + gap, _rRegs.Right - _rCode.X, bottomH);
+        if (_editorMode)
+        {
+            _rRegs = _rFrames = _rStack = Rectangle.Empty;
+            _rBottom = new Rectangle(_rCode.X, _rCode.Bottom + gap, codeW, bottomH);
+        }
+        else LayoutDebugPanes(mainTop + y0, contentH, midH, bottomH, rightW, stackW);
         _top.Bounds = new Rectangle(pad + _offset.X, pad + y0, W, topH + Theme.S(9));
         _status.Bounds = new Rectangle(pad + _offset.X, statusTop + y0, W, statusH);
-        _side.Bounds = _rSide; _code.Bounds = _rCode; _regs.Bounds = _rRegs; _frames.Bounds = _rFrames; _stack.Bounds = _rStack; _bottom.Bounds = _rBottom;
+        _side.Bounds = _rSide; _code.Bounds = _rCode; _bottom.Bounds = _rBottom;
         FinishLayout();
+    }
+
+    private void LayoutDebugPanes(int top, int contentH, int midH, int bottomH, int rightW, int stackW)
+    {
+        int gap = Gap;
+        int regsH = Math.Clamp((midH - gap) * _regsPct / 1000, Theme.S(80), Math.Max(Theme.S(80), midH - gap - Theme.S(60)));
+        _rRegs = new Rectangle(_rCode.Right + gap, top, rightW, regsH);
+        _rFrames = new Rectangle(_rRegs.X, _rRegs.Bottom + gap, rightW, midH - regsH - gap);
+        _rStack = new Rectangle(_rRegs.Right + gap, top, stackW, contentH);
+        _rBottom = new Rectangle(_rCode.X, _rCode.Bottom + gap, _rRegs.Right - _rCode.X, bottomH);
+        _regs.Bounds = _rRegs; _frames.Bounds = _rFrames; _stack.Bounds = _rStack;
     }
 
     private void FinishLayout()
@@ -846,7 +908,7 @@ public sealed class ShellLayout : Control
         // sombra dos paineis: 0 8px 30px rgba(0,0,0,.35) + anel magenta .05
         foreach (var r in new[] { _rSide, _rCode, _rRegs, _rFrames, _rStack, _rBottom })
         {
-            if (r.IsEmpty) continue; // escondido no modo foco
+            if (r.IsEmpty) continue; // escondido no modo foco ou no Modo Editor
             for (int i = 6; i >= 1; i--)
             {
                 float k = Theme.Sf(30) * i / 6f / 2;
@@ -886,7 +948,7 @@ public sealed class ShellLayout : Control
         if (_focusMode) return null;
         int gap = Gap;
         if (p.Y >= _rSide.Y && p.Y < _rSide.Bottom && p.X >= _rSide.Right && p.X < _rSide.Right + gap) return "side";
-        if (p.Y >= _rCode.Y && p.Y < _rCode.Bottom && p.X >= _rCode.Right && p.X < _rCode.Right + gap) return "right";
+        if (!_editorMode && p.Y >= _rCode.Y && p.Y < _rCode.Bottom && p.X >= _rCode.Right && p.X < _rCode.Right + gap) return "right";
         if (p.Y >= _rStack.Y && p.Y < _rStack.Bottom && p.X >= _rStack.X - gap && p.X < _rStack.X) return "stack";
         if (p.X >= _rBottom.X && p.X < _rBottom.Right && p.Y >= _rBottom.Y - gap && p.Y < _rBottom.Y) return "bottom";
         if (p.X >= _rRegs.X && p.X < _rRegs.Right && p.Y >= _rRegs.Bottom && p.Y < _rFrames.Y) return "regs";

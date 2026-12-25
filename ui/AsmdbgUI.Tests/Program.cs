@@ -14,6 +14,7 @@ internal static partial class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--fake-lsp", ..]) return FakeLanguageServer.Run(pull: args.Contains("--pull"), lint: args.Contains("--lint"));
         // preferencias num arquivo temporario: os testes nao mexem no ui-settings.json do usuario
         string testSettings = Path.Combine(Path.GetTempPath(), $"asmdbg-ui-test-{Environment.ProcessId}.json");
         Environment.SetEnvironmentVariable("ASMDBG_UI_SETTINGS", testSettings);
@@ -22,6 +23,8 @@ internal static partial class Program
         string filter = args.Length > 0 ? args[0] : "";
         var tests = typeof(Program).GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
             .Where(m => m.Name.StartsWith("Test", StringComparison.Ordinal) && m.Name.Contains(filter, StringComparison.Ordinal)).ToList();
+        // sem isto, uma excecao num evento da janela abre a caixa do .NET e o teste fica parado nela
+        Application.ThreadException += (_, e) => { _failed++; Console.WriteLine("FALHOU num evento: " + e.Exception); };
         InMessageLoop(() =>
         {
             foreach (var m in tests)

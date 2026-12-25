@@ -10,6 +10,7 @@
  *     asmdbg docs fetch [--offline] [--folder DIR] [SOURCES...]
  *     asmdbg docs build [--offline] [--dir DIR] [SOURCES...]
  *     asmdbg tools status|install|configure|build ...
+ *     asmdbg servers list|install ...
  *     asmdbg rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT
  *     asmdbg new NAME [OPTIONS]
  *
@@ -34,7 +35,7 @@
  * documentation folder, or DIR: fetches what is missing into downloads/, converts each source
  * and writes docs.index, printing the progress (docs/build). The exit code is 1 when it fails.
  *
- * `tools`, `rcwrap` and `new` are the toolchain's commands: see toolchain/cli.h.
+ * `tools`, `servers`, `rcwrap` and `new` are the toolchain's commands: see toolchain/cli.h.
  *
  * This file stays a thin dispatcher: each command hands the work to its module. It is the
  * only place allowed to call exit() or print usage.
@@ -74,6 +75,8 @@ static void print_usage(void) {
                     "       asmdbg tools install [--only mingw|cmake|ninja|nasm]...\n"
                     "       asmdbg tools configure [ROOT] [--release]\n"
                     "       asmdbg tools build [ROOT] [--clean] [--release]\n"
+                    "       asmdbg servers list [--json]\n"
+                    "       asmdbg servers install KEY...\n"
                     "       asmdbg rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT\n"
                     "       asmdbg new NAME [--dir DIR] [--platform windows|linux|both]"
                     " [--main asm|c|only-c] [--wrapper] [--gui|--com|--exe] [--no-sample]"
@@ -461,6 +464,12 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "tools") == 0) {
         int status = toolchain_cli_tools(argc, argv);
+        if (status >= 0) {
+            return status;
+        }
+    }
+    if (argc >= 2 && strcmp(argv[1], "servers") == 0) {
+        int status = toolchain_cli_servers(argc, argv);
         if (status >= 0) {
             return status;
         }

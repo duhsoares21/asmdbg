@@ -41,6 +41,18 @@ public sealed class CompletionPopup : Control
         Invalidate();
     }
 
+    /// <summary>Abre abaixo do cursor, ou acima se nao cabe.</summary>
+    public void ShowAt(CodeView view)
+    {
+        var p = view.CaretPoint;
+        int x = Math.Clamp(p.X - Theme.S(36), 0, Math.Max(0, view.ClientSize.Width - Width));
+        int y = p.Y + 2;
+        if (y + Height > view.ClientSize.Height && p.Y - view.LineHeight - Height > 0) y = p.Y - view.LineHeight - Height - 2;
+        Location = new Point(x, y);
+        Visible = true;
+        BringToFront();
+    }
+
     public void MoveSelection(int delta)
     {
         if (_items.Count == 0) return;
@@ -137,6 +149,17 @@ public sealed class SignatureTip : Control
         string abi = s["abi"]?.GetValue<string>() ?? "";
         if (regs != null && abi.Length > 0) _notes.Insert(0, "ABI " + (abi == "win64" ? "Win64" : "SysV") + (s["source"]?.GetValue<string>() is { Length: > 0 } src ? " · " + src : ""));
         SetCurrent(current);
+    }
+
+    /// <summary>Abre acima da linha do cursor, ou abaixo se nao cabe.</summary>
+    public void ShowAt(CodeView view)
+    {
+        var p = view.CaretPoint;
+        int y = p.Y - view.LineHeight - Height - 2;
+        if (y < 0) y = p.Y + 2;
+        Location = new Point(Math.Clamp(p.X - Theme.S(40), 0, Math.Max(0, view.ClientSize.Width - Width)), y);
+        Visible = true;
+        BringToFront();
     }
 
     public void SetCurrent(int current)
@@ -329,13 +352,7 @@ public sealed class CompletionController
         // so o proprio prefixo digitado: nada a completar
         if (items.Count == 0 || (!force && items.Count == 1 && items[0].Label == prefix)) { Close(); return; }
         _popup.SetItems(items);
-        var p = _view.CaretPoint;
-        int x = Math.Clamp(p.X - Theme.S(36), 0, Math.Max(0, _view.ClientSize.Width - _popup.Width));
-        int y = p.Y + 2;
-        if (y + _popup.Height > _view.ClientSize.Height && p.Y - _view.LineHeight - _popup.Height > 0) y = p.Y - _view.LineHeight - _popup.Height - 2;
-        _popup.Location = new Point(x, y);
-        _popup.Visible = true;
-        _popup.BringToFront();
+        _popup.ShowAt(_view);
     }
 
     public void Accept()
@@ -396,11 +413,6 @@ public sealed class CompletionController
         _sigName = name;
         _line = _view.CaretLine;
         _tip.Set(s, current);
-        var p = _view.CaretPoint;
-        int y = p.Y - _view.LineHeight - _tip.Height - 2;
-        if (y < 0) y = p.Y + 2;
-        _tip.Location = new Point(Math.Clamp(p.X - Theme.S(40), 0, Math.Max(0, _view.ClientSize.Width - _tip.Width)), y);
-        _tip.Visible = true;
-        _tip.BringToFront();
+        _tip.ShowAt(_view);
     }
 }

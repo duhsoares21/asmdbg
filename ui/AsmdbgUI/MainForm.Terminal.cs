@@ -6,8 +6,8 @@ public sealed partial class MainForm
     private readonly TerminalPanel _terminals;
     private readonly TabItem _tabTerminal;
 
-    /// <summary>Pasta em que os terminais abrem: a do projeto ou, sem projeto, a do executavel.</summary>
-    private string? TerminalFolder => _root != null ? Path.GetFullPath(_root) : _program != null ? Path.GetDirectoryName(Path.GetFullPath(_program)) : null;
+    /// <summary>Pasta em que os terminais abrem: a aberta (projeto ou Modo Editor) ou, sem ela, a do executavel.</summary>
+    private string? TerminalFolder => OpenFolder != null ? Path.GetFullPath(OpenFolder) : _program != null ? Path.GetDirectoryName(Path.GetFullPath(_program)) : null;
 
     private TerminalPanel BuildTerminals()
     {

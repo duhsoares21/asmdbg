@@ -1,5 +1,5 @@
 /*
- * toolchain/cli.c — the `tools`, `rcwrap`, `new`, `tf-nasm`, `tf-gcc` and `timeflow`
+ * toolchain/cli.c — the `tools`, `servers`, `rcwrap`, `new`, `tf-nasm`, `tf-gcc` and `timeflow`
  * commands. See cli.h.
  */
 #include "toolchain/cli.h"
@@ -12,6 +12,7 @@
 #include "base/json.h"
 #include "base/process.h"
 #include "toolchain/dos_build.h"
+#include "toolchain/language_servers.h"
 #include "toolchain/new_project.h"
 #include "toolchain/rc_wrap.h"
 #include "toolchain/timeflow_build.h"
@@ -98,25 +99,20 @@ static void print_progress(void *context, const ToolchainPackage *package, Toolc
     fflush(stdout);
 }
 
-static int install(Arena *arena, const Vec *only) {
-    Toolset toolset;
-    toolset_resolve(arena, &toolset);
-    Vec keys = only->count > 0 ? *only : toolset_missing_packages(arena, &toolset);
-    if (keys.count == 0) {
-        printf("nada a instalar: todas as ferramentas estao presentes\n");
-        return 0;
-    }
+/* Installs `keys` of the `count` packages into `root`, printing the progress. */
+static int install_packages(Arena *arena, const ToolchainPackage *packages, size_t count,
+                            Str root, const Vec *keys) {
     ProgressLines lines = { .arena = arena, .last_percent = -1 };
     ToolchainInstall install = {
-        .packages = TOOLCHAIN_PACKAGES,
-        .package_count = TOOLCHAIN_PACKAGE_COUNT,
-        .root = toolset.root,
+        .packages = packages,
+        .package_count = count,
+        .root = root,
         .progress = print_progress,
         .context = &lines,
     };
     Vec installed;
     Error error;
-    if (!toolchain_install(arena, &install, &keys, &installed, &error)) {
+    if (!toolchain_install(arena, &install, keys, &installed, &error)) {
         return fail(&error);
     }
     StrBuilder done;
@@ -128,6 +124,18 @@ static int install(Arena *arena, const Vec *only) {
     Str text = installed.count > 0 ? str_builder_result(&done) : STR_LIT("nada (ja estava)");
     printf("instalado: %.*s\n", STR_PRINT(text));
     return 0;
+}
+
+static int install(Arena *arena, const Vec *only) {
+    Toolset toolset;
+    toolset_resolve(arena, &toolset);
+    Vec keys = only->count > 0 ? *only : toolset_missing_packages(arena, &toolset);
+    if (keys.count == 0) {
+        printf("nada a instalar: todas as ferramentas estao presentes\n");
+        return 0;
+    }
+    return install_packages(arena, TOOLCHAIN_PACKAGES, TOOLCHAIN_PACKAGE_COUNT, toolset.root,
+                            &keys);
 }
 
 /* ------------------------------------------------------------------ configure and build */
@@ -257,6 +265,55 @@ int toolchain_cli_tools(int argc, char **argv) {
     Arena arena;
     arena_init(&arena, ARENA_BLOCK);
     int status = run_tools(&arena, argc, argv);
+    arena_free(&arena);
+    return status;
+}
+
+/* ------------------------------------------------------------------ language servers */
+
+static int list_servers(Arena *arena, bool as_json) {
+    Value *rows = language_servers_status(arena);
+    if (as_json) {
+        StrBuilder text;
+        str_builder_init(&text, arena);
+        json_write(&text, rows, 1);
+        printf("%.*s\n", STR_PRINT(str_builder_result(&text)));
+        return 0;
+    }
+    for (size_t i = 0; i < LANGUAGE_SERVER_COUNT; i++) {
+        const ToolchainPackage *server = &LANGUAGE_SERVERS[i];
+        const Value *path = value_object_get(value_array_at(rows, i), STR_LIT("path"));
+        Str size = toolchain_human_size(arena, server->size);
+        Str where = path->kind == VALUE_STRING
+                        ? path->string
+                        : str_format(arena, "nao instalado (%.*s)", STR_PRINT(size));
+        printf("  %-20s %-11s %.*s\n", server->key, server->version, STR_PRINT(where));
+    }
+    return 0;
+}
+
+static int run_servers(Arena *arena, int argc, char **argv) {
+    const char *command = argc >= 3 ? argv[2] : "";
+    if (strcmp(command, "list") == 0) {
+        bool as_json = argc == 4 && strcmp(argv[3], "--json") == 0;
+        return argc == 3 || as_json ? list_servers(arena, as_json) : -1;
+    }
+    if (strcmp(command, "install") != 0 || argc < 4) {
+        return -1;
+    }
+    Vec keys;
+    vec_init(&keys, arena, sizeof(Str));
+    for (int i = 3; i < argc; i++) {
+        *(Str *)vec_push(&keys) = str_from_cstr(argv[i]);
+    }
+    return install_packages(arena, LANGUAGE_SERVERS, LANGUAGE_SERVER_COUNT,
+                            language_servers_folder(arena), &keys);
+}
+
+int toolchain_cli_servers(int argc, char **argv) {
+    Arena arena;
+    arena_init(&arena, ARENA_BLOCK);
+    int status = run_servers(&arena, argc, argv);
     arena_free(&arena);
     return status;
 }
