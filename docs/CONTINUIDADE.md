@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.33 (2026-12-24)
+Versão do documento: 2.34 (2026-12-25)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -466,6 +466,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | FX4d | TimeFlow: correções pedidas pelo usuário (sair do A × B volta à gravação inteira; arquivo salvo depois de comparar reabre inteiro; clique nos nós do FLUXO) e A × B na gravação inteira com as duas passagens marcadas | Concluída e aprovada (2026-12-23; complemento 0.7.2 incluído) |
 | FX4e | TimeFlow: seletor do marcador de frame no ▾ do Gravar (laços da análise + arquivo e linha manual) e overlay da tela (valores fixados e mudanças ao lado da captura, com linhas ligando ao objeto na tela) | Concluída e aprovada |
 | FX5 | Regra preditiva de estado não restaurado (estática, sem gravar; a simulação foi descartada): FX5a medição, FX5b regra — ver "FX5" em FX — TimeFlow | Concluída e aprovada (2026-12-24; FX5a medição, FX5b regra LOOP001, release 0.8.0) |
+| FX6 | TimeFlow: medição — captura da janela pelo Windows Graphics Capture, que informa a hora de cada imagem, para marcar o frame certo (`docs/timeflow/CAPTURA.md`) | Planejada: próxima, antes da CM7b |
 | CM1 | Comercial: correções — "Limpar e compilar" apaga a pasta de build e reconfigura; tela de registradores (valores reais dos XMM, um bloco vetorial só, sem a caixa "Uma arquitetura. Várias visões."); "Sobre o asmdbg" com a versão | Concluída (aprovada em 2026-12-24) |
 | CM2 | Comercial: modo foco (só o código e a barra de ações; o mesmo botão devolve tudo) e abas de tamanho fixo com ‹ › e lista ▾ | Concluída (aprovada em 2026-12-24) |
 | CM3a | Comercial: design (claude-design) da barra de ações e dos temas Light e Dark, sem código | Concluída (aprovada em 2026-12-24: barra C, Light e Dark): `docs/design/asmdbg Barra e Temas.html` |
@@ -477,8 +478,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | CM6b | Comercial: cliente LSP (autocompletar, erros, hover, definição) e registro de language servers (PATH + comando configurável; download só de binários únicos) | Concluída (aprovada em 2026-12-24) |
 | CM6c | Comercial: botão "Abrir no navegador" no Modo Editor (URL por projeto ou o .html atual) | Feita, aguardando revisão (2026-12-24; o usuário mandou seguir para a CM6d) |
 | CM6d | Comercial: aba Achados no Modo Editor com os lints dos language servers (filtro, supressão, correções rápidas, um segundo server de lint por linguagem) | Feita, aguardando revisão (2026-12-24) |
-| CM7a | Comercial: medição — asmdbg empacotado em MSIX (download da toolchain, build, gdb, TimeFlow, terminal, associação `.tflow`) | Feita, aguardando revisão (2026-12-24): `docs/msix/MEDICAO.md` |
-| CM7a2 | Comercial: pasta de dados do asmdbg dentro de um pacote MSIX (caminho real, no núcleo e na UI) | Feita, aguardando revisão (2026-12-24) |
+| CM7a | Comercial: medição — asmdbg empacotado em MSIX (download da toolchain, build, gdb, TimeFlow, terminal, associação `.tflow`) | Concluída e commitada (2026-12-25): `docs/msix/MEDICAO.md` |
+| CM7a2 | Comercial: pasta de dados do asmdbg dentro de um pacote MSIX (caminho real, no núcleo e na UI) | Concluída e commitada (2026-12-25) |
 | CM7b | Comercial: licença — chave assinada para o canal do site e licença da conta no canal Microsoft Store; período de avaliação | Planejada (modelo decidido: ver "Licença" na seção CM) |
 | CM7c | Comercial: atualização automática no canal do site (manifesto assinado, instalador verificado); na Store a atualização é da própria Store | Planejada |
 | CM8a | Comercial: medição — ler os YMM (e ZMM/K0–K7, quando a CPU tem) do programa parado no gdb, direto do Windows (XSTATE) | Planejada |
@@ -599,7 +600,7 @@ Implicações a resolver na CM7b (propostas, não decididas):
 - Contrato da API do servidor de ativação (ativar, renovar, desativar, avaliação) definido na CM7b; o servidor
   em si fica fora deste repositório.
 
-Ordem combinada: CM1 → CM2 → CM3a → CM3b → CM4 → CM5a → CM5b → CM6a → CM6b → CM6c → CM6d → CM7a → CM7a2 → CM7b → CM7c. A CM8a/CM8b (AVX) não depende das outras e pode ser adiantada.
+Ordem combinada: CM1 → CM2 → CM3a → CM3b → CM4 → CM5a → CM5b → CM6a → CM6b → CM6c → CM6d → CM7a → CM7a2 → FX6 (captura do TimeFlow) → CM7b → CM7c. A CM8a/CM8b (AVX) não depende das outras e pode ser adiantada.
 
 ## Depois da migração
 
@@ -4845,3 +4846,16 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   gatilho não foi achado (suspeita: tela desligada). Uma correção por atraso fixo foi feita, medida e retirada, porque só trocava o
   estado em que erra. Com a máquina em uso, `test_program_faster_than_the_rate` ainda falha às vezes (2 de 3 rodadas), por 1 frame.
 - Próximo passo: o usuário revisa a CM7a e a CM7a2; confirmar a suspeita da tela desligada; depois CM7b (antes dela, resolver a Dúvida CM).
+
+### Fechamento da CM7a e da CM7a2 — 2026-12-25 (documento 2.34)
+
+- O usuário commitou a CM7a e a CM7a2 (`af56d36`) e pediu uma fase curta para medir outra forma de captura, depois de fechar estas.
+- Suíte Python inteira: 3943 passaram, 42 pulados, 2 falharam:
+  - `test_program_faster_than_the_rate`: a falha conhecida da captura; fica para a FX6.
+  - `test_autodetect_cmake_project`: a detecção em Python (referência) lia o `build-timeflow` do Brick Smash. O núcleo em C já ignorava a
+    pasta; `asmdbg/ui/project.py` agora também. O teste passa.
+- **FX6 (medição, sem código de produção)**. Responder: o Windows Graphics Capture funciona de outro processo, com a janela coberta e
+  com programas GDI e Direct3D? Quanto custa por imagem e que taxa alcança? A hora que ele informa, comparada com a hora de cada frame
+  (patch em `docs/timeflow/spike_captura/`), dá o frame certo nos dois estados da máquina? Aparece borda na janela gravada? Qual a versão
+  mínima do Windows? Registrar a ociosidade em cada medição. Só depois decidir se troca o `PrintWindow`.
+- Próximo passo: "Iniciar FX6".

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from asmdbg.config import ProjectConfig
 
-SKIP_DIRS = {".git", ".idea", "external", "build", "out", "node_modules", ".venv", "__pycache__"}
+SKIP_DIRS = {".git", ".idea", "external", "build", "build-timeflow", "out", "node_modules", ".venv", "__pycache__"}
 
 
 def _walk(root: Path, suffixes: tuple[str, ...]) -> list[Path]:
