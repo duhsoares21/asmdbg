@@ -13,6 +13,7 @@
  *     asmdbg servers list|install ...
  *     asmdbg rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT
  *     asmdbg new NAME [OPTIONS]
+ *     asmdbg license status|activate|refresh|deactivate|import ...
  *
  * `check` runs the static analysis, like `asmdbg check`: the report goes to standard output,
  * or to FILE with -o (then only the summary line is printed). The exit code is 0 with no
@@ -37,6 +38,11 @@
  *
  * `tools`, `servers`, `rcwrap` and `new` are the toolchain's commands: see toolchain/cli.h.
  *
+ * `license` shows and changes the license (license/cli). In the program sold on the site,
+ * `check`, `run`, `link`, `new`, `tools configure|build` and `timeflow` need one, and exit with
+ * 2 without it. The rules CMake runs during a build (`rcwrap`, `tf-nasm`, `tf-gcc`) do not ask:
+ * the build that calls them already did.
+ *
  * This file stays a thin dispatcher: each command hands the work to its module. It is the
  * only place allowed to call exit() or print usage.
  */
@@ -53,6 +59,8 @@
 #include "dos/mz.h"
 #include "dos/omf.h"
 #include "gdb/runner.h"
+#include "license/cli.h"
+#include "license/license.h"
 #include "server/serve.h"
 #include "server/timeflow.h"
 #include "toolchain/cli.h"
@@ -80,7 +88,35 @@ static void print_usage(void) {
                     "       asmdbg rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT\n"
                     "       asmdbg new NAME [--dir DIR] [--platform windows|linux|both]"
                     " [--main asm|c|only-c] [--wrapper] [--gui|--com|--exe] [--no-sample]"
-                    " [--platform-inc] [--git] [--no-toml]\n");
+                    " [--platform-inc] [--git] [--no-toml]\n"
+                    "       asmdbg license status|refresh|deactivate [--json]\n"
+                    "       asmdbg license activate KEY [--json]\n"
+                    "       asmdbg license import FILE [--json]\n");
+}
+
+/* Whether the command does the work a license is for. */
+static bool needs_license(int argc, char **argv) {
+    static const char *const COMMANDS[] = { "check", "run", "link", "new", "timeflow" };
+    for (size_t i = 0; argc >= 2 && i < sizeof COMMANDS / sizeof COMMANDS[0]; i++) {
+        if (strcmp(argv[1], COMMANDS[i]) == 0) {
+            return true;
+        }
+    }
+    return argc >= 3 && strcmp(argv[1], "tools") == 0
+           && (strcmp(argv[2], "build") == 0 || strcmp(argv[2], "configure") == 0);
+}
+
+/* Asks for the license; without it, says why on standard error. */
+static bool has_license(void) {
+    Arena arena;
+    arena_init(&arena, 64 * 1024);
+    Error error;
+    bool is_allowed = license_require(&arena, &error);
+    if (!is_allowed) {
+        fprintf(stderr, "%s\n", error.message);
+    }
+    arena_free(&arena);
+    return is_allowed;
 }
 
 typedef struct {
@@ -405,6 +441,15 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
         printf("asmdbg %s\n", ASMDBG_VERSION);
         return 0;
+    }
+    if (needs_license(argc, argv) && !has_license()) {
+        return 2;
+    }
+    if (argc >= 2 && strcmp(argv[1], "license") == 0) {
+        int status = license_cli(argc, argv);
+        if (status >= 0) {
+            return status;
+        }
     }
     if (argc >= 2 && strcmp(argv[1], "check") == 0) {
         CheckOptions options;

@@ -37,6 +37,7 @@ GENERIC = [
     ("C:/Users/edusc/", "C:/Users/dev/"),
 ]
 FORBIDDEN = ("edusc", "eduardo", "dudu1234", "smash", "brick", "paddle", "tijolo", "devmedia", "dosbox")
+ALLOWED = {"LICENSE.md": ("eduardo",)}      # o nome do licenciante na EULA e publico
 
 
 def main() -> None:
@@ -66,7 +67,7 @@ def main() -> None:
                 for old, new in GENERIC:
                     text = text.replace(old, new)
                 low = text.lower()
-                problems += [f"{name}: {w}" for w in FORBIDDEN if w in low]
+                problems += [f"{name}: {w}" for w in FORBIDDEN if w in low and w not in ALLOWED.get(name, ())]
                 if crlf:
                     text = text.replace("\n", "\r\n")
                 data = text.encode("utf-8")

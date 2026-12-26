@@ -120,6 +120,10 @@ endforeach()
 add_executable(toolchain_tool toolchain_tool.c)
 target_link_libraries(toolchain_tool PRIVATE asmdbg_toolchain)
 
+# Used by tests/test_core_license.py: the license against the fake server, at any date.
+add_executable(license_tool license_tool.c)
+target_link_libraries(license_tool PRIVATE asmdbg_license)
+
 # Used by tests/test_core_docs.py to compare the C documentation side with the Python one.
 add_executable(docs_tool docs_tool.c)
 target_link_libraries(docs_tool PRIVATE asmdbg_docs)

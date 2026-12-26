@@ -14,115 +14,126 @@
 #include "server/debugging.h"
 #include "server/documentation.h"
 #include "server/dos_debugging.h"
+#include "server/licensing.h"
 #include "server/protocol.h"
 #include "server/server.h"
 #include "server/timeflow.h"
 #include "server/variables.h"
 #include "server/workspace.h"
 
+/* What the license blocks: compiling, debugging, analysing and recording. A session already
+   open is let through to its end, so the program being debugged is never abandoned halfway. */
+typedef enum : uint8_t {
+    COMMAND_IS_FREE,
+    COMMAND_NEEDS_LICENSE,
+    COMMAND_LICENSE_TO_START,   /* it opens a debugging session when there is none */
+} CommandLicense;
+
 typedef struct {
     const char *name;
     ServerCommand run;
     bool is_at_once;
+    CommandLicense license;
 } CommandEntry;
 
 static const CommandEntry COMMANDS[] = {
-    { "open", workspace_open, false },
-    { "reload", workspace_reload, false },
-    { "set_program", workspace_set_program, false },
-    { "check", workspace_check, false },
-    { "suppress", workspace_suppress, false },
-    { "source", workspace_source, false },
-    { "definition", workspace_definition, false },
-    { "references", workspace_references, false },
-    { "build_type", workspace_build_type, false },
-    { "new_project", workspace_new_project, false },
-    { "completions", workspace_completions, true },
-    { "signature", workspace_signature, true },
-    { "run_settings", workspace_run_settings, true },
-    { "tools_status", workspace_tools_status, true },
-    { "docs_status", documentation_status, true },
-    { "docs_search", documentation_search, true },
-    { "docs_page", documentation_page, true },
-    { "docs_lookup", documentation_lookup, true },
+    { "open", workspace_open, false, COMMAND_IS_FREE },
+    { "reload", workspace_reload, false, COMMAND_IS_FREE },
+    { "set_program", workspace_set_program, false, COMMAND_IS_FREE },
+    { "check", workspace_check, false, COMMAND_NEEDS_LICENSE },
+    { "suppress", workspace_suppress, false, COMMAND_NEEDS_LICENSE },
+    { "source", workspace_source, false, COMMAND_IS_FREE },
+    { "definition", workspace_definition, false, COMMAND_IS_FREE },
+    { "references", workspace_references, false, COMMAND_IS_FREE },
+    { "build_type", workspace_build_type, false, COMMAND_IS_FREE },
+    { "new_project", workspace_new_project, false, COMMAND_NEEDS_LICENSE },
+    { "completions", workspace_completions, true, COMMAND_IS_FREE },
+    { "signature", workspace_signature, true, COMMAND_IS_FREE },
+    { "run_settings", workspace_run_settings, true, COMMAND_IS_FREE },
+    { "tools_status", workspace_tools_status, true, COMMAND_IS_FREE },
+    { "license_status", licensing_status, true, COMMAND_IS_FREE },
+    { "docs_status", documentation_status, true, COMMAND_IS_FREE },
+    { "docs_search", documentation_search, true, COMMAND_IS_FREE },
+    { "docs_page", documentation_page, true, COMMAND_IS_FREE },
+    { "docs_lookup", documentation_lookup, true, COMMAND_IS_FREE },
 
-    { "break_set", debugging_break_set, false },
-    { "break_del", debugging_break_delete, false },
-    { "break_list", debugging_break_list, false },
-    { "run", debugging_run, false },
-    { "start", debugging_start, false },
-    { "cont", debugging_continue, false },
-    { "step", debugging_step, false },
-    { "next", debugging_next, false },
-    { "stepi", debugging_step_instruction, false },
-    { "nexti", debugging_next_instruction, false },
-    { "finish", debugging_finish, false },
-    { "back", debugging_back, false },
-    { "kill", debugging_kill, false },
-    { "align_check", debugging_align_check, false },
-    { "attach", debugging_attach, false },
-    { "state", debugging_state, false },
-    { "explain", debugging_explain, false },
-    { "memory", debugging_memory, false },
-    { "symbol", debugging_symbol, false },
-    { "evaluate", debugging_evaluate, false },
-    { "variables", variables_of_frame, false },
-    { "variable", variables_view, false },
-    { "console", debugging_console, false },
-    { "libraries", debugging_libraries, false },
-    { "watch", debugging_watch, false },
-    { "watch_del", debugging_watch_delete, false },
-    { "int_break", debugging_int_break, false },
-    { "int_break_del", debugging_int_break_delete, false },
-    { "interrupt", debugging_interrupt, true },
-    { "run_nodebug", debugging_run_without_debugger, true },
+    { "break_set", debugging_break_set, false, COMMAND_IS_FREE },
+    { "break_del", debugging_break_delete, false, COMMAND_IS_FREE },
+    { "break_list", debugging_break_list, false, COMMAND_IS_FREE },
+    { "run", debugging_run, false, COMMAND_NEEDS_LICENSE },
+    { "start", debugging_start, false, COMMAND_NEEDS_LICENSE },
+    { "cont", debugging_continue, false, COMMAND_LICENSE_TO_START },
+    { "step", debugging_step, false, COMMAND_LICENSE_TO_START },
+    { "next", debugging_next, false, COMMAND_LICENSE_TO_START },
+    { "stepi", debugging_step_instruction, false, COMMAND_LICENSE_TO_START },
+    { "nexti", debugging_next_instruction, false, COMMAND_LICENSE_TO_START },
+    { "finish", debugging_finish, false, COMMAND_LICENSE_TO_START },
+    { "back", debugging_back, false, COMMAND_IS_FREE },
+    { "kill", debugging_kill, false, COMMAND_IS_FREE },
+    { "align_check", debugging_align_check, false, COMMAND_NEEDS_LICENSE },
+    { "attach", debugging_attach, false, COMMAND_NEEDS_LICENSE },
+    { "state", debugging_state, false, COMMAND_IS_FREE },
+    { "explain", debugging_explain, false, COMMAND_IS_FREE },
+    { "memory", debugging_memory, false, COMMAND_LICENSE_TO_START },
+    { "symbol", debugging_symbol, false, COMMAND_LICENSE_TO_START },
+    { "evaluate", debugging_evaluate, false, COMMAND_LICENSE_TO_START },
+    { "variables", variables_of_frame, false, COMMAND_IS_FREE },
+    { "variable", variables_view, false, COMMAND_IS_FREE },
+    { "console", debugging_console, false, COMMAND_LICENSE_TO_START },
+    { "libraries", debugging_libraries, false, COMMAND_IS_FREE },
+    { "watch", debugging_watch, false, COMMAND_LICENSE_TO_START },
+    { "watch_del", debugging_watch_delete, false, COMMAND_IS_FREE },
+    { "int_break", debugging_int_break, false, COMMAND_IS_FREE },
+    { "int_break_del", debugging_int_break_delete, false, COMMAND_IS_FREE },
+    { "interrupt", debugging_interrupt, true, COMMAND_IS_FREE },
+    { "run_nodebug", debugging_run_without_debugger, true, COMMAND_NEEDS_LICENSE },
 
-    { "history", dos_debugging_history, false },
-    { "dos_debug_list", dos_debugging_debug_list, false },
-    { "dos_key", dos_debugging_key, true },
-    { "dos_keyevent", dos_debugging_key_event, true },
-    { "dos_speed", dos_debugging_speed, true },
-    { "dos_font", dos_debugging_font, true },
-    { "dos_screen", dos_debugging_screen, true },
-    { "flow_start", timeflow_start, false },
-    { "flow_stop", timeflow_stop, false },
-    { "flow_status", timeflow_status, false },
-    { "flow_runs", timeflow_runs, false },
-    { "flow_hits", timeflow_hits, false },
-    { "flow_frames", timeflow_frames, false },
-    { "flow_set_frame", timeflow_set_frame, false },
-    { "flow_value", timeflow_value, false },
-    { "flow_last_write", timeflow_last_write, false },
-    { "flow_writes", timeflow_writes, false },
-    { "flow_save", timeflow_save, false },
-    { "flow_open", timeflow_open, false },
-    { "flow_close", timeflow_close, false },
-    { "flow_screen", timeflow_screen, false },
-    { "flow_sources", timeflow_sources, false },
-    { "flow_source", timeflow_source, false },
-    { "flow_symbols", timeflow_symbols, false },
-    { "flow_facts", timeflow_facts, false },
-    { "flow_at", timeflow_at, false },
-    { "flow_loops", timeflow_loops, false },
-    { "flow_changes", timeflow_changes, false },
-    { "flow_segments", timeflow_segments, false },
-    { "flow_compare", timeflow_compare, false },
-    { "flow_compare_at", timeflow_compare_at, false },
-    { "flow_mark", timeflow_mark, false },
-    { "flow_unmark", timeflow_unmark, false },
-    { "flow_marks", timeflow_marks, false },
-    { "flow_view", timeflow_view_state, false },
-    { "flow_x64_start", timeflow_x64_start, false },
-    { "flow_x64_status", timeflow_x64_status, false },
-    { "flow_x64_pause", timeflow_x64_pause, false },
-    { "flow_x64_resume", timeflow_x64_resume, false },
-    { "flow_x64_stop", timeflow_x64_stop, false },
-    { "flow_x64_live", timeflow_x64_live, false },
-    { "flow_x64_mark", timeflow_x64_mark, false },
-    { "flow_x64_suggest", timeflow_x64_suggest, false },
-    { "flow_x64_rates", timeflow_x64_rates, false },
-    { "flow_suggest_align", timeflow_suggest_align, false },
-    { "flow_outside", timeflow_outside, false },
+    { "history", dos_debugging_history, false, COMMAND_IS_FREE },
+    { "dos_debug_list", dos_debugging_debug_list, false, COMMAND_IS_FREE },
+    { "dos_key", dos_debugging_key, true, COMMAND_IS_FREE },
+    { "dos_keyevent", dos_debugging_key_event, true, COMMAND_IS_FREE },
+    { "dos_speed", dos_debugging_speed, true, COMMAND_IS_FREE },
+    { "dos_font", dos_debugging_font, true, COMMAND_IS_FREE },
+    { "dos_screen", dos_debugging_screen, true, COMMAND_IS_FREE },
+    { "flow_start", timeflow_start, false, COMMAND_NEEDS_LICENSE },
+    { "flow_stop", timeflow_stop, false, COMMAND_IS_FREE },
+    { "flow_status", timeflow_status, false, COMMAND_IS_FREE },
+    { "flow_runs", timeflow_runs, false, COMMAND_IS_FREE },
+    { "flow_hits", timeflow_hits, false, COMMAND_IS_FREE },
+    { "flow_frames", timeflow_frames, false, COMMAND_IS_FREE },
+    { "flow_set_frame", timeflow_set_frame, false, COMMAND_IS_FREE },
+    { "flow_value", timeflow_value, false, COMMAND_IS_FREE },
+    { "flow_last_write", timeflow_last_write, false, COMMAND_IS_FREE },
+    { "flow_writes", timeflow_writes, false, COMMAND_IS_FREE },
+    { "flow_save", timeflow_save, false, COMMAND_IS_FREE },
+    { "flow_open", timeflow_open, false, COMMAND_NEEDS_LICENSE },
+    { "flow_close", timeflow_close, false, COMMAND_IS_FREE },
+    { "flow_screen", timeflow_screen, false, COMMAND_IS_FREE },
+    { "flow_sources", timeflow_sources, false, COMMAND_IS_FREE },
+    { "flow_source", timeflow_source, false, COMMAND_IS_FREE },
+    { "flow_symbols", timeflow_symbols, false, COMMAND_IS_FREE },
+    { "flow_facts", timeflow_facts, false, COMMAND_IS_FREE },
+    { "flow_at", timeflow_at, false, COMMAND_IS_FREE },
+    { "flow_loops", timeflow_loops, false, COMMAND_IS_FREE },
+    { "flow_changes", timeflow_changes, false, COMMAND_IS_FREE },
+    { "flow_segments", timeflow_segments, false, COMMAND_IS_FREE },
+    { "flow_compare", timeflow_compare, false, COMMAND_IS_FREE },
+    { "flow_compare_at", timeflow_compare_at, false, COMMAND_IS_FREE },
+    { "flow_mark", timeflow_mark, false, COMMAND_IS_FREE },
+    { "flow_unmark", timeflow_unmark, false, COMMAND_IS_FREE },
+    { "flow_marks", timeflow_marks, false, COMMAND_IS_FREE },
+    { "flow_view", timeflow_view_state, false, COMMAND_IS_FREE },
+    { "flow_x64_start", timeflow_x64_start, false, COMMAND_NEEDS_LICENSE },
+    { "flow_x64_status", timeflow_x64_status, false, COMMAND_IS_FREE },
+    { "flow_x64_pause", timeflow_x64_pause, false, COMMAND_IS_FREE },
+    { "flow_x64_resume", timeflow_x64_resume, false, COMMAND_IS_FREE },
+    { "flow_x64_stop", timeflow_x64_stop, false, COMMAND_IS_FREE },
+    { "flow_x64_live", timeflow_x64_live, false, COMMAND_IS_FREE },
+    { "flow_x64_mark", timeflow_x64_mark, false, COMMAND_IS_FREE },
+    { "flow_x64_suggest", timeflow_x64_suggest, false, COMMAND_IS_FREE },
+    { "flow_x64_rates", timeflow_x64_rates, false, COMMAND_IS_FREE },
+    { "flow_suggest_align", timeflow_suggest_align, false, COMMAND_IS_FREE },
+    { "flow_outside", timeflow_outside, false, COMMAND_IS_FREE },
 };
 
 static const CommandEntry *find_command(Str name) {
@@ -157,6 +168,16 @@ static void reply(Server *server, Arena *arena, const Value *request, bool is_ok
     server_send(server, answer);
 }
 
+/* COMMAND_LICENSE_TO_START commands run on the worker, the only thread that opens sessions. */
+static bool is_allowed(const Server *server, Arena *arena, const CommandEntry *entry,
+                       Error *error) {
+    if (entry->license == COMMAND_IS_FREE
+        || (entry->license == COMMAND_LICENSE_TO_START && (server->has_gdb || server->has_dos))) {
+        return true;
+    }
+    return licensing_allows(arena, error);
+}
+
 static void handle(Server *server, Arena *arena, const Value *request) {
     Str name = command_name(request);
     const CommandEntry *entry = find_command(name);
@@ -168,7 +189,8 @@ static void handle(Server *server, Arena *arena, const Value *request) {
     }
     const Value *args = value_object_get(request, STR_LIT("args"));
     Value *result = nullptr;
-    bool is_ok = entry->run(server, arena, args, &result, &error);
+    bool is_ok = is_allowed(server, arena, entry, &error)
+                 && entry->run(server, arena, args, &result, &error);
     if (is_ok && result == nullptr) {
         result = value_new_object(arena);
     }
@@ -277,6 +299,7 @@ int serve_run(void) {
     protocol_set_string(hello, &hello_arena, "version", STR_LIT(ASMDBG_VERSION));
     server_send(&server, hello);
     arena_free(&hello_arena);
+    licensing_start(&server);
 
     for (;;) {
         Arena arena;

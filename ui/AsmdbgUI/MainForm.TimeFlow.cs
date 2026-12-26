@@ -63,7 +63,7 @@ public sealed partial class MainForm
     {
         if (_backend == null) return;
         if (_flowRecording) { await StopFlowRecording(); return; }
-        if (_busy) return;
+        if (_busy || !await RequireLicense()) return;
         if (IsCMakeProject && _root != null) { await RecordX64(Theme.TimeFlowOptions(_root) == null); return; }
         if (!IsComProject)
         {

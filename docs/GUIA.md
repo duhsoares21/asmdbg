@@ -36,7 +36,8 @@ Três peças:
 com o runtime do .NET, o TimeFlow (`TimeFlow.exe`, a janela das gravações; um duplo clique num arquivo
 `.tflow` abre nele) e o núcleo em C (`asmdbg.exe`, que também é a linha de comando); compilador,
 depurador, CMake, Ninja e NASM são baixados na primeira compilação e a documentação pelo botão da aba
-Docs. Modo silencioso: `asmdbg-setup-0.8.0.exe /S [/D=pasta] [/noshortcut]`.
+Docs. O instalador pede o aceite da EULA (`LICENSE.md`). Modo
+silencioso: `asmdbg-setup-0.8.0.exe /S [/D=pasta] [/noshortcut]`; usar `/S` é aceitar a EULA.
 
 Desinstalar: pela entrada em Aplicativos ou pelo `uninstall.exe` da pasta instalada (`/S` = sem
 perguntar). Ele apaga tudo o que o asmdbg pôs no computador: a pasta do programa,
@@ -606,6 +607,23 @@ Gravar (**▾ → Opções do Gravar**).
 **⤓ Salvar…** guarda a gravação num `.tflow`: o arquivo leva tudo o que a revisão usa (fontes, símbolos,
 telas) e abre em outro computador ou pasta sem o projeto (duplo clique, ou TimeFlow → Abrir gravação…).
 Sem salvar, o asmdbg guarda só as gravações mais recentes em `%LOCALAPPDATA%\asmdbg\timeflow`.
+
+### Licença
+
+Vale para o asmdbg instalado pelo site. Uma cópia compilada do código-fonte não pede licença.
+
+- A licença é **vitalícia** para a versão major comprada (com as atualizações dela) e vale em até 2 computadores. Ative em Menu →
+  **Licença…** com a chave. "Desativar neste computador" libera a vaga para usar a chave em outro.
+- **Confirmação pela internet**: evita cópias da chave e é automática, uma vez por dia quando há conexão. Sem conexão, tudo
+  funciona por 30 dias. Depois disso o asmdbg pede para conectar e volta ao normal assim que confirmar; a compra não vence.
+- **Avaliação**: 7 dias com tudo liberado, começa sozinha na primeira abertura. Se ela for sem internet, o asmdbg funciona por
+  3 dias e então pede uma conexão.
+- **Sem licença válida**, continuam funcionando abrir, editar, salvar, a documentação e o Modo Editor. Compilar, depurar,
+  analisar, criar projeto e o TimeFlow ficam bloqueados. Uma sessão de depuração já aberta vai até o fim.
+- **Linha de comando**: a mesma licença vale para `asmdbg check`, `run`, `new`, `link`, `tools configure`, `tools build` e `timeflow build` (sem ela,
+  código de saída 2). `asmdbg license status`, `activate CHAVE`, `refresh`, `deactivate` e `import ARQUIVO` fazem o mesmo
+  que a janela; `--json` responde em JSON.
+- O asmdbg envia ao servidor só a chave, a versão e um código que identifica o computador, sem nome nem dados do projeto.
 
 ### Abrir de fora e anexar
 

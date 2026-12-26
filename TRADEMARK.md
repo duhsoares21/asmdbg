@@ -1,7 +1,7 @@
 # Política de nome e marca do asmdbg
 
-O código do asmdbg é distribuído sob a [PolyForm Noncommercial License 1.0.0](LICENSE.md). Essa
-licença cobre **o código**, não o **nome** "asmdbg" / "ASMDBG" nem o **logotipo** (o sol
+O programa e o código do asmdbg seguem a [EULA do asmdbg](LICENSE.md). Ela
+cobre **o software**, não o **nome** "asmdbg" / "ASMDBG" nem o **logotipo** (o sol
 synthwave com o letreiro ASMDBG). Nome e logotipo pertencem ao autor do asmdbg e só podem ser
 usados nos termos abaixo.
 
@@ -10,22 +10,22 @@ original, e não uma versão alterada, possivelmente maliciosa, usando o mesmo n
 
 ## Permitido sem pedir autorização
 
-- Redistribuir cópias **sem modificação** do asmdbg (código ou instalador oficial) com o nome e o
-  logotipo originais, para fins não comerciais, junto com a licença.
+- Indicar o asmdbg com um link para o repositório ou o site oficial. Redistribuir o programa ou o
+  código não é permitido pela [EULA](LICENSE.md).
 - Citar o asmdbg de forma factual: "baseado no asmdbg", "derivado do asmdbg", "compatível com o
   asmdbg", "tutorial de asmdbg", em textos, aulas, artigos e vídeos.
 - Mostrar screenshots do asmdbg ao falar dele.
 
 ## Obrigatório em versões modificadas
 
-Quem distribuir uma versão modificada (fork, build com alterações, software que incorpore o
-código) deve:
+A EULA não permite distribuir versões modificadas. Num fork dentro do GitHub, ou quando o autor
+autorizar por escrito uma distribuição, a versão modificada deve:
 
 1. Usar **outro nome** e **outro logotipo**, que não sejam confundíveis com "asmdbg" (por exemplo:
    nada de "asmdbg Plus", "asmdbg-ng", "ASMDBG Pro" ou ícone parecido).
 2. Informar de forma visível que se trata de um trabalho **derivado do asmdbg** e que **não é a
    versão oficial**, nem é endossado pelo autor.
-3. Manter a licença e a linha `Required Notice:` de [LICENSE.md](LICENSE.md).
+3. Manter o [LICENSE.md](LICENSE.md) e o aviso de copyright dele.
 
 ## Proibido
 
@@ -38,13 +38,12 @@ código) deve:
 
 ## Uso comercial e outras autorizações
 
-A licença não permite uso comercial do software. Para licença comercial ou qualquer uso do nome
-fora destes termos, abra uma issue em <https://github.com/duhsoares21/asmdbg>.
+A licença comprada permite usar o programa em trabalho comercial, mas não usar o nome ou o logotipo
+em outros produtos. Para qualquer uso do nome fora destes termos, abra uma issue em <https://github.com/duhsoares21/asmdbg>.
 
 ---
 
-**English summary:** the asmdbg name and logo are not licensed under the PolyForm Noncommercial
-license. You may redistribute unmodified copies under the original name for noncommercial
-purposes and refer to asmdbg factually. Modified versions must use a different name and logo and
-state that they are derived from, and not endorsed by, asmdbg. Commercial use of the name or logo,
+**English summary:** the asmdbg name and logo are not licensed under the asmdbg EULA. You may
+refer to asmdbg factually and link to it; redistribution is not allowed. Modified versions (a fork
+inside GitHub, or one authorized in writing) must use a different name and logo and state that they are derived from, and not endorsed by, asmdbg. Commercial use of the name or logo,
 and any use in malicious or misleading software, is prohibited.

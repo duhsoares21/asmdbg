@@ -442,7 +442,9 @@ public sealed partial class MainForm : Form
         }
         // os servers mandam a lista inteira a cada mudanca: a selecao segue o mesmo achado, e a rolagem fica
         _findingsList.UpdateRows(rows, shownRows => keep == null ? 0 : IndexOfFinding(shownRows, (JsonObject)keep));
-        if (rows.Count == 0) _findingDetail.SetBlocks([new DocBlock(activeTotal == 0 ? "Nenhum achado." : "Nenhum achado com esse filtro.", Theme.Ui, activeTotal == 0 ? Theme.Ok : Theme.Mut)]);
+        // sem licenca nada foi analisado: lista vazia nao quer dizer codigo sem problemas (no Modo Editor os achados sao dos servers)
+        if (LicenseBlocks && !EditorMode) _findingDetail.SetBlocks([new DocBlock("Sem análise: a licença não permite agora. Veja Licença no menu.", Theme.Ui, Theme.Warn)]);
+        else if (rows.Count == 0) _findingDetail.SetBlocks([new DocBlock(activeTotal == 0 ? "Nenhum achado." : "Nenhum achado com esse filtro.", Theme.Ui, activeTotal == 0 ? Theme.Ok : Theme.Mut)]);
         _tabFindings.Badge = shown == activeTotal ? activeTotal.ToString(CultureInfo.InvariantCulture) : $"{shown}/{activeTotal}";
         _bottomTabs.Refresh(_tabFindings);
     }
@@ -787,6 +789,9 @@ public sealed partial class MainForm : Form
                 SetState("executando…");
                 SetRun(RunState.Running);
                 break;
+            case "license":
+                _ = Guard(() => OnLicenseChanged(ev));
+                break;
             case "log":
                 Log(ev["text"]?.GetValue<string>() ?? "");
                 break;
@@ -817,13 +822,13 @@ public sealed partial class MainForm : Form
     /// <summary>Assistente do novo projeto: o servidor cria os arquivos, depois abre a pasta e o main.</summary>
     private async Task NewProject()
     {
-        if (_backend == null) return;
+        if (!await RequireLicense()) return;
         JsonObject? created = null;
         using var dlg = new NewProjectDialog(async o =>
         {
             try
             {
-                created = await _backend.Call("new_project", new
+                created = await _backend!.Call("new_project", new
                 {
                     name = o.Name, location = o.Location, platforms = o.Platforms, main_lang = o.MainLang,
                     wrapper = o.Wrapper, sample = o.Sample, git = o.Git, toml = o.Toml, kind = o.Kind, platform_inc = o.PlatformInc,
@@ -1019,6 +1024,7 @@ public sealed partial class MainForm : Form
     private async Task RunCheck()
     {
         if (_backend == null) return;
+        if (LicenseBlocks) { ApplyCheckResult(null); SetState("análise bloqueada: veja Licença no menu"); return; }
         SetState("analisando…");
         _bottomTabs.Select(_tabFindings);
         _bottomTabs.Scanning = true;
@@ -1546,7 +1552,7 @@ public sealed partial class MainForm : Form
 
     private async Task LiveCheck()
     {
-        if (_backend == null || _root == null) return;
+        if (_backend == null || _root == null || LicenseBlocks) return;
         // com o programa rodando o servidor esta ocupado; tenta de novo depois
         if (_busy || _run == RunState.Running || _liveRunning) { ScheduleLiveCheck(); return; }
         // .c tambem (C10a: o gcc julga o C); um .h so conta depois de salvo
@@ -1686,7 +1692,7 @@ public sealed partial class MainForm : Form
 
     private async Task RebuildProject()
     {
-        if (_root == null) return;
+        if (_root == null || !await RequireLicense()) return;
         if (IsComProject) { await BuildComAsync(clean: true); return; }
         if (!IsCMakeProject)
         {
@@ -1704,6 +1710,7 @@ public sealed partial class MainForm : Form
     /// Sem CMakeLists.txt (asmdbg.toml, so executavel) executa direto, como antes.</summary>
     private async Task RunWithBuild()
     {
+        if (!await RequireLicense()) return;
         if (IsComProject)
         {
             await StopSessionForBuild();
@@ -1725,7 +1732,7 @@ public sealed partial class MainForm : Form
     /// sem o gdb; o codigo de saida chega pelo evento program_exited.</summary>
     private async Task RunNoDebug()
     {
-        if (_backend == null) return;
+        if (_backend == null || !await RequireLicense()) return;
         if (IsComProject)
         {
             await StopSessionForBuild();
@@ -1801,6 +1808,7 @@ public sealed partial class MainForm : Form
         menu.Items.Add("Tela inicial (projetos recentes)", null, async (_, _) => await Guard(ShowStart));
         menu.Items.Add("Configurações…", null, (_, _) => ShowSettings());
         menu.Items.Add("Language servers…", null, (_, _) => ShowLanguageServers());
+        if (LicenseDialog.Required(_license)) menu.Items.Add("Licença…", null, async (_, _) => await Guard(ShowLicense));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Sobre o asmdbg…", null, async (_, _) => await Guard(ShowAbout));
         menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
@@ -1820,7 +1828,7 @@ public sealed partial class MainForm : Form
         JsonObject? status = _tools.Current;
         try { if (_backend != null && !_busy && _run != RunState.Running) status = await _backend.Call("tools_status") as JsonObject; }
         catch (BackendException ex) { Log("[asmdbg] ferramentas: " + ex.Message); }
-        using var dlg = new AboutDialog(BootOverlay.Version, _backend?.CoreVersion, status);
+        using var dlg = new AboutDialog(BootOverlay.Version, _backend?.CoreVersion, status, LicenseDialog.Summary(_license));
         dlg.ShowDialog(this);
     }
 
@@ -2327,7 +2335,7 @@ public sealed partial class MainForm : Form
 
     private async Task RunAlignCheck()
     {
-        if (_backend == null) return;
+        if (_backend == null || !await RequireLicense()) return;
         _busy = true;
         SetRun(RunState.Running);
         UpdateButtons();
@@ -2364,7 +2372,7 @@ public sealed partial class MainForm : Form
 
     private async Task AttachDialog()
     {
-        if (_backend == null) return;
+        if (_backend == null || !await RequireLicense()) return;
         string? pid = Prompt("Anexar a processo", "PID do processo:");
         if (pid == null || !int.TryParse(pid, out int n)) return;
         var res = await _backend.Call("attach", new { pid = n }) as JsonObject;

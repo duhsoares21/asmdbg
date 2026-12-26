@@ -1,5 +1,5 @@
 /*
- * base/http.c — http_download through WinHTTP.
+ * base/http.c — http_download and http_post_json through WinHTTP.
  *
  * WinHTTP reports its failures with codes of its own (12002 = timeout, 12007 = name not
  * resolved...), whose text lives in winhttp.dll rather than in the system message table, so
@@ -16,6 +16,7 @@
 
 constexpr int HTTP_TIMEOUT_MS = 60000;
 constexpr size_t HTTP_READ_SIZE = 1 << 16;
+constexpr size_t HTTP_ANSWER_LIMIT = 256 * 1024;
 
 /* The message of the last WinHTTP failure. The URL is left out: callers already name it. */
 static void set_winhttp_error(Error *error, Arena *arena) {
@@ -71,20 +72,28 @@ static bool split_url(Arena *arena, Str url, UrlParts *parts, Error *error) {
     return true;
 }
 
-/* Sends the GET and waits for the final answer's headers; the status must be 200. */
-static bool start_request(Arena *arena, HINTERNET request, Error *error) {
-    if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0,
-                            0, 0)
-        || !WinHttpReceiveResponse(request, nullptr)) {
+/* Sends the request, with `body` when it has one, and waits for the final answer's headers. */
+static bool send_request(Arena *arena, HINTERNET request, const wchar_t *headers, Str body,
+                         DWORD *status, Error *error) {
+    DWORD length = (DWORD)body.length;
+    DWORD size = sizeof *status;
+    if (!WinHttpSendRequest(request, headers, headers != nullptr ? (DWORD)-1 : 0,
+                            length > 0 ? (void *)body.data : WINHTTP_NO_REQUEST_DATA, length, length,
+                            0)
+        || !WinHttpReceiveResponse(request, nullptr)
+        || !WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                WINHTTP_HEADER_NAME_BY_INDEX, status, &size,
+                                WINHTTP_NO_HEADER_INDEX)) {
         set_winhttp_error(error, arena);
         return false;
     }
+    return true;
+}
 
+/* Sends the GET of a download; the status must be 200. */
+static bool start_request(Arena *arena, HINTERNET request, Error *error) {
     DWORD status = 0;
-    DWORD size = sizeof status;
-    if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX)) {
-        set_winhttp_error(error, arena);
+    if (!send_request(arena, request, WINHTTP_NO_ADDITIONAL_HEADERS, (Str){ 0 }, &status, error)) {
         return false;
     }
     if (status != 200) {
@@ -198,6 +207,73 @@ bool http_download(Arena *arena, Str url, Str user_agent, Str path, Str *sha256,
     WinHttpSetTimeouts(session, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS);
 
     bool ok = transfer(arena, url, session, path, sha256, (Progress){ progress, context }, error);
+    WinHttpCloseHandle(session);
+    return ok;
+}
+
+/* ------------------------------------------------------------------ a question in JSON */
+
+static bool receive_answer(Arena *arena, HINTERNET request, Str *answer, Error *error) {
+    char *text = arena_alloc(arena, HTTP_ANSWER_LIMIT);
+    size_t length = 0;
+    for (;;) {
+        DWORD received = 0;
+        if (!WinHttpReadData(request, text + length, (DWORD)(HTTP_ANSWER_LIMIT - length), &received)) {
+            set_winhttp_error(error, arena);
+            return false;
+        }
+        if (received == 0) {
+            *answer = (Str){ text, length };
+            return true;
+        }
+        length += received;
+        if (length == HTTP_ANSWER_LIMIT) {
+            error_set(error, "the answer is too long");
+            return false;
+        }
+    }
+}
+
+static bool ask(Arena *arena, Str url, HINTERNET session, Str body, int *status, Str *answer,
+                Error *error) {
+    UrlParts parts;
+    if (!split_url(arena, url, &parts, error)) {
+        return false;
+    }
+    HINTERNET connection = WinHttpConnect(session, parts.host, parts.port, 0);
+    if (connection == nullptr) {
+        set_winhttp_error(error, arena);
+        return false;
+    }
+    HINTERNET request = WinHttpOpenRequest(connection, L"POST", parts.path, nullptr,
+                                           WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                           parts.is_secure ? WINHTTP_FLAG_SECURE : 0);
+    bool ok = request != nullptr;
+    if (!ok) {
+        set_winhttp_error(error, arena);
+    }
+    DWORD code = 0;
+    ok = ok && send_request(arena, request, L"Content-Type: application/json\r\n", body, &code, error)
+         && receive_answer(arena, request, answer, error);
+    *status = (int)code;
+    if (request != nullptr) {
+        WinHttpCloseHandle(request);
+    }
+    WinHttpCloseHandle(connection);
+    return ok;
+}
+
+bool http_post_json(Arena *arena, Str url, Str user_agent, Str body, int timeout_ms, int *status,
+                    Str *answer, Error *error) {
+    HINTERNET session = WinHttpOpen(win32_wide_from_str(arena, user_agent),
+                                    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                    WINHTTP_NO_PROXY_BYPASS, 0);
+    if (session == nullptr) {
+        set_winhttp_error(error, arena);
+        return false;
+    }
+    WinHttpSetTimeouts(session, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
+    bool ok = ask(arena, url, session, body, status, answer, error);
     WinHttpCloseHandle(session);
     return ok;
 }

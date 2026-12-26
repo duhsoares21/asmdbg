@@ -32,6 +32,17 @@ def test_package_is_the_c_core_without_python():
         "def build(", 1)[1].lower()
 
 
+def test_license_channel_of_the_installer(tmp_path):
+    channel = tmp_path / "license_channel.json"
+    assert build_dist.license_options(channel) == ["-DASMDBG_LICENSE_SERVER=", "-DASMDBG_LICENSE_PUBLIC_KEY="]
+    channel.write_text('{"server": "https://x.com/api", "public_key": "ab"}', encoding="utf-8")
+    assert build_dist.license_options(channel) == ["-DASMDBG_LICENSE_SERVER=https://x.com/api",
+                                                   "-DASMDBG_LICENSE_PUBLIC_KEY=ab"]
+    channel.write_text('{"server": "https://x.com/api", "public_key": ""}', encoding="utf-8")
+    with pytest.raises(SystemExit):
+        build_dist.license_options(channel)
+
+
 @pytest.mark.skipif(os.environ.get("ASMDBG_TEST_INSTALLER") != "1" or sys.platform != "win32",
                     reason="opt-in: ASMDBG_TEST_INSTALLER=1 (mexe no registro do usuario)")
 def test_silent_install_run_uninstall(tmp_path):

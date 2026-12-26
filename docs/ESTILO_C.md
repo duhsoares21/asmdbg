@@ -52,6 +52,7 @@ core/
   server/             C6: servidor JSON, CLI, navegação, autocompletar
   docs/               C7: download, zip, importadores, índice de busca
   toolchain/          C8: download do toolchain, build CMake, novo projeto
+  license/            CM7b1: licença do canal do site (resposta assinada, estado, servidor de ativação)
   timeflow/           FX1a-b: gravações do TimeFlow (trechos + diário de escritas), perguntas a elas, arquivo .tflow
   tests/              testes em C dos módulos (seção 11)
 ```

@@ -1,78 +1,90 @@
-Required Notice: Copyright (c) 2026 duhsoares21 (https://github.com/duhsoares21/asmdbg)
+# Contrato de Licença de Usuário Final do asmdbg (EULA)
 
-O nome "asmdbg" e o logotipo NAO fazem parte desta licenca: veja TRADEMARK.md.
-The "asmdbg" name and logo are NOT covered by this license: see TRADEMARK.md.
+Versão 1.0, de 25 de dezembro de 2026
 
-# PolyForm Noncommercial License 1.0.0
+Copyright (c) 2026 Eduardo Soares. Todos os direitos reservados.
 
-<https://polyformproject.org/licenses/noncommercial/1.0.0>
+Este contrato é entre você e Eduardo Soares ("autor"), titular dos direitos do asmdbg. Ele vale para o programa pronto (instalador, executáveis e atualizações, o "Programa") e para o código-fonte publicado em https://github.com/duhsoares21/asmdbg (o "Código"). Ao instalar ou usar o Programa, ou ao copiar, compilar ou modificar o Código, você aceita estes termos. Se não concorda, não instale nem use.
 
-## Acceptance
+## 1. Licença comprada
 
-In order to get any license under these terms, you must agree to them as both strict obligations and conditions to all your licenses.
+1.1. A compra dá a você uma licença não exclusiva e vitalícia para usar o Programa na versão principal comprada (o primeiro número da versão) e em todas as atualizações dessa versão principal. Ela não vence.
 
-## Copyright License
+1.2. Você pode usar o Programa para fins pessoais e comerciais, inclusive trabalho remunerado.
 
-The licensor grants you a copyright license for the software to do everything you might do with the software that would otherwise infringe the licensor's copyright in it for any permitted purpose.  However, you may only distribute the software according to [Distribution License](#distribution-license) and make changes or new works based on the software according to [Changes and New Works License](#changes-and-new-works-license).
+1.3. A licença é de uma pessoa e vale em até 2 computadores usados por ela. Uma empresa ou outra organização precisa de uma licença para cada pessoa que usa o Programa, e pode passar a licença de quem deixou de usá-lo para outra pessoa da mesma organização.
 
-## Distribution License
+1.4. Uma versão principal nova pode exigir a compra de um upgrade. A versão que você já comprou continua sua.
 
-The licensor grants you an additional copyright license to distribute copies of the software.  Your license to distribute covers distributing the software with changes and new works permitted by [Changes and New Works License](#changes-and-new-works-license).
+## 2. Avaliação
 
-## Notices
+Sem comprar, você pode usar o Programa por 7 dias para avaliá-lo. Depois disso, abrir, editar e salvar arquivos continuam funcionando; os outros recursos exigem uma licença comprada.
 
-You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these terms or the URL for them above, as well as copies of any plain-text lines beginning with `Required Notice:` that the licensor provided with the software.  For example:
+## 3. Ativação e confirmação pela internet
 
-> Required Notice: Copyright Yoyodyne, Inc. (http://example.com)
+3.1. A ativação e a confirmação periódica existem para evitar cópias não autorizadas da chave. Com conexão, a confirmação é automática. Sem conexão, o Programa funciona por 30 dias desde a última confirmação e, depois disso, pede uma conexão para liberar de novo todos os recursos. Isso não encerra a licença.
 
-## Changes and New Works License
+3.2. Se o serviço de ativação for encerrado, o autor vai fornecer aos compradores um meio de usar a versão comprada sem confirmação pela internet.
 
-The licensor grants you an additional copyright license to make changes and new works based on the software for any permitted purpose.
+3.3. Para isso o Programa envia ao servidor de licenças a chave, a versão do Programa e um código derivado da instalação do Windows, que serve para distinguir um computador do outro. Como em toda conexão, o servidor também recebe o endereço IP. O conteúdo dos seus projetos não é enviado. Esses dados são usados só para operar a licença e evitar fraude.
 
-## Patent License
+## 4. Reembolso
 
-The licensor grants you a patent license for the software that covers patent claims the licensor can license, or becomes able to license, that you would infringe by using the software.
+Você pode desistir da compra em até 7 dias, contados da compra, e receber de volta o valor pago. Com o reembolso, a licença é cancelada. Outros direitos que a lei der a você continuam valendo.
 
-## Noncommercial Purposes
+## 5. Código-fonte
 
-Any noncommercial purpose is a permitted purpose.
+5.1. Sem comprar uma licença, você pode ler o Código e também copiá-lo, compilá-lo e modificá-lo para o seu próprio uso não comercial, como estudo, pesquisa e projetos pessoais sem remuneração.
 
-## Personal Uses
+5.2. Você não pode distribuir, publicar, vender, alugar nem sublicenciar o Código, versões modificadas dele ou programas compilados a partir dele. A exceção é o que os Termos de Serviço do GitHub garantem a quem usa o GitHub, como ver o repositório e criar um fork dentro do próprio GitHub.
 
-Personal use for research, experiment, and testing for the benefit of public knowledge, personal study, private entertainment, hobby projects, amateur pursuits, or religious observance, without any anticipated commercial application, is use for a permitted purpose.
+5.3. O uso comercial do Código, ou de um programa compilado a partir dele, exige uma licença comprada, nos limites do item 1.3.
 
-## Noncommercial Organizations
+5.4. Ao enviar uma contribuição (por exemplo, um pull request), você declara que pode fazer isso e autoriza o autor, de forma gratuita, permanente, irrevogável e mundial, a usar, modificar e distribuir a contribuição como parte do asmdbg, inclusive em versões vendidas. A autoria continua sua.
 
-Use by any charitable organization, educational institution, public research organization, public safety or health organization, environmental protection organization, or government institution is use for a permitted purpose regardless of the source of funding or obligations resulting from the funding.
+## 6. O que você cria é seu
 
-## Fair Use
+Os programas, projetos e gravações que você cria com o asmdbg são seus. Os arquivos que o asmdbg coloca nos seus projetos (modelos, arquivos de inclusão, configuração) e o código que ele acrescenta aos seus programas para gravar a execução podem ser usados, modificados e distribuídos com eles, sem custo e sem restrição.
 
-You may have "fair use" rights for the software under the law. These terms do not limit them.
+## 7. O que não é permitido
 
-## No Other Rights
+- Distribuir, vender, alugar, emprestar ou sublicenciar o Programa.
+- Compartilhar ou publicar a sua chave, ou revender a licença, salvo quando a lei garantir esse direito.
+- Remover ou contornar a verificação de licença do Programa, ou ajudar alguém a fazer isso.
+- Remover avisos de autoria, ou usar o nome "asmdbg" e o logotipo fora do que permite o TRADEMARK.md.
 
-These terms do not allow you to sublicense or transfer any of your licenses to anyone else, or prevent the licensor from granting licenses to anyone else.  These terms do not imply any other licenses.
+## 8. Componentes de terceiros
 
-## Patent Defense
+O asmdbg traz ou baixa programas e arquivos de terceiros (entre eles o runtime do .NET, fontes, GCC, GDB, CMake, Ninja e NASM). Cada um segue a licença dele, e nada neste contrato limita os direitos que essas licenças dão a você.
 
-If you make any written claim that the software infringes or contributes to infringement of any patent, your patent license for the software granted under these terms ends immediately. If your company makes such a claim, your patent license ends immediately for work on behalf of your company.
+## 9. Garantia e responsabilidade
 
-## Violations
+9.1. O asmdbg é uma ferramenta de apoio: a análise pode deixar de apontar erros ou apontar erros que não existem. Mantenha cópias dos seus arquivos.
 
-The first time you are notified in writing that you have violated any of these terms, or done anything with the software not covered by your licenses, your licenses can nonetheless continue if you come into full compliance with these terms, and take practical steps to correct past violations, within 32 days of receiving notice.  Otherwise, all your licenses end immediately.
+9.2. No que a lei permitir, o Programa é fornecido como está, sem outras garantias além das previstas em lei, e o autor não responde por lucros cessantes, perda de dados ou danos indiretos; a responsabilidade total do autor fica limitada ao valor que você pagou pela licença.
 
-## No Liability
+9.3. O Código e a avaliação são gratuitos e fornecidos como estão, sem garantia, no que a lei permitir.
 
-***As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.***
+9.4. Nada neste contrato afasta ou reduz direitos que a lei garante ao consumidor, inclusive os do Código de Defesa do Consumidor.
 
-## Definitions
+## 10. Descumprimento
 
-The **licensor** is the individual or entity offering these terms, and the **software** is the software the licensor makes available under these terms.
+Se você descumprir este contrato, o autor pode avisar você e, se o problema não for corrigido em 30 dias, cancelar a licença. Em caso de fraude ou de publicação da chave, o cancelamento pode ser imediato. Cancelada a licença, você deve parar de usar o Programa. Os itens 5.4, 6 e 9 continuam valendo.
 
-**You** refers to the individual or entity agreeing to these terms.
+## 11. Versões deste contrato
 
-**Your company** is any legal entity, sole proprietorship, or other kind of organization that you work for, plus all organizations that have control over, are under the control of, or are under common control with that organization.  **Control** means ownership of substantially all the assets of an entity, or the power to direct its management and policies by vote, contract, or otherwise.  Control can be direct or indirect.
+A cópia do asmdbg que você recebeu segue a versão do contrato que veio com ela. Uma versão nova não reduz os direitos de uma licença já comprada. Cópias publicadas antes deste contrato continuam sob a licença com que foram publicadas.
 
-**Your licenses** are all the licenses granted to you for the software under these terms.
+## 12. Disposições gerais
 
-**Use** means anything you do with the software requiring one of your licenses.
+12.1. Este contrato segue as leis do Brasil. O consumidor pode propor ação no foro do seu domicílio.
+
+12.2. Se uma parte deste contrato for inválida, o resto continua valendo.
+
+12.3. O texto em português é o que vale; traduções e resumos são só informativos.
+
+12.4. Contato: https://github.com/duhsoares21/asmdbg/issues (página pública: não publique a sua chave nem dados pessoais).
+
+---
+
+English summary (informative only; the Portuguese text prevails): a purchased license is perpetual for the purchased major version and its updates, for personal and commercial use by one person on up to 2 computers. Companies need one license per user. The trial lasts 7 days. The source code may be read, compiled and modified for your own noncommercial use only, and may not be redistributed. What you create with asmdbg is yours. Statutory consumer rights are not affected.

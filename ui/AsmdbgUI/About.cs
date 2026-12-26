@@ -9,7 +9,7 @@ public sealed class AboutDialog : Form
     private readonly DocView _text = new() { Dock = DockStyle.Fill };
 
     /// <summary>status = resposta do tools_status (null = ainda nao consultado).</summary>
-    public AboutDialog(string uiVersion, string? coreVersion, JsonObject? status)
+    public AboutDialog(string uiVersion, string? coreVersion, JsonObject? status, string? license = null)
     {
         Text = "Sobre o asmdbg";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -21,7 +21,7 @@ public sealed class AboutDialog : Form
         ForeColor = Theme.Ink;
         Font = Theme.Ui;
         ClientSize = new Size(Theme.S(620), Theme.S(500));
-        _text.SetBlocks(Blocks(uiVersion, coreVersion, status));
+        _text.SetBlocks(Blocks(uiVersion, coreVersion, status, license));
 
         var bar = new FlowLayoutPanel
         {
@@ -61,7 +61,7 @@ public sealed class AboutDialog : Form
         bar.Controls.Add(button);
     }
 
-    internal static List<DocBlock> Blocks(string uiVersion, string? coreVersion, JsonObject? status)
+    internal static List<DocBlock> Blocks(string uiVersion, string? coreVersion, JsonObject? status, string? license = null)
     {
         var blocks = new List<DocBlock>
         {
@@ -71,6 +71,7 @@ public sealed class AboutDialog : Form
             new($"Núcleo (asmdbg.exe): {coreVersion ?? "sem resposta"}", Theme.Ui, coreVersion == null ? Theme.Warn : Theme.Ink),
             new("Ferramentas baixadas pelo asmdbg", Theme.UiBold, Theme.Acc2, SpaceBefore: 14),
         };
+        if (license != null) blocks.Insert(4, new DocBlock("Licença: " + license, Theme.Ui, Theme.Ink));
         // um pacote traz varias ferramentas (gcc e gdb vem do mingw): uma linha por pacote
         var packages = (status?["tools"]?.AsArray() ?? []).OfType<JsonObject>()
             .GroupBy(t => t["package"]?.GetValue<string>() ?? "?").ToList();
@@ -83,7 +84,7 @@ public sealed class AboutDialog : Form
                 + (tools != package.Key ? $" ({tools})" : "") + (installed ? "" : ": não baixado"), Theme.Ui, installed ? Theme.Ink : Theme.Mut));
         }
         blocks.Add(new DocBlock("Licenças", Theme.UiBold, Theme.Acc2, SpaceBefore: 14));
-        blocks.Add(new DocBlock("asmdbg: LICENSE.md, na pasta do programa.", Theme.Ui, Theme.Ink));
+        blocks.Add(new DocBlock("asmdbg: EULA do asmdbg (LICENSE.md, na pasta do programa).", Theme.Ui, Theme.Ink));
         blocks.Add(new DocBlock("Fontes Orbitron e JetBrains Mono: SIL Open Font License. Runtime do .NET e Windows Forms: MIT.", Theme.Ui, Theme.Ink));
         blocks.Add(new DocBlock("Ferramentas (programas separados, que o asmdbg executa): GCC, binutils e GDB sob GPL; CMake BSD-3; Ninja Apache-2.0; "
             + "NASM BSD-2. Textos e links do fonte na pasta licenses das ferramentas.", Theme.Ui, Theme.Ink));

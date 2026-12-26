@@ -8,6 +8,33 @@ namespace AsmdbgUI.Tests;
 /// ali e deixa as chaves para o desinstalador apagar; sem elas usa uma chave propria e apaga no fim.</summary>
 internal static partial class Program
 {
+    private static void TestSetupAsksForTheEula()
+    {
+        string text = SetupForm.EulaText();
+        Has("Contrato de Licença de Usuário Final do asmdbg", text);
+        Has("Eduardo Soares", text);
+        if (text.Contains('#')) throw new Exception("marcas do markdown na EULA");
+        if (SetupForm.CanInstall(true, false, false) || !SetupForm.CanInstall(true, true, false) || SetupForm.CanInstall(true, true, true)
+            || SetupForm.CanInstall(false, true, false)) throw new Exception("instalar sem aceite");
+        using var form = new SetupForm(@"C:\x") { StartPosition = FormStartPosition.Manual, Location = new Point(-4000, 0) };
+        form.Show();
+        Application.DoEvents();
+        if (form.Controls.OfType<Button>().Single(b => b.Text == "Instalar").Enabled) throw new Exception("Instalar ligado ao abrir");
+        if (form.Controls.OfType<CheckBox>().Single(c => c.Text.StartsWith("Li e aceito")).Checked) throw new Exception("aceite ja marcado");
+        using var eula = SetupForm.EulaWindow();
+        eula.StartPosition = FormStartPosition.Manual;
+        eula.Location = new Point(-4000, 0);
+        eula.Show();
+        Application.DoEvents();
+        if (Environment.GetEnvironmentVariable("ASMDBG_SETUP_SHOTS") is { } shots)
+            foreach (var (window, name) in new (Form, string)[] { (form, "setup"), (eula, "eula") })
+            {
+                using var bmp = new Bitmap(window.Width, window.Height);
+                window.DrawToBitmap(bmp, new Rectangle(Point.Empty, window.Size));
+                bmp.Save(Path.Combine(shots, name + ".png"));
+            }
+    }
+
     private static void TestSetupTflowAssociation()
     {
         string? given = Environment.GetEnvironmentVariable("ASMDBG_TEST_CLASSES");

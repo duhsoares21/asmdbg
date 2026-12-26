@@ -51,6 +51,20 @@ public sealed class Backend : IDisposable
             StandardErrorEncoding = Encoding.UTF8,
         };
 
+    /// <summary>'asmdbg license ...': um processo a parte, porque espera a rede e o servidor pode estar ocupado com o
+    /// programa em depuracao. Devolve {"ok", "error", "status"}.</summary>
+    public async Task<JsonObject?> License(params string[] args)
+    {
+        var psi = AsmdbgCommand("");
+        foreach (var arg in new[] { "license" }.Concat(args).Append("--json")) psi.ArgumentList.Add(arg);
+        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("nao consegui iniciar o asmdbg.exe");
+        var errors = proc.StandardError.ReadToEndAsync();
+        string text = await proc.StandardOutput.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+        await errors;
+        return JsonNode.Parse(text) as JsonObject;
+    }
+
     /// <summary>O 'docs build' (baixa com SHA256 fixo, converte e grava o docs.index).</summary>
     public ProcessStartInfo DocsBuildCommand() => AsmdbgCommand("docs build");
 

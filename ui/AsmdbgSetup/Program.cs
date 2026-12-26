@@ -1,6 +1,6 @@
 namespace AsmdbgSetup;
 
-/// <summary>asmdbg-setup.exe [/S] [/D=pasta] [/noshortcut]. A desinstalacao e o uninstall.exe (nucleo em C,
+/// <summary>asmdbg-setup.exe [/S] [/D=pasta] [/noshortcut]. /S vale como aceite da EULA (LICENSE.md). A desinstalacao e o uninstall.exe (nucleo em C,
 /// core/uninstall.c) que o pacote poe na pasta instalada.</summary>
 internal static class Program
 {

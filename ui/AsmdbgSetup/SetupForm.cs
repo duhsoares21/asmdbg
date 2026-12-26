@@ -1,6 +1,6 @@
 namespace AsmdbgSetup;
 
-/// <summary>Janela do instalador: pasta, atalho, progresso. Desinstalar e o uninstall.exe instalado.</summary>
+/// <summary>Janela do instalador: pasta, atalho, aceite da EULA, progresso. Desinstalar e o uninstall.exe instalado.</summary>
 public sealed class SetupForm : Form
 {
     private static readonly Color Bg = Color.FromArgb(0x12, 0x07, 0x26), Ink = Color.FromArgb(0xf2, 0xe9, 0xff),
@@ -8,6 +8,10 @@ public sealed class SetupForm : Form
     private readonly TextBox _dir = new();
     private readonly CheckBox _shortcut = new() { Text = "Criar atalho no Menu Iniciar", Checked = true, AutoSize = true };
     private readonly CheckBox _launch = new() { Text = "Abrir o asmdbg ao terminar", Checked = true, AutoSize = true };
+    private readonly CheckBox _accept = new() { Text = "Li e aceito a", AutoSize = true };
+    private readonly LinkLabel _eula = new() { Text = "EULA do asmdbg", AutoSize = true };
+    private readonly bool _hasPayload = Installer.Payload() != null;
+    private bool _installing;
     private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 100 };
     private readonly Label _status = new() { AutoSize = false };
     private readonly Button _go = new(), _cancel = new() { Text = "Fechar" }, _browse = new() { Text = "…" };
@@ -19,7 +23,7 @@ public sealed class SetupForm : Form
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(620, 300);
+        ClientSize = new Size(620, 328);
         BackColor = Bg;
         ForeColor = Ink;
         Font = new Font("Segoe UI", 10f);
@@ -38,19 +42,22 @@ public sealed class SetupForm : Form
         _browse.Size = new Size(34, 28);
         _shortcut.Location = new Point(20, 144);
         _launch.Location = new Point(20, 172);
-        _bar.Location = new Point(20, 208);
+        _accept.Location = new Point(20, 200);
+        _eula.LinkColor = _eula.ActiveLinkColor = _eula.VisitedLinkColor = Acc;
+        _bar.Location = new Point(20, 236);
         _bar.Size = new Size(580, 14);
-        _status.Location = new Point(20, 226);
+        _status.Location = new Point(20, 254);
         _status.Size = new Size(580, 22);
         _status.ForeColor = Mut;
         _go.Text = "Instalar";
-        _go.Location = new Point(410, 256);
+        _go.Location = new Point(410, 284);
         _go.Size = new Size(110, 32);
-        _cancel.Location = new Point(526, 256);
+        _cancel.Location = new Point(526, 284);
         _cancel.Size = new Size(74, 32);
         foreach (var b in new[] { _go, _cancel, _browse }) { b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderColor = Acc; b.BackColor = Field; b.ForeColor = Ink; }
-        foreach (var c in new Control[] { _shortcut, _launch }) c.ForeColor = Ink;
-        Controls.AddRange([title, info, _dir, _browse, _shortcut, _launch, _bar, _status, _go, _cancel]);
+        foreach (var c in new Control[] { _shortcut, _launch, _accept }) c.ForeColor = Ink;
+        Controls.AddRange([title, info, _dir, _browse, _shortcut, _launch, _accept, _eula, _bar, _status, _go, _cancel]);
+        _eula.Location = new Point(_accept.Right, _accept.Top + 1);
         _browse.Click += (_, _) =>
         {
             using var dlg = new FolderBrowserDialog { Description = "Pasta da instalação", UseDescriptionForTitle = true, SelectedPath = _dir.Text };
@@ -58,13 +65,49 @@ public sealed class SetupForm : Form
         };
         _cancel.Click += (_, _) => Close();
         _go.Click += async (_, _) => await Run();
+        _accept.CheckedChanged += (_, _) => UpdateGo();
+        _eula.LinkClicked += (_, _) => { using var dlg = EulaWindow(); dlg.ShowDialog(this); };
         AcceptButton = _go;
         var tip = new ToolTip();
         tip.SetToolTip(_browse, "Escolher a pasta da instalação");
         tip.SetToolTip(_dir, "Pasta da instalação");
         HandleCreated += (_, _) => { int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int)); };   // barra de titulo escura
-        Shown += (_, _) => _go.Focus();
-        if (Installer.Payload() == null) { _go.Enabled = false; _status.Text = "este executável não tem o pacote embutido (gere com tools/build_dist.py)"; }
+        Shown += (_, _) => _accept.Focus();
+        UpdateGo();
+        if (!_hasPayload) { _status.Text = "este executável não tem o pacote embutido (gere com tools/build_dist.py)"; }
+    }
+
+    // so instala com a EULA aceita
+    private void UpdateGo() => _go.Enabled = CanInstall(_hasPayload, _accept.Checked, _installing);
+
+    internal static bool CanInstall(bool hasPayload, bool accepted, bool installing) => hasPayload && accepted && !installing;
+
+    /// <summary>O LICENSE.md embutido, com as quebras de linha que o TextBox entende.</summary>
+    internal static string EulaText()
+    {
+        using var stream = typeof(SetupForm).Assembly.GetManifestResourceStream("LICENSE.md")!;
+        using var reader = new StreamReader(stream);
+        var lines = reader.ReadToEnd().ReplaceLineEndings("\n").Split('\n').Select(l => l.TrimStart('#').TrimStart());
+        return string.Join("\r\n", lines);
+    }
+
+    internal static Form EulaWindow()
+    {
+        var text = new TextBox
+        {
+            Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, WordWrap = true,
+            BorderStyle = BorderStyle.None, BackColor = Field, ForeColor = Ink, Text = EulaText(),
+        };
+        var form = new Form
+        {
+            Text = "EULA do asmdbg", StartPosition = FormStartPosition.CenterParent, AutoScaleMode = AutoScaleMode.Dpi,
+            ClientSize = new Size(680, 520), MinimizeBox = false, ShowInTaskbar = false, ShowIcon = false, KeyPreview = true,
+            Font = new Font("Segoe UI", 10f), BackColor = Field, Padding = new Padding(14),
+        };
+        form.Controls.Add(text);
+        form.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) form.Close(); };
+        form.Shown += (_, _) => text.Select(0, 0);
+        return form;
     }
 
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
@@ -72,7 +115,9 @@ public sealed class SetupForm : Form
 
     private async Task Run()
     {
-        _go.Enabled = _browse.Enabled = false;
+        _installing = true;
+        _accept.Enabled = _browse.Enabled = false;
+        UpdateGo();
         string dir = _dir.Text.Trim();
         try
         {
@@ -89,7 +134,9 @@ public sealed class SetupForm : Form
         catch (Exception ex)
         {
             _status.Text = "falhou: " + ex.Message;
-            _go.Enabled = _browse.Enabled = true;
+            _installing = false;
+            _accept.Enabled = _browse.Enabled = true;
+            UpdateGo();
         }
     }
 }

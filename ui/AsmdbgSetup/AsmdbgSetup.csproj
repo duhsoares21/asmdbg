@@ -16,6 +16,15 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="AsmdbgUI.Tests" />
+  </ItemGroup>
+
+  <!-- a EULA, lida antes de instalar -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\LICENSE.md" LogicalName="LICENSE.md" />
+  </ItemGroup>
+
   <ItemGroup Condition="Exists('$(PayloadZip)')">
     <EmbeddedResource Include="$(PayloadZip)" LogicalName="payload.zip" />
   </ItemGroup>

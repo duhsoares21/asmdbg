@@ -132,14 +132,17 @@ de `Render`, e o asmdbg liga o crash de volta a este `call`. O projeto completo 
 
 ## Licença
 
-O asmdbg tem **código aberto para estudo**, mas **não é software livre para uso comercial**. Ele é
-distribuído sob a [PolyForm Noncommercial License 1.0.0](LICENSE.md):
+O asmdbg é um programa **pago com código-fonte público**. Não é software livre nem open source. O
+programa e o código seguem a [EULA do asmdbg](LICENSE.md):
 
-- ✅ Usar para estudo, ensino, pesquisa, hobby e projetos pessoais, e em instituições de ensino e
-  organizações sem fins lucrativos.
-- ✅ Ler, modificar e redistribuir o código, com ou sem alterações, mantendo a licença.
-- ❌ Usar, vender ou incorporar o asmdbg em produtos ou serviços comerciais.
+- ✅ **Licença comprada**: vitalícia para a versão principal comprada e as atualizações dela, para uso
+  pessoal e comercial, em até 2 computadores da mesma pessoa. Empresas: uma licença por usuário.
+- ✅ **Avaliação**: 7 dias com tudo liberado.
+- ✅ **Código-fonte**: ler, compilar e modificar para uso próprio não comercial.
+- ❌ Redistribuir o programa, o código ou versões modificadas.
 
-O **nome "asmdbg" e o logotipo não estão incluídos na licença**: versões modificadas precisam de
-outro nome e outro logotipo e devem dizer que não são a versão oficial. Detalhes em
-[TRADEMARK.md](TRADEMARK.md). Para licença comercial, abra uma issue.
+O que você cria com o asmdbg é seu. Versões publicadas antes desta EULA continuam sob a licença com
+que foram publicadas.
+
+O **nome "asmdbg" e o logotipo não estão incluídos na licença**: detalhes em
+[TRADEMARK.md](TRADEMARK.md). Dúvidas sobre a licença: abra uma issue.

@@ -29,12 +29,14 @@ add_library(asmdbg_base STATIC
     base/inflate.c
     base/intern.c
     base/json.c
+    base/machine.c
     base/map.c
     base/process.c
     base/registry.c
     base/remote_thread.c
     base/shared_memory.c
     base/sha256.c
+    base/signature.c
     base/str.c
     base/thread.c
     base/toml.c
@@ -46,7 +48,7 @@ add_library(asmdbg_base STATIC
     base/zip.c
 )
 target_include_directories(asmdbg_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-# WinHTTP for downloads, CNG (bcrypt) for SHA-256, the registry and message boxes, the
+# WinHTTP for downloads and the license server, CNG (bcrypt) for SHA-256 and signatures, the registry and message boxes, the
 # compression API (cabinet), window captures (gdi32, dwmapi, runtimeobject; Direct3D is loaded
 # when used) and the shell notice after a file association changes (shell32): all ship with
 # Windows.
@@ -222,6 +224,33 @@ add_library(asmdbg_docs STATIC
 # The DOS documents are code page 437 text: docs reads them with dos/cp437.
 target_link_libraries(asmdbg_docs PUBLIC asmdbg_dos asmdbg_nasm asmdbg_base)
 
+# license: what the program sold on the site asks for (phase CM7b1). A build of the source has
+# both values empty and asks for nothing; tools/build_dist.py gives them to the release.
+set(ASMDBG_LICENSE_SERVER "" CACHE STRING "Base URL of the license server; empty: no license")
+set(ASMDBG_LICENSE_PUBLIC_KEY "" CACHE STRING "The server's P-256 public key: X and Y, 128 hex digits")
+if(ASMDBG_LICENSE_SERVER OR ASMDBG_LICENSE_PUBLIC_KEY)
+    string(LENGTH "${ASMDBG_LICENSE_PUBLIC_KEY}" key_length)
+    if(NOT key_length EQUAL 128 OR NOT ASMDBG_LICENSE_PUBLIC_KEY MATCHES "^[0-9a-f]+$")
+        message(FATAL_ERROR "ASMDBG_LICENSE_PUBLIC_KEY must be 128 lowercase hex digits")
+    endif()
+    # Plain HTTP only for the fake server of the tests.
+    if(NOT ASMDBG_LICENSE_SERVER MATCHES "^(https://|http://127\\.0\\.0\\.1:).*[^/]$")
+        message(FATAL_ERROR "ASMDBG_LICENSE_SERVER must be an https URL without a final slash")
+    endif()
+endif()
+add_library(asmdbg_license STATIC
+    license/cli.c
+    license/license.c
+    license/store.c
+    license/token.c
+)
+target_compile_definitions(asmdbg_license PRIVATE
+    ASMDBG_VERSION="${PROJECT_VERSION}"
+    ASMDBG_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+    ASMDBG_LICENSE_SERVER="${ASMDBG_LICENSE_SERVER}"
+    ASMDBG_LICENSE_PUBLIC_KEY="${ASMDBG_LICENSE_PUBLIC_KEY}")
+target_link_libraries(asmdbg_license PUBLIC asmdbg_base)
+
 # server: the JSON server the UI talks to, navigation and completion (phase C6).
 add_library(asmdbg_server STATIC
     server/autodetect.c
@@ -230,6 +259,7 @@ add_library(asmdbg_server STATIC
     server/debugging.c
     server/documentation.c
     server/dos_debugging.c
+    server/licensing.c
     server/navigate.c
     server/protocol.c
     server/serve.c
@@ -248,7 +278,7 @@ add_library(asmdbg_server STATIC
 )
 target_compile_definitions(asmdbg_server PRIVATE ASMDBG_VERSION="${PROJECT_VERSION}")
 target_link_libraries(asmdbg_server PUBLIC asmdbg_gdb asmdbg_toolchain asmdbg_dos asmdbg_analysis
-    asmdbg_nasm asmdbg_docs asmdbg_base)
+    asmdbg_nasm asmdbg_docs asmdbg_license asmdbg_base)
 
 # The console that outlives the debugged program (phase C5); only base.
 add_executable(asmdbg-console-host console_host.c)

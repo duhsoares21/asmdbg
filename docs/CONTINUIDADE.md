@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.36 (2026-12-25)
+Versão do documento: 2.38 (2026-12-25)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -481,7 +481,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | CM6d | Comercial: aba Achados no Modo Editor com os lints dos language servers (filtro, supressão, correções rápidas, um segundo server de lint por linguagem) | Feita, aguardando revisão (2026-12-24) |
 | CM7a | Comercial: medição — asmdbg empacotado em MSIX (download da toolchain, build, gdb, TimeFlow, terminal, associação `.tflow`) | Concluída e commitada (2026-12-25): `docs/msix/MEDICAO.md` |
 | CM7a2 | Comercial: pasta de dados do asmdbg dentro de um pacote MSIX (caminho real, no núcleo e na UI) | Concluída e commitada (2026-12-25) |
-| CM7b | Comercial: licença — chave assinada para o canal do site e licença da conta no canal Microsoft Store; período de avaliação | Planejada (modelo decidido: ver "Licença" na seção CM) |
+| CM7b1 | Comercial: licença do canal do site — resposta assinada, avaliação, ativação, confirmação diária, bloqueio no núcleo, janela Licença, contrato da API | Feita, aguardando revisão (2026-12-25): `docs/licenca/API.md` |
+| CM7b2 | Comercial: licença da conta no canal Microsoft Store (API de licença da Store, avaliação do Partner Center) | Planejada (depende do produto criado no Partner Center) |
 | CM7c | Comercial: atualização automática no canal do site (manifesto assinado, instalador verificado); na Store a atualização é da própria Store | Planejada |
 | CM8a | Comercial: medição — ler os YMM (e ZMM/K0–K7, quando a CPU tem) do programa parado no gdb, direto do Windows (XSTATE) | Planejada |
 | CM8b | Comercial: YMM/ZMM/K0–K7 com valores reais na tela de registradores, conforme a CM8a | Planejada |
@@ -589,7 +590,17 @@ Licença (decisões do usuário, 2026-12-24, respondendo a Dúvida CM):
 - **Venda**: pessoa física (conta individual na Store; certificado OV emitido para pessoa física no canal do
   site).
 
-Implicações a resolver na CM7b (propostas, não decididas):
+Decisões do usuário na CM7b1 (2026-12-25):
+
+- **A compra é vitalícia**; a checagem mensal existe só contra pirataria. Nenhum texto diz que a licença venceu ou expirou.
+- O servidor pode emitir uma licença **permanente** (`check_by: null`): encerramento do serviço ou pedido do cliente.
+- O repositório continua **público**: paga quem quer o programa pronto, as atualizações e o uso comercial. O build do fonte não pede licença.
+- **Bloqueado** (avaliação encerrada, ou mais de 1 mês sem confirmar): abrir, editar, salvar, Docs e Modo Editor continuam; compilar,
+  depurar, analisar e o TimeFlow param.
+- **Linha de comando**: mesma licença, verificada no núcleo.
+- Divisão: CM7b1 = site; CM7b2 = Store.
+
+Implicações levantadas antes da CM7b (as da Store ficam para a CM7b2):
 
 - Na Store a licença é da conta Microsoft (a Store limita os dispositivos, não a chave); "2 máquinas" vale só
   para o canal do site. Avaliação de 7 dias na Store = trial configurado no Partner Center e lido pela API de
@@ -601,7 +612,7 @@ Implicações a resolver na CM7b (propostas, não decididas):
 - Contrato da API do servidor de ativação (ativar, renovar, desativar, avaliação) definido na CM7b; o servidor
   em si fica fora deste repositório.
 
-Ordem combinada: CM1 → CM2 → CM3a → CM3b → CM4 → CM5a → CM5b → CM6a → CM6b → CM6c → CM6d → CM7a → CM7a2 → FX6 e FX6b (captura do TimeFlow) → CM7b → CM7c. A CM8a/CM8b (AVX) não depende das outras e pode ser adiantada.
+Ordem combinada: CM1 → CM2 → CM3a → CM3b → CM4 → CM5a → CM5b → CM6a → CM6b → CM6c → CM6d → CM7a → CM7a2 → FX6 e FX6b (captura do TimeFlow) → CM7b1 → CM7b2 → CM7c. A CM8a/CM8b (AVX) não depende das outras e pode ser adiantada.
 
 ## Depois da migração
 
@@ -4898,3 +4909,44 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   `graphicsCaptureWithoutBorder`: conferir na CM7b). Direct3D direto (`IDXGISwapChain::Present`) não tem nome na chamada: usa o frame começado.
   Versão do produto não mudou (0.8.0); o instalador não foi refeito.
 - Próximo passo: o usuário revisa a FX6 e a FX6b; depois CM7b (antes dela, resolver a Dúvida CM).
+
+### Sessão CM7b1 — 2026-12-25 (documento 2.37), licença do canal do site
+
+- Decisões do usuário registradas na seção CM ("Decisões do usuário na CM7b1"): compra vitalícia, checagem mensal só contra pirataria,
+  licença permanente, repositório público, só abrir e editar quando bloqueado, linha de comando com a mesma licença, Store na CM7b2.
+- Núcleo:
+  - `core/license/`: `token` (lê a resposta assinada), `store` (`license\license.json` na pasta do asmdbg), `license` (estado e perguntas ao
+    servidor), `cli` (`asmdbg license status|activate|refresh|deactivate|import [--json]`). `base/signature` (ECDSA P-256), `base/machine`
+    (identificador do computador, números aleatórios), `http_post_json` em `base/http`, hora em segundos em `base/clock`.
+  - Ligada só quando o CMake recebe `ASMDBG_LICENSE_SERVER` e `ASMDBG_LICENSE_PUBLIC_KEY`; sem eles (fonte, desenvolvimento) nada muda.
+  - `server/serve`: cada comando da tabela diz se precisa de licença. Os que abrem sessão sozinhos (`cont`, `memory`...) passam quando já
+    há uma aberta. `server/licensing`: `license_status`, evento `license` e a thread que fala com o servidor.
+  - `rcwrap`, `tf-nasm` e `tf-gcc` não perguntam: rodam uma vez por arquivo dentro de um build já autorizado.
+- Interface: janela **Licença…** no menu (só no programa com licença), linha em Sobre, pergunta antes de criar, compilar, executar, anexar ou
+  gravar; o painel Achados diz "Sem análise" em vez de "Nenhum achado".
+- `tools/build_dist.py` lê `tools/license_channel.json` (ainda não existe) e compila o núcleo em `build/core-dist`. Contrato em
+  `docs/licenca/API.md`; GUIA com a seção Licença.
+- Verificado: ctest 46/46; suíte Python 3928 passam e 42 pulados, mais `test_console` que falhou uma vez (tecla a mais no console visível) e
+  passou sozinho; `test_newproject.py` à parte, verde; UI 174/174; 28 casos da licença (meses simulados, sem conexão, relógio errado, respostas
+  forjadas e repetidas, servidor com defeito). Janela de verdade contra o servidor de mentira: bloqueada, chave errada, chave certa,
+  compilou e executou.
+- Não verificado: HTTPS contra um servidor real (os testes usam HTTP local); instalador completo com licença; clique humano nas telas.
+- Pendências do usuário, antes de vender:
+  - Servidor de licenças (contrato pronto), par de chaves e `tools/license_channel.json`.
+  - Revisão da EULA por advogado (ver a sessão "EULA própria").
+  - Endereço da loja para um botão "Comprar" na janela Licença (hoje não há).
+- Versão do produto não mudou (0.8.0); instalador não refeito.
+- Próximo passo: o usuário revisa a CM7b1. A CM7b2 depende do produto criado no Partner Center; a CM7c pode vir antes se ele preferir.
+
+### Sessão EULA própria — 2026-12-25 (documento 2.38)
+
+- Decisão do usuário: sai a PolyForm Noncommercial; o `LICENSE.md` passa a ser a EULA do asmdbg 1.0, para o programa pronto e para o código.
+- Respostas dele: código para ler, compilar e modificar em uso próprio não comercial, sem redistribuir; compra para uso pessoal e comercial,
+  até 2 computadores da mesma pessoa, uma licença por usuário em empresas; reembolso de 7 dias com cancelamento da licença; licenciante Eduardo
+  Soares, contato pelas issues; o instalador exige o aceite.
+- Cláusulas propostas pelo assistente, a confirmar: empresa pode passar a licença a outro funcionário; contribuições podem entrar na versão
+  vendida; 30 dias para corrigir um descumprimento; projetos criados e código de gravação do TimeFlow sem restrição; responsabilidade
+  limitada ao valor pago; lei brasileira.
+- Cópias já publicadas (até a v0.4.1 e o que está no GitHub) continuam sob a PolyForm para quem as recebeu.
+- Também mudaram: README, `TRADEMARK.md`, `pyproject.toml`, tela Sobre, GUIA e `tools/export_public.py` (aceita o nome do licenciante só no
+  `LICENSE.md`). Instalador: caixa "Li e aceito a EULA do asmdbg", desmarcada, com o texto embutido; `/S` vale como aceite.

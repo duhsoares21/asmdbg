@@ -11,12 +11,17 @@ Desde a C8c nao ha Python no pacote.
 Nenhum pre-requisito alem do Windows: compilador, depurador, CMake, Ninja e NASM sao baixados pelo
 asmdbg na primeira compilacao (P1); a documentacao, pelo botao da aba Docs.
 
+Licenca (CM7b1): com tools/license_channel.json ({"server": "https://...", "public_key": "128 digitos hex"}) o
+instalador pede licenca; sem o arquivo ele sai sem licenca nenhuma, e o script avisa. A chave PRIVADA nunca
+fica neste repositorio: ela so existe no servidor (docs/licenca/API.md).
+
 Uso (precisa do SDK .NET 10 so para montar): python tools/build_dist.py [--out dist]
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -31,6 +36,17 @@ CORE_FILES = {"asmdbg.exe": "asmdbg.exe", "asmdbg-console-host.exe": "asmdbg-con
               "asmdbg-uninstall.exe": "uninstall.exe"}
 # as janelas .NET publicadas na pasta do programa (a primeira e a principal)
 UI_PROJECTS = ("AsmdbgUI", "TimeFlow")
+LICENSE_CHANNEL = REPO / "tools" / "license_channel.json"
+# separada da core-release, que e a do desenvolvimento e nunca pede licenca
+CORE_BUILD = REPO / "build" / "core-dist"
+
+
+def license_options(channel: Path = LICENSE_CHANNEL) -> list[str]:
+    """As opcoes do CMake do servidor de licencas; sempre as duas, para nao valer a de um build anterior."""
+    values = json.loads(channel.read_text(encoding="utf-8")) if channel.is_file() else {"server": "", "public_key": ""}
+    if channel.is_file() and not (values["server"] and values["public_key"]):
+        raise SystemExit(f"{channel.name}: faltam server e public_key")
+    return [f"-DASMDBG_LICENSE_SERVER={values['server']}", f"-DASMDBG_LICENSE_PUBLIC_KEY={values['public_key']}"]
 
 
 def run(cmd: list[str]) -> None:
@@ -45,10 +61,13 @@ def build_core(app: Path) -> None:
     cmake = Path(os.environ.get("LOCALAPPDATA", "")) / "asmdbg" / "toolchain" / "cmake-4.5.1" / "bin" / "cmake.exe"
     if not cmake.is_file():
         raise SystemExit("falta o CMake do toolchain do asmdbg (asmdbg tools install) para compilar o nucleo")
-    for args in (["--preset", "release"], ["--build", "--preset", "release"]):
+    options = license_options()
+    print("licenca: " + (options[0].split("=", 1)[1] or "NENHUMA (falta tools/license_channel.json): este instalador nao pede licenca"),
+          flush=True)
+    for args in (["--preset", "release", "-B", str(CORE_BUILD), *options], ["--build", str(CORE_BUILD)]):
         subprocess.run([str(cmake), *args], cwd=REPO / "core", check=True)
     for built, installed in CORE_FILES.items():
-        shutil.copyfile(REPO / "build" / "core-release" / built, app / installed)
+        shutil.copyfile(CORE_BUILD / built, app / installed)
 
 
 def build(out: Path) -> Path:
@@ -64,7 +83,7 @@ def build(out: Path) -> Path:
         if not (app / f"{project}.exe").is_file():
             raise SystemExit(f"o publish nao gerou {project}.exe")
     build_core(app)
-    for name in ("LICENSE.md", "TRADEMARK.md"):    # licenca do asmdbg e politica do nome
+    for name in ("LICENSE.md", "TRADEMARK.md"):    # EULA e politica do nome
         shutil.copyfile(REPO / name, app / name)
     (app / "THIRD-PARTY.txt").write_text(
         "Componentes de terceiros distribuidos com o asmdbg (programas separados, nao bibliotecas do codigo):\n"

@@ -7,7 +7,7 @@ name = "asmdbg"
 version = "0.8.0"
 description = "Analisador estatico e depurador para projetos NASM + C (x86-64)"
 readme = "README.md"
-license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
+license = "LicenseRef-asmdbg-EULA"
 license-files = ["LICENSE.md", "TRADEMARK.md"]
 requires-python = ">=3.11"
 dependencies = []

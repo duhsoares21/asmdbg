@@ -30,3 +30,9 @@ typedef struct {
 } ClockTime;
 
 ClockTime clock_local_time(void);
+
+/* Seconds since 1970-01-01 00:00 UTC, by the computer's date. */
+int64_t clock_unix_time(void);
+
+/* The local date and time of a moment given in those seconds. */
+ClockTime clock_local_from_unix(int64_t seconds);
