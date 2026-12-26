@@ -74,7 +74,8 @@ bool file_is_folder(Str path);
 
 /* Deletes the folder `path` with everything inside it (Python's shutil.rmtree), read-only
    files included. A link to a folder (junction, symbolic link) is deleted without touching
-   the folder it points to. A folder that does not exist is fine. */
+   the folder it points to. Paths inside it may be longer than 260 characters. A folder that
+   does not exist is fine. */
 [[nodiscard]] bool file_remove_tree(Str path, Error *error);
 
 /* Whether another process holds the file open without letting others open it: a program

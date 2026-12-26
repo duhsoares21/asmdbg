@@ -91,7 +91,7 @@ docs/                    GUIA, REGRAS, LINKER e este documento
 | Caminho | Conteúdo | Quem escreve |
 |---|---|---|
 | `%LOCALAPPDATA%\asmdbg\toolchain` | MinGW-w64/GCC/GDB, CMake, Ninja, NASM + `licenses/` | `toolchain/packages.py` |
-| `%LOCALAPPDATA%\asmdbg\servers` (`ASMDBG_SERVERS_DIR`) | language servers do Modo Editor + `licenses/` | `core/toolchain/language_servers.c` |
+| `%LOCALAPPDATA%\asmdbg\servers` (`ASMDBG_SERVERS_DIR`) | language servers do Modo Editor + `licenses/` | `core/toolchain/language_servers.c`, `core/toolchain/server_installers.c` (npm, dotnet, go) |
 | `<pasta>/.asmdbg/lints.json` | supressões de lints feitas no Modo Editor | `LintSuppressions.cs` |
 | `%LOCALAPPDATA%\asmdbg\docs` (`ASMDBG_DOCS_DIR`) | fontes baixadas e `index.sqlite` | `docs/build.py` |
 | `%LOCALAPPDATA%\asmdbg\ui` | UI publicada por `asmdbg ui --build` | `ui/app.py` |

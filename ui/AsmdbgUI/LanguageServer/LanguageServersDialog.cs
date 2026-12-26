@@ -1,10 +1,12 @@
+using System.Diagnostics;
+
 namespace AsmdbgUI;
 
-/// <summary>"Language servers" (menu ☰ ou clique na barra de status): o que cada linguagem usa, baixar os que o asmdbg
-/// baixa, trocar o comando, desligar e reiniciar. Cada mudanca ja grava.</summary>
+/// <summary>"Language servers" (menu ☰ ou clique na barra de status): o que cada linguagem usa, instalar o server
+/// com um clique, trocar o comando, desligar e reiniciar. Cada mudanca ja grava.</summary>
 public sealed class LanguageServersDialog : Form
 {
-    private const string Intro = "Programas que dão autocompletar, erros, dica do mouse e F12 no Modo Editor. O asmdbg usa o comando que você definir; sem ele, o que ele mesmo baixou ou o que estiver no PATH.";
+    private const string Intro = "Programas que dão autocompletar, erros, dica do mouse e F12 no Modo Editor. O asmdbg usa o comando que você definir; sem ele, o que ele mesmo instalou ou o que estiver no PATH.";
     private readonly NeonGrid _grid = new();
     private readonly TextBox _command = new();
     private readonly Field _commandField;
@@ -48,7 +50,7 @@ public sealed class LanguageServersDialog : Form
         _command.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SaveCommand(); } };
         _toggle.Click += (_, _) => ToggleOff();
         _restart.Click += (_, _) => { if (Selected is { } s) { _host?.Restart(s); Reload(); } };
-        _download.Click += async (_, _) => await Download();
+        _download.Click += async (_, _) => { if (PageOfSelected is { } page) OpenPage(page); else await Download(); };
         _close.Click += (_, _) => Close();
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
         HandleCreated += (_, _) => Theme.TitleBar(this);
@@ -63,7 +65,14 @@ public sealed class LanguageServersDialog : Form
     public TextBox CommandBox => _command;
     public string Note => _note.Text;
     internal NeonButton DownloadButton => _download;
+    /// <summary>Abre uma pagina no navegador (os testes trocam).</summary>
+    internal Action<string> OpenPage = page => Process.Start(new ProcessStartInfo(page) { UseShellExecute = true })?.Dispose();
     private ServerInfo? Selected => _grid.SelectedRow?.Tag as ServerInfo;
+    private ServerDownload? DownloadOf(ServerInfo? s) => _downloads.FirstOrDefault(d => d.Key == s?.Download);
+
+    /// <summary>O que o asmdbg nao instala: o SDK que falta, ou o server que vem com o SDK da linguagem. Null = da para instalar.</summary>
+    private string? PageOfSelected => DownloadOf(Selected) is { } d ? d.Needs != null ? d.NeedsUrl : null
+        : Selected is { Site.Length: > 0 } s ? s.Site : null;
 
     private async Task LoadDownloads()
     {
@@ -116,22 +125,33 @@ public sealed class LanguageServersDialog : Form
         var s = Selected;
         var choice = s == null ? null : Theme.ServerChoiceOf(s.Key);
         var client = s == null ? null : _host?.Clients.FirstOrDefault(c => c.Server == s);
-        var download = _downloads.FirstOrDefault(d => d.Key == s?.Download);
+        var download = DownloadOf(s);
         _save.Enabled = _toggle.Enabled = s != null;
         _toggle.SetLabel("", choice is { Off: true } ? "Ligar" : "Desligar");
         _restart.Enabled = client != null;
-        _download.Visible = download != null;
-        _download.Enabled = !_installing && download is { Path: null };
-        if (download != null) _download.SetLabel("⬇", download.Path != null ? "Já baixado" : $"Baixar ({ToolsPanel.Human(download.Size)})");
+        _download.Visible = download != null || PageOfSelected != null;
+        _download.Enabled = !_installing && download is not { Path: not null };
+        if (download is { Needs: { } sdk }) _download.SetLabel("↗", "Baixar o " + sdk);
+        else if (download != null) _download.SetLabel("⬇", download.Path != null ? "Já instalado" : $"Baixar e instalar ({ToolsPanel.Human(download.Size)})");
+        else _download.SetLabel("↗", "Abrir a página");
         _note.Text = _message.Length > 0 ? _message
             : client is { State: ServerState.Stopped } ? $"{client.Name} parou: {client.Failure}. As últimas mensagens dele estão na aba Saída."
             : s == null ? ""
-            : download != null ? $"{s.Program} {download.Version}, licença {download.License}; versão e SHA256 fixos, do projeto oficial."
-            : s.Install.Length > 0 ? "Instalação por sua conta: " + s.Install : "";
+            : download != null ? $"{download.Key} {download.Version}, licença {download.License}; {Source(download)}" + (s.Install.Length > 0 ? " " + s.Install : "")
+            : s.Site.Length > 0 ? "Instalação por sua conta: " + s.Install
+            : s.Install;
         // o caminho inteiro nao cabe na lista
         if (_message.Length == 0 && s != null && (client?.Command ?? ServerCatalog.Find(s, choice, _downloads)) is { } used) _note.Text += $"\nPrograma: {used.File} ({used.Origin})";
         PerformLayout();
     }
+
+    private static string Source(ServerDownload d) => d switch
+    {
+        { Needs: { } sdk } => $"é instalado com o {sdk}, que não foi achado neste computador.",
+        { Manager: "npm" } => "versão fixa, do npm, com um Node.js só do asmdbg. Não mexe no Node.js nem no npm que você tiver.",
+        { Manager.Length: > 0 } => $"versão fixa, instalada com o {d.Manager} deste computador, na pasta do asmdbg.",
+        _ => "versão e SHA256 fixos, do projeto oficial.",
+    };
 
     internal void SaveCommand()
     {
@@ -162,19 +182,21 @@ public sealed class LanguageServersDialog : Form
         Reload();
     }
 
-    private async Task Download()
+    internal async Task Download()
     {
         if (Selected is not { Download: { } key } s || _installing) return;
         _installing = true;
         _message = "baixando…";
         ShowButtons();
-        bool ok = await _install(key, line => { if (!IsDisposed) { _message = line; ShowButtons(); } });
+        string last = "";
+        bool ok = await _install(key, line => { last = line; if (!IsDisposed) { _message = line; ShowButtons(); } });
         // o arquivo aberto liga ao server mesmo se a janela ja foi fechada
         if (_host != null) await _host.Refresh();
         if (IsDisposed) return;
         _installing = false;
-        _message = ok ? $"{s.Program} instalado." : "O download falhou; veja a aba Saída.";
+        string message = ok ? $"{key} instalado." : $"Não deu certo: {last} O resto está na aba Saída.";
         await LoadDownloads();
+        _message = message;
         ShowButtons();
     }
 

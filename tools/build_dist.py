@@ -30,7 +30,7 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-VERSION = "0.8.0"
+VERSION = "1.0.0"
 # o que o build do nucleo em C poe no pacote: nome no build -> nome instalado
 CORE_FILES = {"asmdbg.exe": "asmdbg.exe", "asmdbg-console-host.exe": "asmdbg-console-host.exe",
               "asmdbg-uninstall.exe": "uninstall.exe"}
@@ -56,33 +56,25 @@ def run(cmd: list[str]) -> None:
         raise SystemExit(f"falhou ({r.returncode}): {' '.join(cmd)}")
 
 
-def build_core(app: Path) -> None:
+def build_core(app: Path, options: list[str], build_folder: Path, files: dict[str, str]) -> None:
     """O nucleo em C (asmdbg.exe), o console do programa e o desinstalador, ao lado do AsmdbgUI.exe."""
     cmake = Path(os.environ.get("LOCALAPPDATA", "")) / "asmdbg" / "toolchain" / "cmake-4.5.1" / "bin" / "cmake.exe"
     if not cmake.is_file():
         raise SystemExit("falta o CMake do toolchain do asmdbg (asmdbg tools install) para compilar o nucleo")
-    options = license_options()
-    print("licenca: " + (options[0].split("=", 1)[1] or "NENHUMA (falta tools/license_channel.json): este instalador nao pede licenca"),
-          flush=True)
-    for args in (["--preset", "release", "-B", str(CORE_BUILD), *options], ["--build", str(CORE_BUILD)]):
+    for args in (["--preset", "release", "-B", str(build_folder), *options], ["--build", str(build_folder)]):
         subprocess.run([str(cmake), *args], cwd=REPO / "core", check=True)
-    for built, installed in CORE_FILES.items():
-        shutil.copyfile(CORE_BUILD / built, app / installed)
+    for built, installed in files.items():
+        shutil.copyfile(build_folder / built, app / installed)
 
 
-def build(out: Path) -> Path:
-    if shutil.which("dotnet") is None:
-        raise SystemExit("SDK .NET 10 nao encontrado (so e preciso para montar o instalador)")
-    work = REPO / "build" / "dist"
-    if work.exists():
-        shutil.rmtree(work)
-    app = work / "app"
+def build_app(app: Path, core_options: list[str], core_build: Path, core_files: dict[str, str]) -> None:
+    """A pasta do programa pronto, igual nos dois canais: UI, TimeFlow, nucleo e textos."""
     for project in UI_PROJECTS:
         run(["dotnet", "publish", str(REPO / "ui" / project), "-c", "Release", "-r", "win-x64", "--self-contained", "true",
              "-p:DebugType=none", "-o", str(app)])
         if not (app / f"{project}.exe").is_file():
             raise SystemExit(f"o publish nao gerou {project}.exe")
-    build_core(app)
+    build_core(app, core_options, core_build, core_files)
     for name in ("LICENSE.md", "TRADEMARK.md"):    # EULA e politica do nome
         shutil.copyfile(REPO / name, app / name)
     (app / "THIRD-PARTY.txt").write_text(
@@ -92,6 +84,19 @@ def build(out: Path) -> Path:
         "Baixados depois, na primeira vez que forem usados (ver %LOCALAPPDATA%\\asmdbg\\toolchain\\licenses e a pagina\n"
         "Licencas da aba Docs): MinGW-w64/GCC/GDB (GPL, fonte linkado), CMake, Ninja, NASM e a documentacao offline.\n",
         encoding="utf-8")
+
+
+def build(out: Path) -> Path:
+    if shutil.which("dotnet") is None:
+        raise SystemExit("SDK .NET 10 nao encontrado (so e preciso para montar o instalador)")
+    work = REPO / "build" / "dist"
+    if work.exists():
+        shutil.rmtree(work)
+    app = work / "app"
+    options = license_options()
+    print("licenca: " + (options[0].split("=", 1)[1] or "NENHUMA (falta tools/license_channel.json): este instalador nao pede licenca"),
+          flush=True)
+    build_app(app, options, CORE_BUILD, CORE_FILES)
     payload = work / "payload.zip"
     with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for p in sorted(app.rglob("*")):

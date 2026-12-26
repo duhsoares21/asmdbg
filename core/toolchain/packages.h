@@ -32,7 +32,7 @@ typedef struct {
     const char *key;
     const char *title;
     const char *version;
-    const char *url;
+    const char *url;                    /* a .zip, or the program itself (.exe) */
     const char *sha256;
     uint64_t size;                      /* of the archive, shown before downloading */
     const char *strip;                  /* folder the archive puts everything in; "" if none */

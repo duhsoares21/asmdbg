@@ -6,6 +6,7 @@
 #include "base/app_folder.h"
 #include "base/file.h"
 #include "base/process.h"
+#include "toolchain/server_installers.h"
 
 static const char *const HERE[] = { ".", nullptr };
 static const char *const BIN[] = { "bin", nullptr };
@@ -29,6 +30,20 @@ static const char *const LUA_LICENSES[] = { "LICENSE", nullptr };
 static const ToolchainTool TAPLO_TOOLS[] = { { "taplo", "taplo.exe" }, { nullptr, nullptr } };
 
 static const ToolchainTool RUFF_TOOLS[] = { { "ruff", "ruff.exe" }, { nullptr, nullptr } };
+
+static const ToolchainTool CMAKE_LSP_TOOLS[] = {
+    { "neocmakelsp", "neocmakelsp.exe" }, { nullptr, nullptr },
+};
+
+static const ToolchainTool MARKSMAN_TOOLS[] = {
+    { "marksman", "marksman.exe" }, { nullptr, nullptr },
+};
+
+static const ToolchainTool NODE_TOOLS[] = {
+    { "node", "node.exe" }, { "npm", "node_modules/npm/bin/npm-cli.js" }, { nullptr, nullptr },
+};
+static const char *const NODE_EXCLUDE[] = { "node_modules/corepack/", nullptr };
+static const char *const NODE_LICENSES[] = { "LICENSE", nullptr };
 
 const ToolchainPackage LANGUAGE_SERVERS[] = {
     {
@@ -121,6 +136,60 @@ const ToolchainPackage LANGUAGE_SERVERS[] = {
         .exclude = NONE,
         .license_files = NONE,
     },
+    {
+        .key = "neocmakelsp",
+        .title = "neocmakelsp",
+        .version = "0.12.1",
+        .url = "https://github.com/neocmakelsp/neocmakelsp/releases/download/v0.12.1/"
+               "neocmakelsp-x86_64-pc-windows-msvc.zip",
+        .sha256 = "dd4673f14bcbc781a987df18a8157b85ba6bc133b0f8d13f5b3dba4f94fdfd64",
+        .size = 3847415,
+        .strip = "",
+        .tools = CMAKE_LSP_TOOLS,
+        .bin_dirs = HERE,
+        .license = "MIT",
+        .license_url = "https://github.com/neocmakelsp/neocmakelsp/blob/v0.12.1/LICENSE",
+        .source_url = "https://github.com/neocmakelsp/neocmakelsp/tree/v0.12.1",
+        .components = NONE,
+        .exclude = NONE,
+        .license_files = NONE,
+    },
+    {
+        .key = "marksman",
+        .title = "marksman",
+        .version = "2026-12-18",
+        .url = "https://github.com/artempyanykh/marksman/releases/download/2026-12-18/"
+               "marksman.exe",
+        .sha256 = "549108489d30436c98e8a565707d8eea339375ad72b54109209b1d3e19398ae1",
+        .size = 20844576,
+        .strip = "",
+        .tools = MARKSMAN_TOOLS,
+        .bin_dirs = HERE,
+        .license = "MIT",
+        .license_url = "https://github.com/artempyanykh/marksman/blob/2026-12-18/LICENSE",
+        .source_url = "https://github.com/artempyanykh/marksman/tree/2026-12-18",
+        .components = NONE,
+        .exclude = NONE,
+        .license_files = NONE,
+    },
+    /* Not a server: what the ones written in JavaScript run on (toolchain/server_installers). */
+    {
+        .key = "node",
+        .title = "Node.js",
+        .version = "26.15.1",
+        .url = "https://nodejs.org/dist/v26.15.1/node-v26.15.1-win-x64.zip",
+        .sha256 = "d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e",
+        .size = 41382715,
+        .strip = "node-v26.15.1-win-x64/",
+        .tools = NODE_TOOLS,
+        .bin_dirs = HERE,
+        .license = "MIT",
+        .license_url = "https://github.com/nodejs/node/blob/v26.15.1/LICENSE",
+        .source_url = "https://github.com/nodejs/node/tree/v26.15.1",
+        .components = NONE,
+        .exclude = NODE_EXCLUDE,
+        .license_files = NODE_LICENSES,
+    },
 };
 const size_t LANGUAGE_SERVER_COUNT = sizeof LANGUAGE_SERVERS / sizeof LANGUAGE_SERVERS[0];
 
@@ -157,5 +226,6 @@ Value *language_servers_status(Arena *arena) {
         value_object_set(row, STR_LIT("path"), path);
         value_array_push(rows, row);
     }
+    server_installers_status(arena, root, rows);
     return rows;
 }

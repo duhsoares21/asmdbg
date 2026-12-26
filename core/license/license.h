@@ -1,9 +1,10 @@
 /*
  * license/license.h — whether this copy of asmdbg may compile, debug, analyse and record.
  *
- * Only the program sold on the site asks: a build of the public source has no server and no
- * public key (CMakeLists.txt, ASMDBG_LICENSE_SERVER), license_context returns false and
- * nothing here runs.
+ * Only the program that is sold asks: a build of the public source has no channel
+ * (CMakeLists.txt, ASMDBG_LICENSE_SERVER and ASMDBG_STORE_ID), license_context returns false
+ * and nothing here runs. The copy of the Microsoft Store only asks Windows
+ * (license/microsoft_store); all that follows is about the one sold on the site.
  *
  * What was bought does not end. A license covers its major version for life; the date in it
  * (check_by) is only when the purchase must have been confirmed online again, against copied
@@ -13,7 +14,8 @@
  * the server gives one).
  *
  * The first opening starts the trial by itself. With no connection then, asmdbg works for
- * three days and asks for one after that. A blocked asmdbg still opens, edits and saves files.
+ * three days and asks for one after that. When the trial ends, asmdbg does not open any more;
+ * only who bought it, and is just missing the confirmation, still opens and edits files.
  *
  * The state is a file, license\\license.json in asmdbg's folder: the server's signed answer
  * plus what asmdbg noted. The UI's server, TimeFlow's and the command line share it, so it is
@@ -31,6 +33,7 @@
 #include "license/token.h"
 
 typedef struct {
+    Str store_id;               /* the Store's product; empty: the program sold on the site */
     Str server;                 /* base URL, without a final slash */
     Str public_key;             /* base/signature's 64 bytes */
     Str folder;                 /* where license.json is */
@@ -47,8 +50,9 @@ typedef enum : uint8_t {
     LICENSE_TRIAL,
     LICENSE_NOT_CHECKED,        /* never reached the server; the first three days */
     /* only opening and editing */
-    LICENSE_TRIAL_ENDED,
     LICENSE_CHECK_NEEDED,       /* bought, but not confirmed for a month */
+    /* nothing but the license window */
+    LICENSE_TRIAL_ENDED,
     LICENSE_FIRST_CHECK_NEEDED, /* the three days passed with no connection */
     LICENSE_OTHER_MAJOR,        /* bought for an earlier major version */
     LICENSE_REFUSED,            /* the server no longer accepts the key here */
@@ -56,7 +60,8 @@ typedef enum : uint8_t {
 
 typedef struct {
     LicenseState state;
-    bool is_allowed;
+    bool is_allowed;            /* compiling, debugging, analysing and recording */
+    bool is_editing_allowed;    /* opening and editing files */
     Str key;                    /* the license's, or the one waiting for a connection */
     bool is_key_waiting;
     int64_t until;              /* the date the state goes to; 0: none */
@@ -64,6 +69,12 @@ typedef struct {
     Str message;                /* for the user */
     Str problem;                /* why the last question to the server failed; empty: it did not */
 } LicenseStatus;
+
+/* Fills the permissions from the state. */
+void license_set_permissions(LicenseStatus *status);
+
+/* The state, date and message of a trial that ends at `expires`. */
+void license_judge_trial(Arena *arena, int64_t expires, int64_t now, LicenseStatus *status);
 
 /* The state now, without the network. Strings in `arena`. */
 LicenseStatus license_status(Arena *arena, const LicenseContext *context);
@@ -91,6 +102,8 @@ LicenseStatus license_status(Arena *arena, const LicenseContext *context);
    the server first when that could change a refusal, or on the very first use. */
 [[nodiscard]] bool license_require(Arena *arena, Error *error);
 
-/* The state as the object the UI reads: {"required": true, "allowed", "state", "message",
-   "problem", "key" (only its end), "waiting", "until", "major"}. */
-Value *license_status_value(Arena *arena, const LicenseStatus *status);
+/* The state as the object the UI reads: {"required": true, "allowed", "editing", "state",
+   "message", "problem", "key" (only its end), "waiting", "until", "major", "store_id" (empty
+   for the site)}. */
+Value *license_status_value(Arena *arena, const LicenseContext *context,
+                            const LicenseStatus *status);

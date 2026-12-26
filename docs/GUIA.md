@@ -22,7 +22,7 @@ Três peças:
   `Novo` da UI).
 - `asmdbg tools` — ferramentas de build e depuração próprias (MinGW-w64 GCC + binutils + GDB, CMake,
   Ninja, NASM), baixadas uma vez com versão e SHA256 fixos.
-- `asmdbg servers` — language servers do Modo Editor que o asmdbg baixa (`list`, `install clangd`).
+- `asmdbg servers` — language servers do Modo Editor que o asmdbg baixa (`list`, `install clangd`, `install pyright`).
 - `asmdbg docs` — documentação offline (manual do NASM, referência C do cppreference, SDL Wiki:
   SDL3, SDL3_ttf, SDL3_image, SDL3_mixer, Win32 básico de janelas e botões, documentos técnicos do MS-DOS
   2.0 e a lista de interrupções x86/MS-DOS de Ralf Brown), também na aba Docs da UI.
@@ -364,9 +364,13 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   - Lint à parte, junto com o server da linguagem: ruff em Python, e ESLint em JavaScript e TypeScript (só em projeto com `eslint.config.*` ou
     `.eslintrc` e o pacote `eslint`). As regras ficam no arquivo de cada um (`ruff.toml`, `eslint.config.js`…); ao salvar esse arquivo no asmdbg,
     o lint reinicia com as regras novas.
-  - Menu → `Language servers…` mostra o que cada linguagem usa. O asmdbg baixa clangd (C e C++), rust-analyzer, lua-language-server,
-    taplo (TOML) e ruff, com versão e SHA256 fixos, para `%LOCALAPPDATA%\asmdbg\servers`. Os outros são por sua conta: a tela diz como
-    instalar, e o asmdbg os acha no PATH. Ali também se define outro comando, desliga ou reinicia.
+  - Menu → `Language servers…` mostra o que cada linguagem usa, e o botão `Baixar e instalar` instala o server ali mesmo, em
+    `%LOCALAPPDATA%\asmdbg\servers`. Ali também se define outro comando, desliga ou reinicia.
+    - C e C++, Rust, Lua, TOML, CMake, Markdown e ruff: programa pronto do projeto oficial, com versão e SHA256 fixos.
+    - Python, JavaScript e TypeScript, HTML, CSS, JSON, YAML, PHP, Shell, Dockerfile e ESLint: vêm do npm, com versão fixa. O asmdbg baixa um
+      Node.js só dele (39 MB, uma vez); o Node.js e o npm que você tiver não mudam.
+    - C# e Go: instalados com o SDK da linguagem, que o server também usa. Sem o SDK, o botão abre a página dele.
+    - Java, Dart, Swift, Zig e Ruby: dependem do SDK da linguagem; o botão abre a página oficial, e o asmdbg acha o server no PATH.
   - Na primeira vez em cada pasta, o asmdbg pergunta se pode ligar os language servers, porque alguns executam código da própria
     pasta. O Sim fica lembrado; com Não, o resto do editor funciona igual.
   - Sem server, a cor de sintaxe continua, e F12 avisa o que falta. Arquivos com mais de 4 milhões de caracteres ficam sem server.
@@ -610,20 +614,32 @@ Sem salvar, o asmdbg guarda só as gravações mais recentes em `%LOCALAPPDATA%\
 
 ### Licença
 
-Vale para o asmdbg instalado pelo site. Uma cópia compilada do código-fonte não pede licença.
+Uma cópia compilada do código-fonte não pede licença. O programa pronto existe em dois canais.
+
+**Comprado no site**
 
 - A licença é **vitalícia** para a versão major comprada (com as atualizações dela) e vale em até 2 computadores. Ative em Menu →
   **Licença…** com a chave. "Desativar neste computador" libera a vaga para usar a chave em outro.
 - **Confirmação pela internet**: evita cópias da chave e é automática, uma vez por dia quando há conexão. Sem conexão, tudo
-  funciona por 30 dias. Depois disso o asmdbg pede para conectar e volta ao normal assim que confirmar; a compra não vence.
+  funciona por 30 dias. Depois disso o asmdbg pede para conectar; até confirmar, dá para abrir, editar e salvar, mas não compilar,
+  depurar, analisar, criar projeto nem usar o TimeFlow. A compra não vence.
 - **Avaliação**: 7 dias com tudo liberado, começa sozinha na primeira abertura. Se ela for sem internet, o asmdbg funciona por
   3 dias e então pede uma conexão.
-- **Sem licença válida**, continuam funcionando abrir, editar, salvar, a documentação e o Modo Editor. Compilar, depurar,
-  analisar, criar projeto e o TimeFlow ficam bloqueados. Uma sessão de depuração já aberta vai até o fim.
-- **Linha de comando**: a mesma licença vale para `asmdbg check`, `run`, `new`, `link`, `tools configure`, `tools build` e `timeflow build` (sem ela,
-  código de saída 2). `asmdbg license status`, `activate CHAVE`, `refresh`, `deactivate` e `import ARQUIVO` fazem o mesmo
-  que a janela; `--json` responde em JSON.
 - O asmdbg envia ao servidor só a chave, a versão e um código que identifica o computador, sem nome nem dados do projeto.
+
+**Comprado na Microsoft Store**
+
+- A licença é da sua conta Microsoft: não há chave. Menu → **Licença…** mostra o estado e, na avaliação, o botão
+  **Comprar na Microsoft Store**. Depois da compra, volte ao asmdbg: ele confere sozinho.
+- Avaliação, número de aparelhos, uso sem conexão e reembolso seguem as regras da Microsoft.
+
+**Nos dois**
+
+- Quando a **avaliação termina**, ou sem licença, o asmdbg não abre: aparece só a janela da licença (na Store, o próprio Windows
+  oferece a compra). Se ela terminar com o asmdbg aberto, ainda dá para salvar o trabalho. Uma sessão de depuração já aberta vai até o fim.
+- **Linha de comando**: a mesma licença vale para `asmdbg check`, `run`, `new`, `link`, `tools configure`, `tools build` e `timeflow build` (sem ela,
+  código de saída 2). `asmdbg license status` e `refresh` valem nos dois canais; `activate CHAVE`, `deactivate` e `import ARQUIVO`, só
+  no do site. `--json` responde em JSON.
 
 ### Abrir de fora e anexar
 

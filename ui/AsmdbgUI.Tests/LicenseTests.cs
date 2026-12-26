@@ -6,10 +6,11 @@ namespace AsmdbgUI.Tests;
 /// <summary>A janela da licenca e o que a janela principal faz sem ela (o nucleo e testado em tests/test_core_license.py).</summary>
 internal static partial class Program
 {
-    private static JsonObject LicenseState(string state, bool allowed, long until = 1, string message = "texto do núcleo", string problem = "", string key = "") => new()
+    private static JsonObject LicenseState(string state, bool allowed, long until = 1, string message = "texto do núcleo", string problem = "", string key = "", string store = "") => new()
     {
         ["required"] = true, ["allowed"] = allowed, ["state"] = state, ["message"] = message, ["problem"] = problem,
         ["key"] = key, ["waiting"] = false, ["until"] = until, ["major"] = 0,
+        ["editing"] = allowed || state == "check_needed", ["store_id"] = store,
     };
 
     private static JsonObject LicenseAnswer(bool ok, string error, JsonObject status) => new() { ["ok"] = ok, ["error"] = error, ["status"] = status };
@@ -58,11 +59,12 @@ internal static partial class Program
     {
         foreach (var state in new[] { "active", "check_needed", "other_major" })
         {
-            string title = LicenseDialog.TitleOf(state).ToLowerInvariant();
+            string title = LicenseDialog.TitleOf(LicenseState(state, true)).ToLowerInvariant();
             Check(!title.Contains("venc") && !title.Contains("expir") && title != "licença", title);
         }
         Check(LicenseDialog.Summary(new JsonObject { ["required"] = false, ["allowed"] = true }) == null, "build do codigo-fonte");
-        Check(LicenseDialog.Summary(LicenseState("trial_ended", false))!.Contains("só abrir e editar"), "resumo");
+        Check(LicenseDialog.Summary(LicenseState("check_needed", false))!.Contains("só abrir e editar"), "resumo");
+        Check(LicenseDialog.Summary(LicenseState("trial_ended", false))!.EndsWith(": bloqueado"), "resumo da avaliacao");
     }
 
     private static void TestMainFormFollowsTheLicenseState()
@@ -78,5 +80,24 @@ internal static partial class Program
         Check(detail.PlainText.Contains("Sem análise"), "lista vazia parece codigo limpo: " + detail.PlainText);
         WaitTask(CallForm<Task>(form, "OnLicenseChanged", LicenseState("active", true)));
         Check(!Blocks() && !detail.PlainText.Contains("Sem análise"), "ativada");
+    }
+
+    private static void TestLicenseDialogOfTheStoreSellsInsteadOfAskingForAKey()
+    {
+        var asked = new List<string>();
+        string? opened = null;
+        var next = LicenseAnswer(true, "", LicenseState("active", true, until: 0, store: "9ABC"));
+        using var dlg = new LicenseDialog(LicenseState("trial_ended", false, store: "9ABC"), args => { asked.Add(string.Join(' ', args)); return Task.FromResult<JsonObject?>(next); }, closesProgram: true)
+            { StartPosition = FormStartPosition.Manual, Location = new Point(-4000, 0), OpenStore = id => opened = id };
+        dlg.Show();
+        Application.DoEvents();
+        Check(dlg.BuyButton.Visible && !dlg.KeyBox.Visible && !dlg.ActivateButton.Visible && !dlg.DeactivateButton.Visible, "botoes da Store");
+        Check(dlg.CloseButton.Text == "Sair do asmdbg", dlg.CloseButton.Text);
+        dlg.GoToStore();
+        Check(opened == "9ABC", "abre a pagina do produto");
+        WaitTask(dlg.Do("refresh"));
+        Check(asked.Contains("refresh") && dlg.PlainText.Contains("Licença ativa") && !dlg.BuyButton.Visible, dlg.PlainText);
+        Check(dlg.CloseButton.Text == "Fechar", "comprou: continua no asmdbg");
+        Check(LicenseDialog.TitleOf(LicenseState("refused", false, store: "9ABC")) == "Licença não encontrada", "sem chave na Store");
     }
 }

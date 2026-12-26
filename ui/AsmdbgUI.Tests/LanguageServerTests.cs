@@ -112,7 +112,14 @@ internal static partial class Program
             Environment.SetEnvironmentVariable("PATH", root + ";.;" + old);
             Eq("pyright-langserver.cmd --stdio PATH", ServerCatalog.Find(python, null, []) is { } p ? $"{Path.GetFileName(p.File)} {string.Join(' ', p.Args)} {p.Origin}" : "", "PATH");
             string own = Path.Combine(root, "clangd.exe");
-            Eq("baixado pelo asmdbg", ServerCatalog.Find(c, null, [new("clangd", "1", 1, "x", own)])?.Origin ?? "", "o baixado vem antes do PATH");
+            Eq("instalado pelo asmdbg", ServerCatalog.Find(c, null, [new("clangd", "1", 1, "x", own)])?.Origin ?? "", "o baixado vem antes do PATH");
+            // um pacote com varios programas: cada linguagem acha o seu ao lado
+            foreach (string name in new[] { "vscode-html-language-server.cmd", "vscode-css-language-server.cmd", "tsc.cmd" }) File.WriteAllText(Path.Combine(root, name), "");
+            ServerDownload web = new("vscode-langservers", "1", 1, "x", Path.Combine(root, "vscode-html-language-server.cmd")), ts = new("typescript", "7", 1, "x", Path.Combine(root, "tsc.cmd"));
+            Eq("vscode-css-language-server.cmd --stdio", Command("a.css", web), "css");
+            Eq("", Command("a.json", web), "o json nao veio");
+            Eq("tsc.cmd --lsp --stdio", Command("a.ts", ts), "o segundo comando");
+            string Command(string file, ServerDownload d) => ServerCatalog.Find(ServerCatalog.For(file, Language.ForPath(file)!)!, null, [d]) is { Origin: "instalado pelo asmdbg" } f ? $"{Path.GetFileName(f.File)} {string.Join(' ', f.Args)}" : "";
             Eq("configurado -x", ServerCatalog.Find(c, new ServerChoice { Command = $"\"{own}\" -x" }, []) is { } x ? $"{x.Origin} {x.Args[0]}" : "", "o configurado vence");
             if (ServerCatalog.Find(c, new ServerChoice { Command = "nao-existe-xyz" }, []) != null) throw new Exception("comando errado nao cai no automatico");
             if (ServerCatalog.Parse(@"sub\clangd.exe", "") != null) throw new Exception("caminho relativo");
@@ -122,7 +129,7 @@ internal static partial class Program
         var names = ServerCatalog.All.SelectMany(s => s.Languages).ToList();
         Eq(names.Count, names.Distinct().Count(), "repetida");
         foreach (var l in Language.All.Where(l => l != Language.Plain)) if (!names.Contains(l.Name)) throw new Exception("falta " + l.Name);
-        foreach (var s in ServerCatalog.All) if (s.Program.Length > 0 && s.Download == null && s.Install.Length == 0) throw new Exception(s.Key + ": sem como instalar");
+        foreach (var s in ServerCatalog.All) if (s.Program.Length > 0 && s.Download == null && (s.Site.Length == 0 || s.Install.Length == 0)) throw new Exception(s.Key + ": sem como instalar");
         if (ServerCatalog.For("a.vue", Language.ForPath("a.vue")!) != null) throw new Exception("vue nao e html");
         Eq("typescriptreact cpp dockerfile", string.Join(" ", new[] { "a.tsx", "a.hpp", "Dockerfile" }.Select(f => ServerCatalog.LanguageId(f, Language.ForPath(f)!))), "languageId");
     }
@@ -453,6 +460,25 @@ internal static partial class Program
         dlg.CommandBox.Text = "";
         dlg.SaveCommand();
         if (Theme.ServerChoiceOf("python") != null) throw new Exception("vazio = automatico");
+        // toda chave do catalogo existe no asmdbg.exe
+        var known = ServerCatalog.LoadDownloads();
+        Pump(known);
+        foreach (var s in ServerCatalog.Listed.Where(s => s.Download != null))
+            if (known.Result.All(d => d.Key != s.Download)) throw new Exception("asmdbg servers nao tem " + s.Download);
+        if (known.Result.First(d => d.Key == "pyright") is { Path: null })
+        {
+            if (!dlg.DownloadButton.Enabled || !dlg.DownloadButton.Text.StartsWith("Baixar e instalar (")) throw new Exception("botao: " + dlg.DownloadButton.Text);
+            Pump(dlg.Download());
+            Eq("pyright", string.Join(",", installs), "instala com o botao");
+            if (!dlg.Note.StartsWith("Não deu certo: 50%")) throw new Exception("motivo: " + dlg.Note);
+        }
+        // Java vem com o SDK da linguagem: o botao abre a pagina
+        dlg.Grid.SelectedIndex = ServerCatalog.Listed.ToList().FindIndex(s => s.Key == "java");
+        Eq("Abrir a página", dlg.DownloadButton.Text, "sem instalador");
+        string opened = "";
+        dlg.OpenPage = page => opened = page;
+        typeof(Control).GetMethod("OnClick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(dlg.DownloadButton, [EventArgs.Empty]);
+        if (!opened.StartsWith("https://github.com/eclipse-jdtls/")) throw new Exception("pagina: " + opened);
         using var bmp = new Bitmap(dlg.Width, dlg.Height);
         dlg.DrawToBitmap(bmp, new Rectangle(0, 0, dlg.Width, dlg.Height));
     }

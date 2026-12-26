@@ -394,6 +394,16 @@ static bool extract_all(Arena *arena, Reporter *reporter, const ZipArchive *zip,
                           marker_text(arena, package), error);
 }
 
+/* A package whose download is the program itself: it takes the place of the first tool. */
+static bool place_program(Arena *arena, const ToolchainPackage *package, Str bytes, Str part,
+                          Error *error) {
+    Str program = inside(arena, part, package->tools[0].path);
+    return file_make_folders(file_folder_of(program), error)
+           && file_write_all(program, bytes, error)
+           && file_write_all(file_join(arena, part, str_from_cstr(MARKER)),
+                             marker_text(arena, package), error);
+}
+
 /* Extracts the archive into `destination` through `destination.part`. */
 static bool extract(Arena *arena, Reporter *reporter, Str archive, Str destination,
                     Error *error) {
@@ -403,8 +413,14 @@ static bool extract(Arena *arena, Reporter *reporter, Str archive, Str destinati
     ZipArchive zip;
     reporter->phase = TOOLCHAIN_EXTRACTING;
     reporter->last_report = -1.0;
-    if (!file_remove_tree(part, error) || !file_read_all(arena, archive, &bytes, error)
-        || !zip_open(arena, bytes, &zip, error)) {
+    if (!file_remove_tree(part, error) || !file_read_all(arena, archive, &bytes, error)) {
+        return false;
+    }
+    if (str_ends_with(name, STR_LIT(".exe"))) {
+        return place_program(arena, reporter->package, bytes, part, error)
+               && file_remove_tree(destination, error) && file_replace(part, destination, error);
+    }
+    if (!zip_open(arena, bytes, &zip, error)) {
         return false;
     }
     if (!extract_all(arena, reporter, &zip, part, name, error)) {

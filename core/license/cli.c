@@ -52,7 +52,7 @@ static int run(Arena *arena, const char *command, const char *argument, bool is_
     }
     LicenseStatus status = license_status(arena, &context);
     if (is_json) {
-        print_answer(arena, is_ok, &error, license_status_value(arena, &status));
+        print_answer(arena, is_ok, &error, license_status_value(arena, &context, &status));
     } else {
         if (!is_ok) {
             fprintf(stderr, "%s\n", error.message);

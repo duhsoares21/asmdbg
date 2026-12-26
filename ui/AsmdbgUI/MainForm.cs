@@ -1394,6 +1394,7 @@ public sealed partial class MainForm : Form
     private async Task<int> RunAsmdbg(string args, string prefix, Action<string>? onLine = null)
     {
         var psi = _backend!.AsmdbgCommand(args);
+        if (args.StartsWith("servers ")) psi.Environment["PATH"] = ServerCatalog.SearchPath(); // o SDK pode ter sido instalado agora
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("nao consegui iniciar o asmdbg.exe");
         void Line(string? text)
         {
@@ -1808,7 +1809,7 @@ public sealed partial class MainForm : Form
         menu.Items.Add("Tela inicial (projetos recentes)", null, async (_, _) => await Guard(ShowStart));
         menu.Items.Add("Configurações…", null, (_, _) => ShowSettings());
         menu.Items.Add("Language servers…", null, (_, _) => ShowLanguageServers());
-        if (LicenseDialog.Required(_license)) menu.Items.Add("Licença…", null, async (_, _) => await Guard(ShowLicense));
+        if (LicenseDialog.Required(_license)) menu.Items.Add("Licença…", null, async (_, _) => await Guard(() => ShowLicense()));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Sobre o asmdbg…", null, async (_, _) => await Guard(ShowAbout));
         menu.Closed += (_, _) => BeginInvoke(menu.Dispose);

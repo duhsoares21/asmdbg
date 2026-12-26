@@ -149,6 +149,16 @@ static void test_remove_tree(void) {
     CHECK(!file_is_folder(top));
     CHECK(file_remove_tree(top, &error));            /* already gone: fine */
     CHECK(file_short_path(&arena, top).length == 0);
+
+    /* deeper than the 260 characters of a normal path, as in npm's folders */
+    Str level = str_format(&arena, "\\\\?\\%.*s", STR_PRINT(file_full_path(&arena, top)));
+    for (int i = 0; i < 6; i++) {
+        level = file_join(&arena, level, str_format(&arena, "%060d", i));
+        CHECK(file_make_folders(level, &error));
+    }
+    CHECK(file_write_all(file_join(&arena, level, STR_LIT("x.txt")), STR_LIT("x"), &error));
+    CHECK(file_remove_tree(top, &error));
+    CHECK(!file_is_folder(top));
     arena_free(&arena);
 }
 

@@ -10,6 +10,7 @@
 #include "base/http.h"
 #include "base/json.h"
 #include "base/machine.h"
+#include "license/microsoft_store.h"
 #include "license/store.h"
 
 constexpr int64_t DAY = 24 * 60 * 60;
@@ -37,10 +38,12 @@ static Str bytes_from_hex(Arena *arena, Str hex) {
 
 bool license_context(Arena *arena, LicenseContext *context) {
     Str server = STR_LIT(ASMDBG_LICENSE_SERVER);
-    if (server.length == 0) {
+    Str store_id = STR_LIT(ASMDBG_STORE_ID);
+    if (server.length == 0 && store_id.length == 0) {
         return false;
     }
     *context = (LicenseContext){
+        .store_id = store_id,
         .server = server,
         .public_key = bytes_from_hex(arena, STR_LIT(ASMDBG_LICENSE_PUBLIC_KEY)),
         .folder = file_join(arena, app_folder(arena), STR_LIT("license")),
@@ -120,21 +123,21 @@ static void judge_license(Arena *arena, const LicenseContext *context, const Sit
     status->state = LICENSE_CHECK_NEEDED;
     status->message = str_format(arena, "Sua licença é vitalícia e continua sua. Falta só confirmar "
                                  "este computador: a última confirmação foi em %.*s. Conecte à "
-                                 "internet e tudo volta a funcionar.",
+                                 "internet e tudo volta a funcionar. Até lá, dá para abrir, editar "
+                                 "e salvar.",
                                  STR_PRINT(date_text(arena, token->issued)));
 }
 
-static void judge_trial(Arena *arena, const Situation *situation, LicenseStatus *status) {
-    status->until = situation->token.expires;
-    if (situation->now >= situation->token.expires) {
+void license_judge_trial(Arena *arena, int64_t expires, int64_t now, LicenseStatus *status) {
+    status->until = expires;
+    if (now >= expires) {
         status->state = LICENSE_TRIAL_ENDED;
-        status->message = str_format(arena, "A avaliação terminou em %.*s. Abrir, editar e salvar "
-                                     "continuam funcionando; para compilar, depurar, analisar e "
-                                     "gravar, ative uma licença.",
-                                     STR_PRINT(date_text(arena, situation->token.expires)));
+        status->message = str_format(arena, "A avaliação terminou em %.*s. Para continuar usando o "
+                                     "asmdbg, ative uma licença.",
+                                     STR_PRINT(date_text(arena, expires)));
         return;
     }
-    int64_t days = (situation->token.expires - situation->now + DAY - 1) / DAY;
+    int64_t days = (expires - now + DAY - 1) / DAY;
     status->state = LICENSE_TRIAL;
     status->message = str_format(arena, "Avaliação com tudo liberado: %s %lld dia%s (até %.*s).",
                                  days == 1 ? "falta" : "faltam", (long long)days,
@@ -153,13 +156,19 @@ static void judge_without_token(Arena *arena, const Situation *situation, Licens
         status->state = LICENSE_FIRST_CHECK_NEEDED;
         status->message = STR_LIT("O asmdbg ainda não conseguiu falar com o servidor de licenças. "
                                   "Conecte à internet para começar a avaliação ou validar a sua "
-                                  "licença. Abrir, editar e salvar continuam funcionando.");
+                                  "licença.");
         return;
     }
     status->state = LICENSE_NOT_CHECKED;
     status->message = str_format(arena, "Tudo liberado até %.*s. Antes disso, conecte à internet uma "
                                  "vez para começar a avaliação ou validar a sua licença.",
                                  STR_PRINT(date_text(arena, status->until)));
+}
+
+void license_set_permissions(LicenseStatus *status) {
+    status->is_allowed = status->state == LICENSE_ACTIVE || status->state == LICENSE_TRIAL
+                         || status->state == LICENSE_NOT_CHECKED;
+    status->is_editing_allowed = status->is_allowed || status->state == LICENSE_CHECK_NEEDED;
 }
 
 static LicenseStatus judge(Arena *arena, const LicenseContext *context, const Situation *situation) {
@@ -171,16 +180,18 @@ static LicenseStatus judge(Arena *arena, const LicenseContext *context, const Si
     if (!situation->has_token) {
         judge_without_token(arena, situation, &status);
     } else if (situation->token.kind == LICENSE_TOKEN_TRIAL) {
-        judge_trial(arena, situation, &status);
+        license_judge_trial(arena, situation->token.expires, situation->now, &status);
     } else {
         judge_license(arena, context, situation, &status);
     }
-    status.is_allowed = status.state == LICENSE_ACTIVE || status.state == LICENSE_TRIAL
-                        || status.state == LICENSE_NOT_CHECKED;
+    license_set_permissions(&status);
     return status;
 }
 
 LicenseStatus license_status(Arena *arena, const LicenseContext *context) {
+    if (context->store_id.length > 0) {
+        return microsoft_store_status(arena, context->now);
+    }
     Situation situation = look(arena, context);
     LicenseStore *store = &situation.store;
     if (context->now > store->last_seen + SAVE_CLOCK_AFTER) {
@@ -398,6 +409,10 @@ static bool ask_and_store(Arena *arena, const LicenseContext *context, Question 
 }
 
 bool license_refresh(Arena *arena, const LicenseContext *context, bool is_forced, Error *error) {
+    if (context->store_id.length > 0) {
+        microsoft_store_refresh(context->now);
+        return true;
+    }
     Situation situation = look(arena, context);
     Question question = next_question(context, &situation, is_forced);
     if (question == QUESTION_NONE) {
@@ -421,6 +436,16 @@ bool license_refresh(Arena *arena, const LicenseContext *context, bool is_forced
     return false;
 }
 
+/* The commands about keys mean nothing in the copy of the Store. */
+static bool is_store_copy(const LicenseContext *context, Error *error) {
+    if (context->store_id.length == 0) {
+        return false;
+    }
+    error_set(error, "na Microsoft Store a licença é da sua conta Microsoft: não há chave nem "
+                     "arquivo de licença");
+    return true;
+}
+
 /* Keys are typed by hand or pasted from an e-mail: spaces and case do not matter. */
 static Str clean_key(Arena *arena, Str typed) {
     StrBuilder key;
@@ -435,6 +460,9 @@ static Str clean_key(Arena *arena, Str typed) {
 }
 
 bool license_activate(Arena *arena, const LicenseContext *context, Str key, Error *error) {
+    if (is_store_copy(context, error)) {
+        return false;
+    }
     Situation situation = look(arena, context);
     Str cleaned = clean_key(arena, key);
     if (cleaned.length == 0) {
@@ -457,6 +485,9 @@ bool license_activate(Arena *arena, const LicenseContext *context, Str key, Erro
 }
 
 bool license_deactivate(Arena *arena, const LicenseContext *context, Error *error) {
+    if (is_store_copy(context, error)) {
+        return false;
+    }
     Situation situation = look(arena, context);
     if (!situation.has_token || situation.token.kind != LICENSE_TOKEN_LICENSE) {
         error_set(error, "não há licença ativa neste computador");
@@ -484,6 +515,9 @@ bool license_deactivate(Arena *arena, const LicenseContext *context, Error *erro
 }
 
 bool license_import(Arena *arena, const LicenseContext *context, Str path, Error *error) {
+    if (is_store_copy(context, error)) {
+        return false;
+    }
     Str text;
     if (!file_read_all(arena, path, &text, error)) {
         return false;
@@ -512,7 +546,9 @@ bool license_require(Arena *arena, Error *error) {
         return true;
     }
     LicenseStatus status = license_status(arena, &context);
-    if (status.state != LICENSE_ACTIVE && status.state != LICENSE_TRIAL) {
+    bool is_final = status.state == LICENSE_ACTIVE || status.state == LICENSE_TRIAL
+                    || context.store_id.length > 0;     /* Windows was just asked */
+    if (!is_final) {
         Error refresh_error;
         (void)license_refresh(arena, &context, false, &refresh_error);
         status = license_status(arena, &context);
@@ -547,7 +583,8 @@ static const char *state_name(LicenseState state) {
     return "";
 }
 
-Value *license_status_value(Arena *arena, const LicenseStatus *status) {
+Value *license_status_value(Arena *arena, const LicenseContext *context,
+                            const LicenseStatus *status) {
     constexpr size_t SHOWN = 4;
     Str key = status->key;
     if (key.length > SHOWN) {
@@ -556,6 +593,8 @@ Value *license_status_value(Arena *arena, const LicenseStatus *status) {
     Value *object = value_new_object(arena);
     value_object_set(object, STR_LIT("required"), value_new_bool(arena, true));
     value_object_set(object, STR_LIT("allowed"), value_new_bool(arena, status->is_allowed));
+    value_object_set(object, STR_LIT("editing"), value_new_bool(arena, status->is_editing_allowed));
+    value_object_set(object, STR_LIT("store_id"), value_new_string(arena, context->store_id));
     value_object_set(object, STR_LIT("state"),
                      value_new_string(arena, str_from_cstr(state_name(status->state))));
     value_object_set(object, STR_LIT("message"), value_new_string(arena, status->message));

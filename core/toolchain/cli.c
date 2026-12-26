@@ -15,6 +15,7 @@
 #include "toolchain/language_servers.h"
 #include "toolchain/new_project.h"
 #include "toolchain/rc_wrap.h"
+#include "toolchain/server_installers.h"
 #include "toolchain/timeflow_build.h"
 
 constexpr size_t ARENA_BLOCK = 1024 * 1024;
@@ -280,15 +281,59 @@ static int list_servers(Arena *arena, bool as_json) {
         printf("%.*s\n", STR_PRINT(str_builder_result(&text)));
         return 0;
     }
-    for (size_t i = 0; i < LANGUAGE_SERVER_COUNT; i++) {
-        const ToolchainPackage *server = &LANGUAGE_SERVERS[i];
-        const Value *path = value_object_get(value_array_at(rows, i), STR_LIT("path"));
-        Str size = toolchain_human_size(arena, server->size);
-        Str where = path->kind == VALUE_STRING
-                        ? path->string
-                        : str_format(arena, "nao instalado (%.*s)", STR_PRINT(size));
-        printf("  %-20s %-11s %.*s\n", server->key, server->version, STR_PRINT(where));
+    for (size_t i = 0; i < rows->items.count; i++) {
+        const Value *row = value_array_at(rows, i);
+        const Value *path = value_object_get(row, STR_LIT("path"));
+        const Value *size = value_object_get(row, STR_LIT("size"));
+        const Value *needs = value_object_get(row, STR_LIT("needs"));
+        Str where = str_format(arena, "nao instalado (%.*s)",
+                               STR_PRINT(toolchain_human_size(arena, (uint64_t)size->integer)));
+        if (path->kind == VALUE_STRING) {
+            where = path->string;
+        } else if (needs != nullptr) {
+            where = str_format(arena, "nao instalado (precisa do %.*s)",
+                               STR_PRINT(needs->string));
+        }
+        printf("  %-20.*s %-11.*s %.*s\n",
+               STR_PRINT(value_object_get(row, STR_LIT("key"))->string),
+               STR_PRINT(value_object_get(row, STR_LIT("version"))->string), STR_PRINT(where));
     }
+    return 0;
+}
+
+/* Installs a server that comes from a package manager, after the Node.js it may run on. */
+static int install_managed(Arena *arena, const ServerInstaller *server) {
+    Str root = language_servers_folder(arena);
+    if (server_installer_is_installed(arena, server, root)) {
+        printf("instalado: nada (ja estava)\n");
+        return 0;
+    }
+    if (server_installer_uses_node(server)) {
+        Vec node;
+        vec_init(&node, arena, sizeof(Str));
+        *(Str *)vec_push(&node) = STR_LIT("node");
+        int status = install_packages(arena, LANGUAGE_SERVERS, LANGUAGE_SERVER_COUNT, root,
+                                      &node);
+        if (status != 0) {
+            return status;
+        }
+    }
+    Str title = server_installer_title(arena, server);
+    printf("instalando %.*s...\n", STR_PRINT(title));
+    fflush(stdout);
+    Str output;
+    Error error;
+    bool ok = server_installer_run(arena, server, root, &output, &error);
+    printf("%.*s\n", STR_PRINT(str_trim(output)));
+    fflush(stdout);
+    if (!ok) {
+        return fail(&error);
+    }
+    if (!server_installer_is_installed(arena, server, root)) {
+        error_set(&error, "a instalação de %.*s terminou sem o programa", STR_PRINT(title));
+        return fail(&error);
+    }
+    printf("instalado: %.*s\n", STR_PRINT(title));
     return 0;
 }
 
@@ -301,13 +346,24 @@ static int run_servers(Arena *arena, int argc, char **argv) {
     if (strcmp(command, "install") != 0 || argc < 4) {
         return -1;
     }
-    Vec keys;
-    vec_init(&keys, arena, sizeof(Str));
+    Vec packages;
+    vec_init(&packages, arena, sizeof(Str));
     for (int i = 3; i < argc; i++) {
-        *(Str *)vec_push(&keys) = str_from_cstr(argv[i]);
+        if (server_installer_find(str_from_cstr(argv[i])) == nullptr) {
+            *(Str *)vec_push(&packages) = str_from_cstr(argv[i]);
+        }
     }
-    return install_packages(arena, LANGUAGE_SERVERS, LANGUAGE_SERVER_COUNT,
-                            language_servers_folder(arena), &keys);
+    int status = packages.count == 0
+                     ? 0
+                     : install_packages(arena, LANGUAGE_SERVERS, LANGUAGE_SERVER_COUNT,
+                                        language_servers_folder(arena), &packages);
+    for (int i = 3; status == 0 && i < argc; i++) {
+        const ServerInstaller *server = server_installer_find(str_from_cstr(argv[i]));
+        if (server != nullptr) {
+            status = install_managed(arena, server);
+        }
+    }
+    return status;
 }
 
 int toolchain_cli_servers(int argc, char **argv) {

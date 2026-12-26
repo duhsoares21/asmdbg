@@ -13,7 +13,7 @@ static Value *current_status(Arena *arena) {
     LicenseContext context;
     if (license_context(arena, &context)) {
         LicenseStatus status = license_status(arena, &context);
-        return license_status_value(arena, &status);
+        return license_status_value(arena, &context, &status);
     }
     Value *object = value_new_object(arena);
     value_object_set(object, STR_LIT("required"), value_new_bool(arena, false));
@@ -60,7 +60,7 @@ static void watch_license(void *argument) {
         LicenseStatus status = license_status(&arena, &context);
         if (!shown.is_known || shown.state != status.state || shown.until != status.until) {
             shown = (Shown){ status.state, status.until, true };
-            Value *event = license_status_value(&arena, &status);
+            Value *event = license_status_value(&arena, &context, &status);
             value_object_set(event, STR_LIT("event"), value_new_string(&arena, STR_LIT("license")));
             server_send(server, event);
         }

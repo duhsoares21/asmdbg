@@ -1,10 +1,10 @@
 # Contrato de Licença de Usuário Final do asmdbg (EULA)
 
-Versão 1.0, de 25 de dezembro de 2026
+Versão 1.1, de 26 de dezembro de 2026
 
 Copyright (c) 2026 Eduardo Soares. Todos os direitos reservados.
 
-Este contrato é entre você e Eduardo Soares ("autor"), titular dos direitos do asmdbg. Ele vale para o programa pronto (instalador, executáveis e atualizações, o "Programa") e para o código-fonte publicado em https://github.com/duhsoares21/asmdbg (o "Código"). Ao instalar ou usar o Programa, ou ao copiar, compilar ou modificar o Código, você aceita estes termos. Se não concorda, não instale nem use.
+Este contrato é entre você e Eduardo Soares ("autor"), titular dos direitos do asmdbg. Ele vale para o programa pronto (instalador, executáveis e atualizações, o "Programa") e para o código-fonte publicado em https://github.com/duhsoares21/asmdbg (o "Código"). Ao instalar ou usar o Programa, ou ao copiar, compilar ou modificar o Código, você aceita estes termos. Para compras pela Microsoft Store, valem também as regras do item 13. Se não concorda, não instale nem use.
 
 ## 1. Licença comprada
 
@@ -18,11 +18,11 @@ Este contrato é entre você e Eduardo Soares ("autor"), titular dos direitos do
 
 ## 2. Avaliação
 
-Sem comprar, você pode usar o Programa por 7 dias para avaliá-lo. Depois disso, abrir, editar e salvar arquivos continuam funcionando; os outros recursos exigem uma licença comprada.
+Sem comprar, você pode usar o Programa por 7 dias para avaliá-lo. Terminado esse prazo, o Programa deixa de funcionar até que uma licença seja comprada. Os seus arquivos continuam seus e no lugar onde estão.
 
 ## 3. Ativação e confirmação pela internet
 
-3.1. A ativação e a confirmação periódica existem para evitar cópias não autorizadas da chave. Com conexão, a confirmação é automática. Sem conexão, o Programa funciona por 30 dias desde a última confirmação e, depois disso, pede uma conexão para liberar de novo todos os recursos. Isso não encerra a licença.
+3.1. A ativação e a confirmação periódica existem para evitar cópias não autorizadas da chave. Com conexão, a confirmação é automática. Sem conexão, o Programa funciona por 30 dias desde a última confirmação e, depois disso, pede uma conexão para liberar de novo todos os recursos; até lá, abrir, editar e salvar arquivos continuam funcionando. Isso não encerra a licença.
 
 3.2. Se o serviço de ativação for encerrado, o autor vai fornecer aos compradores um meio de usar a versão comprada sem confirmação pela internet.
 
@@ -85,6 +85,18 @@ A cópia do asmdbg que você recebeu segue a versão do contrato que veio com el
 
 12.4. Contato: https://github.com/duhsoares21/asmdbg/issues (página pública: não publique a sua chave nem dados pessoais).
 
+## 13. Compras pela Microsoft Store
+
+13.1. Este item vale para o Programa obtido na Microsoft Store, onde ele é publicado por Box House Games Studio, nome usado pelo autor. A compra segue também os termos da Microsoft que você aceita para usar a loja. Se este contrato e esses termos tratarem do mesmo assunto de forma diferente, valem os da Microsoft.
+
+13.2. A licença fica ligada à sua conta Microsoft, sem chave. A quantidade de aparelhos, o uso sem conexão e a confirmação da licença seguem as regras da Microsoft, no lugar do limite de 2 computadores do item 1.3 e dos itens 3.1 a 3.3. Continua valendo que cada licença é de uma pessoa e que uma organização precisa de uma licença para cada pessoa que usa o Programa.
+
+13.3. A avaliação é a oferecida na página do produto. Quando ela termina, o Windows deixa de abrir o Programa até a compra.
+
+13.4. O pagamento e o reembolso são feitos pela Microsoft, segundo as regras dela, no lugar do item 4. Os direitos que a lei dá ao consumidor continuam valendo.
+
+13.5. As versões principais novas chegam como atualização do mesmo produto. Os recursos novos de uma versão principal podem exigir a compra de um complemento, também vitalício. Os recursos da versão que você comprou continuam disponíveis sem ele, no lugar do item 1.4.
+
 ---
 
-English summary (informative only; the Portuguese text prevails): a purchased license is perpetual for the purchased major version and its updates, for personal and commercial use by one person on up to 2 computers. Companies need one license per user. The trial lasts 7 days. The source code may be read, compiled and modified for your own noncommercial use only, and may not be redistributed. What you create with asmdbg is yours. Statutory consumer rights are not affected.
+English summary (informative only; the Portuguese text prevails): a purchased license is perpetual for the purchased major version and its updates, for personal and commercial use by one person on up to 2 computers. Companies need one license per user. The trial lasts 7 days, after which the program stops working until a license is purchased. Purchases from the Microsoft Store follow Microsoft's rules for devices, offline use, payment and refunds (section 13). The source code may be read, compiled and modified for your own noncommercial use only, and may not be redistributed. What you create with asmdbg is yours. Statutory consumer rights are not affected.

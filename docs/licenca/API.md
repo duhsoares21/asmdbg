@@ -11,6 +11,10 @@ Fase CM7b1. O servidor fica fora deste repositório; aqui estão o que o asmdbg 
 - `check_by: null` é a licença **permanente**: nunca mais pergunta nada. Usos: encerramento do serviço (responder `null` a todos em
   `renew` e publicar os arquivos) e o cliente que precisa trabalhar sem internet.
 
+- Só quem **comprou** e passou dos 30 dias ainda abre e edita arquivos. Com a avaliação encerrada, a chave recusada ou os 3 dias da
+  primeira abertura vencidos sem conexão, o asmdbg só mostra a janela da licença.
+- A cópia da Microsoft Store não usa nada disto: `docs/msix/LOJA.md`.
+
 ## Pedidos
 
 `POST https://SERVIDOR/v1/<ação>`, corpo e resposta em JSON (UTF-8). O asmdbg espera até 10 s em cada etapa.

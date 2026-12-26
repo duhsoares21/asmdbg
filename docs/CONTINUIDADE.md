@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.38 (2026-12-25)
+Versão do documento: 2.42 (2026-12-26)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -481,8 +481,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | CM6d | Comercial: aba Achados no Modo Editor com os lints dos language servers (filtro, supressão, correções rápidas, um segundo server de lint por linguagem) | Feita, aguardando revisão (2026-12-24) |
 | CM7a | Comercial: medição — asmdbg empacotado em MSIX (download da toolchain, build, gdb, TimeFlow, terminal, associação `.tflow`) | Concluída e commitada (2026-12-25): `docs/msix/MEDICAO.md` |
 | CM7a2 | Comercial: pasta de dados do asmdbg dentro de um pacote MSIX (caminho real, no núcleo e na UI) | Concluída e commitada (2026-12-25) |
-| CM7b1 | Comercial: licença do canal do site — resposta assinada, avaliação, ativação, confirmação diária, bloqueio no núcleo, janela Licença, contrato da API | Feita, aguardando revisão (2026-12-25): `docs/licenca/API.md` |
-| CM7b2 | Comercial: licença da conta no canal Microsoft Store (API de licença da Store, avaliação do Partner Center) | Planejada (depende do produto criado no Partner Center) |
+| CM7b1 | Comercial: licença do canal do site — resposta assinada, avaliação, ativação, confirmação diária, bloqueio no núcleo, janela Licença, contrato da API | Concluída e commitada (`4928de0`): `docs/licenca/API.md` |
+| CM7b2 | Comercial: canal Microsoft Store — licença da conta lida do Windows no núcleo, compra pela página da Store, pacote MSIX para envio | Feita, aguardando revisão (2026-12-26): `docs/msix/LOJA.md`; falta conferir avaliação e compra no app publicado |
 | CM7c | Comercial: atualização automática no canal do site (manifesto assinado, instalador verificado); na Store a atualização é da própria Store | Planejada |
 | CM8a | Comercial: medição — ler os YMM (e ZMM/K0–K7, quando a CPU tem) do programa parado no gdb, direto do Windows (XSTATE) | Planejada |
 | CM8b | Comercial: YMM/ZMM/K0–K7 com valores reais na tela de registradores, conforme a CM8a | Planejada |
@@ -595,8 +595,8 @@ Decisões do usuário na CM7b1 (2026-12-25):
 - **A compra é vitalícia**; a checagem mensal existe só contra pirataria. Nenhum texto diz que a licença venceu ou expirou.
 - O servidor pode emitir uma licença **permanente** (`check_by: null`): encerramento do serviço ou pedido do cliente.
 - O repositório continua **público**: paga quem quer o programa pronto, as atualizações e o uso comercial. O build do fonte não pede licença.
-- **Bloqueado** (avaliação encerrada, ou mais de 1 mês sem confirmar): abrir, editar, salvar, Docs e Modo Editor continuam; compilar,
-  depurar, analisar e o TimeFlow param.
+- **Bloqueado** (corrigido pelo usuário em 2026-12-26, vale nos dois canais): abrir e editar continuam só para quem comprou e passou de 1 mês sem
+  confirmar. Avaliação encerrada ou sem licença: o asmdbg não abre, só a janela da licença.
 - **Linha de comando**: mesma licença, verificada no núcleo.
 - Divisão: CM7b1 = site; CM7b2 = Store.
 
@@ -4950,3 +4950,60 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Cópias já publicadas (até a v0.4.1 e o que está no GitHub) continuam sob a PolyForm para quem as recebeu.
 - Também mudaram: README, `TRADEMARK.md`, `pyproject.toml`, tela Sobre, GUIA e `tools/export_public.py` (aceita o nome do licenciante só no
   `LICENSE.md`). Instalador: caixa "Li e aceito a EULA do asmdbg", desmarcada, com o texto embutido; `/S` vale como aceite.
+
+### Sessão CM7b2 — 2026-12-26 (documento 2.39), canal Microsoft Store
+
+- Decisões do usuário: avaliação por tempo limitado (7 dias) da própria Store, com o programa sem abrir depois dela; a mesma regra no canal do
+  site; upgrades de versão principal como complementos duráveis, sem nunca tirar ou mudar recursos das versões anteriores; na EULA, valem as
+  regras da Microsoft onde as nossas não puderem ser aplicadas.
+- Núcleo: `base/store_app` (pergunta ao Windows, com as interfaces WinRT declaradas à mão porque o mingw não tem o cabeçalho),
+  `license/microsoft_store` (estado a partir da resposta), ligado por `ASMDBG_STORE_ID`. `license_status` ganhou `editing` e `store_id`.
+- Interface: sem licença ao abrir, só a janela da licença, e fechá-la fecha o asmdbg. Se a avaliação termina com ele aberto, dá para salvar. Na
+  cópia da Store a janela não tem chave: tem "Comprar na Microsoft Store" e confere sozinha na volta.
+- Pacote: `tools/build_store.py`, `tools/store_identity.json`, ícones em `ui/Store/Assets`. `build_dist.py` divide com ele a montagem da pasta.
+- Textos: EULA 1.1 (item 2 e item 13, Microsoft Store), `docs/licenca/PRIVACIDADE.md`, `docs/msix/LOJA.md` (envio, conferência, upgrades), GUIA, README, API.
+- Achados com o pacote real: sem licença o Windows responde "avaliação" até o ano 9999; a consulta leva de 1,2 a 1,6 s (feita numa thread).
+- Verificado: ctest 47/47; `test_core_license`, `test_dist`, `test_docs_sync`, `test_core_uninstall`, `test_core_server` (51 passam, 1 pulado); UI 176/176. Pacote
+  registrado neste computador com a identidade real: abre bloqueado, fecha ao sair da janela da licença, `asmdbg` do terminal responde e recusa
+  trabalho. Pacote de teste removido depois. Não rodei a suíte Python inteira.
+- Testes da UI intermitentes: em 3 de 12 rodadas falharam testes de autocompletar, de foco ou de edição, diferentes a cada vez. No commit anterior, 2 de
+  8 rodadas falharam em `TestLanguageServerInEditorMode`. Causa não investigada (suspeita: a janela de teste perde o foco com o computador em uso).
+- Não verificado: avaliação ativa, compra, uso sem conexão e certificação (só no app publicado); capacidade `graphicsCaptureWithoutBorder`.
+- Pendências do usuário: preencher e enviar no Partner Center (roteiro em `LOJA.md`); decidir a versão de lançamento, porque a Store não aceita 0.x;
+  quando houver upgrade, decidir o que paga quem compra pela primeira vez já na versão nova.
+- Próximo passo: o usuário revisa e envia para o público privado; com o app publicado, conferir os passos de `LOJA.md`. Depois, CM8a.
+
+### Sessão do site — 2026-12-26 (documento 2.40), site de venda e servidor de licenças
+
+- Repositório próprio e privado: `../asmdbg-site` (Cloudflare Workers + D1, Stripe, Resend). O README dele tem os segredos, a administração e o passo a
+  passo para abrir as vendas. Aqui mudou só `docs/licenca/PRIVACIDADE.md` (compra, e-mail e hospedagem); a página do site é copiada dele e da EULA.
+- Decisões do usuário: código fora do repositório público; domínio `asmdbg.com.br` ainda não pago, por ora no endereço do Cloudflare; conta nova da
+  Stripe; chave na página e por e-mail (Resend). Preço: R$ 99 no Brasil e US$ 29 fora.
+- Publicado em `https://asmdbg.eduscxbox.workers.dev`, com vendas fechadas e fora dos buscadores. **Nenhum instalador deve ser distribuído com esse
+  endereço**: `tools/license_channel.json` só depois do domínio.
+- Verificado: 14 testes do site, com Stripe e Resend simulados e o `license_tool.exe` (o código C daqui) como cliente, no servidor local.
+- Não verificado: o asmdbg contra o servidor publicado (HTTPS), compra real na Stripe e envio real de e-mail.
+- Defeito achado no TimeFlow, não corrigido: numa gravação cujo começo já saiu do anel, o painel "Tela" mostra "instr." sem descontar o início
+  (331.259.634 numa gravação de 127.715.099); "Última escrita" mostra o número certo (76.597.631).
+
+### Language servers com um clique e site em duas línguas — 2026-12-26 (documento 2.41)
+
+- Pedido do usuário: instalar os servers direto da janela. O botão só existia para 5; agora toda linguagem com server conhecido tem um botão.
+  - Núcleo: `toolchain/server_installers` (novo) instala pelo npm, com um Node.js próprio (pacote `node`), pelo `dotnet` e pelo `go`; `packages` aceita
+    download que já é o programa (`.exe`, marksman). `servers list --json` ganhou `manager`, `needs` e `needs_url`.
+  - `file_remove_tree` apaga caminhos com mais de 260 caracteres: as pastas do npm passam disso, e a desinstalação falharia.
+  - csharp-ls está preso na 0.28.0: a 0.29 em diante exige .NET 11. Ele é instalado com `--allow-roll-forward`.
+  - Ruby, Java, Dart, Swift e Zig abrem a página oficial, porque dependem do SDK.
+- Verificado: os 13 servers novos ou já existentes instalados de verdade e respondendo ao `initialize` sem Node no PATH; janela real: clique em Python baixou
+  o Node e o pyright, e os erros apareceram em Achados. ctest 47, harness da UI 176, `test_core_toolchain`, `test_dist` e `test_core_uninstall` verdes, menos um caso.
+- Não verificado: `test_removes_the_tflow_association_it_registered` e o build `release` do núcleo, porque a UI de desenvolvimento estava aberta e
+  segurava os arquivos. Pacote da Store e instalador precisam ser montados de novo para levar esta mudança.
+- Site em português e inglês, escolhido pelo país; R$ 99 em português, US$ 29 em inglês. A página em inglês avisa que a interface do asmdbg está só em
+  português: traduzir o programa é uma fase própria, ainda não planejada.
+
+### Simulações do TimeFlow e do mapa no site — 2026-12-26 (documento 2.42)
+
+- A página inicial do site trocou as capturas do TimeFlow e do mapa de registradores por recriações interativas, com dados reais: uma gravação inteira de um
+  exemplo próprio (`asmdbg-site/src/demos/bola`) e 11 paradas do `crashdemo`. Sem JavaScript, continua a captura.
+- Quem mudar `ui/TimeFlow` ou `RegisterMap.cs`/`RegisterCatalog.cs` deve avisar o site: as recriações ficam em `asmdbg-site/src/demos`.
+- Teste do asmdbg contra o servidor publicado: autorizado pelo usuário, mas o aviso do terminal expirou; continua pendente.

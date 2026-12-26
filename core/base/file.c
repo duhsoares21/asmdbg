@@ -274,7 +274,7 @@ static bool is_folder_link(Arena *arena, Str path) {
            && IsReparseTagNameSurrogate(found.dwReserved0);
 }
 
-bool file_remove_tree(Str path, Error *error) {
+static bool remove_tree(Str path, Error *error) {
     if (!file_is_folder(path)) {
         return true;
     }
@@ -292,7 +292,7 @@ bool file_remove_tree(Str path, Error *error) {
         Str inside = file_join(&scratch, path, entry->name);
         wchar_t *wide = win32_wide_from_str(&scratch, inside);
         if (entry->is_folder) {
-            ok = file_remove_tree(inside, error);
+            ok = remove_tree(inside, error);
         } else if (!SetFileAttributesW(wide, FILE_ATTRIBUTE_NORMAL) || !DeleteFileW(wide)) {
             win32_error_from_last(error, "deleting %.*s", STR_PRINT(inside));
             ok = false;
@@ -302,6 +302,19 @@ bool file_remove_tree(Str path, Error *error) {
         win32_error_from_last(error, "deleting %.*s", STR_PRINT(path));
         ok = false;
     }
+    arena_free(&scratch);
+    return ok;
+}
+
+bool file_remove_tree(Str path, Error *error) {
+    Arena scratch;
+    arena_init(&scratch, 1024);
+    /* npm's folders go past the 260 characters of a normal path */
+    Str full = file_full_path(&scratch, path);
+    if (full.length > 1 && full.data[1] == ':') {
+        full = str_format(&scratch, "\\\\?\\%.*s", STR_PRINT(full));
+    }
+    bool ok = remove_tree(full, error);
     arena_free(&scratch);
     return ok;
 }

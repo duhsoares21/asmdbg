@@ -15,14 +15,16 @@ public sealed class ServerChoice
     public bool Off { get; set; }
 }
 
-/// <summary>Server que o asmdbg baixa ('asmdbg servers list --json'); Path null = nao instalado.</summary>
-public sealed record ServerDownload(string Key, string Version, long Size, string License, string? Path);
+/// <summary>Server que o asmdbg instala ('asmdbg servers list --json'); Path null = nao instalado.</summary>
+/// <param name="Manager">npm, dotnet ou go, quando nao e um programa pronto.</param>
+/// <param name="Needs">SDK que falta para instalar, com a pagina dele em NeedsUrl.</param>
+public sealed record ServerDownload(string Key, string Version, long Size, string License, string? Path, string Manager = "", string? Needs = null, string NeedsUrl = "");
 
 /// <summary>Language servers de uma linguagem (ou familia): os comandos conhecidos, em ordem de preferencia.</summary>
 /// <param name="Languages">Nomes do Language.cs.</param>
 /// <param name="Commands">Programa e argumentos, para procurar no PATH.</param>
-/// <param name="Download">Chave do 'asmdbg servers' quando o asmdbg sabe baixar o primeiro comando.</param>
-/// <param name="Install">Como instalar o que o asmdbg nao baixa.</param>
+/// <param name="Download">Chave do 'asmdbg servers' quando o asmdbg sabe instalar um dos comandos.</param>
+/// <param name="Install">O que dizer sobre a instalacao: como obter o que o asmdbg nao instala, ou o que mais ele precisa.</param>
 /// <param name="Snippets">So completa para quem aceita snippets (os do VS Code); os outros sem isso mandam so o nome.</param>
 public sealed record ServerInfo(string Key, string[] Languages, string[] Commands, string? Download = null, string Install = "", bool Snippets = false)
 {
@@ -32,6 +34,8 @@ public sealed record ServerInfo(string Key, string[] Languages, string[] Command
     public string[] Configs { get; init; } = [];
     /// <summary>So liga se um dos Configs existir na pasta do arquivo ou acima, ate a pasta aberta.</summary>
     public bool NeedsConfig { get; init; }
+    /// <summary>Pagina oficial de quem o asmdbg nao instala, porque depende do SDK da linguagem.</summary>
+    public string Site { get; init; } = "";
     /// <summary>Resposta ao workspace/configuration, para o server que nao funciona sem ela.</summary>
     public Func<string, JsonObject>? Settings { get; init; }
 
@@ -44,40 +48,40 @@ public sealed record ServerInfo(string Key, string[] Languages, string[] Command
 
 public static class ServerCatalog
 {
-    private const string WebServers = "npm install -g vscode-langservers-extracted";
+    private const string WebServers = "vscode-langservers";
 
     /// <summary>Os argumentos sao os que cada projeto documenta para falar pela entrada e saida padrao.</summary>
     private static readonly ServerInfo[] Known =
     [
         new("c", ["C", "C++"], ["clangd"], "clangd"),
-        new("csharp", ["C#"], ["csharp-ls"], Install: "dotnet tool install --global csharp-ls"),
-        new("java", ["Java"], ["jdtls"], Install: "Eclipse JDT Language Server (jdtls); precisa de Java"),
-        new("dart", ["Dart"], ["dart language-server --protocol=lsp"], Install: "vem com o SDK do Dart e do Flutter"),
-        new("go", ["Go"], ["gopls"], Install: "go install golang.org/x/tools/gopls@latest"),
+        new("csharp", ["C#"], ["csharp-ls"], "csharp-ls"),
+        new("java", ["Java"], ["jdtls"], Install: "Eclipse JDT Language Server (jdtls); precisa de Java") { Site = "https://github.com/eclipse-jdtls/eclipse.jdt.ls#installation" },
+        new("dart", ["Dart"], ["dart language-server --protocol=lsp"], Install: "vem com o SDK do Dart e do Flutter") { Site = "https://dart.dev/get-dart" },
+        new("go", ["Go"], ["gopls"], "gopls"),
         new("rust", ["Rust"], ["rust-analyzer"], "rust-analyzer"),
-        new("zig", ["Zig"], ["zls"], Install: "zls da mesma versão do Zig instalado (github.com/zigtools/zls)"),
-        new("swift", ["Swift"], ["sourcekit-lsp"], Install: "vem com o toolchain do Swift"),
-        new("javascript", ["JavaScript", "TypeScript"], ["typescript-language-server --stdio", "tsc --lsp --stdio"], Install: "npm install -g typescript (7 ou mais novo, que já traz o language server)"),
-        new("python", ["Python"], ["pyright-langserver --stdio", "basedpyright-langserver --stdio", "pylsp"], Install: "npm install -g pyright"),
-        new("php", ["PHP"], ["intelephense --stdio", "phpactor language-server"], Install: "npm install -g intelephense"),
-        new("ruby", ["Ruby"], ["ruby-lsp", "solargraph stdio"], Install: "gem install ruby-lsp"),
-        new("shell", ["Shell"], ["bash-language-server start"], Install: "npm install -g bash-language-server"),
+        new("zig", ["Zig"], ["zls"], Install: "zls da mesma versão do Zig instalado") { Site = "https://zigtools.org/zls/install/" },
+        new("swift", ["Swift"], ["sourcekit-lsp"], Install: "vem com o toolchain do Swift") { Site = "https://www.swift.org/install/windows/" },
+        new("javascript", ["JavaScript", "TypeScript"], ["typescript-language-server --stdio", "tsc --lsp --stdio"], "typescript"),
+        new("python", ["Python"], ["pyright-langserver --stdio", "basedpyright-langserver --stdio", "pylsp"], "pyright"),
+        new("php", ["PHP"], ["intelephense --stdio", "phpactor language-server"], "intelephense"),
+        new("ruby", ["Ruby"], ["ruby-lsp", "solargraph stdio"], Install: "com o Ruby instalado, rode gem install ruby-lsp") { Site = "https://shopify.github.io/ruby-lsp/" },
+        new("shell", ["Shell"], ["bash-language-server start"], "bash-language-server"),
         new("lua", ["Lua"], ["lua-language-server"], "lua-language-server"),
-        new("cmake", ["CMake"], ["neocmakelsp stdio", "cmake-language-server"], Install: "neocmakelsp (github.com/neocmakelsp/neocmakelsp)"),
-        new("html", ["HTML"], ["vscode-html-language-server --stdio"], Install: WebServers, Snippets: true),
-        new("css", ["CSS", "SCSS/Less"], ["vscode-css-language-server --stdio"], Install: WebServers, Snippets: true),
-        new("json", ["JSON"], ["vscode-json-language-server --stdio"], Install: WebServers, Snippets: true),
-        new("yaml", ["YAML"], ["yaml-language-server --stdio"], Install: "npm install -g yaml-language-server"),
+        new("cmake", ["CMake"], ["neocmakelsp stdio", "cmake-language-server"], "neocmakelsp"),
+        new("html", ["HTML"], ["vscode-html-language-server --stdio"], WebServers, Snippets: true),
+        new("css", ["CSS", "SCSS/Less"], ["vscode-css-language-server --stdio"], WebServers, Snippets: true),
+        new("json", ["JSON"], ["vscode-json-language-server --stdio"], WebServers, Snippets: true),
+        new("yaml", ["YAML"], ["yaml-language-server --stdio"], "yaml-language-server"),
         new("toml", ["TOML"], ["taplo lsp stdio"], "taplo"),
-        new("markdown", ["Markdown"], ["marksman server"], Install: "marksman (github.com/artempyanykh/marksman)"),
-        new("dockerfile", ["Dockerfile"], ["docker-langserver --stdio"], Install: "npm install -g dockerfile-language-server-nodejs"),
+        new("markdown", ["Markdown"], ["marksman server"], "marksman"),
+        new("dockerfile", ["Dockerfile"], ["docker-langserver --stdio"], "docker-langserver"),
     ];
 
     /// <summary>Segundo server da linguagem, so para lint.</summary>
     public static readonly IReadOnlyList<ServerInfo> Lints =
     [
         new("python-lint", ["Python"], ["ruff server"], "ruff") { Lint = true, Configs = ["ruff.toml", ".ruff.toml", "pyproject.toml"] },
-        new("javascript-lint", ["JavaScript", "TypeScript"], ["vscode-eslint-language-server --stdio"], Install: WebServers + " (liga só em projeto com ESLint: eslint.config.* e o pacote eslint)")
+        new("javascript-lint", ["JavaScript", "TypeScript"], ["vscode-eslint-language-server --stdio"], WebServers, Install: "Liga só em projeto com ESLint: eslint.config.* e o pacote eslint.")
         {
             Lint = true, NeedsConfig = true, Settings = EslintSettings,
             Configs = [.. new[] { "js", "mjs", "cjs", "ts", "mts", "cts" }.Select(e => "eslint.config." + e), ".eslintrc"],
@@ -143,8 +147,11 @@ public static class ServerCatalog
     public static ServerCommand? Find(ServerInfo server, ServerChoice? choice, IReadOnlyList<ServerDownload> downloads)
     {
         if (choice is { Command.Length: > 0 }) return Parse(choice.Command, "configurado");
-        if (downloads.FirstOrDefault(d => d.Key == server.Download)?.Path is { } own && File.Exists(own))
-            return new ServerCommand(own, server.Commands[0].Split(' ')[1..], "baixado pelo asmdbg");
+        // um pacote pode trazer varios programas, lado a lado: o de HTML, o de CSS e o de JSON vem juntos
+        if (downloads.FirstOrDefault(d => d.Key == server.Download)?.Path is { } own)
+            foreach (string[] command in server.Commands.Select(c => c.Split(' ')))
+                if (Path.Combine(Path.GetDirectoryName(own)!, command[0] + Path.GetExtension(own)) is var file && File.Exists(file))
+                    return new ServerCommand(file, command[1..], "instalado pelo asmdbg");
         return server.Commands.Select(c => Parse(c, "PATH")).FirstOrDefault(c => c != null && (Path.GetFileNameWithoutExtension(c.File) != "tsc" || HasNativeTypeScript(c.File)));
     }
 
@@ -199,10 +206,12 @@ public static class ServerCatalog
             using var proc = Process.Start(new ProcessStartInfo(core, "servers list --json")
             {
                 RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8,
+                Environment = { ["PATH"] = SearchPath() },
             })!;
             string json = await proc.StandardOutput.ReadToEndAsync();
             return (JsonNode.Parse(json) as JsonArray ?? []).Select(n => new ServerDownload(Lsp.Text(n!["key"]), Lsp.Text(n["version"]),
-                n["size"]?.GetValue<long>() ?? 0, Lsp.Text(n["license"]), Lsp.Text(n["path"]) is { Length: > 0 } p ? p : null)).ToList();
+                n["size"]?.GetValue<long>() ?? 0, Lsp.Text(n["license"]), Lsp.Text(n["path"]) is { Length: > 0 } p ? p : null,
+                Lsp.Text(n["manager"]), Lsp.Text(n["needs"]) is { Length: > 0 } needs ? needs : null, Lsp.Text(n["needs_url"]))).ToList();
         }
         catch (Exception ex) when (ex is JsonException or System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { return []; }
     }

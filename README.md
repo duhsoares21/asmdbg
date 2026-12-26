@@ -137,7 +137,9 @@ programa e o código seguem a [EULA do asmdbg](LICENSE.md):
 
 - ✅ **Licença comprada**: vitalícia para a versão principal comprada e as atualizações dela, para uso
   pessoal e comercial, em até 2 computadores da mesma pessoa. Empresas: uma licença por usuário.
-- ✅ **Avaliação**: 7 dias com tudo liberado.
+- ✅ **Avaliação**: 7 dias com tudo liberado; depois, é preciso comprar a licença.
+- ✅ **Microsoft Store**: a licença é da sua conta Microsoft; aparelhos, pagamento e reembolso seguem as
+  regras da Microsoft.
 - ✅ **Código-fonte**: ler, compilar e modificar para uso próprio não comercial.
 - ❌ Redistribuir o programa, o código ou versões modificadas.
 

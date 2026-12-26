@@ -62,7 +62,7 @@ int main(int argc, char **argv) {
     value_object_set(answer, STR_LIT("ok"), value_new_bool(&arena, is_ok));
     value_object_set(answer, STR_LIT("error"),
                      value_new_string(&arena, str_from_cstr(error.message)));
-    value_object_set(answer, STR_LIT("status"), license_status_value(&arena, &status));
+    value_object_set(answer, STR_LIT("status"), license_status_value(&arena, &context, &status));
     StrBuilder text;
     str_builder_init(&text, &arena);
     json_write(&text, answer, 0);

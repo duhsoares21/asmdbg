@@ -210,11 +210,14 @@ def test_language_servers_list_and_install(tmp_path):
     env = {"ASMDBG_SERVERS_DIR": str(tmp_path / "s")}
     rows = json.loads(core("servers", "list", "--json", env=env).stdout)
     assert [r["key"] for r in rows] == ["clangd", "rust-analyzer", "lua-language-server", "taplo",
-                                      "ruff"]
+                                      "ruff", "neocmakelsp", "marksman", "node", "pyright",
+                                      "typescript", "vscode-langservers", "intelephense",
+                                      "bash-language-server", "yaml-language-server",
+                                      "docker-langserver", "csharp-ls", "gopls"]
     assert all(r["path"] is None and r["size"] > 1_000_000 and r["license"] for r in rows)
     table = (REPO / "core/toolchain/language_servers.c").read_text(encoding="utf-8")
     sums = re.findall(r'\.sha256 = "([0-9a-f]{64})"', table)
-    assert len(sums) == len(rows)
+    assert len(sums) == len([r for r in rows if "manager" not in r])
     # "installed" = the marker with the pinned SHA-256 and the program itself
     taplo = tmp_path / "s" / "taplo-0.10.0"
     taplo.mkdir(parents=True)
@@ -230,6 +233,53 @@ def test_language_servers_list_and_install(tmp_path):
     for args in ([], ["install"], ["list", "--x"], ["outro"]):
         wrong = core("servers", *args, env=env)
         assert wrong.returncode == 2 and "asmdbg servers install KEY" in wrong.stderr
+
+
+def test_language_servers_from_package_managers(tmp_path):
+    """npm runs on asmdbg's own Node.js, in its folder; C# and Go need the SDK on PATH."""
+    folder = tmp_path / "s"
+    env = {"ASMDBG_SERVERS_DIR": str(folder), "PATH": str(Path(os.environ["SYSTEMROOT"]) / "System32")}
+
+    def rows() -> dict:
+        return {r["key"]: r for r in json.loads(core("servers", "list", "--json", env=env).stdout)}
+
+    before = rows()
+    assert before["csharp-ls"]["needs"] == "SDK do .NET" and before["gopls"]["needs"] == "Go"
+    refused = core("servers", "install", "gopls", env=env)
+    assert refused.returncode == 2 and "https://go.dev/dl/" in refused.stderr
+    assert not (folder / "gopls-0.25.0").exists()
+    # an installed Node.js that cannot run, and then what the real npm leaves
+    node = folder / f"node-{before['node']['version']}"
+    npm = node / "node_modules" / "npm" / "bin"
+    npm.mkdir(parents=True)
+    table = (REPO / "core/toolchain/language_servers.c").read_text(encoding="utf-8")
+    pinned = re.search(r'\.key = "node".*?\.sha256 = "(\w+)"', table, re.S).group(1)
+    (node / ".asmdbg-package.json").write_text(json.dumps({"sha256": pinned}), encoding="utf-8")
+    (node / "node.exe").write_bytes(b"")
+    (npm / "npm-cli.js").write_text("", encoding="utf-8")
+    assert rows()["pyright"]["size"] == before["pyright"]["size"] - before["node"]["size"]
+    failed = core("servers", "install", "pyright", env=env)
+    assert failed.returncode == 2 and rows()["pyright"]["path"] is None
+    # the .cmd alone is not enough: an older version leaves it too
+    package = node / "node_modules" / "pyright"
+    package.mkdir()
+    (node / "pyright-langserver.cmd").write_text("", encoding="utf-8")
+    (package / "package.json").write_text('{"version": "1.0.0"}', encoding="utf-8")
+    assert rows()["pyright"]["path"] is None
+    (package / "package.json").write_text(
+        json.dumps({"version": before["pyright"]["version"]}), encoding="utf-8")
+    assert rows()["pyright"]["path"] == str(node / "pyright-langserver.cmd")
+    assert "ja estava" in core("servers", "install", "pyright", env=env).stdout
+
+
+def test_a_package_can_be_the_program_itself(tmp_path, http_folder):
+    served, base = http_folder
+    (served / "solo.exe").write_bytes(b"MZ solo")
+    pack = Package("solo", "Solo", "1", base + "solo.exe",
+                   hashlib.sha256(b"MZ solo").hexdigest(), 7, "", {"solo": "bin/solo.exe"},
+                   (".",), "MIT", "https://x", "https://x")
+    c_install(spec_file(tmp_path / "solo.json", {"solo": pack}), tmp_path / "c", ["solo"])
+    assert (tmp_path / "c" / "solo-1" / "bin" / "solo.exe").read_bytes() == b"MZ solo"
 
 
 # ------------------------------------------------------------------ status and build folder

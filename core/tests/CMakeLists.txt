@@ -120,6 +120,10 @@ endforeach()
 add_executable(toolchain_tool toolchain_tool.c)
 target_link_libraries(toolchain_tool PRIVATE asmdbg_toolchain)
 
+add_executable(test_microsoft_store test_microsoft_store.c)
+target_link_libraries(test_microsoft_store PRIVATE asmdbg_license)
+add_test(NAME microsoft_store COMMAND test_microsoft_store)
+
 # Used by tests/test_core_license.py: the license against the fake server, at any date.
 add_executable(license_tool license_tool.c)
 target_link_libraries(license_tool PRIVATE asmdbg_license)

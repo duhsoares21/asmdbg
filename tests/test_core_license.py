@@ -77,7 +77,7 @@ def test_trial_starts_alone_and_ends_after_seven_days(client, service):
     assert "falta 1 dia " in client("status")["status"]["message"]
     pass_time(client, service, 0.5)
     r = client("status")["status"]
-    assert r["state"] == "trial_ended" and not r["allowed"]
+    assert r["state"] == "trial_ended" and not r["allowed"] and not r["editing"]
     # apagar o arquivo nao da outra avaliacao: o servidor lembra do computador
     (client.folder / "license.json").unlink()
     assert client("tick")["status"]["state"] == "trial_ended"
@@ -92,7 +92,7 @@ def test_first_opening_offline_works_for_three_days(client, service):
     assert client.state() == "not_checked"
     pass_time(client, service, 0.2)
     r = client("tick")["status"]
-    assert r["state"] == "first_check_needed" and not r["allowed"]
+    assert r["state"] == "first_check_needed" and not r["allowed"] and not r["editing"]
     client.url = service.url
     client.now += 61        # bloqueado, tenta de novo a cada minuto
     r = client("tick")
@@ -118,7 +118,7 @@ def test_purchase_never_expires_only_the_confirmation_is_due(client, service):
     assert client.state() == "active"
     pass_time(client, service, 0.2)
     r = client("tick")["status"]
-    assert r["state"] == "check_needed" and not r["allowed"]
+    assert r["state"] == "check_needed" and not r["allowed"] and r["editing"]
     assert "vitalícia" in r["message"] and "venc" not in r["message"] and "expir" not in r["message"]
     # anos depois, basta a conexao voltar
     pass_time(client, service, 2000)
@@ -329,7 +329,7 @@ def test_source_build_has_no_license(built_core, home):  # noqa: F811
     assert not (Path(home["LOCALAPPDATA"]) / "asmdbg" / "license").exists()
 
 
-def test_blocked_program_only_opens_and_edits(licensed_core, home, tmp_path):
+def test_blocked_program_does_no_work(licensed_core, home, tmp_path):
     root = tmp_path / "p"
     project = ("new", "demo", "--dir", str(root), "--main", "c", "--platform", "windows")
     assert cli(licensed_core, home, *project)[0] == 0       # sem servidor: os tres primeiros dias
@@ -393,7 +393,9 @@ def test_server_process_starts_the_trial_and_tells_the_ui(licensed_core, home):
 
 @pytest.mark.parametrize("args", [["-DASMDBG_LICENSE_SERVER=https://x.com"],
                                   ["-DASMDBG_LICENSE_SERVER=http://x.com", f"-DASMDBG_LICENSE_PUBLIC_KEY={'a' * 128}"],
-                                  [f"-DASMDBG_LICENSE_PUBLIC_KEY={'a' * 128}"]])
+                                  [f"-DASMDBG_LICENSE_PUBLIC_KEY={'a' * 128}"],
+                                  ["-DASMDBG_STORE_ID=9ABC", "-DASMDBG_LICENSE_SERVER=https://x.com",
+                                   f"-DASMDBG_LICENSE_PUBLIC_KEY={'a' * 128}"]])
 def test_half_configured_license_does_not_build(built_core, tmp_path, args):  # noqa: F811
     r = subprocess.run([str(CMAKE_BIN / "cmake.exe"), "--preset", "debug", "-B", str(tmp_path / "b"), *args], cwd=REPO / "core",
                        capture_output=True, text=True, errors="replace")

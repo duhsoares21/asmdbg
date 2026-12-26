@@ -20,6 +20,9 @@ REPO = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("build_dist", REPO / "tools" / "build_dist.py")
 build_dist = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(build_dist)  # type: ignore[union-attr]
+sys.path.insert(0, str(REPO / "tools"))
+import build_store  # noqa: E402
+
 KEY = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\asmdbg"
 
 
@@ -30,6 +33,21 @@ def test_package_is_the_c_core_without_python():
     assert build_dist.UI_PROJECTS == ("AsmdbgUI", "TimeFlow")      # FX4c: TimeFlow.exe no pacote
     assert "python" not in (REPO / "tools" / "build_dist.py").read_text(encoding="utf-8").split(
         "def build(", 1)[1].lower()
+
+
+def test_store_package_identity_and_version():
+    import xml.etree.ElementTree as ET
+    ns = {"a": "http://schemas.microsoft.com/appx/manifest/foundation/windows10"}
+    root = ET.fromstring(build_store.manifest("1.2.3.0").encode("utf-8"))
+    identity = root.find("a:Identity", ns)
+    assert identity.get("Name") == "50178PladooInteractive.asmdbg" and identity.get("Version") == "1.2.3.0"
+    assert identity.get("Publisher") == "CN=CB543CEC-6B5E-42CC-B846-86B11DF2BFAE"
+    assert {a.get("Executable") for a in root.iter("{%s}Application" % ns["a"])} == {"AsmdbgUI.exe", "TimeFlow.exe", "asmdbg.exe"}
+    assert build_store.package_version("1.0.0.0") == "1.0.0.0"
+    for wrong in ("0.8.0.0", "1.0.0.1", "1.0.0", "1.0.70000.0", "x"):
+        with pytest.raises(SystemExit):
+            build_store.package_version(wrong)
+    assert (REPO / "ui" / "Store" / "Assets" / "Square44x44Logo.targetsize-24_altform-unplated.png").is_file()
 
 
 def test_license_channel_of_the_installer(tmp_path):
