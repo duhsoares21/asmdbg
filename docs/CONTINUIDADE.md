@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.43 (2026-12-26)
+Versão do documento: 2.44 (2026-12-26)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -484,7 +484,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | CM7b1 | Comercial: licença do canal do site — resposta assinada, avaliação, ativação, confirmação diária, bloqueio no núcleo, janela Licença, contrato da API | Concluída e commitada (`4928de0`): `docs/licenca/API.md` |
 | CM7b2 | Comercial: canal Microsoft Store — licença da conta lida do Windows no núcleo, compra pela página da Store, pacote MSIX para envio | Feita, aguardando revisão (2026-12-26): `docs/msix/LOJA.md`; falta conferir avaliação e compra no app publicado |
 | CM7c | Comercial: atualização automática no canal do site (manifesto assinado, instalador verificado); na Store a atualização é da própria Store | Feita, aguardando revisão (2026-12-26): `docs/licenca/ATUALIZACAO.md`; falta criar a chave e publicar uma versão de verdade |
-| CM8a | Comercial: medição — ler os YMM (e ZMM/K0–K7, quando a CPU tem) do programa parado no gdb, direto do Windows (XSTATE) | Planejada |
+| CM8a | Comercial: medição — ler os YMM (e ZMM/K0–K7, quando a CPU tem) do programa parado no gdb, direto do Windows (XSTATE) | Feita, aguardando revisão (2026-12-26): `docs/avx/MEDICAO.md`; YMM funciona, ZMM/K0–K7 sem CPU para testar |
 | CM8b | Comercial: YMM/ZMM/K0–K7 com valores reais na tela de registradores, conforme a CM8a | Planejada |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
@@ -5029,3 +5029,13 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   lançamento e acertá-la em todos os arquivos; no site, `npm run sync` e a tradução da privacidade em `content/en`.
 - Próximo passo: o usuário revisa a CM7c. Depois, CM8a (AVX).
 
+### Sessão CM8a — 2026-12-26 (documento 2.44), medição dos registradores AVX
+
+- Só medição; o código do asmdbg não mudou. Relatório em `docs/avx/MEDICAO.md`, programas em `docs/avx/spike/`.
+- Resultado: ler os YMM direto do Windows funciona. Certos em 1.200 de 1.200 paradas (breakpoint, `vzeroupper`, `vzeroall`), e também em passo de instrução,
+  acesso inválido, Pausar e com duas threads. 14 µs por leitura, sem suspender a thread e sem alterar o programa.
+- Cuidados para a CM8b: disponibilidade só por `GetEnabledXStateFeatures`; bit AVX ausente na resposta = metade alta zero; RIP continua vindo do gdb.
+- O gdb está recebendo o mesmo suporte (série v5, ainda sem aprovação em 2026-12-23); a recomendação é não esperar.
+- Não verificado: ZMM e K0–K7 (esta CPU não tem AVX-512); leitura de dentro do servidor do asmdbg e do pacote da Store. Os testes do projeto não foram
+  rodados, porque nenhum código do produto mudou.
+- Próximo passo: o usuário revisa a CM8a. Depois, CM8b.
