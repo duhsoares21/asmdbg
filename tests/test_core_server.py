@@ -116,7 +116,9 @@ def without_c_only(value):
     tests/test_core_c_crash.py."""
     if isinstance(value, dict):
         result = {k: without_c_only(v) for k, v in value.items()}
-        result.pop("vectors", None)     # CM1: the 128 bits of each xmm in the state
+        if "vectors" in result:         # CM1 and CM8b: the whole vector registers in the state
+            for key in ("vectors", "avx", "avx512", "wide_vectors", "masks"):
+                result.pop(key, None)
         if isinstance(result.get("text"), str) and "O programa parou" in result["text"]:
             result["text"] = without_c_explanation(result["text"])
         if isinstance(result.get("functions"), list):

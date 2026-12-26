@@ -392,7 +392,9 @@ direção E). Fontes embutidas: Orbitron e JetBrains Mono (SIL OFL, licenças em
   comportamento e disponibilidade). Passar o mouse acende a família inteira (RAX/EAX/AX/AH/AL);
   clicar mostra os bits que o nome ocupa, observações (zera/preserva, REX, uso implícito), o papel
   na Win64 e na SysV e, com o programa parado, o valor atual fatiado (AH de RAX, flags do RFLAGS).
-  De XMM0 a XMM15 mostra os 128 bits em hex e lidos como float, double, int32 e int8.
+  Os registradores vetoriais aparecem inteiros, em hex e lidos como float, double, int32 e int8: XMM0–15 e YMM0–15 e, se a CPU
+  tiver AVX-512, XMM/YMM/ZMM0–31 e K0–K7. O que a CPU não tem aparece como "não disponível nesta CPU". O valor é o da
+  thread parada agora, e não o de um frame acima na pilha.
   "Ir para" aceita rax, r10w, ah, xmm7, k1, st0, cr3. A janela fica aberta e acompanha as paradas.
 - Botão direito num achado: suprimir só aquela linha, o objeto do achado no arquivo (registrador,
   extern, símbolo), a função, o arquivo inteiro ou a regra no projeto inteiro; copiar mensagem, ID

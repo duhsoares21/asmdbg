@@ -2047,7 +2047,7 @@ public sealed partial class MainForm : Form
     }
 
     private Dictionary<string, long>? _lastGp;
-    private Dictionary<string, VectorValue>? _lastVectors;
+    private VectorRegisters? _lastVectors;
     private RegisterMapForm? _regMap;
 
     /// <summary>Uma janela so (fica aberta ao lado do codigo; os valores acompanham as paradas).</summary>
@@ -2115,9 +2115,7 @@ public sealed partial class MainForm : Form
         _prevEflags = eflags;
         _lastGp = gp;
         _lastXmm = xmm0;
-        _lastVectors = new Dictionary<string, VectorValue>(StringComparer.OrdinalIgnoreCase);
-        foreach (var v in st["vectors"]?.AsArray() ?? [])
-            if (VectorValue.Parse(v?["hex"]?.GetValue<string>()) is { } value) _lastVectors[v!["name"]!.GetValue<string>()] = value;
+        _lastVectors = VectorRegisters.FromState(st);
         if (_regMap is { IsDisposed: false }) _regMap.SetValues(gp, _lastVectors);
         foreach (var ed in _editors.Values) ed.View.SetRegisterValues(gp, xmm0);
         if (rsp != null)

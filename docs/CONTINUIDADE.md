@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.44 (2026-12-26)
+Versão do documento: 2.45 (2026-12-26)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -484,8 +484,8 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | CM7b1 | Comercial: licença do canal do site — resposta assinada, avaliação, ativação, confirmação diária, bloqueio no núcleo, janela Licença, contrato da API | Concluída e commitada (`4928de0`): `docs/licenca/API.md` |
 | CM7b2 | Comercial: canal Microsoft Store — licença da conta lida do Windows no núcleo, compra pela página da Store, pacote MSIX para envio | Feita, aguardando revisão (2026-12-26): `docs/msix/LOJA.md`; falta conferir avaliação e compra no app publicado |
 | CM7c | Comercial: atualização automática no canal do site (manifesto assinado, instalador verificado); na Store a atualização é da própria Store | Feita, aguardando revisão (2026-12-26): `docs/licenca/ATUALIZACAO.md`; falta criar a chave e publicar uma versão de verdade |
-| CM8a | Comercial: medição — ler os YMM (e ZMM/K0–K7, quando a CPU tem) do programa parado no gdb, direto do Windows (XSTATE) | Feita, aguardando revisão (2026-12-26): `docs/avx/MEDICAO.md`; YMM funciona, ZMM/K0–K7 sem CPU para testar |
-| CM8b | Comercial: YMM/ZMM/K0–K7 com valores reais na tela de registradores, conforme a CM8a | Planejada |
+| CM8a | Comercial: medição — ler os YMM (e ZMM/K0–K7, quando a CPU tem) do programa parado no gdb, direto do Windows (XSTATE) | Concluída e commitada (2026-12-26): `docs/avx/MEDICAO.md` |
+| CM8b | Comercial: YMM/ZMM/K0–K7 com valores reais na tela de registradores, conforme a CM8a | Feita, aguardando revisão (2026-12-26); YMM conferido, ZMM/K0–K7 sem CPU para testar |
 
 Itens encaixados nas fases da migração (pedido do usuário em 2026-12-15; a migração continua sendo a prioridade):
 
@@ -5039,3 +5039,19 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
 - Não verificado: ZMM e K0–K7 (esta CPU não tem AVX-512); leitura de dentro do servidor do asmdbg e do pacote da Store. Os testes do projeto não foram
   rodados, porque nenhum código do produto mudou.
 - Próximo passo: o usuário revisa a CM8a. Depois, CM8b.
+
+### Sessão CM8b — 2026-12-26 (documento 2.45), registradores AVX na tela de registradores
+
+- Núcleo: `base/vector_state` lê o estado estendido da thread parada; `gdb_session_thread_id` diz qual é; `server/vector_registers` (o que era
+  `vector_list` em `debugging.c`) põe no estado `avx`, `avx512`, `wide_vectors` (ymm0–15, ou zmm0–31 com AVX-512) e `masks`. `vectors` não mudou.
+- Se o gdb mostra outro valor para os 128 bits baixos (registrador alterado pelo usuário, ou frame de cima selecionado), o registrador largo
+  fica de fora, para não juntar metades de momentos diferentes.
+- Interface: `VectorRegisters` em `VectorValue.cs`. O bloco vetorial mostra a largura do nome escolhido; o painel ao lado, todas as leituras. No YMM o
+  int8 fica só no painel, e no ZMM só o hex fica no bloco. Sem a largura na CPU: "não disponível nesta CPU", com os bits conhecidos.
+- Verificado: YMM pelo servidor, com valores conhecidos (duas threads, `vzeroupper`, registrador alterado no gdb); ctest 48; harness da UI 188; 125 testes Python
+  do servidor, gdb, variáveis, crash e documentação; mapa em janela larga e estreita; sessão completa na janela principal, sem exceção.
+- Não verificado: ZMM e K0–K7 reais (só com dados fabricados); pacote da Store; a suíte Python inteira.
+- Durante a sessão o usuário viu diálogos de erro do .NET. Foi reproduzido num programa de captura da própria sessão, que não chamava `Theme.Init`; não
+  se achou queda no asmdbg.
+- Pendências: o site tem uma recriação do mapa (`asmdbg-site/src/demos`) que não cita YMM; conferir se vale atualizar; instalador e pacote da Store precisam ser remontados.
+- Próximo passo: o usuário revisa a CM8b. É a última fase CM planejada.

@@ -948,6 +948,39 @@ Vec gdb_session_vectors(GdbSession *session, Arena *arena) {
     return vectors;
 }
 
+/* gdb names a thread "Thread PROCESS.0xTHREAD". Only the selected one is asked for: the whole
+   list would walk the stack of every thread. */
+bool gdb_session_thread_id(GdbSession *session, Arena *arena, uint32_t *thread_id) {
+    uint64_t number;
+    Str text;
+    Error ignored;
+    MiRecord answer;
+    if (!gdb_session_evaluate(session, arena, STR_LIT("$_thread"), &text, &ignored)
+        || !number_of(text, &number) || number == 0
+        || !send(session, arena, COMMAND_TIMEOUT, &answer, &ignored, "-thread-info %llu",
+                 (unsigned long long)number)) {
+        return false;
+    }
+    const Value *threads = mi_member(answer.data, "threads");
+    if (threads == nullptr || threads->kind != VALUE_ARRAY || threads->items.count == 0) {
+        return false;
+    }
+    Str target = mi_string(value_array_at(threads, 0), "target-id");
+    size_t dot;
+    if (!str_starts_with(target, STR_LIT("Thread ")) || !str_find(target, STR_LIT(".0x"), &dot)) {
+        return false;
+    }
+    size_t end = dot + 3;
+    while (end < target.length && isxdigit((unsigned char)target.data[end])) {
+        end += 1;
+    }
+    if (!number_of(str_slice(target, dot + 1, end), &number) || number > UINT32_MAX) {
+        return false;
+    }
+    *thread_id = (uint32_t)number;
+    return true;
+}
+
 static int hex_digit(char c) {
     return c >= '0' && c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10;
 }

@@ -44,6 +44,7 @@ add_library(asmdbg_base STATIC
     base/toml.c
     base/value.c
     base/vec.c
+    base/vector_state.c
     base/win32.c
     base/window_capture.c
     base/window_stream.c
@@ -307,6 +308,7 @@ add_library(asmdbg_server STATIC
     server/timeflow_x64.c
     server/timeflow_x64_facts.c
     server/variables.c
+    server/vector_registers.c
     server/workspace.c
 )
 target_compile_definitions(asmdbg_server PRIVATE ASMDBG_VERSION="${PROJECT_VERSION}")

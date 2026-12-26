@@ -52,8 +52,10 @@ Recomendação: **ler direto do Windows na CM8b.** Quando o gdb trouxer isso, se
 
 ## Não verificado
 
-- ZMM e K0–K7 com valores reais: precisa de uma máquina com AVX-512. Até lá, a CM8b só deve mostrar "não disponível nesta CPU" como caso testado.
-- A leitura de dentro do servidor do asmdbg e do pacote MSIX: a medição usou o mesmo gdb, com um leitor separado.
+- ZMM e K0–K7 com valores reais: precisa de uma máquina com AVX-512. A CM8b lê esses registradores conforme a documentação; só a montagem dos
+  blocos foi testada, com dados fabricados. Para conferir: `tests/test_core_vectors.py` numa máquina dessas testa os 32 registradores
+  até o bit 255 e a quantidade de máscaras; os valores dos bits 256–511 e de K0–K7 ainda precisam de um teste próprio.
+- A leitura de dentro do pacote MSIX. (De dentro do servidor do asmdbg foi conferida na CM8b.)
 - Outras versões do Windows e CPUs Intel.
 
 Fontes: [Working with XState Context](https://learn.microsoft.com/en-us/windows/win32/debug/working-with-xstate-context),

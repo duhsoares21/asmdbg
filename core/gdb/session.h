@@ -273,6 +273,9 @@ typedef struct {
 /* The xmm registers gdb can show now, by number (GdbVectorRegister); empty on failure. */
 Vec gdb_session_vectors(GdbSession *session, Arena *arena);
 
+/* Windows' number for the thread gdb has selected; false when gdb does not say. */
+bool gdb_session_thread_id(GdbSession *session, Arena *arena, uint32_t *thread_id);
+
 /* `size` bytes at `address`; false when the memory cannot be read. */
 bool gdb_session_read_memory(GdbSession *session, Arena *arena, uint64_t address, size_t size,
                              Str *bytes);

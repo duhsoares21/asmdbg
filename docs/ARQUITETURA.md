@@ -380,7 +380,7 @@ Aplicação WinForms única: `Program.Main` inicializa o `Theme` (DPI) e abre o 
 | `Grid.cs` | `NeonGrid` (tabelas com ordenação/filtro e pintura por célula), `FileTree` |
 | `ProjectTree.cs` | árvore do disco sob demanda; `PathOps` (renomear/mover com segurança) |
 | `Panels.cs` | `ScrollPainted`, `RegisterView` (blocos, flags, XMM, anel RSP; 16/32 bits no DOS), `StackTower`, `DocView` |
-| `RegisterMap.cs`, `RegisterCatalog.cs` | mapa interativo dos registradores x86-64 e o catálogo de cada nome |
+| `RegisterMap.cs`, `RegisterCatalog.cs`, `VectorValue.cs` | mapa interativo dos registradores x86-64, o catálogo de cada nome e os valores vetoriais (XMM/YMM/ZMM, K) |
 | `Docs.cs` | `DocPageView` (página da doc pintada à mão: blocos, links, código com cópia, abas C/NASM) e `DocsPanel` (busca, resultados, voltar/avançar) |
 | `DosScreen.cs` | `DosScreenView` (texto CP437/CGA, modo 13h, fonte 8x16) e `DosScreenForm` |
 | `PcSpeaker.cs` | alto-falante via `waveOut` (P/Invoke) |
