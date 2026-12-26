@@ -10,6 +10,7 @@
 #include "base/http.h"
 #include "base/json.h"
 #include "base/machine.h"
+#include "base/signed_text.h"
 #include "license/microsoft_store.h"
 #include "license/store.h"
 
@@ -23,19 +24,6 @@ constexpr int SERVER_TIMEOUT_MS = 10000;
 
 static const char USER_AGENT[] = "asmdbg-license/" ASMDBG_VERSION;
 
-static Str bytes_from_hex(Arena *arena, Str hex) {
-    char *bytes = arena_alloc(arena, hex.length / 2 + 1);
-    for (size_t i = 0; i + 1 < hex.length; i += 2) {
-        int value = 0;
-        for (size_t j = i; j < i + 2; j++) {
-            char c = hex.data[j];
-            value = value * 16 + (c <= '9' ? c - '0' : c - 'a' + 10);
-        }
-        bytes[i / 2] = (char)value;
-    }
-    return (Str){ bytes, hex.length / 2 };
-}
-
 bool license_context(Arena *arena, LicenseContext *context) {
     Str server = STR_LIT(ASMDBG_LICENSE_SERVER);
     Str store_id = STR_LIT(ASMDBG_STORE_ID);
@@ -45,7 +33,7 @@ bool license_context(Arena *arena, LicenseContext *context) {
     *context = (LicenseContext){
         .store_id = store_id,
         .server = server,
-        .public_key = bytes_from_hex(arena, STR_LIT(ASMDBG_LICENSE_PUBLIC_KEY)),
+        .public_key = signed_text_key(arena, STR_LIT(ASMDBG_LICENSE_PUBLIC_KEY)),
         .folder = file_join(arena, app_folder(arena), STR_LIT("license")),
         .major = ASMDBG_VERSION_MAJOR,
         .now = clock_unix_time(),
@@ -263,12 +251,6 @@ typedef struct {
     LicenseToken read;
 } Answer;
 
-static Str member_text(const Value *object, const char *name) {
-    const Value *value = object->kind == VALUE_OBJECT
-                             ? value_object_get(object, str_from_cstr(name)) : nullptr;
-    return value != nullptr && value->kind == VALUE_STRING ? value->string : (Str){ 0 };
-}
-
 /* The reasons the user can do something about; the server's own text covers the others. */
 static void set_denial(Error *error, Str code, Str message) {
     if (str_equal(code, STR_LIT("unknown_key"))) {
@@ -315,9 +297,9 @@ static Answer ask_server(Arena *arena, const LicenseContext *context, Question q
     Value *object;
     Error parse_error;
     bool is_json = json_parse(arena, text, &object, &parse_error);
-    Str code = is_json ? member_text(object, "error") : (Str){ 0 };
+    Str code = is_json ? value_object_text(object, STR_LIT("error")) : (Str){ 0 };
     if (http_status == 403 && code.length > 0) {
-        set_denial(error, code, member_text(object, "message"));
+        set_denial(error, code, value_object_text(object, STR_LIT("message")));
         answer.kind = ANSWER_DENIED;
         answer.code = code;
         return answer;
@@ -332,7 +314,7 @@ static Answer ask_server(Arena *arena, const LicenseContext *context, Question q
         return answer;
     }
 
-    answer.token = member_text(object, "license");
+    answer.token = value_object_text(object, STR_LIT("license"));
     if (!license_token_read(arena, answer.token, context->public_key, &answer.read, error)) {
         return answer;
     }

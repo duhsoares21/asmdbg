@@ -29,6 +29,8 @@ public sealed class BarButton
     public bool Visible { get; set; } = true;
     /// <summary>Alternancia ligada (ex.: modo foco).</summary>
     public bool Active { get; set; }
+    /// <summary>Um ponto no icone: ha algo para ver (ex.: versao nova).</summary>
+    public bool HasNews { get; set; }
     internal Rectangle Bounds, CaretBounds;
     internal bool ShowLabel;
 }
@@ -279,6 +281,12 @@ public sealed class TopBar : NeonControl
         int px = Theme.S(IconPx), lh = Theme.Measure("A", Theme.BarLabel).Height, gap = Theme.S(3);
         int iy = r.Y + (r.Height - px - (anyLabel ? gap + lh : 0)) / 2;
         BarIcons.Draw(g, b.Icon, new RectangleF(r.X + (r.Width - px) / 2, iy, px, px), On(ic));
+        if (b.HasNews)
+        {
+            int dot = Theme.S(8);
+            using var news = new SolidBrush(Theme.Warn);
+            g.FillEllipse(news, r.X + (r.Width + px) / 2 - dot / 2, iy, dot, dot);
+        }
         if (b.ShowLabel)
             Theme.Text(g, b.Label, Theme.BarLabel, On(Theme.Ink), r.X + (r.Width - Theme.Measure(b.Label, Theme.BarLabel).Width) / 2, iy + px + gap);
         if (b.CaretBounds.IsEmpty) return;

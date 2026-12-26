@@ -10,16 +10,6 @@
 
 static const char FILE_NAME[] = "license.json";
 
-static Str text_member(const Value *object, const char *name) {
-    const Value *value = value_object_get(object, str_from_cstr(name));
-    return value != nullptr && value->kind == VALUE_STRING ? value->string : (Str){ 0 };
-}
-
-static int64_t integer_member(const Value *object, const char *name) {
-    const Value *value = value_object_get(object, str_from_cstr(name));
-    return value != nullptr && value->kind == VALUE_INTEGER ? value->integer : 0;
-}
-
 static bool bool_member(const Value *object, const char *name) {
     const Value *value = value_object_get(object, str_from_cstr(name));
     return value != nullptr && value->kind == VALUE_BOOL && value->boolean;
@@ -34,14 +24,14 @@ LicenseStore license_store_load(Arena *arena, Str folder) {
         return (LicenseStore){ 0 };
     }
     return (LicenseStore){
-        .token = text_member(object, "token"),
-        .key = text_member(object, "key"),
+        .token = value_object_text(object, STR_LIT("token")),
+        .key = value_object_text(object, STR_LIT("key")),
         .is_key_waiting = bool_member(object, "waiting"),
         .is_refused = bool_member(object, "refused"),
-        .first_run = integer_member(object, "first_run"),
-        .last_seen = integer_member(object, "last_seen"),
-        .last_try = integer_member(object, "last_try"),
-        .problem = text_member(object, "problem"),
+        .first_run = value_object_integer(object, STR_LIT("first_run")),
+        .last_seen = value_object_integer(object, STR_LIT("last_seen")),
+        .last_try = value_object_integer(object, STR_LIT("last_try")),
+        .problem = value_object_text(object, STR_LIT("problem")),
     };
 }
 

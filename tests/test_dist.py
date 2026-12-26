@@ -52,10 +52,13 @@ def test_store_package_identity_and_version():
 
 def test_license_channel_of_the_installer(tmp_path):
     channel = tmp_path / "license_channel.json"
-    assert build_dist.license_options(channel) == ["-DASMDBG_LICENSE_SERVER=", "-DASMDBG_LICENSE_PUBLIC_KEY="]
+    assert build_dist.license_options(channel) == ["-DASMDBG_LICENSE_SERVER=", "-DASMDBG_LICENSE_PUBLIC_KEY=",
+                                                   "-DASMDBG_UPDATE_PUBLIC_KEY="]
     channel.write_text('{"server": "https://x.com/api", "public_key": "ab"}', encoding="utf-8")
     assert build_dist.license_options(channel) == ["-DASMDBG_LICENSE_SERVER=https://x.com/api",
-                                                   "-DASMDBG_LICENSE_PUBLIC_KEY=ab"]
+                                                   "-DASMDBG_LICENSE_PUBLIC_KEY=ab", "-DASMDBG_UPDATE_PUBLIC_KEY="]
+    channel.write_text('{"server": "https://x.com/api", "public_key": "ab", "update_public_key": "cd"}', encoding="utf-8")
+    assert build_dist.license_options(channel)[2] == "-DASMDBG_UPDATE_PUBLIC_KEY=cd"
     channel.write_text('{"server": "https://x.com/api", "public_key": ""}', encoding="utf-8")
     with pytest.raises(SystemExit):
         build_dist.license_options(channel)

@@ -37,6 +37,7 @@ add_library(asmdbg_base STATIC
     base/shared_memory.c
     base/sha256.c
     base/signature.c
+    base/signed_text.c
     base/store_app.c
     base/str.c
     base/thread.c
@@ -246,6 +247,18 @@ if(ASMDBG_LICENSE_SERVER OR ASMDBG_LICENSE_PUBLIC_KEY)
         message(FATAL_ERROR "ASMDBG_LICENSE_SERVER must be an https URL without a final slash")
     endif()
 endif()
+# update: new versions of the program sold on the site (phase CM7c), told by the same address and
+# signed with a key of their own. Without the key the program does not look for updates.
+set(ASMDBG_UPDATE_PUBLIC_KEY "" CACHE STRING "The P-256 public key of the updates: X and Y, 128 hex digits")
+if(ASMDBG_UPDATE_PUBLIC_KEY)
+    string(LENGTH "${ASMDBG_UPDATE_PUBLIC_KEY}" key_length)
+    if(NOT key_length EQUAL 128 OR NOT ASMDBG_UPDATE_PUBLIC_KEY MATCHES "^[0-9a-f]+$")
+        message(FATAL_ERROR "ASMDBG_UPDATE_PUBLIC_KEY must be 128 lowercase hex digits")
+    endif()
+    if(NOT ASMDBG_LICENSE_SERVER)
+        message(FATAL_ERROR "ASMDBG_UPDATE_PUBLIC_KEY needs ASMDBG_LICENSE_SERVER, where updates are published")
+    endif()
+endif()
 add_library(asmdbg_license STATIC
     license/cli.c
     license/license.c
@@ -260,6 +273,16 @@ target_compile_definitions(asmdbg_license PRIVATE
     ASMDBG_LICENSE_SERVER="${ASMDBG_LICENSE_SERVER}"
     ASMDBG_LICENSE_PUBLIC_KEY="${ASMDBG_LICENSE_PUBLIC_KEY}")
 target_link_libraries(asmdbg_license PUBLIC asmdbg_base)
+
+add_library(asmdbg_update STATIC
+    update/cli.c
+    update/update.c
+)
+target_compile_definitions(asmdbg_update PRIVATE
+    ASMDBG_VERSION="${PROJECT_VERSION}"
+    ASMDBG_LICENSE_SERVER="${ASMDBG_LICENSE_SERVER}"
+    ASMDBG_UPDATE_PUBLIC_KEY="${ASMDBG_UPDATE_PUBLIC_KEY}")
+target_link_libraries(asmdbg_update PUBLIC asmdbg_base)
 
 # server: the JSON server the UI talks to, navigation and completion (phase C6).
 add_library(asmdbg_server STATIC
@@ -295,7 +318,7 @@ add_executable(asmdbg-console-host console_host.c)
 target_link_libraries(asmdbg-console-host PRIVATE asmdbg_base)
 
 add_executable(asmdbg main.c)
-target_link_libraries(asmdbg PRIVATE asmdbg_server asmdbg_docs)
+target_link_libraries(asmdbg PRIVATE asmdbg_server asmdbg_docs asmdbg_update)
 target_compile_definitions(asmdbg PRIVATE ASMDBG_VERSION="${PROJECT_VERSION}")
 
 # The uninstaller the installer puts next to the UI as uninstall.exe (phase C8c); only base.

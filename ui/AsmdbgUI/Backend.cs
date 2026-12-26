@@ -51,18 +51,33 @@ public sealed class Backend : IDisposable
             StandardErrorEncoding = Encoding.UTF8,
         };
 
-    /// <summary>'asmdbg license ...': um processo a parte, porque espera a rede e o servidor pode estar ocupado com o
-    /// programa em depuracao. Devolve {"ok", "error", "status"}.</summary>
-    public async Task<JsonObject?> License(params string[] args)
+    /// <summary>'asmdbg license ...'. Devolve {"ok", "error", "status"}.</summary>
+    public Task<JsonObject?> License(params string[] args) => Ask(["license", .. args]);
+
+    /// <summary>'asmdbg update ...'. Devolve {"ok", "error", "status"}; `onLine` recebe o andamento do download, fora da thread da
+    /// UI, e cancelar encerra o processo.</summary>
+    public Task<JsonObject?> Update(string[] args, Action<string>? onLine = null, CancellationToken cancel = default) =>
+        Ask(["update", .. args], onLine, cancel);
+
+    /// <summary>Um processo a parte, porque espera a rede e o servidor pode estar ocupado com o programa em depuracao. A ultima
+    /// linha e a resposta em JSON.</summary>
+    private async Task<JsonObject?> Ask(string[] args, Action<string>? onLine = null, CancellationToken cancel = default)
     {
         var psi = AsmdbgCommand("");
-        foreach (var arg in new[] { "license" }.Concat(args).Append("--json")) psi.ArgumentList.Add(arg);
+        foreach (var arg in args.Append("--json")) psi.ArgumentList.Add(arg);
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("nao consegui iniciar o asmdbg.exe");
+        using var stop = cancel.Register(() => { try { proc.Kill(); } catch (InvalidOperationException) { } });
         var errors = proc.StandardError.ReadToEndAsync();
-        string text = await proc.StandardOutput.ReadToEndAsync();
-        await proc.WaitForExitAsync();
-        await errors;
-        return JsonNode.Parse(text) as JsonObject;
+        string last = "";
+        while (await proc.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+        {
+            last = line;
+            if (!line.StartsWith('{')) onLine?.Invoke(line);
+        }
+        await proc.WaitForExitAsync().ConfigureAwait(false);
+        await errors.ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+        return JsonNode.Parse(last) as JsonObject;
     }
 
     /// <summary>O 'docs build' (baixa com SHA256 fixo, converte e grava o docs.index).</summary>

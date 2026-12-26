@@ -1,6 +1,6 @@
 # asmdbg — Documento de continuidade
 
-Versão do documento: 2.42 (2026-12-26)
+Versão do documento: 2.43 (2026-12-26)
 Nome do projeto: asmdbg (provisório)
 
 Ferramenta de análise e depuração para projetos NASM + C (x86-64), multiplataforma
@@ -483,7 +483,7 @@ lê e aprova → próxima fase. Nada avança sem a aprovação da fase anterior.
 | CM7a2 | Comercial: pasta de dados do asmdbg dentro de um pacote MSIX (caminho real, no núcleo e na UI) | Concluída e commitada (2026-12-25) |
 | CM7b1 | Comercial: licença do canal do site — resposta assinada, avaliação, ativação, confirmação diária, bloqueio no núcleo, janela Licença, contrato da API | Concluída e commitada (`4928de0`): `docs/licenca/API.md` |
 | CM7b2 | Comercial: canal Microsoft Store — licença da conta lida do Windows no núcleo, compra pela página da Store, pacote MSIX para envio | Feita, aguardando revisão (2026-12-26): `docs/msix/LOJA.md`; falta conferir avaliação e compra no app publicado |
-| CM7c | Comercial: atualização automática no canal do site (manifesto assinado, instalador verificado); na Store a atualização é da própria Store | Planejada |
+| CM7c | Comercial: atualização automática no canal do site (manifesto assinado, instalador verificado); na Store a atualização é da própria Store | Feita, aguardando revisão (2026-12-26): `docs/licenca/ATUALIZACAO.md`; falta criar a chave e publicar uma versão de verdade |
 | CM8a | Comercial: medição — ler os YMM (e ZMM/K0–K7, quando a CPU tem) do programa parado no gdb, direto do Windows (XSTATE) | Planejada |
 | CM8b | Comercial: YMM/ZMM/K0–K7 com valores reais na tela de registradores, conforme a CM8a | Planejada |
 
@@ -5007,3 +5007,25 @@ no crash do UpdateHiScore; alerta de DLL duplicada no PATH; HYG004 (global sem d
   exemplo próprio (`asmdbg-site/src/demos/bola`) e 11 paradas do `crashdemo`. Sem JavaScript, continua a captura.
 - Quem mudar `ui/TimeFlow` ou `RegisterMap.cs`/`RegisterCatalog.cs` deve avisar o site: as recriações ficam em `asmdbg-site/src/demos`.
 - Teste do asmdbg contra o servidor publicado: autorizado pelo usuário, mas o aviso do terminal expirou; continua pendente.
+### Sessão CM7c — 2026-12-26 (documento 2.43), atualização do programa do site
+
+- Decisões do usuário: procurar uma vez por dia e avisar, baixando e instalando só quando ele clicar; a procura diária pode ser desligada em
+  Configurações; as atualizações são assinadas com uma chave própria, guardada só no computador dele, e não com a das licenças.
+- Núcleo: `core/update` (`asmdbg update status|check|download|install [--json]`), ligado por `ASMDBG_UPDATE_PUBLIC_KEY` junto do servidor de licenças.
+  O aviso assinado fica em `SERVIDOR/updates/MAJOR.txt`; outra versão principal nunca chega como atualização. `base/signed_text` saiu de `license/token`.
+- Instalador: extrai ao lado e troca as pastas, em vez de apagar a antiga primeiro. Vale também para a instalação comum: antes, reinstalar com o
+  asmdbg aberto parava no meio e deixava a pasta pela metade. `/update` espera o asmdbg fechar, pede aceite só se a EULA mudou e abre o programa.
+- Interface: `UpdateDialog`, `MainForm.Update.cs`, ponto no botão do menu, seção Atualização em Configurações (só na cópia que se atualiza).
+- Ferramentas: `tools/release_update.py` (`key`, `sign`); `build_dist.py` compara as versões repetidas nos arquivos e, com atualização ligada, não monta se
+  discordarem. Contrato e roteiro em `docs/licenca/ATUALIZACAO.md`; GUIA e PRIVACIDADE atualizados.
+- **Achado**: `build_dist.py` está em 1.0.0 desde `6da4a05` e o resto do produto em 0.8.0; o `dist/asmdbg-setup-1.0.0.exe` é por dentro a 0.8.0. Não mudei
+  versão nenhuma: hoje o script só avisa.
+- Verificado: `test_core_update`, `test_core_license`, `test_dist`, `test_core_uninstall`, `test_docs_sync`, `test_core_base` (com o ctest), `test_core_toolchain`
+  e `test_core_server` verdes; harness da UI 186. Janela de verdade contra um site de mentira: aviso, download, fechamento e instalador chamado com a
+  pasta certa. Troca de pastas com o pacote real (282 arquivos).
+- Não verificado: o instalador real rodando `/update` do começo ao fim, porque ele mexe no registro e no atalho da instalação do usuário; HTTPS contra o
+  site publicado; a suíte Python inteira.
+- Pendências do usuário: criar a chave e guardar a cópia (`ATUALIZACAO.md`, "Preparar, uma vez") **antes do primeiro instalador vendido**; decidir a versão de
+  lançamento e acertá-la em todos os arquivos; no site, `npm run sync` e a tradução da privacidade em `content/en`.
+- Próximo passo: o usuário revisa a CM7c. Depois, CM8a (AVX).
+

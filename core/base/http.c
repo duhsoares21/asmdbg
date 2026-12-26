@@ -1,5 +1,5 @@
 /*
- * base/http.c — http_download and http_post_json through WinHTTP.
+ * base/http.c — http_download, http_post_json and http_get through WinHTTP.
  *
  * WinHTTP reports its failures with codes of its own (12002 = timeout, 12007 = name not
  * resolved...), whose text lives in winhttp.dll rather than in the system message table, so
@@ -211,7 +211,7 @@ bool http_download(Arena *arena, Str url, Str user_agent, Str path, Str *sha256,
     return ok;
 }
 
-/* ------------------------------------------------------------------ a question in JSON */
+/* ------------------------------------------------------------------ a question with a short answer */
 
 static bool receive_answer(Arena *arena, HINTERNET request, Str *answer, Error *error) {
     char *text = arena_alloc(arena, HTTP_ANSWER_LIMIT);
@@ -234,6 +234,7 @@ static bool receive_answer(Arena *arena, HINTERNET request, Str *answer, Error *
     }
 }
 
+/* By POST with a `body`, by GET with none. */
 static bool ask(Arena *arena, Str url, HINTERNET session, Str body, int *status, Str *answer,
                 Error *error) {
     UrlParts parts;
@@ -245,7 +246,8 @@ static bool ask(Arena *arena, Str url, HINTERNET session, Str body, int *status,
         set_winhttp_error(error, arena);
         return false;
     }
-    HINTERNET request = WinHttpOpenRequest(connection, L"POST", parts.path, nullptr,
+    bool is_post = body.length > 0;
+    HINTERNET request = WinHttpOpenRequest(connection, is_post ? L"POST" : L"GET", parts.path, nullptr,
                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                            parts.is_secure ? WINHTTP_FLAG_SECURE : 0);
     bool ok = request != nullptr;
@@ -253,7 +255,8 @@ static bool ask(Arena *arena, Str url, HINTERNET session, Str body, int *status,
         set_winhttp_error(error, arena);
     }
     DWORD code = 0;
-    ok = ok && send_request(arena, request, L"Content-Type: application/json\r\n", body, &code, error)
+    const wchar_t *headers = is_post ? L"Content-Type: application/json\r\n" : nullptr;
+    ok = ok && send_request(arena, request, headers, body, &code, error)
          && receive_answer(arena, request, answer, error);
     *status = (int)code;
     if (request != nullptr) {
@@ -263,8 +266,8 @@ static bool ask(Arena *arena, Str url, HINTERNET session, Str body, int *status,
     return ok;
 }
 
-bool http_post_json(Arena *arena, Str url, Str user_agent, Str body, int timeout_ms, int *status,
-                    Str *answer, Error *error) {
+static bool open_and_ask(Arena *arena, Str url, Str user_agent, Str body, int timeout_ms,
+                         int *status, Str *answer, Error *error) {
     HINTERNET session = WinHttpOpen(win32_wide_from_str(arena, user_agent),
                                     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
                                     WINHTTP_NO_PROXY_BYPASS, 0);
@@ -276,4 +279,14 @@ bool http_post_json(Arena *arena, Str url, Str user_agent, Str body, int timeout
     bool ok = ask(arena, url, session, body, status, answer, error);
     WinHttpCloseHandle(session);
     return ok;
+}
+
+bool http_post_json(Arena *arena, Str url, Str user_agent, Str body, int timeout_ms, int *status,
+                    Str *answer, Error *error) {
+    return open_and_ask(arena, url, user_agent, body, timeout_ms, status, answer, error);
+}
+
+bool http_get(Arena *arena, Str url, Str user_agent, int timeout_ms, int *status, Str *answer,
+              Error *error) {
+    return open_and_ask(arena, url, user_agent, (Str){ 0 }, timeout_ms, status, answer, error);
 }

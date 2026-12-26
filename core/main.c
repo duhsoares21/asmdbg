@@ -14,6 +14,7 @@
  *     asmdbg rcwrap WINDRES [OPTIONS] SOURCE.rc OUTPUT
  *     asmdbg new NAME [OPTIONS]
  *     asmdbg license status|activate|refresh|deactivate|import ...
+ *     asmdbg update status|check|download|install ...
  *
  * `check` runs the static analysis, like `asmdbg check`: the report goes to standard output,
  * or to FILE with -o (then only the summary line is printed). The exit code is 0 with no
@@ -43,6 +44,9 @@
  * 2 without it. The rules CMake runs during a build (`rcwrap`, `tf-nasm`, `tf-gcc`) do not ask:
  * the build that calls them already did.
  *
+ * `update` finds, downloads and installs a new version of the program sold on the site
+ * (update/cli); it needs no license.
+ *
  * This file stays a thin dispatcher: each command hands the work to its module. It is the
  * only place allowed to call exit() or print usage.
  */
@@ -65,6 +69,7 @@
 #include "server/timeflow.h"
 #include "toolchain/cli.h"
 #include "toolchain/toolset.h"
+#include "update/cli.h"
 
 constexpr size_t ARENA_BLOCK = 4 * 1024 * 1024;
 
@@ -91,7 +96,8 @@ static void print_usage(void) {
                     " [--platform-inc] [--git] [--no-toml]\n"
                     "       asmdbg license status|refresh|deactivate [--json]\n"
                     "       asmdbg license activate KEY [--json]\n"
-                    "       asmdbg license import FILE [--json]\n");
+                    "       asmdbg license import FILE [--json]\n"
+                    "       asmdbg update status|check|download|install [--json]\n");
 }
 
 /* Whether the command does the work a license is for. */
@@ -447,6 +453,12 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "license") == 0) {
         int status = license_cli(argc, argv);
+        if (status >= 0) {
+            return status;
+        }
+    }
+    if (argc >= 2 && strcmp(argv[1], "update") == 0) {
+        int status = update_cli(argc, argv);
         if (status >= 0) {
             return status;
         }

@@ -82,7 +82,7 @@ public sealed partial class MainForm : Form
     private readonly BarButton _btnBuildType;
     private string _buildType = "Debug";
     private readonly BarButton _btnRun, _btnRestart, _btnPause, _btnStop, _btnStep, _btnNext, _btnStepI, _btnNextI, _btnFinish, _btnRebuild, _btnBack, _btnBackCont;
-    private readonly BarButton _btnRecord, _btnFocus, _btnDos;
+    private readonly BarButton _btnRecord, _btnFocus, _btnDos, _btnMenu;
 
     public MainForm(string[] args)
     {
@@ -108,8 +108,7 @@ public sealed partial class MainForm : Form
         BarButton B(BarIcon icon, string label, string tip, Func<Task> act, string kbd = "", int pri = 1, int over = 0,
             string[]? others = null, BarButton?[]? menu = null) =>
             new(icon, label, tip, act, kbd, pri, over) { OtherLabels = others ?? [], Menu = menu ?? [] };
-        BarButton home = null!;
-        home = B(BarIcon.Menu, "Menu", "Menu: tela inicial (projetos recentes), Configurações e Sobre o asmdbg", () => ShowHomeMenu(home), "", 1);
+        _btnMenu = B(BarIcon.Menu, "Menu", "Menu: tela inicial (projetos recentes), Configurações e Sobre o asmdbg", () => ShowHomeMenu(_btnMenu!), "", 1);
         _btnFocus = B(BarIcon.Focus, "Foco", FocusTip, () => { SetFocusMode(!_shell!.FocusMode); return Task.CompletedTask; }, "", 1);
         var newProj = B(BarIcon.NewProject, "Novo", "Novo projeto (asm, C + asm ou só C) com CMake pronto para Windows e/ou Linux (Ctrl+N)", NewProject, "", 2, 7);
         var openExe = B(BarIcon.Executable, "Executável", "Escolher o executável a depurar", OpenExeDialog, "", 1);
@@ -146,7 +145,7 @@ public sealed partial class MainForm : Form
         _btnBrowser = B(BarIcon.Browser, "Navegador", BrowserTip, OpenBrowser, "^F5", 5, 10, menu: [_btnBrowserPage, null, browserAddress]);
         _btnBrowser.Visible = false; // so no Modo Editor (ApplyMode)
         _top.SetGroups([
-            [home, _btnFocus],
+            [_btnMenu, _btnFocus],
             [newProj, open, save],
             [_btnBrowser],
             [_btnRebuild, _btnBuildType, check],
@@ -744,6 +743,7 @@ public sealed partial class MainForm : Form
             Log($"servidor: {_backend.CorePath}");
             _backendStatus = "ok";
             UpdateButtons();
+            _ = StartUpdates();
         }
         catch (Exception ex)
         {
@@ -1811,6 +1811,7 @@ public sealed partial class MainForm : Form
         menu.Items.Add("Language servers…", null, (_, _) => ShowLanguageServers());
         if (LicenseDialog.Required(_license)) menu.Items.Add("Licença…", null, async (_, _) => await Guard(() => ShowLicense()));
         menu.Items.Add(new ToolStripSeparator());
+        if (UpdateDialog.HasChannel(_update)) menu.Items.Add(UpdateMenuText(_update), null, (_, _) => OpenUpdate());
         menu.Items.Add("Sobre o asmdbg…", null, async (_, _) => await Guard(ShowAbout));
         menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
         menu.Show(_top, new Point(button.Bounds.Left, button.Bounds.Bottom));
@@ -1819,7 +1820,7 @@ public sealed partial class MainForm : Form
 
     private void ShowSettings()
     {
-        using var dlg = new SettingsDialog();
+        using var dlg = new SettingsDialog(UpdateDialog.HasChannel(_update));
         dlg.ShowDialog(this);
     }
 
@@ -2518,7 +2519,8 @@ public sealed partial class MainForm : Form
             MessageBox.Show(this, ex.Message, "Fechar o asmdbg", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             leave = false;
         }
-        if (!leave) { e.Cancel = true; return; }
+        if (!leave || (_installUpdate && !StartInstaller())) { e.Cancel = true; return; }
+        _updateTimer.Dispose();
         _servers?.DisposeAndWait();
         _backend?.Dispose();
         foreach (var view in _terminals.Views.ToList()) _terminals.Close(view);

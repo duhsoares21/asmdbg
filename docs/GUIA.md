@@ -641,6 +641,15 @@ Uma cópia compilada do código-fonte não pede licença. O programa pronto exis
   código de saída 2). `asmdbg license status` e `refresh` valem nos dois canais; `activate CHAVE`, `deactivate` e `import ARQUIVO`, só
   no do site. `--json` responde em JSON.
 
+### Atualização
+
+No programa do site, o asmdbg procura uma versão nova uma vez por dia e avisa, com um ponto no botão do menu. Menu → **Atualizar para a…** mostra o que
+muda; **Baixar e instalar** baixa, confere a assinatura, fecha o asmdbg (perguntando antes o que falta salvar), instala e abre de novo. Configurações,
+ferramentas e projetos ficam como estão. Se houver outra janela do asmdbg ou do TimeFlow aberta, feche-a: a versão instalada só é trocada com todas fechadas.
+
+A procura diária pode ser desligada em Configurações; Menu → **Procurar atualização…** funciona do mesmo jeito. No terminal: `asmdbg update check`,
+`download` e `install`. A cópia da Microsoft Store é atualizada pela Store; a compilada do código-fonte não procura atualização.
+
 ### Abrir de fora e anexar
 
 - `asmdbg ui PASTA --line ARQUIVO:LINHA` abre o projeto já no arquivo e na linha (o `AsmdbgUI.exe`

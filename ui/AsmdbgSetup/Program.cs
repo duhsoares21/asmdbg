@@ -1,6 +1,7 @@
 namespace AsmdbgSetup;
 
-/// <summary>asmdbg-setup.exe [/S] [/D=pasta] [/noshortcut]. /S vale como aceite da EULA (LICENSE.md). A desinstalacao e o uninstall.exe (nucleo em C,
+/// <summary>asmdbg-setup.exe [/S] [/D=pasta] [/noshortcut] [/update]. /S vale como aceite da EULA (LICENSE.md). /update e como o proprio
+/// asmdbg o chama (core/update): espera ele fechar, troca os arquivos e o abre de novo. A desinstalacao e o uninstall.exe (nucleo em C,
 /// core/uninstall.c) que o pacote poe na pasta instalada.</summary>
 internal static class Program
 {
@@ -19,7 +20,8 @@ internal static class Program
                 return 0;
             }
             ApplicationConfiguration.Initialize();
-            Application.Run(new SetupForm(dir));
+            bool update = args.Any(a => a.Equals("/update", StringComparison.OrdinalIgnoreCase));
+            Application.Run(new SetupForm(dir, update));
             return 0;
         }
         catch (Exception ex)

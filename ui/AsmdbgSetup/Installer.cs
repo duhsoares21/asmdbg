@@ -29,25 +29,8 @@ public static class Installer
     public static void Install(string dir, bool shortcut, Action<int, string>? progress = null)
     {
         using var payload = Payload() ?? throw new InvalidOperationException("instalador sem pacote (payload.zip): gere com tools/build_dist.py");
-        using var zip = new ZipArchive(payload, ZipArchiveMode.Read);
-        if (Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any())
-        {
-            if (!File.Exists(Path.Combine(dir, "AsmdbgUI.exe")))
-                throw new InvalidOperationException($"a pasta {dir} nao esta vazia e nao e uma instalacao do asmdbg: escolha outra");
-            RemoveFiles(dir);
-        }
-        Directory.CreateDirectory(dir);
-        string root = Path.GetFullPath(dir) + Path.DirectorySeparatorChar;
-        int n = 0, total = zip.Entries.Count;
-        foreach (var e in zip.Entries)
-        {
-            string target = Path.GetFullPath(Path.Combine(dir, e.FullName));
-            if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("caminho fora da pasta: " + e.FullName);
-            if (e.FullName.EndsWith('/')) { Directory.CreateDirectory(target); continue; }
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            e.ExtractToFile(target, overwrite: true);
-            if (++n % 50 == 0 || n == total) progress?.Invoke(n * 100 / Math.Max(1, total), e.FullName);
-        }
+        dir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir));
+        PlaceFiles(payload, dir, progress);
         string uninstall = Path.Combine(dir, "uninstall.exe");
         string exe = Path.Combine(dir, "AsmdbgUI.exe");
         if (shortcut) CreateShortcut(ShortcutPath, exe, dir, "asmdbg - depurador NASM + C");
@@ -96,15 +79,90 @@ public static class Installer
         return key?.GetValue("InstallLocation") as string;
     }
 
-    private static void RemoveFiles(string dir)
+    /// <summary>Troca a pasta do programa pela do pacote sem nunca deixa-la pela metade: extrai tudo ao lado, tira a antiga do
+    /// caminho e poe a nova. O Windows nao deixa mover a pasta de um programa aberto; nesse caso a instalacao anterior continua
+    /// inteira.</summary>
+    internal static void PlaceFiles(Stream payload, string dir, Action<int, string>? progress = null)
     {
-        foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+        bool replaces = Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any();
+        if (replaces && !File.Exists(Path.Combine(dir, "AsmdbgUI.exe")))
+            throw new InvalidOperationException($"a pasta {dir} nao esta vazia e nao e uma instalacao do asmdbg: escolha outra");
+        if (replaces && RunningFrom(dir) is { Count: > 0 } running) throw new ProgramOpenException(running);
+        string incoming = dir + ".asmdbg-new", previous = dir + ".asmdbg-old";
+        RemoveFolder(incoming);     // o que uma instalacao interrompida deixou
+        try
         {
-            File.SetAttributes(f, FileAttributes.Normal);
-            File.Delete(f);
+            Extract(payload, incoming, progress);
+            if (Directory.Exists(dir))
+            {
+                RemoveFolder(previous);
+                Move(dir, previous);
+            }
+            try { Move(incoming, dir); }
+            catch when (Directory.Exists(previous) && !Directory.Exists(dir)) { Move(previous, dir); throw; }
         }
-        foreach (var d in Directory.EnumerateDirectories(dir, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length))
-            if (!Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
+        catch
+        {
+            try { RemoveFolder(incoming); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+        // a versao nova ja esta no lugar: uma sobra da antiga nao e motivo para dizer que falhou
+        try { RemoveFolder(previous); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static void Extract(Stream payload, string folder, Action<int, string>? progress)
+    {
+        using var zip = new ZipArchive(payload, ZipArchiveMode.Read);
+        Directory.CreateDirectory(folder);
+        string root = folder + Path.DirectorySeparatorChar;
+        int n = 0, total = zip.Entries.Count;
+        foreach (var e in zip.Entries)
+        {
+            string target = Path.GetFullPath(Path.Combine(folder, e.FullName));
+            if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("caminho fora da pasta: " + e.FullName);
+            if (e.FullName.EndsWith('/')) { Directory.CreateDirectory(target); continue; }
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            e.ExtractToFile(target, overwrite: true);
+            if (++n % 50 == 0 || n == total) progress?.Invoke(n * 100 / Math.Max(1, total), e.FullName);
+        }
+    }
+
+    /// <summary>O antivirus pode estar lendo os arquivos recem-gravados: insiste por alguns segundos.</summary>
+    private static void Move(string from, string to)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { Directory.Move(from, to); return; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 20) throw new IOException($"algum programa está usando a pasta {from}: feche-o e tente de novo", ex);
+                Thread.Sleep(250);
+            }
+        }
+    }
+
+    /// <summary>Os programas abertos a partir da pasta, pelo nome.</summary>
+    internal static List<string> RunningFrom(string dir)
+    {
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir)) + Path.DirectorySeparatorChar;
+        var names = new List<string>();
+        foreach (var process in System.Diagnostics.Process.GetProcesses())
+            using (process)
+            {
+                try
+                {
+                    if (process.MainModule?.FileName.StartsWith(root, StringComparison.OrdinalIgnoreCase) == true) names.Add(process.ProcessName);
+                }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }   // de outro usuario, ou ja fechou
+            }
+        return names.Distinct().Order().ToList();
+    }
+
+    private static void RemoveFolder(string dir)
+    {
+        if (!Directory.Exists(dir)) return;
+        foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+        Directory.Delete(dir, recursive: true);
     }
 
     private static long DirSize(string dir) =>
@@ -149,3 +207,7 @@ public static class Installer
         Marshal.FinalReleaseComObject(link);
     }
 }
+
+/// <summary>A instalacao que seria trocada esta aberta.</summary>
+public sealed class ProgramOpenException(IReadOnlyList<string> programs)
+    : IOException("feche o asmdbg antes (aberto agora: " + string.Join(", ", programs) + ")");

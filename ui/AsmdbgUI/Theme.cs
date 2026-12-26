@@ -182,6 +182,7 @@ internal static class Theme
         public Dictionary<string, ServerChoice> LanguageServers { get; set; } = [];             // CM6b: por ServerInfo.Key
         public List<string> TrustedFolders { get; set; } = [];                                  // CM6b: onde os servers podem rodar
         public Dictionary<string, string> BrowserAddresses { get; set; } = [];                  // CM6c: por pasta do Modo Editor
+        public bool CheckUpdates { get; set; } = true;                                          // CM7c: so no programa do site
     }
 
     /// <summary>Comando ou desligamento escolhido para o language server de uma linguagem; null = automatico.</summary>
@@ -263,6 +264,13 @@ internal static class Theme
     {
         get => _settings.Motion;
         set { _settings.Motion = value; SaveSettings(); UpdateClock(); SettingsChanged?.Invoke(); }
+    }
+
+    /// <summary>Procurar versao nova uma vez por dia (no programa do site; o menu procura sempre).</summary>
+    public static bool CheckUpdates
+    {
+        get => _settings.CheckUpdates;
+        set { _settings.CheckUpdates = value; SaveSettings(); }
     }
 
     /// <summary>Projetos abertos por ultimo (pasta ou asmdbg.toml), o mais recente primeiro; ate 12.</summary>

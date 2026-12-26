@@ -17,6 +17,7 @@ de mandar um arquivo `.tflow` a alguém. A desinstalação pela Microsoft Store 
 |---|---|---|
 | Na primeira compilação, ao instalar a documentação ou um language server | GitHub, nasm.us, nodejs.org, npm, NuGet, Go e os outros sites oficiais desses arquivos | O pedido de download. Como em todo acesso, o site recebe o seu endereço IP |
 | Licença, no programa comprado no site | Servidor de licenças do asmdbg | A chave, a versão do asmdbg e um código derivado da instalação do Windows, que distingue um computador do outro. O servidor também recebe o endereço IP |
+| Uma vez por dia, no programa do site, para saber se há versão nova (dá para desligar em Configurações), e ao baixar a atualização | Site do asmdbg e o lugar que guarda o instalador | A versão instalada. Como em todo acesso, eles recebem o seu endereço IP |
 | Compra pelo site | Stripe, que faz a cobrança | Os dados do pagamento vão direto para a Stripe. O asmdbg recebe dela o e-mail, o valor e o número da compra, e nunca os dados do cartão |
 | Envio da chave por e-mail | Resend, que entrega o e-mail | O seu e-mail e a chave |
 | Visita ao site e servidor de licenças | Cloudflare, que hospeda os dois | O endereço IP e os dados técnicos de todo acesso. O site não usa cookies nem ferramentas de estatística; guarda no seu navegador só a opção de pausar animações. O país do acesso, que o Cloudflare informa, escolhe o idioma e a moeda, e não é guardado |

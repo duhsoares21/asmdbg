@@ -53,6 +53,7 @@ core/
   docs/               C7: download, zip, importadores, índice de busca
   toolchain/          C8: download do toolchain, build CMake, novo projeto
   license/            CM7b1/CM7b2: licença do canal do site (resposta assinada, estado, servidor de ativação) e da Microsoft Store
+  update/             CM7c: versões novas do programa do site (aviso assinado, download, chamada do instalador)
   timeflow/           FX1a-b: gravações do TimeFlow (trechos + diário de escritas), perguntas a elas, arquivo .tflow
   tests/              testes em C dos módulos (seção 11)
 ```

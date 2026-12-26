@@ -1,10 +1,10 @@
 /*
- * base/http.h — downloading a file, and asking a JSON service, over HTTP or HTTPS.
+ * base/http.h — downloading a file, and asking a service for a short text, over HTTP or HTTPS.
  *
  * asmdbg downloads a handful of pinned files (documentation, toolchain): one call fetches a
  * URL into a file, hashing the bytes as they are written, because every caller compares the
- * result with a pinned SHA-256. The other call is a question to the license server. Both go
- * through WinHTTP, which brings the system's TLS, proxy settings and redirects.
+ * result with a pinned SHA-256. The others are questions to the license server and to the
+ * place of the updates. All go through WinHTTP, which brings the system's TLS, proxy settings and redirects.
  */
 #pragma once
 
@@ -31,3 +31,7 @@ typedef void HttpProgress(void *context, uint64_t done, uint64_t total);
    than 256 KB is a failure too. */
 [[nodiscard]] bool http_post_json(Arena *arena, Str url, Str user_agent, Str body, int timeout_ms,
                                   int *status, Str *answer, Error *error);
+
+/* The same for a short text read by GET. */
+[[nodiscard]] bool http_get(Arena *arena, Str url, Str user_agent, int timeout_ms, int *status,
+                            Str *answer, Error *error);

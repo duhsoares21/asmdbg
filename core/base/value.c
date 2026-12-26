@@ -97,6 +97,16 @@ Value *value_object_get(const Value *object, Str key) {
     return nullptr;
 }
 
+Str value_object_text(const Value *object, Str key) {
+    const Value *value = object->kind == VALUE_OBJECT ? value_object_get(object, key) : nullptr;
+    return value != nullptr && value->kind == VALUE_STRING ? value->string : (Str){ 0 };
+}
+
+int64_t value_object_integer(const Value *object, Str key) {
+    const Value *value = object->kind == VALUE_OBJECT ? value_object_get(object, key) : nullptr;
+    return value != nullptr && value->kind == VALUE_INTEGER ? value->integer : 0;
+}
+
 Value *value_copy(Arena *arena, const Value *value) {
     switch (value->kind) {
     case VALUE_STRING:

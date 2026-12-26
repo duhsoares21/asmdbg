@@ -15,6 +15,9 @@ Licenca (CM7b1): com tools/license_channel.json ({"server": "https://...", "publ
 instalador pede licenca; sem o arquivo ele sai sem licenca nenhuma, e o script avisa. A chave PRIVADA nunca
 fica neste repositorio: ela so existe no servidor (docs/licenca/API.md).
 
+Atualizacao (CM7c): com "update_public_key" no mesmo arquivo, o programa procura versoes novas nesse servidor
+(tools/release_update.py, docs/licenca/ATUALIZACAO.md). Sem ela, nao procura.
+
 Uso (precisa do SDK .NET 10 so para montar): python tools/build_dist.py [--out dist]
 """
 
@@ -23,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -41,12 +45,37 @@ LICENSE_CHANNEL = REPO / "tools" / "license_channel.json"
 CORE_BUILD = REPO / "build" / "core-dist"
 
 
+def read_channel(channel: Path = LICENSE_CHANNEL) -> dict[str, str]:
+    values = {"server": "", "public_key": "", "update_public_key": ""}
+    if channel.is_file():
+        values |= json.loads(channel.read_text(encoding="utf-8"))
+        if not (values["server"] and values["public_key"]):
+            raise SystemExit(f"{channel.name}: faltam server e public_key")
+    return values
+
+
 def license_options(channel: Path = LICENSE_CHANNEL) -> list[str]:
-    """As opcoes do CMake do servidor de licencas; sempre as duas, para nao valer a de um build anterior."""
-    values = json.loads(channel.read_text(encoding="utf-8")) if channel.is_file() else {"server": "", "public_key": ""}
-    if channel.is_file() and not (values["server"] and values["public_key"]):
-        raise SystemExit(f"{channel.name}: faltam server e public_key")
-    return [f"-DASMDBG_LICENSE_SERVER={values['server']}", f"-DASMDBG_LICENSE_PUBLIC_KEY={values['public_key']}"]
+    """As opcoes do CMake do canal do site; sempre todas, para nao valer a de um build anterior."""
+    values = read_channel(channel)
+    return [f"-DASMDBG_LICENSE_SERVER={values['server']}", f"-DASMDBG_LICENSE_PUBLIC_KEY={values['public_key']}",
+            f"-DASMDBG_UPDATE_PUBLIC_KEY={values['update_public_key']}"]
+
+
+def product_versions() -> dict[str, str]:
+    """A versao em cada arquivo que a repete: num programa que se atualiza, todas tem de ser a mesma."""
+    places = {"core/CMakeLists.txt": r"project\(asmdbg_core VERSION ([\d.]+)", "ui/AsmdbgSetup/Installer.cs": r'Version = "([\d.]+)"',
+              **{f"ui/{p}/{p}.csproj": r"<Version>([\d.]+)</Version>" for p in (*UI_PROJECTS, "AsmdbgSetup")}}
+    found = {name: re.search(pattern, (REPO / name).read_text(encoding="utf-8")).group(1) for name, pattern in places.items()}
+    return {"tools/build_dist.py": VERSION, **found}
+
+
+def check_versions(is_updated: bool) -> None:
+    versions = product_versions()
+    if len(set(versions.values())) > 1:
+        text = "versoes diferentes: " + ", ".join(f"{name} {version}" for name, version in versions.items())
+        if is_updated:
+            raise SystemExit(text + ". O asmdbg instalaria a mesma atualizacao para sempre")
+        print("AVISO: " + text, flush=True)
 
 
 def run(cmd: list[str]) -> None:
@@ -96,6 +125,10 @@ def build(out: Path) -> Path:
     options = license_options()
     print("licenca: " + (options[0].split("=", 1)[1] or "NENHUMA (falta tools/license_channel.json): este instalador nao pede licenca"),
           flush=True)
+    is_updated = bool(read_channel()["update_public_key"])
+    print("atualizacao: " + ("no mesmo servidor" if is_updated else "NENHUMA (falta update_public_key): este instalador nao procura versoes novas"),
+          flush=True)
+    check_versions(is_updated)
     build_app(app, options, CORE_BUILD, CORE_FILES)
     payload = work / "payload.zip"
     with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:

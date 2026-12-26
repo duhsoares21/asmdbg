@@ -79,7 +79,8 @@ Datas em segundos desde 1970 (UTC), números inteiros.
 ## Ligar no instalador
 
 1. Gerar o par de chaves no servidor. A privada nunca entra neste repositório, que é público.
-2. Criar `tools/license_channel.json`: `{"server": "https://...", "public_key": "X e Y em 128 dígitos hex minúsculos"}`.
+2. Criar `tools/license_channel.json`: `{"server": "https://...", "public_key": "X e Y em 128 dígitos hex minúsculos"}`,
+   mais `update_public_key`, a chave das atualizações (`ATUALIZACAO.md`).
 3. `python tools/build_dist.py`. O script diz qual servidor entrou; sem o arquivo, o instalador sai **sem licença nenhuma**.
 
 Trocar a chave pública invalida as licenças guardadas nos computadores: guardar a privada com cópia de segurança.

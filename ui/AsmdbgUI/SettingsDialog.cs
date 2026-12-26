@@ -1,14 +1,17 @@
 namespace AsmdbgUI;
 
-/// <summary>"Configurações" (menu ☰): tema e efeitos. Cada clique ja grava; o tema so entra na proxima abertura.</summary>
+/// <summary>"Configurações" (menu ☰): tema, efeitos e, no programa do site, a procura de atualizacao. Cada clique ja grava; o tema so entra na proxima abertura.</summary>
 public sealed class SettingsDialog : Form
 {
     private readonly List<ThemeCard> _cards = [];
-    private readonly Label _themeNote = new() { AutoSize = false }, _effectsNote = new() { AutoSize = false };
-    private readonly NeonButton _decoration = new("", ""), _motion = new("", ""), _close = new("", "Fechar");
+    private readonly Label _themeNote = new() { AutoSize = false }, _effectsNote = new() { AutoSize = false }, _updatesNote = new() { AutoSize = false };
+    private readonly NeonButton _decoration = new("", ""), _motion = new("", ""), _updates = new("", ""), _close = new("", "Fechar");
+    private readonly bool _hasUpdates;
 
-    public SettingsDialog()
+    /// <param name="hasUpdates">esta copia se atualiza pelo site (a da Store e a do codigo-fonte, nao)</param>
+    public SettingsDialog(bool hasUpdates = false)
     {
+        _hasUpdates = hasUpdates;
         Text = "Configurações";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
@@ -18,7 +21,7 @@ public sealed class SettingsDialog : Form
         BackColor = Theme.Panel;
         ForeColor = Theme.Ink;
         Font = Theme.Ui;
-        ClientSize = new Size(Theme.S(660), Theme.S(420));
+        ClientSize = new Size(Theme.S(660), Theme.S(hasUpdates ? 524 : 420));
         foreach (var palette in Palette.All)
         {
             var card = new ThemeCard(palette);
@@ -26,7 +29,7 @@ public sealed class SettingsDialog : Form
             _cards.Add(card);
             Controls.Add(card);
         }
-        foreach (var note in new[] { _themeNote, _effectsNote })
+        foreach (var note in new[] { _themeNote, _effectsNote, _updatesNote })
         {
             note.Font = Theme.UiSmall;
             note.ForeColor = Theme.Mut;
@@ -36,8 +39,11 @@ public sealed class SettingsDialog : Form
         _decoration.Enabled = Theme.Neon;
         _decoration.Click += (_, _) => { Theme.Decoration = !Theme.Decoration; ShowState(); };
         _motion.Click += (_, _) => { Theme.Motion = !Theme.Motion; ShowState(); };
+        _updatesNote.Text = "Uma vez por dia, pergunta ao site do asmdbg qual é a versão mais nova. Nada é baixado nem instalado sem você pedir.";
+        _updates.Click += (_, _) => { Theme.CheckUpdates = !Theme.CheckUpdates; ShowState(); };
         _close.Click += (_, _) => Close();
         Controls.AddRange([_themeNote, _decoration, _motion, _effectsNote, _close]);
+        if (hasUpdates) Controls.AddRange([_updates, _updatesNote]);
         HandleCreated += (_, _) => Theme.TitleBar(this);
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
         ShowState();
@@ -45,6 +51,7 @@ public sealed class SettingsDialog : Form
 
     internal IReadOnlyList<ThemeCard> Cards => _cards;
     internal NeonButton DecorationButton => _decoration;
+    internal NeonButton UpdatesButton => _updates;
     public string ThemeNote => _themeNote.Text;
 
     private void Choose(Palette palette)
@@ -66,6 +73,8 @@ public sealed class SettingsDialog : Form
         _decoration.Active = Theme.Decoration;
         _motion.SetLabel("", (Theme.Motion ? "■ " : "□ ") + "Movimento");
         _motion.Active = Theme.Motion;
+        _updates.SetLabel("", (Theme.CheckUpdates ? "■ " : "□ ") + "Procurar atualização todo dia");
+        _updates.Active = Theme.CheckUpdates;
         PerformLayout();
     }
 
@@ -83,6 +92,8 @@ public sealed class SettingsDialog : Form
         _motion.Location = new Point(_decoration.Right + Theme.S(8), y);
         y += _motion.Height + Theme.S(8);
         _effectsNote.Bounds = new Rectangle(x0, y, w, Theme.S(36));
+        _updates.Location = new Point(x0, _effectsNote.Bottom + Theme.S(34));
+        _updatesNote.Bounds = new Rectangle(x0, _updates.Bottom + Theme.S(8), w, Theme.S(20));
         _close.Location = new Point(ClientSize.Width - x0 - _close.Width, ClientSize.Height - Theme.S(16) - _close.Height);
         Invalidate();
     }
@@ -92,6 +103,7 @@ public sealed class SettingsDialog : Form
         base.OnPaint(e);
         Theme.Spaced(e.Graphics, "TEMA", Theme.TitleSmall, Theme.Acc2, Theme.S(20), Theme.S(18), 0.14);
         Theme.Spaced(e.Graphics, "EFEITOS", Theme.TitleSmall, Theme.Acc2, Theme.S(20), _motion.Top - Theme.S(24), 0.14);
+        if (_hasUpdates) Theme.Spaced(e.Graphics, "ATUALIZAÇÃO", Theme.TitleSmall, Theme.Acc2, Theme.S(20), _updates.Top - Theme.S(24), 0.14);
     }
 }
 

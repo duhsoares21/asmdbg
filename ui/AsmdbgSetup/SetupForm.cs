@@ -1,6 +1,7 @@
 namespace AsmdbgSetup;
 
-/// <summary>Janela do instalador: pasta, atalho, aceite da EULA, progresso. Desinstalar e o uninstall.exe instalado.</summary>
+/// <summary>Janela do instalador: pasta, atalho, aceite da EULA, progresso. Desinstalar e o uninstall.exe instalado. Na atualizacao
+/// (/update) a pasta e as escolhas sao as da instalacao, e ela comeca sozinha se a EULA e a mesma que ja foi aceita.</summary>
 public sealed class SetupForm : Form
 {
     private static readonly Color Bg = Color.FromArgb(0x12, 0x07, 0x26), Ink = Color.FromArgb(0xf2, 0xe9, 0xff),
@@ -10,15 +11,24 @@ public sealed class SetupForm : Form
     private readonly CheckBox _launch = new() { Text = "Abrir o asmdbg ao terminar", Checked = true, AutoSize = true };
     private readonly CheckBox _accept = new() { Text = "Li e aceito a", AutoSize = true };
     private readonly LinkLabel _eula = new() { Text = "EULA do asmdbg", AutoSize = true };
-    private readonly bool _hasPayload = Installer.Payload() != null;
+    private readonly bool _hasPayload;
     private bool _installing;
+    private readonly bool _update;
     private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 100 };
     private readonly Label _status = new() { AutoSize = false };
     private readonly Button _go = new(), _cancel = new() { Text = "Fechar" }, _browse = new() { Text = "…" };
 
-    public SetupForm(string dir)
+    // ganchos dos testes: instalar de verdade mexe no registro e no atalho do usuario
+    internal Action<string, bool, Action<int, string>> InstallTo = Installer.Install;
+    internal Action<string> OpenProgram = dir => System.Diagnostics.Process.Start(
+        new System.Diagnostics.ProcessStartInfo(Path.Combine(dir, "AsmdbgUI.exe")) { UseShellExecute = true, WorkingDirectory = dir })?.Dispose();
+    internal TimeSpan WaitForClose = TimeSpan.FromSeconds(30);
+
+    public SetupForm(string dir, bool update = false, bool? hasPayload = null)
     {
-        Text = $"Instalar o asmdbg {Installer.Version}";
+        _update = update;
+        _hasPayload = hasPayload ?? Installer.Payload() != null;
+        Text = $"{(update ? "Atualizar o asmdbg para a versão" : "Instalar o asmdbg")} {Installer.Version}";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -49,7 +59,7 @@ public sealed class SetupForm : Form
         _status.Location = new Point(20, 254);
         _status.Size = new Size(580, 22);
         _status.ForeColor = Mut;
-        _go.Text = "Instalar";
+        _go.Text = update ? "Atualizar" : "Instalar";
         _go.Location = new Point(410, 284);
         _go.Size = new Size(110, 32);
         _cancel.Location = new Point(526, 284);
@@ -73,6 +83,16 @@ public sealed class SetupForm : Form
         tip.SetToolTip(_dir, "Pasta da instalação");
         HandleCreated += (_, _) => { int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int)); };   // barra de titulo escura
         Shown += (_, _) => _accept.Focus();
+        if (update)
+        {
+            _dir.ReadOnly = true;
+            _browse.Visible = _shortcut.Visible = _launch.Visible = false;
+            _shortcut.Checked = File.Exists(Installer.ShortcutPath);      // quem apagou o atalho nao o quer de volta
+            _accept.Checked = AlreadyAccepted(dir);
+            if (_accept.Checked) Shown += async (_, _) => await Run();
+            else _status.Text = "A EULA mudou nesta versão: leia e aceite para atualizar.";
+            info.Text = "Suas configurações, ferramentas e projetos ficam como estão. O asmdbg abre de novo no fim.";
+        }
         UpdateGo();
         if (!_hasPayload) { _status.Text = "este executável não tem o pacote embutido (gere com tools/build_dist.py)"; }
     }
@@ -82,14 +102,23 @@ public sealed class SetupForm : Form
 
     internal static bool CanInstall(bool hasPayload, bool accepted, bool installing) => hasPayload && accepted && !installing;
 
+    /// <summary>A EULA desta versao e a que veio com a instalada, que o usuario ja aceitou.</summary>
+    internal static bool AlreadyAccepted(string dir)
+    {
+        string installed = Path.Combine(dir, "LICENSE.md");
+        return File.Exists(installed) && Plain(File.ReadAllText(installed)) == EulaText();
+    }
+
     /// <summary>O LICENSE.md embutido, com as quebras de linha que o TextBox entende.</summary>
     internal static string EulaText()
     {
         using var stream = typeof(SetupForm).Assembly.GetManifestResourceStream("LICENSE.md")!;
         using var reader = new StreamReader(stream);
-        var lines = reader.ReadToEnd().ReplaceLineEndings("\n").Split('\n').Select(l => l.TrimStart('#').TrimStart());
-        return string.Join("\r\n", lines);
+        return Plain(reader.ReadToEnd());
     }
+
+    private static string Plain(string markdown) =>
+        string.Join("\r\n", markdown.ReplaceLineEndings("\n").Split('\n').Select(l => l.TrimStart('#').TrimStart()));
 
     internal static Form EulaWindow()
     {
@@ -113,6 +142,18 @@ public sealed class SetupForm : Form
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
+    /// <summary>O asmdbg que pediu a atualizacao ainda esta fechando.</summary>
+    private async Task WaitUntilClosed(string dir)
+    {
+        var limit = DateTime.UtcNow + WaitForClose;
+        while (await Task.Run(() => Installer.RunningFrom(dir)) is { Count: > 0 } running)
+        {
+            if (DateTime.UtcNow >= limit) throw new ProgramOpenException(running);
+            _status.Text = "esperando fechar: " + string.Join(", ", running);
+            await Task.Delay(500);
+        }
+    }
+
     private async Task Run()
     {
         _installing = true;
@@ -122,11 +163,12 @@ public sealed class SetupForm : Form
         try
         {
             bool sc = _shortcut.Checked;
-            await Task.Run(() => Installer.Install(dir, sc, (pct, file) => BeginInvoke(() => { _bar.Value = pct; _status.Text = file; })));
+            if (_update) await WaitUntilClosed(dir);
+            await Task.Run(() => InstallTo(dir, sc, (pct, file) => BeginInvoke(() => { _bar.Value = pct; _status.Text = file; })));
             _status.Text = "instalado em " + dir;
             if (_launch.Checked)
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(dir, "AsmdbgUI.exe")) { UseShellExecute = true, WorkingDirectory = dir });
+                OpenProgram(dir);
                 Close();
             }
             _cancel.Text = "Concluir";
